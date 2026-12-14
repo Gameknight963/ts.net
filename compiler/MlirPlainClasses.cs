@@ -2308,6 +2308,7 @@ internal sealed partial class MlirPlainClasses
             {
                 if (constructorRecordLists.Count == 0 || constructorRecordFields.Count == 0) return;
                 var candidateLists = new Dictionary<int, (RecordList Plan, Field[] Layout)>();
+                Dictionary<int, int[]> parameters = null;
                 foreach (var (name, initialization) in constructorRecordFields)
                 {
                     int literal = N(initialization).right;
@@ -2369,10 +2370,18 @@ internal sealed partial class MlirPlainClasses
                     literal = 0;
                     layout = null;
                     var item = N(source);
-                    int receiver = item.kind == NodeKind.Index ? item.left : MlirCapturePlan.MethodReceiver(item, "at", c);
-                    if (!reads.TryGetValue(receiver, out var list) ||
-                        !ReferenceEquals(fields.GetValueOrDefault(list.Name), list) ||
-                        !constructorRecordLists.TryGetValue(list.Name, out int write)) return false;
+                    int receiver;
+                    if (item is { kind: NodeKind.Index, right: not 0 } && N(item.right).type != 0 &&
+                        get_type(N(item.right).type, c).kind == TypeKind.Number)
+                        receiver = item.left;
+                    else if (RecordListAtCall(item, c))
+                        receiver = item.kind == NodeKind.OptionalChain ? item.left : N(item.left).left;
+                    else return false;
+                    var list = OwnedList(receiver);
+                    bool forwarded = list == null;
+                    if (forwarded) list = ForwardedList(receiver);
+                    if (list == null) return false;
+                    int write = constructorRecordLists[list.Name];
                     var attachment = constructorListAttachments.GetValueOrDefault(list.Name);
                     literal = attachment?.Literal ?? N(write).right;
                     if (!candidateLists.TryGetValue(literal, out var candidate))
@@ -2385,7 +2394,50 @@ internal sealed partial class MlirPlainClasses
                         candidateLists.Add(literal, candidate);
                     }
                     layout = candidate.Layout;
-                    return layout != null && (candidate.Plan.Indices.Contains(source) || candidate.Plan.AtReads.Contains(source));
+                    return layout != null &&
+                        (forwarded || candidate.Plan.Indices.Contains(source) || candidate.Plan.AtReads.Contains(source));
+                }
+
+                Field OwnedList(int syntax) => reads.TryGetValue(syntax, out var field) &&
+                    ReferenceEquals(fields.GetValueOrDefault(field.Name), field) &&
+                    constructorRecordLists.ContainsKey(field.Name) ? field : null;
+
+                Field ForwardedList(int receiver)
+                {
+                    if (N(receiver).kind != NodeKind.Name) return null;
+                    // This only seeds the layout. Final list selection audits all callers,
+                    // including sites published after this class has been selected.
+                    parameters ??= ClosedClassCallSites(c, captures, names, incoming,
+                            calls.Where(call => methodReceivers.ContainsKey(call.Value)), _ => true, supportsListDefaults: true)
+                        .SelectMany(site => List(site.Function.children).Select((parameter, position) =>
+                            (N(parameter).symbol, Inputs: site.Arguments.Select(actuals => actuals[position]).ToArray())))
+                        .ToDictionary(entry => entry.symbol, entry => entry.Inputs);
+                    Field origin = null;
+                    var pending = new Stack<int>([receiver]);
+                    var visited = new HashSet<int>();
+                    while (pending.TryPop(out int candidate))
+                    {
+                        if (!visited.Add(candidate)) continue;
+                        if (OwnedList(candidate) is {} field)
+                        {
+                            if (origin != null && !ReferenceEquals(origin, field)) return null;
+                            origin = field;
+                            continue;
+                        }
+                        if (incoming[candidate] != 1 || N(candidate) is not { kind: NodeKind.Name } local ||
+                            declarations[local.symbol].Count() != 1) return null;
+                        var (declaration, binding) = declarations[local.symbol].Single();
+                        if (LocalConstant(declaration) && captures.BindingPrecedes(declaration, candidate, incoming, c))
+                            pending.Push(binding.Source.left);
+                        else if (binding.IsParameter && parameters.TryGetValue(local.symbol, out var inputs))
+                        {
+                            foreach (int input in inputs)
+                                if (!EmptyArrayDefault(binding.Source, c) || !RecordDefaultArgumentMissing(input, c))
+                                    pending.Push(input);
+                        }
+                        else return null;
+                    }
+                    return origin;
                 }
             }
 
@@ -2652,9 +2704,8 @@ internal sealed partial class MlirPlainClasses
                 classListPlans.Add((plan, new(elementLayout, resets.Select(reset => N(reset).right).ToArray(),
                     returningMethods.ToArray()), forwarded.ToArray()));
             }
-            foreach (var (input, witness) in listRowStores)
+            foreach (var witness in listRowStores.Values)
                 if (!classListPlans.Any(list => list.Plan.Literal == witness.List &&
-                    (list.Plan.Indices.Contains(input) || list.Plan.AtReads.Contains(input)) &&
                     CompatiblePayloadCopy(list.Layout.Fields, witness.Layout))) return;
 
             bool IsReturnedClassList(int read) => N(Parent(read)) is { kind: NodeKind.Return } exit && exit.left == read;

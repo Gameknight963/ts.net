@@ -8,6 +8,7 @@ internal sealed partial class MlirPlainClasses
     sealed record NestedRows(List<int> Reads, Dictionary<int, RecordMap> Maps);
     sealed record ClassRecordListLayout(Field[] Fields, int[] FreshLists, int[] Methods);
     readonly Dictionary<int, ClassRecordListLayout> classRecordListLayouts = [];
+    readonly HashSet<int> provedClassListRowStores = [];
     readonly List<(RecordList List, int[] ReturningMethods, int[] ForwardedReads)> classRecordListFlows = [];
     internal readonly Dictionary<int, Field[]> NestedRowBindings = [];
     internal readonly Dictionary<int, Field[]> NestedRowLiterals = [];
@@ -26,7 +27,8 @@ internal sealed partial class MlirPlainClasses
         foreach (var (input, literal) in ClassListRowStores)
         {
             var row = RecordListAtReads.GetValueOrDefault(input) ?? ListReads.GetValueOrDefault(input);
-            if (row == null || !CompatiblePayloadCopy(row, classRecordListLayouts[literal].Fields))
+            if (!provedClassListRowStores.Contains(input) || row == null ||
+                !CompatiblePayloadCopy(row, classRecordListLayouts[literal].Fields))
                 throw new Tsnet.Mlir.MlirTypedRejectionException("Dynamic code is disabled. A saved list item needs a matching record layout.");
         }
     }

@@ -32,9 +32,20 @@ class Lexer {
     clear(): void { this.state.lastToken = undefined; }
     lastRaw(): string { return this.tokens.at(-1)?.raw ?? "empty"; }
 
+    private save(tokens: Token[] = []): void {
+        const forwarded = tokens;
+        this.relay(forwarded);
+    }
+
+    private relay(tokens: Token[]): void {
+        this.state.lastToken = tokens.at(-1);
+    }
+
+    useDefault(): void { this.save(); }
+
     replaceThenRestore(): void {
         const saved = this.state.lastToken;
-        this.state.lastToken = this.tokens.at(-1);
+        this.save(this.tokens);
         console.log("temporary", this.kind());
         this.state.lastToken = saved;
     }
@@ -55,3 +66,6 @@ lexer.replaceThenRestore();
 console.log(lexer.describe(), lexer.lastRaw(), lexer.kind());
 lexer.remember(123);
 console.log(lexer.describe(), lexer.kind());
+lexer.remember(0);
+lexer.useDefault();
+console.log(lexer.describe(), lexer.lastRaw());

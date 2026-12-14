@@ -578,7 +578,7 @@ try {
         'mlir-typed-link-dictionaries','mlir-typed-link-dictionaries-escape',
         'mlir-typed-list-attached-dictionaries','mlir-typed-list-attached-dictionaries-escape',
         'mlir-typed-class-record-lists','mlir-typed-class-record-lists-early-read',
-        'mlir-typed-saved-list-record','mlir-typed-saved-list-record-prototype',
+        'mlir-typed-saved-list-record','mlir-typed-saved-list-record-prototype','mlir-typed-saved-list-record-reassigned',
         'mlir-typed-class-list-arguments','mlir-typed-class-list-arguments-other-source',
         'mlir-typed-class-list-record-producers',
         'mlir-typed-class-list-guarded-producers','mlir-typed-class-list-guarded-producers-unguarded',
@@ -681,7 +681,7 @@ try {
                 'mlir-typed-link-dictionaries-escape',
                 'mlir-typed-list-attached-dictionaries-escape',
                 'mlir-typed-class-record-lists-early-read',
-                'mlir-typed-saved-list-record-prototype',
+                'mlir-typed-saved-list-record-prototype','mlir-typed-saved-list-record-reassigned',
                 'mlir-typed-class-list-arguments-other-source',
                 'mlir-typed-class-list-guarded-producers-unguarded',
                 'mlir-typed-class-union-record-lists-own-keys',
@@ -1110,11 +1110,13 @@ try {
         }
         if($fixture -eq 'mlir-typed-saved-list-record'){
             $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
-            $save=[regex]::Match($typedOutput,'(?ms)^  func\.func private @Lexer_push_f\d+\(.*?^  \}').Value
-            if($save -notmatch '"tsnet\.clr_list_read"[^\r\n]+null_on_missing = true' -or
-                $save -notmatch '"tsnet\.clr_record_write"[^\r\n]+field = "\\6C\\61\\73\\74\\54\\6F\\6B\\65\\6E"[^\r\n]+!tsnet\.clr_record<' -or
-                $save -match 'func\.call @__tsnet_(?:get|set|call|invoke)\('){
-                throw 'Expected the list row to be stored directly in the state field'
+            foreach($method in 'push','relay'){
+                $save=[regex]::Match($typedOutput,"(?ms)^  func\.func private @Lexer_${method}_f\d+\(.*?^  \}").Value
+                if($save -notmatch '"tsnet\.clr_list_read"[^\r\n]+null_on_missing = true' -or
+                    $save -notmatch '"tsnet\.clr_record_write"[^\r\n]+field = "\\6C\\61\\73\\74\\54\\6F\\6B\\65\\6E"[^\r\n]+!tsnet\.clr_record<' -or
+                    $save -match 'func\.call @__tsnet_(?:get|set|call|invoke)\('){
+                    throw "Expected $method to store the typed list row directly in the state field"
+                }
             }
             dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
             if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){

@@ -124,6 +124,14 @@ internal sealed partial class MlirPlainClasses
         ILookup<int, int> names, int[] incoming, bool supportsRecordPatterns = false, bool supportsListDefaults = false)
     {
         var calls = ClassMethodCalls.Select(call => KeyValuePair.Create(call, Calls[call])).Concat(StaticCallTargets());
+        return ClosedClassCallSites(c, captures, names, incoming, calls, ClassMethodCalls.Contains,
+            supportsRecordPatterns, supportsListDefaults);
+    }
+
+    static IEnumerable<RootCallSites> ClosedClassCallSites(Compiler c, MlirCapturePlan captures,
+        ILookup<int, int> names, int[] incoming, IEnumerable<KeyValuePair<int, int>> calls,
+        Func<int, bool> instanceCall, bool supportsRecordPatterns = false, bool supportsListDefaults = false)
+    {
         foreach (var group in calls.ToLookup(call => call.Value, call => call.Key))
         {
             var function = get_node(get_symbol(group.Key, c).function, c);
@@ -135,7 +143,7 @@ internal sealed partial class MlirPlainClasses
             if (OrdinaryCallSites(c, captures, group.Key, function with { children = first }, names, incoming,
                 canOmit: parameter => CanOmitMethodParameter(parameter, c) || SupportedDefault(parameter),
                 supportsDefault: SupportedDefault, references: references, supportsRecordPatterns: supportsRecordPatterns,
-                allowSurplus: group.All(ClassMethodCalls.Contains) && CanDiscardSurplusMethodArguments(function, c)) is {} sites)
+                allowSurplus: group.All(instanceCall) && CanDiscardSurplusMethodArguments(function, c)) is {} sites)
                 yield return sites;
         }
     }

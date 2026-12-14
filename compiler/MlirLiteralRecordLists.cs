@@ -1707,8 +1707,13 @@ internal sealed partial class MlirPlainClasses
             {
                 RecordListAtReads.Add(call, layout);
                 NullableListReads.Add(call);
+                RecordSavedRowOrigin(call);
             }
-        foreach (int id in list.Indices) ListReads.Add(id, layout);
+        foreach (int id in list.Indices)
+        {
+            ListReads.Add(id, layout);
+            RecordSavedRowOrigin(id);
+        }
         foreach (var (id, index) in list.Replacements) RecordListWrites.Add(id, index);
         NullableListReads.UnionWith(list.Indices);
         foreach (var (call, sort) in list.Sorts)
@@ -1721,6 +1726,12 @@ internal sealed partial class MlirPlainClasses
                 Reads.Add(read, layout.First(field => field.Name == get_node(read, c).name));
             RecordSortComparators.Add(call, sort.Comparator);
             captures.TypedCallbackTargets.Add(sort.Comparator.symbol);
+        }
+
+        void RecordSavedRowOrigin(int read)
+        {
+            if (ClassListRowStores.TryGetValue(read, out int expected) && expected == list.Literal)
+                provedClassListRowStores.Add(read);
         }
     }
 }
