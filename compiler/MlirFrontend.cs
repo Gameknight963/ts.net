@@ -3510,10 +3510,14 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     throw new InvalidOperationException("Eager binary expression bypassed its work stack");
                 }
                 case NodeKind.Conditional:
-                    if (owner.captures.AbsentCallbackChoices.Contains(id)) return Expression(n.third);
+                    if (owner.captures.AbsentCallbackChoices.Contains(id)) return Arm(n.third);
                     if (OmittedOptionCondition(n.left) is bool presentOption)
-                        return Expression(presentOption ? n.right : n.third);
-                    return Merge(Condition(n.left), () => Expression(n.right), () => Expression(n.third), n);
+                        return Arm(presentOption ? n.right : n.third);
+                    return Merge(Condition(n.left), () => Arm(n.right), () => Arm(n.third), n);
+
+                    Value Arm(int arm) => N(arm).kind == NodeKind.Null && owner.captures.NullableRegExpMatchChoices.Contains(id)
+                        ? Call("__tsnet_match_missing", MlirCapturePlan.RegExpMatchStorage)
+                        : Expression(arm);
                 case NodeKind.Assign: case NodeKind.Update:
                 {
                     if (owner.captures.PlainClasses.SingletonListWrites.Contains(id))

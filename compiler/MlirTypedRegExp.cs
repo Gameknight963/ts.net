@@ -30,6 +30,7 @@ internal sealed partial class MlirCapturePlan
     internal readonly HashSet<int> StringRegExpMatches = [];
     internal readonly HashSet<int> StringRegExpSearches = [];
     internal readonly HashSet<int> RegExpMatchBindings = [];
+    internal readonly HashSet<int> NullableRegExpMatchChoices = [];
     internal readonly HashSet<int> MutableRegExpWholeCaptures = [];
     internal readonly HashSet<int> RegExpWholeCaptureWrites = [];
     internal readonly HashSet<int> RegExpMatchAssertions = [];
@@ -802,6 +803,8 @@ internal sealed partial class MlirCapturePlan
             if (binding.IsVar || binding.IsParameter || binding.Source is not
                 { kind: NodeKind.Variable, left: not 0, right: 0, third: 0, fourth: 0 }) return false;
             int source = binding.Source.constant ? binding.Source.left : N(GuardedMatchAssignment(receiver.symbol)).right;
+            int arm = MatchArmOfNullChoice(source);
+            if (arm != 0) source = arm;
             var call = N(source);
             var method = N(call.left);
             if (call is not { kind: NodeKind.Call, right: 0, third: 0, fourth: 0 } ||
@@ -809,6 +812,17 @@ internal sealed partial class MlirCapturePlan
                 !is_text(method.name, "exec", c)) return false;
             requiredMatchCaptures.Add(id);
             return true;
+        }
+
+        int MatchArmOfNullChoice(int id)
+        {
+            if (N(id) is not { kind: NodeKind.Conditional, left: not 0, right: not 0, third: not 0,
+                    fourth: 0, children: 0 } choice ||
+                incoming[id] != 1 || incoming[choice.right] != 1 || incoming[choice.third] != 1) return 0;
+            bool firstNull = PlainNull(choice.right), secondNull = PlainNull(choice.third);
+            return firstNull == secondNull ? 0 : firstNull ? choice.third : choice.right;
+
+            bool PlainNull(int arm) => N(arm) is { kind: NodeKind.Null, left: 0, right: 0, third: 0, fourth: 0, children: 0 };
         }
 
         int GuardedMatchAssignment(int symbol)
@@ -1758,6 +1772,7 @@ internal sealed partial class MlirCapturePlan
         {
             var matchValues = new HashSet<int>();
             var matchBindings = new HashSet<int>();
+            var nullChoices = new HashSet<int>();
             var assertions = new HashSet<int>();
             var patterns = new HashSet<int>();
             var comparisons = new Dictionary<int, int>();
@@ -1774,6 +1789,12 @@ internal sealed partial class MlirCapturePlan
                 if (incoming[id] != 1) return false;
                 int parent = Parent(id);
                 var use = N(parent);
+                if (MatchArmOfNullChoice(parent) == id)
+                {
+                    nullChoices.Add(parent);
+                    work.Enqueue(parent);
+                    continue;
+                }
                 if (use is { kind: NodeKind.Variable, right: 0, third: 0, fourth: 0 } && use.left == id)
                 {
                     bool moduleBinding = module.Contains(parent);
@@ -1869,6 +1890,7 @@ internal sealed partial class MlirCapturePlan
                 guardedSlots.Add(read, slots);
             }
             RegExpMatchBindings.UnionWith(matchBindings);
+            NullableRegExpMatchChoices.UnionWith(nullChoices);
             MutableRegExpWholeCaptures.UnionWith(mutableWholeCaptures);
             RegExpWholeCaptureWrites.UnionWith(wholeCaptureWrites);
             RegExpMatchAssertions.UnionWith(assertions);
