@@ -13,7 +13,11 @@ class Lexer {
     }
 
     add(raw: string): void {
-        this.tokens.push({ raw });
+        this.append(this.tokens, raw);
+    }
+
+    private append(tokens: Token[], raw: string): void {
+        tokens.push({ raw });
         this.save(this.tokens);
     }
 

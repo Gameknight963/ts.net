@@ -13,8 +13,13 @@ class Lexer {
     }
 
     push(type: string, raw: string): void {
-        this.tokens.push({ type, raw });
-        this.state.lastToken = this.tokens.at(-1);
+        this.append(this.tokens, type, raw);
+    }
+
+    private append(tokens: Token[], type: string, raw: string): void {
+        const destination = tokens;
+        destination.push({ type, raw });
+        this.state.lastToken = destination.at(-1);
     }
 
     describe(): string {

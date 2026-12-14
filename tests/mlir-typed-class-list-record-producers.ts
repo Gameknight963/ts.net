@@ -28,8 +28,12 @@ class Queue {
     }
 
     add(): number {
-        this.tokens.push(text(argument(1)), lineBreak(argument(2)), text(argument(3)));
+        this.append(this.tokens);
         return this.render(this.tokens);
+    }
+
+    private append(tokens: Token[]): void {
+        tokens.push(text(argument(1)), lineBreak(argument(2)), text(argument(3)));
     }
 
     render(tokens: Token[]): number {

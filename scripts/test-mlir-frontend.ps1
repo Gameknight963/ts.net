@@ -1112,7 +1112,7 @@ try {
         }
         if($fixture -eq 'mlir-typed-saved-list-record'){
             $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
-            foreach($method in 'push','relay'){
+            foreach($method in 'append','relay'){
                 $save=[regex]::Match($typedOutput,"(?ms)^  func\.func private @Lexer_${method}_f\d+\(.*?^  \}").Value
                 if($save -notmatch '"tsnet\.clr_list_read"[^\r\n]+null_on_missing = true' -or
                     $save -notmatch '"tsnet\.clr_record_write"[^\r\n]+field = "\\6C\\61\\73\\74\\54\\6F\\6B\\65\\6E"[^\r\n]+!tsnet\.clr_record<' -or

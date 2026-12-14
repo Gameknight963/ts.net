@@ -2293,12 +2293,14 @@ internal sealed partial class MlirPlainClasses
                 return unusedMethods.Contains(owner) || unusedMethodBodies.Contains(owner);
             }
 
+            Dictionary<int, (Node Parameter, int[] Inputs)> listParameterInputs = null;
+            ILookup<int, (Node Parameter, int[] Inputs)> forwardedLocals = null;
+            ILookup<int, int> forwardedPushes = null;
+
             void InferSavedListRows()
             {
                 if (constructorRecordLists.Count == 0 || constructorRecordFields.Count == 0) return;
                 var candidateLists = new Dictionary<int, (RecordList Plan, Field[] Layout)>();
-                Dictionary<int, (Node Parameter, int[] Inputs)> parameters = null;
-                ILookup<int, (Node Parameter, int[] Inputs)> forwardedLocals = null;
                 foreach (var (name, initialization) in constructorRecordFields)
                 {
                     int literal = N(initialization).right;
@@ -2379,7 +2381,7 @@ internal sealed partial class MlirPlainClasses
                         var uses = reads.Where(read => ReferenceEquals(read.Value, list)).Select(read => read.Key)
                             .Where(read => !IsReturnedClassList(read) && !IsForwardedClassList(read) &&
                                 !IsClassListAttachmentRead(read, attachment));
-                        var plan = PlanClassList(literal, uses);
+                        var plan = PlanClassList(list.Name, literal, uses);
                         candidate = (plan, plan == null ? null : ClassListElementLayout(plan));
                         candidateLists.Add(literal, candidate);
                     }
@@ -2388,68 +2390,100 @@ internal sealed partial class MlirPlainClasses
                         (forwarded || candidate.Plan.Indices.Contains(source) || candidate.Plan.AtReads.Contains(source));
                 }
 
-                Field OwnedList(int syntax) => reads.TryGetValue(syntax, out var field) &&
-                    ReferenceEquals(fields.GetValueOrDefault(field.Name), field) &&
-                    constructorRecordLists.ContainsKey(field.Name) ? field : null;
+            }
 
-                Field ForwardedList(int receiver)
+            Field OwnedList(int syntax) => reads.TryGetValue(syntax, out var field) &&
+                ReferenceEquals(fields.GetValueOrDefault(field.Name), field) &&
+                constructorRecordLists.ContainsKey(field.Name) ? field : null;
+
+            Dictionary<int, (Node Parameter, int[] Inputs)> ListParameters() =>
+                listParameterInputs ??= ClosedClassCallSites(c, captures, names, incoming,
+                        calls.Where(call => methodReceivers.ContainsKey(call.Value)), _ => true, supportsListDefaults: true)
+                    .SelectMany(site => List(site.Function.children).Select((parameter, position) =>
+                        (Parameter: N(parameter), Inputs: site.Arguments.Select(actuals => actuals[position]).ToArray())))
+                    .ToDictionary(entry => entry.Parameter.symbol);
+
+            Field ForwardedList(int receiver)
+            {
+                if (N(receiver).kind != NodeKind.Name) return null;
+                // This only seeds the layout. Final list selection audits all callers,
+                // including sites published after this class has been selected.
+                var listParameters = ListParameters();
+                Field origin = null;
+                var pending = new Stack<int>([receiver]);
+                var visited = new HashSet<int>();
+                var expandedLocals = new HashSet<int>();
+                while (pending.TryPop(out int candidate))
                 {
-                    if (N(receiver).kind != NodeKind.Name) return null;
-                    // This only seeds the layout. Final list selection audits all callers,
-                    // including sites published after this class has been selected.
-                    parameters ??= ClosedClassCallSites(c, captures, names, incoming,
-                            calls.Where(call => methodReceivers.ContainsKey(call.Value)), _ => true, supportsListDefaults: true)
-                        .SelectMany(site => List(site.Function.children).Select((parameter, position) =>
-                            (Parameter: N(parameter), Inputs: site.Arguments.Select(actuals => actuals[position]).ToArray())))
-                        .ToDictionary(entry => entry.Parameter.symbol);
-                    Field origin = null;
-                    var pending = new Stack<int>([receiver]);
-                    var visited = new HashSet<int>();
-                    var expandedLocals = new HashSet<int>();
-                    while (pending.TryPop(out int candidate))
+                    if (!visited.Add(candidate)) continue;
+                    if (OwnedList(candidate) is {} field)
                     {
-                        if (!visited.Add(candidate)) continue;
-                        if (OwnedList(candidate) is {} field)
+                        if (origin != null && !ReferenceEquals(origin, field)) return null;
+                        origin = field;
+                        continue;
+                    }
+                    if (incoming[candidate] != 1 || N(candidate) is not { kind: NodeKind.Name } local ||
+                        declarations[local.symbol].Count() != 1) return null;
+                    var (declaration, binding) = declarations[local.symbol].Single();
+                    if (LocalConstant(declaration) && captures.BindingPrecedes(declaration, candidate, incoming, c))
+                    {
+                        int initializer = binding.Source.left;
+                        if (initializer == 0) return null;
+                        if (!EmptyRecordListLiteral(N(initializer)))
+                            pending.Push(initializer);
+                        else if (incoming[initializer] != 1) return null;
+                        else if (expandedLocals.Add(local.symbol))
                         {
-                            if (origin != null && !ReferenceEquals(origin, field)) return null;
-                            origin = field;
+                            // An empty local can share a row layout with an owning list
+                            // through the other arguments of the same closed parameters.
+                            forwardedLocals ??= listParameters.Values.SelectMany(site => site.Inputs
+                                    .Where(input => input != 0 && N(input).kind == NodeKind.Name)
+                                    .Select(input => (N(input).symbol, Site: site)))
+                                .ToLookup(entry => entry.symbol, entry => entry.Site);
+                            foreach (var site in forwardedLocals[local.symbol]) FollowArguments(site);
+                        }
+                    }
+                    else if (binding.IsParameter && listParameters.TryGetValue(local.symbol, out var site))
+                        FollowArguments(site);
+                    else return null;
+                }
+                return origin;
+
+                void FollowArguments((Node Parameter, int[] Inputs) site)
+                {
+                    foreach (int input in site.Inputs)
+                    {
+                        if (EmptyArrayDefault(site.Parameter, c) && RecordDefaultArgumentMissing(input, c) ||
+                            incoming[input] == 1 && EmptyRecordListLiteral(N(input))) continue;
+                        pending.Push(input);
+                    }
+                }
+            }
+            IEnumerable<(int Field, int Call)> FindForwardedPushes()
+            {
+                var pending = new Stack<int>(ListParameters().Keys);
+                var seen = new HashSet<int>();
+                while (pending.TryPop(out int symbol))
+                {
+                    if (!seen.Add(symbol)) continue;
+                    foreach (int reference in names[symbol])
+                    {
+                        if (incoming[reference] != 1 || InUnusedMethod(reference) || SkipOptionUse(reference) ||
+                            captures.InDeadBranch(reference, c, incoming)) continue;
+                        int member = Parent(reference);
+                        var access = N(member);
+                        if (access.left != reference || incoming[member] != 1) continue;
+                        if (LocalConstant(member))
+                        {
+                            pending.Push(access.symbol);
                             continue;
                         }
-                        if (incoming[candidate] != 1 || N(candidate) is not { kind: NodeKind.Name } local ||
-                            declarations[local.symbol].Count() != 1) return null;
-                        var (declaration, binding) = declarations[local.symbol].Single();
-                        if (LocalConstant(declaration) && captures.BindingPrecedes(declaration, candidate, incoming, c))
-                        {
-                            int initializer = binding.Source.left;
-                            if (initializer == 0) return null;
-                            if (!EmptyRecordListLiteral(N(initializer)))
-                                pending.Push(initializer);
-                            else if (incoming[initializer] != 1) return null;
-                            else if (expandedLocals.Add(local.symbol))
-                            {
-                                // An empty local can share a row layout with an owning list
-                                // through the other arguments of the same closed parameters.
-                                forwardedLocals ??= parameters.Values.SelectMany(site => site.Inputs
-                                        .Where(input => input != 0 && N(input).kind == NodeKind.Name)
-                                        .Select(input => (N(input).symbol, Site: site)))
-                                    .ToLookup(entry => entry.symbol, entry => entry.Site);
-                                foreach (var site in forwardedLocals[local.symbol]) FollowArguments(site);
-                            }
-                        }
-                        else if (binding.IsParameter && parameters.TryGetValue(local.symbol, out var site))
-                            FollowArguments(site);
-                        else return null;
-                    }
-                    return origin;
-
-                    void FollowArguments((Node Parameter, int[] Inputs) site)
-                    {
-                        foreach (int input in site.Inputs)
-                        {
-                            if (EmptyArrayDefault(site.Parameter, c) && RecordDefaultArgumentMissing(input, c) ||
-                                incoming[input] == 1 && EmptyRecordListLiteral(N(input))) continue;
-                            pending.Push(input);
-                        }
+                        int call = Parent(member);
+                        var operation = N(call);
+                        if (incoming[call] == 1 && operation.children != 0 &&
+                            MlirCapturePlan.MethodReceiver(operation, "push", c) == reference &&
+                            ForwardedList(reference) is {} list)
+                            yield return (list.Name, call);
                     }
                 }
             }
@@ -2703,7 +2737,7 @@ internal sealed partial class MlirPlainClasses
                     if (exits.Length == 0 || !exits.ToHashSet().SetEquals(group)) return;
                     returningMethods.Add(method.symbol);
                 }
-                var plan = PlanClassList(attachment?.Literal ?? N(write).right,
+                var plan = PlanClassList(name, attachment?.Literal ?? N(write).right,
                     fieldReads.Except(returned).Except(forwarded).Except(attachmentReceivers));
                 if (plan == null) return;
                 int[] resets = writes.Where(entry => entry.Key != write && ReferenceEquals(entry.Value, field))
@@ -2727,9 +2761,11 @@ internal sealed partial class MlirPlainClasses
             bool IsClassListAttachmentRead(int read, ListAttachment attachment) => attachment != null &&
                 N(Parent(read)).left == read && RecordReadName(N(Parent(read)), c) == N(attachment.Member).name;
 
-            RecordList PlanClassList(int literal, IEnumerable<int> receivers) =>
+            RecordList PlanClassList(int name, int literal, IEnumerable<int> receivers) =>
                 PlanClosedRecordList(0, 0, literal, nested: false, receivers, c, captures, names, declarations, incoming,
-                    density: null, allowDifferentRows: true, describeProducer: DescribeListProducer);
+                    density: null, allowDifferentRows: true, describeProducer: DescribeListProducer,
+                    forwardedPushes: () => (forwardedPushes ??= FindForwardedPushes()
+                        .ToLookup(push => push.Field, push => push.Call))[name]);
 
             Field[] ClassListElementLayout(RecordList plan)
             {
@@ -2766,7 +2802,7 @@ internal sealed partial class MlirPlainClasses
             foreach (var (plan, listLayout, forwarded) in classListPlans)
             {
                 classRecordListLayouts.Add(plan.Literal, listLayout);
-                if (listLayout.Methods.Length == 0 && forwarded.Length == 0) literalLists.Add(plan);
+                if (plan.ForwardedPushes == null && listLayout.Methods.Length == 0 && forwarded.Length == 0) literalLists.Add(plan);
                 else classRecordListFlows.Add((plan, listLayout.Methods, forwarded));
             }
             foreach (var (row, witness) in listRowStores) ClassListRowStores.Add(row, witness.List);

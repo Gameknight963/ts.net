@@ -121,7 +121,7 @@ internal sealed partial class MlirPlainClasses
         Compiler c, MlirCapturePlan captures,
         ILookup<int, int> names, ILookup<int, KeyValuePair<int, MlirLexicalBinding>> declarations,
         int[] incoming, DenseStringArrayProof density, RecordListOwner holder = null, bool allowDifferentRows = false,
-        Func<int, (int Literal, Field[] Fields)[]> describeProducer = null)
+        Func<int, (int Literal, Field[] Fields)[]> describeProducer = null, Func<IEnumerable<int>> forwardedPushes = null)
     {
         var maps = new Dictionary<int, RecordMap>();
         var records = new Dictionary<int, Field[]>();
@@ -181,6 +181,25 @@ internal sealed partial class MlirPlainClasses
             }
             if (!Property(member, "push") || incoming[invocation] != 1 || N(invocation) is not
                 { kind: NodeKind.Call, right: 0, third: 0, fourth: 0 } push || push.left != member) return null;
+            if (!IncludePush(push)) return null;
+            pushes.Add(invocation);
+        }
+        HashSet<int> plannedForwardedPushes = null;
+        if (layout == null && forwardedPushes != null)
+        {
+            foreach (int push in forwardedPushes())
+            {
+                if (!IncludePush(N(push))) return null;
+                (plannedForwardedPushes ??= []).Add(push);
+            }
+        }
+        return layout == null ? null : new(symbol, literal, false, records, lengths, pushes, elements,
+            [], [], deferred, [], null, nested ? new(rows, maps) : null, holder, Pops: pops, AtReads: atReads,
+            DifferentLiteralRows: differentLiteralRows, ProducerRows: producerRows.Values.ToArray(),
+            ForwardedPushes: plannedForwardedPushes);
+
+        bool IncludePush(Node push)
+        {
             for (int value = push.children; value != 0; value = N(value).next)
             {
                 int element = value;
@@ -188,13 +207,13 @@ internal sealed partial class MlirPlainClasses
                 if (nested)
                 {
                     var map = PlanRecordMap(value, c, captures, names, declarations, incoming, density);
-                    if (map == null || !maps.TryAdd(value, map)) return null;
+                    if (map == null || !maps.TryAdd(value, map)) return false;
                     element = map.Element;
                     fields = map.Fields;
                 }
                 else
                 {
-                    if (incoming[value] != 1) return null;
+                    if (incoming[value] != 1) return false;
                     fields = LiteralFields(value, c, leafStorage: id => OptionalStringStorage(id, c));
                 }
                 if (fields == null && describeProducer?.Invoke(value) is { Length: > 0 } witnesses)
@@ -202,18 +221,15 @@ internal sealed partial class MlirPlainClasses
                     // These literals describe storage. The later record proof still checks the original pushed value.
                     foreach (var (exit, row) in witnesses)
                     {
-                        if (!IncludeLayout(row)) return null;
+                        if (!IncludeLayout(row)) return false;
                         producerRows.TryAdd(exit, row);
                     }
                     deferred.Add(value);
                 }
-                else if (fields == null || !IncludeLayout(fields) || !records.TryAdd(element, fields)) return null;
+                else if (fields == null || !IncludeLayout(fields) || !records.TryAdd(element, fields)) return false;
             }
-            pushes.Add(invocation);
+            return true;
         }
-        return layout == null ? null : new(symbol, literal, false, records, lengths, pushes, elements,
-            [], [], deferred, [], null, nested ? new(rows, maps) : null, holder, Pops: pops, AtReads: atReads,
-            DifferentLiteralRows: differentLiteralRows, ProducerRows: producerRows.Values.ToArray());
 
         bool IncludeLayout(Field[] fields)
         {

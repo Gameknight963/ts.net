@@ -60,7 +60,7 @@ internal sealed partial class MlirPlainClasses
         MlirCapturePlan.SingletonListNormalization Normalization = default, int NullableItem = 0, bool Sparse = false,
         HashSet<int> Iterations = null, HashSet<int> ReverseReceivers = null, bool ScheduledCapture = false,
         HashSet<int> Pops = null, bool WeakMap = false, HashSet<int> AtReads = null, bool DifferentLiteralRows = false,
-        Field[][] ProducerRows = null);
+        Field[][] ProducerRows = null, HashSet<int> ForwardedPushes = null);
     readonly List<RecordList> literalLists = [];
 
     internal static bool EmptyArrayDefault(Node parameter, Compiler c) =>
@@ -635,6 +635,8 @@ internal sealed partial class MlirPlainClasses
             var records = new Dictionary<int, Field[]>(classOrigin?.Records ?? []);
             var lengths = new HashSet<int>(classOrigin?.Lengths ?? []);
             var pushes = new HashSet<int>(classOrigin?.Pushes ?? []);
+            var pendingForwardedPushes = classOrigin?.ForwardedPushes is {} plannedPushes
+                ? new HashSet<int>(plannedPushes) : null;
             var pops = new HashSet<int>(classOrigin?.Pops ?? []);
             var atReads = new HashSet<int>(classOrigin?.AtReads ?? []);
             var indices = new List<int>(classOrigin?.Indices ?? []);
@@ -823,7 +825,8 @@ internal sealed partial class MlirPlainClasses
                 {
                     int call = Parent(id);
                     if (call == 0 || N(call) is not { kind: NodeKind.Call, right: 0, third: 0, fourth: 0 } operation ||
-                        operation.left != id || !IncludeItems(operation.children)) return;
+                        operation.left != id ||
+                        pendingForwardedPushes?.Remove(call) != true && !IncludeItems(operation.children)) return;
                     pushes.Add(call);
                 }
                 else if (member is { kind: NodeKind.Property, right: 0, third: 0, fourth: 0, children: 0 } &&
@@ -884,7 +887,7 @@ internal sealed partial class MlirPlainClasses
                 else return;
             }
             // Every argument and every normal return must carry this layout.
-            if (requiredArguments.Values.Concat(requiredReturns.Values).Concat(requiredStores.Values)
+            if (pendingForwardedPushes is { Count: > 0 } || requiredArguments.Values.Concat(requiredReturns.Values).Concat(requiredStores.Values)
                 .Any(values => values.Any(value => !checkedValues.Contains(value))))
                 return;
             flow.Results.UnionWith(requiredReturns.Keys);
