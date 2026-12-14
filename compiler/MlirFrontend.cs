@@ -3596,7 +3596,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     if (owner.captures.PlainClasses.StaticMethodCalls.TryGetValue(id, out var staticMethod))
                     {
                         Line($"\"tsnet.static_check\"() {{slot = \"{staticMethod.ClassSymbol}\"}} : () -> ()");
-                        return EmitDirectCall(n, owner.functions[staticMethod.MethodSymbol], discardResult);
+                        return EmitDirectCall(n, owner.functions[staticMethod.MethodSymbol]);
                     }
                     if (owner.captures.PlainClasses.Calls.TryGetValue(id, out int typedMethod))
                     {
