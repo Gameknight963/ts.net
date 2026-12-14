@@ -1,5 +1,5 @@
 export {};
-type Token = { raw: string; tokens?: Token[] };
+type Token = { raw: string; title?: string | null; tokens?: Token[] };
 type Job = { text: string; tokens: Token[] };
 type Heading = { raw: string; tokens: Token[] };
 
@@ -30,11 +30,13 @@ class Lexer {
         return tokens;
     }
     private link(text: string): Token {
-        if (text.length === 2) return { raw: text, tokens: this.scan(text.slice(1)) };
+        const label: string = text.length > 2 ? "" : text;
+        const title = label || null;
+        if (text.length === 2) return { raw: text, title, tokens: this.scan(text.slice(1)) };
         const tokens = this.scan(text.slice(1));
         tokens.push({ raw: "appended before storing" });
         console.log("store children", text, tokens.length);
-        return { raw: text, tokens };
+        return { raw: text, title, tokens };
     }
     private drain(): void {
         for (let i = 0; i < this.queue.length; i++) {
@@ -55,7 +57,7 @@ class Lexer {
         if (!root) return;
         const token = root.tokens[0];
         const child = token.tokens![0];
-        console.log(token.raw, child.raw, child.tokens![0].raw);
+        console.log(token.raw, token.title === null, child.title, child.tokens![0].title === undefined);
     }
 }
 

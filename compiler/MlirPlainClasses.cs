@@ -2793,7 +2793,8 @@ internal sealed partial class MlirPlainClasses
                 ? "!tsnet.optional_string" : OptionalStringStorage(value, c);
 
             Field[] DescribeProducerLiteral(int literal, int list) => LiteralFields(literal, c, leafStorage: ProducerStringStorage,
-                describeField: (_, property) => DescribeListField(N(property), list));
+                describeField: (_, property) => DescribeListField(N(property), list),
+                packedPrimitive: value => captures.IsPackedPrimitive(value, c));
 
             Field DescribeListField(Node property, int list)
             {
@@ -2851,7 +2852,8 @@ internal sealed partial class MlirPlainClasses
                 return plan == null ? null : ClassListElementLayout(plan);
 
                 Field[] DescribeChildLiteral(int literal) => LiteralFields(literal, c, leafStorage: ProducerStringStorage,
-                    describeField: (_, property) => DescribeFreshListField(N(property)));
+                    describeField: (_, property) => DescribeFreshListField(N(property)),
+                    packedPrimitive: value => captures.IsPackedPrimitive(value, c));
 
                 Field DescribeFreshListField(Node property)
                 {
@@ -3214,7 +3216,7 @@ internal sealed partial class MlirPlainClasses
                 var rows = plan.Records.Values.Concat(plan.ProducerRows).ToArray();
                 var layout = rows[0];
                 if (!plan.DifferentLiteralRows) return layout;
-                var optional = OptionalLiteralListFields(rows, c, allowSelfLists: true);
+                var optional = OptionalLiteralListFields(rows, c, allowProvedClassFields: true);
                 return optional == null ? null : layout.Where(member => !optional.ContainsKey(member.Name))
                     .Concat(optional.Values).ToArray();
             }

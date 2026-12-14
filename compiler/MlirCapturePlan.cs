@@ -327,6 +327,7 @@ internal sealed partial class MlirCapturePlan
             if (result.ByteRecordKeyCalls.Count != 0) result.PlanTypedArrays(c);
             result.FinalizeLocalArrows(c);
             result.PlanTypedCollections(c);
+            result.PlanPrimitiveLocals(c, nullableStringsOnly: true);
             // Return analysis needs to know which property reads call a closed getter.
             result.PlainClasses.Select(c, result, beforeRegExp: true);
             result.PlanUninitializedStringLocals(c);

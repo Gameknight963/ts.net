@@ -2664,7 +2664,7 @@ internal sealed partial class MlirPlainClasses
                 // The nested-list check above already verified and installed the child slots.
                 var rowFields = OptionalLiteralListFields(literals.Select(literal =>
                     literal.Value.Where(field => children?.ContainsKey(field.Name) != true &&
-                        !selfListFields.Contains(field.Name)).ToArray()).ToArray(), c);
+                        !selfListFields.Contains(field.Name) && field.Storage != primitiveField).ToArray()).ToArray(), c);
                 if (rowFields == null || rowFields.Keys.Any(optionalFields.ContainsKey)) continue;
                 foreach (var (name, field) in rowFields) optionalFields.Add(name, field);
                 optionalLiteralFields = [..rowFields.Keys];

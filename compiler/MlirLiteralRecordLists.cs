@@ -121,14 +121,15 @@ internal sealed partial class MlirPlainClasses
     };
 
     static Dictionary<int, Field> OptionalLiteralListFields(IReadOnlyCollection<Field[]> rows, Compiler c,
-        bool allowSelfLists = false)
+        bool allowProvedClassFields = false)
     {
         var optional = new Dictionary<int, Field>();
         foreach (var group in rows.SelectMany(row => row).GroupBy(field => field.Name))
         {
             var representative = group.First();
             string first = representative.Storage;
-            if (first == NestedListField || allowSelfLists && first == SelfListField)
+            if (first == NestedListField ||
+                allowProvedClassFields && first is SelfListField or MlirCapturePlan.PrimitiveValueStorage)
             {
                 if (first == NestedListField && representative.RowLayout == null || InheritedObjectProperty(group.Key, c) ||
                     group.Any(field => !SameField(field, representative))) return null;

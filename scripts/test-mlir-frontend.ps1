@@ -1380,8 +1380,9 @@ try {
             $link=[regex]::Match($typedOutput,'(?ms)^  func\.func private @Lexer_link_f\d+\(.*?^  \}').Value
             if([regex]::Matches($link,'func\.call @Lexer_scan_f\d+\([^\r\n]+ -> !tsnet\.clr_record_list<[^\r\n]+"self_list"').Count -ne 2 -or
                 $link -notmatch '"tsnet\.clr_record_write"[^\r\n]+field = "\\74\\6F\\6B\\65\\6E\\73"[^\r\n]+"self_list"' -or
+                $link -notmatch 'func\.call @__tsnet_primitive_null\(\)' -or
                 $typedOutput -match 'func\.call @__tsnet_(property_get|method_|frame_)'){
-                throw 'Expected the queued row to contain the typed scanner result'
+                throw 'Expected the queued row to contain the typed scanner result and nullable title'
             }
             dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
             if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
