@@ -72,7 +72,7 @@ internal sealed partial class MlirPlainClasses
         Func<Node, bool> classDefault = null, bool allowSurplus = false) =>
         (supplied <= parameters.Length || allowSurplus) && parameters.Skip(supplied)
             .All(parameter => CanOmitMethodParameter(parameter, c) || OptionalRecordCandidate(parameter, c) ||
-                DefaultMethodOptions(parameter, c) || classDefault?.Invoke(parameter) == true);
+                DefaultMethodOptions(parameter, c) || EmptyArrayDefault(parameter, c) || classDefault?.Invoke(parameter) == true);
     internal static bool CanDiscardSurplusMethodArguments(Node method, Compiler c)
     {
         if (method.right != 0 || method.internal_continuation) return false;
@@ -985,7 +985,7 @@ internal sealed partial class MlirPlainClasses
                     !HasClassDefault(param) && (param.kind != NodeKind.Variable ||
                     param.right != 0 || param.third != 0 ||
                     (param.left != 0 || param.constant && !CanOmitMethodParameter(param, c) &&
-                        !OptionalRecordCandidate(param, c)) && !DefaultMethodOptions(param, c))))
+                        !OptionalRecordCandidate(param, c)) && !DefaultMethodOptions(param, c) && !EmptyArrayDefault(param, c))))
                     return;
                 if (ownedArrayLayoutsOnly && !hasArrayMethodParameter && property.third == 0 &&
                     List(firstParameter).Any(c.ArrayParameterHints.ContainsKey) &&
@@ -1011,7 +1011,7 @@ internal sealed partial class MlirPlainClasses
             bool StaticParameter(int id)
             {
                 var parameter = N(id);
-                return OptionalRecordCandidate(parameter, c) ||
+                return OptionalRecordCandidate(parameter, c) || EmptyArrayDefault(parameter, c) ||
                     OrdinaryForwardingParameter(parameter) && !parameter.constant && parameter.type != 0 &&
                     (get_type(parameter.type, c).kind is TypeKind.Number or TypeKind.Boolean or TypeKind.String or TypeKind.Array ||
                      c.ArrayParameterHints.ContainsKey(id));

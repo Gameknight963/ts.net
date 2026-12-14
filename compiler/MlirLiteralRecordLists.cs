@@ -61,6 +61,10 @@ internal sealed partial class MlirPlainClasses
         HashSet<int> Pops = null, bool WeakMap = false, HashSet<int> AtReads = null, bool DifferentLiteralRows = false);
     readonly List<RecordList> literalLists = [];
 
+    internal static bool EmptyArrayDefault(Node parameter, Compiler c) =>
+        OrdinaryDefaultParameter(parameter) && get_node(parameter.left, c) is
+            { kind: NodeKind.Array, left: 0, right: 0, third: 0, fourth: 0, children: 0, constant: false };
+
     internal static bool IsAbsentSparseRecordItem(int id, Compiler c) =>
         get_node(id, c) is { kind: NodeKind.Undefined, left: 0, right: 0, third: 0, fourth: 0, children: 0 } item &&
         (is_text(get_token(item.token, c).text, "hole", c) || MlirCapturePlan.IsExplicitUndefined(id, c));
@@ -324,7 +328,7 @@ internal sealed partial class MlirPlainClasses
             ConstantBinding(binding) && binding.Source.left != 0 && N(binding.Source.left).kind == NodeKind.Object)
             .Select(id => captures.Declarations[id]).ToArray();
         var defaults = captures.Declarations.Where(entry => entry.Value.IsParameter &&
-            OrdinaryDefaultParameter(entry.Value.Source) && OrdinaryArray(entry.Value.Source.left, empty: true) &&
+            EmptyArrayDefault(entry.Value.Source, c) &&
             !captures.TypedArrayBindings.ContainsKey(entry.Value.Storage.symbol) &&
             declarations[entry.Value.Storage.symbol].Count() == 1).ToArray();
         var suppliedParameters = captures.Declarations.Values.Where(binding => binding.IsParameter &&
@@ -413,6 +417,8 @@ internal sealed partial class MlirPlainClasses
             var calls = FindRootCallSites(c, captures, names,
                 ids.Where(id => N(id).kind == NodeKind.FunctionValue).ToLookup(id => N(id).symbol), incoming,
                 canOmit: OrdinaryDefaultParameter, supportsDefault: OrdinaryDefaultParameter)
+                .Concat(ClosedClassCallSites(c, captures, names, incoming, supportsListDefaults: true)
+                    .Where(site => CallbackNodes(c, site.Function.children).Any(id => EmptyArrayDefault(N(id), c))))
                 .ToDictionary(site => site.Function.symbol);
             foreach (var (declaration, binding) in defaults)
             {

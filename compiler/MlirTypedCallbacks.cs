@@ -121,7 +121,7 @@ internal sealed partial class MlirPlainClasses
         emptyOptions != 0 ? [emptyOptions, first] : CallbackNodes(c, first).ToArray();
 
     internal IEnumerable<RootCallSites> ClosedClassCallSites(Compiler c, MlirCapturePlan captures,
-        ILookup<int, int> names, int[] incoming, bool supportsRecordPatterns = false)
+        ILookup<int, int> names, int[] incoming, bool supportsRecordPatterns = false, bool supportsListDefaults = false)
     {
         var calls = ClassMethodCalls.Select(call => KeyValuePair.Create(call, Calls[call])).Concat(StaticCallTargets());
         foreach (var group in calls.ToLookup(call => call.Value, call => call.Key))
@@ -130,10 +130,11 @@ internal sealed partial class MlirPlainClasses
             if (function.right != 0 || function.internal_continuation) continue;
             int first = function.fourth == 0 ? function.children : get_node(function.fourth, c).next;
             var references = group.Select(call => get_node(call, c).left);
-            bool DefaultOptions(Node parameter) => DefaultMethodOptions(parameter, c);
+            bool SupportedDefault(Node parameter) => DefaultMethodOptions(parameter, c) ||
+                supportsListDefaults && EmptyArrayDefault(parameter, c);
             if (OrdinaryCallSites(c, captures, group.Key, function with { children = first }, names, incoming,
-                canOmit: parameter => CanOmitMethodParameter(parameter, c) || DefaultOptions(parameter),
-                supportsDefault: DefaultOptions, references: references, supportsRecordPatterns: supportsRecordPatterns,
+                canOmit: parameter => CanOmitMethodParameter(parameter, c) || SupportedDefault(parameter),
+                supportsDefault: SupportedDefault, references: references, supportsRecordPatterns: supportsRecordPatterns,
                 allowSurplus: group.All(ClassMethodCalls.Contains) && CanDiscardSurplusMethodArguments(function, c)) is {} sites)
                 yield return sites;
         }

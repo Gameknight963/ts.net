@@ -586,6 +586,7 @@ try {
         'mlir-typed-nullable-string-records',
         'mlir-typed-record-parameters-destructuring','mlir-typed-record-parameters-destructuring-getter',
         'mlir-typed-list-parameter-destructuring',
+        'mlir-typed-method-default-record-lists','mlir-typed-method-default-record-lists-null',
         'mlir-typed-union-record-lists','mlir-typed-union-record-lists-widened',
         'mlir-typed-union-record-lists-optional','mlir-typed-union-record-lists-optional-own-keys',
         'mlir-typed-union-record-lists-optional-prototype',
@@ -644,6 +645,7 @@ try {
                 'mlir-typed-linked-regexp-profile-helpers-escape',
                 'mlir-typed-record-parameters-destructuring-getter',
                 'mlir-typed-union-record-lists-widened',
+                'mlir-typed-method-default-record-lists-null',
                 'mlir-typed-union-record-lists-optional-own-keys','mlir-typed-union-record-lists-optional-prototype',
                 'mlir-typed-optional-record-pattern-fields-inherited',
                 'mlir-typed-generic-class-construction-mixed',
@@ -1193,6 +1195,17 @@ try {
             dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
             if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
                 throw 'Default and typed-only compilation emitted different union record list code'
+            }
+        }
+        if($fixture -eq 'mlir-typed-method-default-record-lists'){
+            $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
+            $methods=[regex]::Matches($typedOutput,'func\.func private @Builder_add_f\d+\([^\r\n]+!tsnet\.clr_record_list<')
+            if($methods.Count -ne 2 -or $typedOutput -match 'func\.call @__tsnet_is_undefined\('){
+                throw 'Expected typed list parameters in both the instance and static methods'
+            }
+            dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
+            if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
+                throw 'Default and typed-only compilation emitted different method array defaults'
             }
         }
         if($fixture -eq 'mlir-typed-list-parameter-destructuring'){
