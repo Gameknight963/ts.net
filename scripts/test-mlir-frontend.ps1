@@ -592,6 +592,7 @@ try {
         'mlir-typed-class-list-field-initializers','mlir-typed-class-list-field-initializers-prototype',
         'mlir-typed-nested-list-stores','mlir-typed-nested-list-stores-optional',
         'mlir-typed-nested-list-stores-sparse',
+        'mlir-typed-record-list-filter','mlir-typed-record-list-filter-prototype','mlir-typed-record-list-filter-sparse',
         'mlir-typed-saved-list-record','mlir-typed-saved-list-record-prototype','mlir-typed-saved-list-record-reassigned',
         'mlir-typed-saved-list-record-local-override',
         'mlir-typed-class-list-arguments','mlir-typed-class-list-arguments-other-source',
@@ -715,6 +716,7 @@ try {
                 'mlir-typed-class-list-field-initializers-prototype',
                 'mlir-typed-nested-list-stores-optional',
                 'mlir-typed-nested-list-stores-sparse',
+                'mlir-typed-record-list-filter-prototype','mlir-typed-record-list-filter-sparse',
                 'mlir-typed-saved-list-record-prototype','mlir-typed-saved-list-record-reassigned',
                 'mlir-typed-saved-list-record-local-override',
                 'mlir-typed-guarded-mutable-records-missing',
@@ -1191,6 +1193,17 @@ try {
             dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
             if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
                 throw 'Default and typed-only compilation emitted different saved list fields'
+            }
+        }
+        if($fixture -eq 'mlir-typed-record-list-filter'){
+            $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
+            if($typedOutput -notmatch '"tsnet\.clr_list_append"\([^\r\n]*!tsnet\.clr_record_list' -or
+                $typedOutput -match 'func.call @__tsnet_(method_|call_)'){
+                throw 'Expected filter to append directly to a typed record list'
+            }
+            dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
+            if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
+                throw 'Default and typed-only compilation emitted different record filters'
             }
         }
         if($fixture -eq 'mlir-typed-nested-list-stores'){

@@ -868,13 +868,15 @@ internal sealed partial class MlirPlainClasses
                     pending.Enqueue(call);
                 }
                 else if (member.kind == NodeKind.Property && member.right == 0 &&
-                    (is_text(member.name, "some", c) || is_text(member.name, "every", c)))
+                    (is_text(member.name, "some", c) || is_text(member.name, "every", c) || is_text(member.name, "filter", c)))
                 {
                     int call = Parent(id);
                     bool some = is_text(member.name, "some", c);
-                    if (MlirCapturePlan.MethodReceiver(N(call), some ? "some" : "every", c) != reference ||
+                    bool filter = is_text(member.name, "filter", c);
+                    if (MlirCapturePlan.MethodReceiver(N(call), filter ? "filter" : some ? "some" : "every", c) != reference ||
                         PlanRecordPredicate(call, reference, some, c, captures, incoming) is not {} predicate ||
-                        !predicates.TryAdd(call, predicate)) return;
+                        !predicates.TryAdd(call, filter ? predicate with { Filter = true } : predicate)) return;
+                    if (filter) pending.Enqueue(call);
                 }
                 else if (member.kind == NodeKind.Property && member.right == 0 && is_text(member.name, "reverse", c))
                 {

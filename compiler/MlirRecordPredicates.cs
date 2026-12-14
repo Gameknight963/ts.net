@@ -6,7 +6,10 @@ namespace Tsnet.Compiler;
 internal sealed partial class MlirPlainClasses
 {
     internal sealed record RecordPredicate(int Source, int Function, int Expression, int Item, int Index, bool Some,
-        int[] Reads, NestedPredicate[] Children);
+        int[] Reads, NestedPredicate[] Children)
+    {
+        internal bool Filter { get; init; }
+    }
     internal sealed record NestedPredicate(int Call, int Source, RecordPredicate Records);
     internal readonly Dictionary<int, (RecordPredicate Predicate, Field[] Layout)> RecordPredicates = [];
     internal readonly HashSet<int> RequiredStringFieldPredicates = [];
@@ -150,20 +153,45 @@ internal sealed partial class MlirFrontend
         Value EmitRecordPredicate(MlirPlainClasses.RecordPredicate predicate, MlirPlainClasses.Field[] layout)
         {
             var source = Expect(Expression(predicate.Source), owner.PlainClassType(layout, list: true), N(predicate.Source));
-            RequireRecordListReceiver(predicate.Source, source, () => Text(predicate.Some ? "some" : "every"));
+            RequireRecordListReceiver(predicate.Source, source, () => Text(predicate.Filter ? "filter" : predicate.Some ? "some" : "every"));
             var type = owner.PlainClassType(layout);
-            return EmitArrayPredicate(ClrListSize(source), predicate.Some, index =>
+            var length = ClrListSize(source);
+            if (!predicate.Filter)
+                return EmitArrayPredicate(length, predicate.Some, offset => Test(ReadItem(offset), offset));
+
+            var list = Instruction($"\"tsnet.clr_list_new\"() : () -> {source.Type}", source.Type);
+            string loop = Label(), body = Label(), keep = Label(), next = Label(), done = Label();
+            var index = new Value("%v" + nextValue++, "i32");
+            Jump($"{loop}({Integer(0).Name} : i32)");
+            Mark($"{loop}({index.Name}: i32)");
+            var more = Instruction($"arith.cmpi ult, {index.Name}, {length.Name} : i32", "i1");
+            Line($"cf.cond_br {more.Name}, ^{body}, ^{done}");
+            Mark(body);
+            var item = ReadItem(index);
+            Line($"cf.cond_br {Test(item, index).Name}, ^{keep}, ^{next}");
+            Mark(keep);
+            AppendClrList(list, item);
+            Jump(next);
+            Mark(next);
+            var following = Instruction($"arith.addi {index.Name}, {Integer(1).Name} : i32", "i32");
+            Jump($"{loop}({following.Name} : i32)");
+            Mark(done);
+            return list;
+
+            Value ReadItem(Value offset) => Instruction(
+                $"\"tsnet.clr_list_read\"({source.Name}, {offset.Name}) : ({source.Type}, i32) -> {type}", type);
+
+            Value Test(Value row, Value offset)
             {
-                var item = Instruction($"\"tsnet.clr_list_read\"({source.Name}, {index.Name}) : ({source.Type}, i32) -> {type}", type);
-                packedValues.Add(predicate.Item, item);
-                if (predicate.Index != 0) packedValues.Add(predicate.Index, FromInt32(index, unsigned: true));
+                packedValues.Add(predicate.Item, row);
+                if (predicate.Index != 0) packedValues.Add(predicate.Index, FromInt32(offset, unsigned: true));
                 try { return Condition(predicate.Expression); }
                 finally
                 {
                     packedValues.Remove(predicate.Item);
                     if (predicate.Index != 0) packedValues.Remove(predicate.Index);
                 }
-            });
+            }
         }
     }
 }
