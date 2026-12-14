@@ -29,6 +29,12 @@ public readonly struct TypedRegExpMatch
             throw Js.MakeThrown(new JsCaughtError("TypeError",
                 "object null is not iterable (cannot read property Symbol(Symbol.iterator))"));
     }
+
+    public static void RequireWholeCaptureWrite(TypedRegExpMatch value)
+    {
+        if (!Present(value))
+            throw Js.MakeThrown(new JsCaughtError("TypeError", "Cannot set properties of null (setting '0')"));
+    }
     public static double Length(TypedRegExpMatch value)
     {
         Require(value, "length");

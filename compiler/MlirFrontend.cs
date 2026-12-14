@@ -2312,6 +2312,12 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 }
                 Line($"%s{slot.Key} = \"tsnet.local\"() : () -> memref<1x{owner.StorageType(slot.Value)}>");
                 if (Paired(owner.StorageType(slot.Value))) Line($"%d{slot.Key} = \"tsnet.local\"() : () -> memref<1xi1>");
+                if (owner.captures.MutableRegExpWholeCaptures.Contains(slot.Key))
+                {
+                    Line($"%capture_written_{slot.Key} = \"tsnet.local\"() : () -> memref<1xi1>");
+                    Line($"%capture_override_{slot.Key} = \"tsnet.local\"() : () -> memref<1x!tsnet.string>");
+                    Line($"%capture_defined_{slot.Key} = \"tsnet.local\"() : () -> memref<1xi1>");
+                }
             }
             AllocateSwitchBindings();
             foreach (int scope in frameSlots) Line($"%e{scope} = \"tsnet.local\"() : () -> memref<1x!tsnet.value>");
@@ -2583,6 +2589,13 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             }
             Line($"memref.store {value.Name}, %s{symbol}[%zero_index] : memref<1x{value.Type}>");
             if (Paired(value.Type)) Line($"memref.store {Defined(value).Name}, %d{symbol}[%zero_index] : memref<1xi1>");
+            if (owner.captures.MutableRegExpWholeCaptures.Contains(symbol))
+            {
+                var cleared = Boolean(false);
+                Line($"memref.store {cleared.Name}, %capture_written_{symbol}[%zero_index] : memref<1xi1>");
+                Line($"memref.store {Text("").Name}, %capture_override_{symbol}[%zero_index] : memref<1x!tsnet.string>");
+                Line($"memref.store {cleared.Name}, %capture_defined_{symbol}[%zero_index] : memref<1xi1>");
+            }
         }
         void EmitReturn(Value value, Node fn)
         {
@@ -3509,6 +3522,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     if (owner.captures.PlainClasses.RecordListWrites.TryGetValue(id, out int? offset))
                         return WriteClrList(n, offset);
                     if (owner.captures.RegExpWrites.Contains(id)) return WriteTypedRegExp(n);
+                    if (owner.captures.RegExpWholeCaptureWrites.Contains(id)) return WriteRegExpWholeCapture(n);
                     if (owner.captures.ErrorFieldWrites.TryGetValue(id, out var errorWrite)) return AssignClrField(n, errorWrite);
                     if (owner.captures.PlainClasses.Writes.TryGetValue(id, out var writtenField))
                         return AssignClrField(n, writtenField);

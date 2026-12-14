@@ -21,6 +21,7 @@ internal sealed partial class MlirFrontend
           func.func private @__tsnet_match_missing() -> !tsnet.regexp_match
           func.func private @__tsnet_match_present(!tsnet.regexp_match) -> i1
           func.func private @__tsnet_match_require_iterable(!tsnet.regexp_match)
+          func.func private @__tsnet_match_require_capture_write(!tsnet.regexp_match)
           func.func private @__tsnet_match_length(!tsnet.regexp_match) -> f64
           func.func private @__tsnet_match_index(!tsnet.regexp_match) -> f64
           func.func private @__tsnet_match_input(!tsnet.regexp_match) -> !tsnet.string
@@ -64,6 +65,7 @@ internal sealed partial class MlirFrontend
         bindings.Add("__tsnet_match_missing", new("Tsnet.Runtime", "", "TypedRegExpMatch", "Missing"));
         bindings.Add("__tsnet_match_present", new("Tsnet.Runtime", "", "TypedRegExpMatch", "Present"));
         bindings.Add("__tsnet_match_require_iterable", new("Tsnet.Runtime", "", "TypedRegExpMatch", "RequireIterable"));
+        bindings.Add("__tsnet_match_require_capture_write", new("Tsnet.Runtime", "", "TypedRegExpMatch", "RequireWholeCaptureWrite"));
         bindings.Add("__tsnet_match_length", new("Tsnet.Runtime", "", "TypedRegExpMatch", "Length"));
         bindings.Add("__tsnet_match_index", new("Tsnet.Runtime", "", "TypedRegExpMatch", "Index"));
         bindings.Add("__tsnet_match_input", new("Tsnet.Runtime", "", "TypedRegExpMatch", "Input"));
@@ -215,6 +217,23 @@ internal sealed partial class MlirFrontend
             }
         }
 
+        Value WriteRegExpWholeCapture(Node assignment)
+        {
+            var target = N(assignment.left);
+            var receiver = Expression(target.left);
+            int symbol = N(target.left).symbol;
+            var value = N(assignment.right).kind == NodeKind.Undefined
+                ? StringOperand(assignment.right) : Expression(assignment.right);
+            if (value.Addition != null) value = Convert(value, "!tsnet.string", assignment);
+            if (value.Type != "!tsnet.string")
+                throw RejectTyped(assignment, "A typed capture needs a string or undefined");
+            Effect("__tsnet_match_require_capture_write", receiver);
+            Line($"memref.store {value.Name}, %capture_override_{symbol}[%zero_index] : memref<1x!tsnet.string>");
+            Line($"memref.store {Defined(value).Name}, %capture_defined_{symbol}[%zero_index] : memref<1xi1>");
+            Line($"memref.store {Boolean(true).Name}, %capture_written_{symbol}[%zero_index] : memref<1xi1>");
+            return value;
+        }
+
         Value ReadTypedRegExpMatch(Node node, MlirCapturePlan.RegExpMatchMember member, bool captureLength = false)
         {
             var receiver = Expression(node.left);
@@ -231,11 +250,34 @@ internal sealed partial class MlirFrontend
 
             Value ReadCapture(int keyId)
             {
-                var index = N(keyId).kind == NodeKind.Undefined
-                    ? MissingRegExpIndex(N(keyId)) : Convert(Expression(keyId), "f64", node);
-                var key = Pack(index);
-                return captureLength ? Call("__tsnet_match_capture_length", "f64", receiver, key)
-                    : Unpack(Call("__tsnet_match_capture", "!tsnet.optional_string", receiver, key));
+                int symbol = N(node.left).symbol;
+                if (owner.captures.MutableRegExpWholeCaptures.Contains(symbol) &&
+                    MlirCapturePlan.IsWholeRegExpCapture(keyId, C))
+                {
+                    var written = Instruction($"memref.load %capture_written_{symbol}[%zero_index] : memref<1xi1>", "i1");
+                    return Merge(written, ReadOverride, ReadOriginal, node);
+                }
+                return ReadOriginal();
+
+                Value ReadOverride()
+                {
+                    var value = Instruction(
+                        $"memref.load %capture_override_{symbol}[%zero_index] : memref<1x!tsnet.string>", "!tsnet.string");
+                    value = value with
+                    {
+                        Defined = Instruction($"memref.load %capture_defined_{symbol}[%zero_index] : memref<1xi1>", "i1").Name
+                    };
+                    return captureLength ? StringLength(value) : value;
+                }
+
+                Value ReadOriginal()
+                {
+                    var index = N(keyId).kind == NodeKind.Undefined
+                        ? MissingRegExpIndex(N(keyId)) : Convert(Expression(keyId), "f64", node);
+                    var key = Pack(index);
+                    return captureLength ? Call("__tsnet_match_capture_length", "f64", receiver, key)
+                        : Unpack(Call("__tsnet_match_capture", "!tsnet.optional_string", receiver, key));
+                }
             }
         }
     }
