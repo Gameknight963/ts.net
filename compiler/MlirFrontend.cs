@@ -134,7 +134,15 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 foreach (var parameter in SourceParameters(functions[symbol]))
                     if (get_type(parameter.type, compiler).kind == TypeKind.Boolean)
                         compatibilityBooleanParameters.Add(parameter.symbol);
-        module.AppendLine("module {");
+        var linkedClasses = captures.PlainClasses.LinkedClassLayouts;
+        if (linkedClasses.Count == 0) module.AppendLine("module {");
+        else
+        {
+            module.AppendLine("module attributes {tsnet.class_layouts = {");
+            module.AppendLine(string.Join(",\n", linkedClasses.OrderBy(entry => entry.Value)
+                .Select(entry => $"  class{entry.Value} = !tsnet.clr_record<{PlainClassFields(entry.Key)}>")));
+            module.AppendLine("} } {");
+        }
         if (captures.NumberPromiseResolves.Count != 0 || captures.NumberPromiseConstructors.Count != 0 || captures.NumberPromiseAll.Count != 0)
         {
             module.AppendLine($"  func.func private @__tsnet_typed_promise_resolve(!tsnet.number) -> {NumberPromiseType}");
@@ -556,7 +564,9 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         };
     }
     string PlainClassType(MlirPlainClasses.Field[] fields, bool list = false) =>
-        (list ? "!tsnet.clr_record_list<" : "!tsnet.clr_record<") + PlainClassFields(fields) + ">";
+        !list && captures.PlainClasses.LinkedClassLayouts.TryGetValue(fields, out int symbol)
+            ? MlirPlainClasses.LinkedClassStorage(symbol)
+            : (list ? "!tsnet.clr_record_list<" : "!tsnet.clr_record<") + PlainClassFields(fields) + ">";
     string PlainClassFields(MlirPlainClasses.Field[] fields) =>
         "{" +
         string.Join(", ", fields.Where(f => f.MethodSymbol == 0).OrderBy(f => f.Name)

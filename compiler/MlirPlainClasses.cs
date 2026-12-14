@@ -82,6 +82,11 @@ internal sealed partial class MlirPlainClasses
     {
         if (unclaimedClassFieldConstructions.Count != 0)
             throw new MlirTypedRejectionException("Dynamic code is disabled. A class field needs a proven class layout.");
+        if (!requiredLinkedClasses.SetEquals(LinkedClassLayouts.Values) ||
+            !requiredLinkedReads.All(Reads.ContainsKey) || !requiredLinkedWrites.All(Writes.ContainsKey) ||
+            !requiredLinkedWrites.IsSubsetOf(provedLinkedWriteValues) ||
+            !requiredLinkedConstructions.All(Constructions.ContainsKey))
+            throw new MlirTypedRejectionException("Dynamic code is disabled. A linked class field needs a proven class layout.");
     }
     internal static bool ReadOnlyUse(int id, Compiler c, Vector<int> parents, bool stopAtOuterProperty = false)
     {
@@ -234,6 +239,22 @@ internal sealed partial class MlirPlainClasses
         var erasedFunctionInitializers = new Dictionary<int, HashSet<int>>();
         var candidateIds = candidates.ToHashSet();
         var attempted = new HashSet<int>();
+        var linked = new LinkedClassPlan();
+        if (!beforeRegExp && !ownedArrayLayoutsOnly && !hasEval)
+        {
+            var definitions = new Dictionary<int, ClassDefinition>();
+            foreach (int id in candidates)
+            {
+                var binding = N(id);
+                var call = N(binding.left);
+                if (Binding(id) && HasOp(call, "class definition") &&
+                    ReadClassDefinition(call) is { Class: { third: 0 } } definition)
+                    definitions.Add(binding.symbol, definition);
+            }
+            linked = FindLinkedClassFields(c, captures, definitions, SoleFunction, incoming);
+            requiredLinkedClasses.UnionWith(linked.Classes);
+            requiredLinkedWrites.UnionWith(linked.Writes.Keys);
+        }
         void SelectCandidate(int id)
         {
             if (attempted.Add(id)) SelectClass(id);
@@ -367,6 +388,8 @@ internal sealed partial class MlirPlainClasses
             }
             if (ReadClassDefinition(call) is not {} definition) return;
             var (factoryId, fieldsId, staticsId, inner, klass, staticRead, resultRead, brands) = definition;
+            int nominalSymbol = N(id).symbol;
+            bool nominal = linked.Classes.Contains(nominalSymbol);
             int baseDeclaration = 0;
             ClassDefinition baseDefinition = null;
             if (klass.third != 0)
@@ -429,6 +452,12 @@ internal sealed partial class MlirPlainClasses
                     continue;
                 }
                 if (field.third != 0 || field.name == 0 || publicMethods.ContainsKey(field.name)) return;
+                if (nominal && linked.Fields.TryGetValue((nominalSymbol, field.name), out var link))
+                {
+                    if (!IsFieldName(field.name) || UsesFieldReceiver(field.right) ||
+                        !fields.TryAdd(field.name, link.Field)) return;
+                    continue;
+                }
                 var initializer = N(field.right);
                 if (initializer.kind == NodeKind.Construct && N(initializer.left) is { kind: NodeKind.Name } targetClass &&
                     declarations[targetClass.symbol].Count() == 1)
@@ -578,6 +607,7 @@ internal sealed partial class MlirPlainClasses
                     }
                     foreach (var (name, field) in fields.ToArray())
                     {
+                        if (nominal && linked.Fields.ContainsKey((nominalSymbol, name))) continue;
                         string storage = field.Storage;
                         if (uninitializedFields.Remove(name))
                         {
@@ -1270,6 +1300,14 @@ internal sealed partial class MlirPlainClasses
                 int writeId = Parent(propertyId);
                 var property = N(propertyId);
                 var write = writeId != 0 ? N(writeId) : default;
+                if (nominal && linked.Fields.TryGetValue((nominalSymbol, field.Name), out var link) && field == link.Field)
+                {
+                    if (!linked.Reads.TryGetValue(propertyId, out var read) || read != link) return false;
+                    if (write.kind is NodeKind.Assign or NodeKind.Update && write.left == propertyId)
+                        return linked.Writes.TryGetValue(writeId, out var assignment) &&
+                            assignment == link && writes.TryAdd(writeId, field);
+                    return reads.TryAdd(propertyId, field);
+                }
                 if (classFields.TryGetValue(field.Name, out int childClass))
                 {
                     if (property.third != 0 || property.children != 0 ||
@@ -1350,6 +1388,7 @@ internal sealed partial class MlirPlainClasses
             var pendingHelperParameters = new Queue<int>();
             var helperArguments = new HashSet<int>();
             var constructorHelperCalls = new HashSet<int>();
+            var linkedWriteValues = new HashSet<int>();
 
             bool BindMethodCall(int propertyId, int functionId, bool strict, out int callId)
             {
@@ -1376,7 +1415,8 @@ internal sealed partial class MlirPlainClasses
                 bool ownReceiver = value.kind == NodeKind.ResolveThis && methodReceivers.Any(method =>
                     method.Value != 0 && IsName(value.left, method.Value) &&
                     CallbackOwner(source, c, captures) == get_symbol(method.Key, c).function);
-                if (hasEval || !ownReceiver && !constructions.Contains(source) &&
+                bool linkedRead = nominal && linked.Reads.TryGetValue(source, out var link) && link.Target == nominalSymbol;
+                if (hasEval || !ownReceiver && !linkedRead && !constructions.Contains(source) &&
                     !(value.kind == NodeKind.Name && (instanceSymbols.Contains(value.symbol) ||
                         localInstances.Contains(value.symbol) || helperParameters.ContainsKey(value.symbol)))) return false;
 
@@ -1408,6 +1448,9 @@ internal sealed partial class MlirPlainClasses
                 if (propertyId == 0 || incoming[receiver] != 1 || incoming[propertyId] != 1) return false;
                 if (captures.WeakMapKeys.Contains(receiver) || captures.WeakMapKeyArguments.Contains(receiver)) return true;
                 var property = N(propertyId);
+                if (nominal && property.right == receiver &&
+                    linked.Writes.TryGetValue(propertyId, out var assignment) && assignment.Target == nominalSymbol)
+                    return linkedWriteValues.Add(propertyId);
                 // The wrapper keeps the same checker type and cannot change
                 // the layout proved for the receiver underneath it.
                 while (property is { kind: NodeKind.Assert, right: 0, third: 0, fourth: 0, children: 0 } &&
@@ -1588,6 +1631,7 @@ internal sealed partial class MlirPlainClasses
             }
             if (constructions.Count == 0 && lists.Count == 0 && staticReads.Count == 0 &&
                 staticCalls.Count == 0 && staticAliases.Count == 0) return;
+            if (nominal && lists.Count != 0) return;
             foreach (int construction in constructions)
                 if (!boundConstructions.Contains(construction) && !listItems.Contains(construction) && !fieldConstructions.Contains(construction) &&
                     !Use(construction, false)) return;
@@ -1618,6 +1662,14 @@ internal sealed partial class MlirPlainClasses
             }
             if (baseDefinition != null &&
                 names[inner.symbol].Any(read => read != staticRead && read != resultRead && !superHomes.Contains(read))) return;
+            if (nominal)
+                foreach (var (reference, target) in linked.Reads)
+                {
+                    if (target.Target != nominalSymbol) continue;
+                    var parent = N(Parent(reference));
+                    if (parent.kind == NodeKind.Assign && parent.left == reference) continue;
+                    if (!Use(reference, false)) return;
+                }
             while (pendingHelperParameters.TryDequeue(out int parameter))
                 if (!names[parameter].All(reference => Use(reference, false))) return;
             // Forwarding cycles are fine once every entry into them comes from a
@@ -1734,10 +1786,38 @@ internal sealed partial class MlirPlainClasses
             var writtenFields = assignments.Select(assignment => assignment.Field)
                 .Concat(writes.Values.Select(field => field.Name)).ToHashSet();
             var constantFields = fields.Values.Where(field => field.Nested == null && field.FactoryParameter == 0 &&
+                (!nominal || !linked.Fields.ContainsKey((nominalSymbol, field.Name))) &&
                 field.ArraySlot == 0 && N(field.Initializer).kind != NodeKind.Undefined && !writtenFields.Contains(field.Name))
                 .ToHashSet();
             Field[] layout = fields.Values.Where(field => !constantFields.Contains(field)).ToArray();
             if (arrayCallbackFields.Values.Any(targets => !arrayCallbackCalls.ContainsValue(targets))) return;
+            if (nominal)
+            {
+                LinkedClassLayouts.Add(layout, nominalSymbol);
+                provedLinkedWriteValues.UnionWith(linkedWriteValues);
+                foreach (var field in layout)
+                    if (linked.Fields.ContainsKey((nominalSymbol, field.Name)) && N(field.Initializer).kind == NodeKind.Construct)
+                        requiredLinkedConstructions.Add(field.Initializer);
+                foreach (var (reference, target) in linked.Reads)
+                {
+                    if (target.Target != nominalSymbol) continue;
+                    var use = N(Parent(reference));
+                    if (use.kind != NodeKind.Assign || use.left != reference) requiredLinkedReads.Add(reference);
+                }
+                // Check missing linked values where the helper dereferences
+                // them, after all arguments have been evaluated.
+                bool changed;
+                do
+                {
+                    changed = false;
+                    foreach (var (parameter, actuals) in helperParameters)
+                        if (!NullableRecordBindings.Contains(parameter) && actuals.Any(actual =>
+                            linked.Reads.TryGetValue(actual, out var field) &&
+                            MlirCapturePlan.IsExplicitUndefined(field.Field.Initializer, c) ||
+                            N(actual) is { kind: NodeKind.Name } name && NullableRecordBindings.Contains(name.symbol)))
+                            changed |= NullableRecordBindings.Add(parameter);
+                } while (changed);
+            }
             foreach (var (classSite, arguments) in classSites)
             {
                 int symbol = N(classSite).symbol;
@@ -1784,7 +1864,8 @@ internal sealed partial class MlirPlainClasses
             foreach (var (construction, classSymbol) in constructionClasses)
                 Constructions.Add(construction, new(classSymbol, layout, initialAssignments, constructorBody,
                     callbackFirstConstructions.Contains(construction) ? routing.Value.EmptyOptions : 0));
-            unclaimedClassFieldConstructions.UnionWith(fieldConstructions);
+            unclaimedClassFieldConstructions.UnionWith(fieldConstructions.Where(site => !nominal ||
+                !linked.Fields.Values.Any(link => link.Target == nominalSymbol && link.Field.Initializer == site)));
             foreach (var field in layout)
                 if (classFields.ContainsKey(field.Name)) unclaimedClassFieldConstructions.Remove(field.Initializer);
             foreach (var (read, target) in staticReads) StaticGetterReads.Add(read, target);
@@ -1834,6 +1915,8 @@ internal sealed partial class MlirPlainClasses
             foreach (var (read, field) in reads)
             {
                 Reads.Add(read, field);
+                if (nominal && linked.Reads.ContainsKey(read) && MlirCapturePlan.IsExplicitUndefined(field.Initializer, c))
+                    RecursiveRecordReads.Add(read);
                 if (PayloadArray(field))
                 {
                     PayloadArrayAccesses.Add(read, field);

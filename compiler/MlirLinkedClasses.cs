@@ -1,0 +1,170 @@
+using static Tsnet.Compiler.CompilerFunctions;
+
+namespace Tsnet.Compiler;
+
+internal sealed partial class MlirPlainClasses
+{
+    internal readonly Dictionary<Field[], int> LinkedClassLayouts = [];
+    readonly HashSet<int> requiredLinkedClasses = [];
+    readonly HashSet<int> requiredLinkedWrites = [];
+    readonly HashSet<int> provedLinkedWriteValues = [];
+    readonly HashSet<int> requiredLinkedReads = [];
+    readonly HashSet<int> requiredLinkedConstructions = [];
+
+    internal static string LinkedClassStorage(int symbol) => $"!tsnet.clr_class<\"class{symbol}\">";
+
+    sealed record LinkedField(int Target, Field Field);
+
+    sealed class LinkedClassPlan
+    {
+        internal readonly HashSet<int> Classes = [];
+        internal readonly Dictionary<(int Class, int Name), LinkedField> Fields = [];
+        internal readonly Dictionary<int, LinkedField> Writes = [];
+        internal readonly Dictionary<int, LinkedField> Reads = [];
+    }
+
+    static LinkedClassPlan FindLinkedClassFields(Compiler c, MlirCapturePlan captures,
+        Dictionary<int, ClassDefinition> classes, Func<int, int> soleFunction, int[] incoming)
+    {
+        Node N(int id) => id == 0 ? default : get_node(id, c);
+        var plan = new LinkedClassPlan();
+        if (classes.Count < 2) return plan;
+        var declaredFields = new Dictionary<(int Class, int Name), Node>();
+        var initializers = new Dictionary<(int Class, int Name), int>();
+        var receivers = new Dictionary<int, int>();
+        foreach (var (symbol, definition) in classes)
+        {
+            var fields = N(N(definition.Fields).left);
+            foreach (int id in CallbackNodes(c, fields.children))
+            {
+                var field = N(id);
+                if (field is not { kind: NodeKind.ClassField, name: not 0, right: not 0, third: 0, fourth: 0 } ||
+                    !declaredFields.TryAdd((symbol, field.name), field)) continue;
+                var init = N(field.right);
+                if (init.kind == NodeKind.Construct && N(init.left) is { kind: NodeKind.Name } cls &&
+                    cls.symbol != symbol && classes.ContainsKey(cls.symbol))
+                    initializers.Add((symbol, field.name), cls.symbol);
+            }
+            RegisterReceiver(soleFunction(definition.Class.right));
+            foreach (int id in CallbackNodes(c, definition.Class.children))
+            {
+                var method = N(id);
+                if (method is not { kind: NodeKind.Property, name: not 0, left: not 0,
+                    right: 0, third: 0, fourth: 0, children: 0, constant: false }) continue;
+                RegisterReceiver(soleFunction(method.left));
+            }
+
+            bool RegisterReceiver(int id)
+            {
+                var function = N(id);
+                if (function.fourth == 0 || function.fourth != function.children) return false;
+                return receivers.TryAdd(N(function.fourth).symbol, symbol);
+            }
+        }
+        int Owner(int id)
+        {
+            var node = N(id);
+            if (node is not { kind: NodeKind.ResolveThis, constant: false, left: not 0 }) return 0;
+            var name = N(node.left);
+            return name.kind == NodeKind.Name ? name.symbol : 0;
+        }
+
+        bool FieldRead(Node node) => node is
+            { kind: NodeKind.Property, name: not 0, left: not 0, right: 0, third: 0, fourth: 0, children: 0 };
+
+        var assignments = Enumerable.Range(1, incoming.Length - 1)
+            .Where(id => incoming[id] == 1 && MlirCapturePlan.PlainAssignment(N(id), c)).ToArray();
+        foreach (int id in assignments)
+        {
+            var assignment = N(id);
+            var destination = N(assignment.left);
+            var value = N(assignment.right);
+            if (!FieldRead(destination) || value.kind != NodeKind.Construct ||
+                N(value.left) is not { kind: NodeKind.Name } target || !classes.ContainsKey(target.symbol) ||
+                !receivers.TryGetValue(Owner(destination.left), out int owner) || owner == target.symbol ||
+                !declaredFields.TryGetValue((owner, destination.name), out var field) ||
+                !MlirCapturePlan.IsExplicitUndefined(field.right, c)) continue;
+            if (initializers.TryGetValue((owner, destination.name), out int previous) && previous != target.symbol)
+                return new();
+            initializers.TryAdd((owner, destination.name), target.symbol);
+        }
+        if (initializers.Count == 0) return new();
+
+        // An allocation and an observed assignment of the exact owning receiver
+        // propose the two field types. SelectClass still checks every use.
+        foreach (int id in assignments)
+        {
+            var assignment = N(id);
+            var backlink = N(assignment.left);
+            var child = N(backlink.left);
+            if (!FieldRead(backlink) || !FieldRead(child)) continue;
+            int receiver = Owner(child.left);
+            if (receiver == 0 || Owner(assignment.right) != receiver ||
+                !receivers.TryGetValue(receiver, out int owner) ||
+                !initializers.TryGetValue((owner, child.name), out int target) ||
+                !declaredFields.TryGetValue((target, backlink.name), out var backField) ||
+                !MlirCapturePlan.IsExplicitUndefined(backField.right, c)) continue;
+            if (!AddField(owner, child.name, target) || !AddField(target, backlink.name, owner)) return new();
+            plan.Classes.Add(owner);
+            plan.Classes.Add(target);
+            plan.Writes.Add(id, plan.Fields[(target, backlink.name)]);
+        }
+        if (plan.Classes.Count == 0) return new();
+
+        var constructedBindings = new Dictionary<int, int>();
+        foreach (var group in captures.Declarations.Values.ToLookup(binding => binding.Storage.symbol))
+        {
+            if (group.Count() != 1) continue;
+            var binding = group.Single();
+            if (binding.IsParameter || binding.IsVar || binding.Source is not
+                { kind: NodeKind.Variable, constant: true, left: not 0 }) continue;
+            int target = ConstructedClass(N(binding.Source.left));
+            if (target != 0) constructedBindings.Add(group.Key, target);
+        }
+        for (int id = 1; id < incoming.Length; id++)
+        {
+            if (incoming[id] != 1 || !FieldRead(N(id))) continue;
+            if (Link(id) is {} link) plan.Reads.Add(id, link);
+        }
+        foreach (int id in assignments)
+        {
+            var assignment = N(id);
+            if (plan.Reads.TryGetValue(assignment.left, out var link) &&
+                KnownInstanceClass(assignment.right) == link.Target)
+                plan.Writes.TryAdd(id, link);
+        }
+        return plan;
+
+        bool AddField(int symbol, int name, int target)
+        {
+            if (plan.Fields.TryGetValue((symbol, name), out var existing)) return existing.Target == target;
+            var field = declaredFields[(symbol, name)];
+            plan.Fields.Add((symbol, name), new(target, new(name, field.right, LinkedClassStorage(target))));
+            return true;
+        }
+
+        int ConstructedClass(Node node)
+        {
+            var target = N(node.left);
+            return node.kind == NodeKind.Construct && target.kind == NodeKind.Name &&
+                plan.Classes.Contains(target.symbol) ? target.symbol : 0;
+        }
+
+        int KnownInstanceClass(int source)
+        {
+            int receiver = Owner(source);
+            if (receiver != 0) return receivers.GetValueOrDefault(receiver);
+            var node = N(source);
+            return node.kind == NodeKind.Name ? constructedBindings.GetValueOrDefault(node.symbol) : ConstructedClass(node);
+        }
+
+        LinkedField Link(int source)
+        {
+            var read = N(source);
+            if (!FieldRead(read) || incoming[source] != 1) return null;
+            int owner = KnownInstanceClass(read.left);
+            if (owner == 0) owner = Link(read.left)?.Target ?? 0;
+            return plan.Fields.GetValueOrDefault((owner, read.name));
+        }
+    }
+}
