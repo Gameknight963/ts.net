@@ -200,6 +200,8 @@ internal sealed partial class MlirCapturePlan
         var variantNames = new Dictionary<string, int>();
         var regexRecordStores = new Dictionary<int, MlirPlainClasses.Field[]>();
         var regexRecordRootReads = new HashSet<int>();
+        var recordFlow = new List<(int From, int To)>();
+        var nullableRecordUses = new HashSet<int>();
         var requiredRecords = new List<(int Id, MlirPlainClasses.Field[] Layout)>();
         var recordMethods = new HashSet<int>();
         var recordMethodCalls = new Dictionary<int, int>();
@@ -382,7 +384,9 @@ internal sealed partial class MlirCapturePlan
             if (functionResults.Contains(method))
                 foreach (int site in sites) regexFlow.Add((get_symbol(method, c).function, site));
         var missing = Reachable(arrayReads, regexFlow);
+        var missingRecords = Reachable(regexRecordRootReads, recordFlow);
         if (needsPresent.Overlaps(missing)) return;
+        if (missingRecords.Any(id => recordValues.ContainsKey(id) && !nullableRecordUses.Contains(id))) return;
         if (functionResults.Overlaps(recordResults.Keys) ||
             !recordAssignments.IsSubsetOf(recordWrites.Keys) || !requiredValues.IsSubsetOf(values) || selectedCallbacks.Any(group =>
             group.Targets.Any(target => !functionResults.Contains(target.symbol))) || requiredRecords.Any(record =>
@@ -421,6 +425,9 @@ internal sealed partial class MlirCapturePlan
         foreach (var (input, alternative) in variantInputs) PlainClasses.RecordVariantInputs.Add(input, alternative);
         foreach (var (store, layout) in regexRecordStores) PlainClasses.RegexRecordStores.Add(store, layout);
         PlainClasses.RegexRecordRootReads.UnionWith(regexRecordRootReads);
+        // The class planner still owns the guards for the original field reads.
+        PlainClasses.RecursiveRecordReads.UnionWith(missingRecords.Where(id =>
+            recordValues.ContainsKey(id) && !regexRecordRootReads.Contains(id)));
         foreach (var (id, field) in recordWrites) PlainClasses.Writes.Add(id, field);
         PlainClasses.Methods.UnionWith(recordMethods);
         foreach (var (call, method) in recordMethodCalls) PlainClasses.Calls.Add(call, method);
@@ -438,7 +445,9 @@ internal sealed partial class MlirCapturePlan
         }
         foreach (var (symbol, layout) in recordBindings)
         {
-            if (module.Contains(declarations[symbol].Single().Key))
+            int declaration = declarations[symbol].Single().Key;
+            if (missingRecords.Contains(declaration)) PlainClasses.NullableRecordBindings.Add(symbol);
+            if (module.Contains(declaration))
             {
                 PlainClasses.Instances.Add(symbol, layout);
                 Captured.Remove(symbol);
@@ -629,7 +638,12 @@ internal sealed partial class MlirCapturePlan
             if (layout != null)
             {
                 if (!BindRecord(symbol, layout)) return false;
-                foreach (int actual in supplied) requiredRecords.Add((actual, layout));
+                int parameter = declarations[symbol].Single().Key;
+                foreach (int actual in supplied)
+                {
+                    requiredRecords.Add((actual, layout));
+                    recordFlow.Add((actual, parameter));
+                }
                 return true;
             }
             if (supplied.Any(StringArgument)) return BindUnionParameter(symbol, supplied);
@@ -1180,7 +1194,10 @@ internal sealed partial class MlirCapturePlan
             if (binding.Scope == 0 ? !module.Contains(declaration) : Captured.Contains(symbol)) return false;
             if (!recordBindings.TryAdd(symbol, layout)) return MlirPlainClasses.SameFieldLayout(recordBindings[symbol], layout);
             foreach (int read in names[symbol])
+            {
+                recordFlow.Add((declaration, read));
                 if (!QueueRecord(read, layout)) return false;
+            }
             return true;
         }
 
@@ -1192,10 +1209,16 @@ internal sealed partial class MlirCapturePlan
             if (consumer.kind is NodeKind.Property or NodeKind.Spread && consumer.left == id &&
                 N(Parent(parent)).kind == NodeKind.Object)
                 return AddRecordLiteral(Parent(parent));
-            if (consumer.kind == NodeKind.Expression && consumer.left == id) return true;
+            if (consumer.kind == NodeKind.Expression && consumer.left == id || BooleanUse(id, uniquePath: true))
+            {
+                nullableRecordUses.Add(id);
+                return true;
+            }
             if (consumer.left == id && PreservesRecord(consumer))
             {
                 recordAssertions.Add(parent);
+                nullableRecordUses.Add(id);
+                recordFlow.Add((id, parent));
                 return QueueRecord(parent, layout);
             }
             if (consumer.kind == NodeKind.Return && consumer.left == id) return BindRecordReturn(parent, layout);
@@ -1211,7 +1234,13 @@ internal sealed partial class MlirCapturePlan
                     return true;
                 }
                 pendingRecordChoices.Remove(parent);
-                if (MlirPlainClasses.SameFieldLayout(first, second)) return QueueRecord(parent, first);
+                if (MlirPlainClasses.SameFieldLayout(first, second))
+                {
+                    nullableRecordUses.Add(consumer.right);
+                    nullableRecordUses.Add(consumer.third);
+                    recordFlow.Add((id, parent));
+                    return QueueRecord(parent, first);
+                }
                 var use = N(Parent(parent));
                 int holder = Parent(Parent(parent));
                 if (use.kind == NodeKind.Property && use.left == parent && N(holder).kind == NodeKind.Object)
@@ -1233,9 +1262,7 @@ internal sealed partial class MlirCapturePlan
                         !regexRecordStores.TryAdd(parent, layout)) return false;
                     foreach (int root in PlainClasses.ProposedRegexRecordReads[target])
                     {
-                        var use = N(Parent(root));
-                        if (use is not { kind: NodeKind.Property, right: 0, third: 0, fourth: 0, children: 0 } ||
-                            use.left != root || !QueueRecord(root, layout)) return false;
+                        if (!QueueRecord(root, layout)) return false;
                         regexRecordRootReads.Add(root);
                     }
                     return true;
@@ -1245,12 +1272,21 @@ internal sealed partial class MlirCapturePlan
             }
             if (consumer is { kind: NodeKind.Variable, constant: true, right: 0, third: 0, fourth: 0 } &&
                 consumer.left == id && Declarations.TryGetValue(parent, out var declaration) &&
-                !declaration.IsVar && !declaration.IsParameter) return BindRecord(consumer.symbol, layout);
+                !declaration.IsVar && !declaration.IsParameter)
+            {
+                nullableRecordUses.Add(id);
+                recordFlow.Add((id, parent));
+                return BindRecord(consumer.symbol, layout);
+            }
             if (consumer.kind == NodeKind.Call && consumer.left != id)
+            {
+                nullableRecordUses.Add(id);
                 return BindArgument(parent, id, layout);
+            }
             if (consumer is not { kind: NodeKind.Property, right: 0, third: 0, fourth: 0, children: 0 } ||
                 consumer.left != id || incoming[parent] != 1 ||
                 layout.FirstOrDefault(field => field.Name == consumer.name) is not { } field) return false;
+            nullableRecordUses.Add(id);
             return UseRecordProperty(parent, field);
         }
 

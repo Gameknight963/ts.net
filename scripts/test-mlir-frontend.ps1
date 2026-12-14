@@ -552,6 +552,7 @@ try {
         'mlir-typed-linked-rule-groups','mlir-typed-linked-rule-groups-incompatible',
         'mlir-typed-linked-regex-records','mlir-typed-linked-regex-records-invalid',
         'mlir-typed-linked-regexp-profiles','mlir-typed-linked-regexp-profiles-extra-store','mlir-typed-linked-regexp-profiles-escape',
+        'mlir-typed-linked-regexp-profile-helpers','mlir-typed-linked-regexp-profile-helpers-escape',
         'mlir-typed-shared-constructor-options','mlir-typed-shared-constructor-options-rebound',
         'mlir-typed-constructor-null-options','mlir-typed-constructor-null-options-object',
         'mlir-typed-constructor-null-options-presence',
@@ -623,6 +624,7 @@ try {
                 'mlir-typed-linked-rule-groups-incompatible',
                 'mlir-typed-linked-regex-records-invalid',
                 'mlir-typed-linked-regexp-profiles-extra-store','mlir-typed-linked-regexp-profiles-escape',
+                'mlir-typed-linked-regexp-profile-helpers-escape',
                 'mlir-typed-record-parameters-destructuring-getter',
                 'mlir-typed-generic-class-construction-mixed',
                 'mlir-typed-class-method-mixed-arguments',
@@ -794,6 +796,19 @@ try {
             dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
             if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
                 throw 'Default and typed-only compilation emitted different linked profile code'
+            }
+        }
+        if($fixture -eq 'mlir-typed-linked-regexp-profile-helpers'){
+            $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
+            if($typedOutput -notmatch 'func\.call @forward_f\d+\([^\r\n]+: \(!tsnet\.clr_record<' -or
+                $typedOutput -notmatch 'func\.call @inspect_f\d+\([^\r\n]+: \(!tsnet\.clr_record<' -or
+                $typedOutput -notmatch 'func\.call @__tsnet_require_property_receiver\(' -or
+                $typedOutput -notmatch 'func\.call @__tsnet_require_field_receiver\('){
+                throw 'Expected direct helper calls with typed records and guards at field accesses'
+            }
+            dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
+            if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
+                throw 'Default and typed-only compilation emitted different profile helper code'
             }
         }
         if($fixture -in @('mlir-typed-static-optional-record','mlir-typed-static-constructor-options')){
