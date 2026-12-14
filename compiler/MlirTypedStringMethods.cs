@@ -178,10 +178,17 @@ internal sealed partial class MlirFrontend
             return true;
         }
 
-        bool HasTypedStringReceiver(int id) => owner.IsStringReceiver(N(id)) || IsProjectedPrimitiveString(id) ||
-            owner.captures.PlainClasses.Reads.TryGetValue(id, out var field) &&
-                owner.ClrFieldType(field) is ("!tsnet.string" or "!tsnet.optional_string") ||
-            owner.captures.IsRegExpStringRead(id);
+        bool HasTypedStringReceiver(int id, int budget = 48)
+        {
+            var node = N(id);
+            if (owner.IsStringReceiver(node) || IsProjectedPrimitiveString(id) ||
+                owner.captures.PlainClasses.Reads.TryGetValue(id, out var field) &&
+                    owner.ClrFieldType(field) is ("!tsnet.string" or "!tsnet.optional_string") ||
+                owner.captures.IsRegExpStringRead(id)) return true;
+            return budget > 0 && node is { kind: NodeKind.Binary, left: not 0, right: not 0, third: 0, fourth: 0, children: 0 } &&
+                owner.Op(node) == "||" && HasTypedStringReceiver(node.left, budget - 1) &&
+                HasTypedStringReceiver(node.right, budget - 1);
+        }
 
         bool TryTypedJsonStringify(Node call, out Value result)
         {
