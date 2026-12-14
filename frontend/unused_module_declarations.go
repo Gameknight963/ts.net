@@ -242,12 +242,15 @@ func (b *irBuilder) unusedModuleDeclarations(entry *ast.SourceFile, files []*ast
 		}
 		if node.Kind == ast.KindIdentifier {
 			// Direct eval can refer to lexical bindings without AST references.
-			if node.Text() == "eval" {
+			parent := node.Parent
+			propertyName := parent != nil &&
+				((parent.Kind == ast.KindPropertyAssignment && parent.Name() == node) || ast.IsRightSideOfPropertyAccess(node))
+			if node.Text() == "eval" && !propertyName {
 				directEval = true
 				return true
 			}
-			if node.Parent != nil && node.Parent.Kind == ast.KindShorthandPropertyAssignment {
-				keepSymbol(b.c.GetShorthandAssignmentValueSymbol(node.Parent))
+			if parent != nil && parent.Kind == ast.KindShorthandPropertyAssignment {
+				keepSymbol(b.c.GetShorthandAssignmentValueSymbol(parent))
 			} else {
 				keepSymbol(b.c.GetSymbolAtLocation(node))
 			}
