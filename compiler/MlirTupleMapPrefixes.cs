@@ -10,6 +10,7 @@ internal sealed partial class MlirPlainClasses
     {
         Node N(int id) => id == 0 ? default : get_node(id, c);
         int Parent(int id) => captures.Parents.at(id);
+        HashSet<int> moduleDeclarations = null;
         if (!Binding(prefix, out var prefixBinding) || !prefixBinding.Value.IsParameter ||
             !Binding(key, out var keyBinding) || !keyBinding.Value.Source.constant) return false;
         int loop = keyBinding.Value.Scope;
@@ -35,17 +36,18 @@ internal sealed partial class MlirPlainClasses
                 AffixedByPreviousStatement(prefixArgument, owner.Calls[index])) continue;
             int literal = LiteralKey(value, c);
             if (literal == 0 || text_size(literal, c) != 0 ||
-                !LiteralSourceHasSafeKeys(owner.Arguments[index][sourcePosition], owner.Calls[index], budget: 16)) return false;
+                !LiteralSourceHasSafeKeys(owner.Arguments[index][sourcePosition], owner, sourcePosition, budget: 16)) return false;
         }
         return owner.Calls.Length != 0;
 
-        bool Binding(int reference, out KeyValuePair<int, MlirLexicalBinding> binding)
+        bool Binding(int reference, out KeyValuePair<int, MlirLexicalBinding> binding, bool allowModuleCapture = false)
         {
             binding = default;
             if (incoming[reference] != 1 || N(reference) is not { kind: NodeKind.Name, symbol: not 0 } variable ||
-                captures.Captured.Contains(variable.symbol) || declarations[variable.symbol].Count() != 1) return false;
+                declarations[variable.symbol].Count() != 1) return false;
             binding = declarations[variable.symbol].Single();
-            return !binding.Value.IsVar;
+            return !binding.Value.IsVar && (!captures.Captured.Contains(variable.symbol) ||
+                allowModuleCapture && binding.Value.Scope == 0);
         }
 
         int ParameterPosition(RootCallSites sites, int declaration)
@@ -59,7 +61,7 @@ internal sealed partial class MlirPlainClasses
             return -1;
         }
 
-        bool SourceUsesAreClosed(int symbol, RootCallSites? recurse = null, int position = -1, int forwardingCall = 0)
+        bool SourceUsesAreClosed(int symbol, RootCallSites group, int position)
         {
             foreach (int reference in names[symbol])
             {
@@ -68,8 +70,7 @@ internal sealed partial class MlirPlainClasses
                 if (incoming[reference] != 1 || incoming[parent] != 1) return false;
                 if (use.kind == NodeKind.ForIn && use.right == reference) continue;
                 if (use.kind == NodeKind.Index && use.left == reference && ReadsEnumeratedEntry(parent, use)) continue;
-                if (use.kind == NodeKind.Call && use.left != reference && parent == forwardingCall) continue;
-                if (recurse is { } group && use.kind == NodeKind.Call && use.left != reference)
+                if (use.kind == NodeKind.Call && use.left != reference)
                 {
                     int index = Array.IndexOf(group.Calls, parent);
                     if (index >= 0 && group.Arguments[index][position] == reference) continue;
@@ -94,7 +95,7 @@ internal sealed partial class MlirPlainClasses
             return target.symbol == N(member.right).symbol;
         }
 
-        bool LiteralSourceHasSafeKeys(int source, int forwardingCall, int budget)
+        bool LiteralSourceHasSafeKeys(int source, RootCallSites group, int position, int budget)
         {
             if (budget == 0 || incoming[source] != 1) return false;
             var value = N(source);
@@ -109,21 +110,30 @@ internal sealed partial class MlirPlainClasses
                 }
                 return true;
             }
-            if (!Binding(source, out var binding) || !SourceUsesAreClosed(value.symbol, forwardingCall: forwardingCall))
+            if (!Binding(source, out var binding, allowModuleCapture: true) ||
+                !SourceUsesAreClosed(value.symbol, group, position))
                 return false;
             if (binding.Value.IsParameter)
             {
                 if (!closedFunctions().TryGetValue(binding.Value.Scope, out var sites)) return false;
-                int position = ParameterPosition(sites, binding.Key);
-                if (position < 0 || sites.Calls.Length == 0) return false;
+                int parameter = ParameterPosition(sites, binding.Key);
+                if (parameter < 0 || sites.Calls.Length == 0) return false;
                 for (int index = 0; index < sites.Calls.Length; index++)
-                    if (!LiteralSourceHasSafeKeys(sites.Arguments[index][position], sites.Calls[index], budget - 1)) return false;
+                    if (!LiteralSourceHasSafeKeys(sites.Arguments[index][parameter], sites, parameter, budget - 1)) return false;
                 return true;
             }
             return binding.Value.Source is { kind: NodeKind.Variable, constant: true, left: not 0,
-                right: 0, third: 0, fourth: 0 } literal && captures.BindingPrecedes(binding.Key, source, incoming, c) &&
-                LiteralSourceHasSafeKeys(literal.left, forwardingCall, budget - 1);
+                right: 0, third: 0, fourth: 0 } literal &&
+                (binding.Value.Scope == 0 ? IsModuleDeclaration(binding.Key) :
+                    captures.BindingPrecedes(binding.Key, source, incoming, c)) &&
+                LiteralSourceHasSafeKeys(literal.left, group, position, budget - 1);
         }
+
+        // The call still evaluates the module binding with its initialization
+        // check. This proof only describes the keys after that read succeeds.
+        bool IsModuleDeclaration(int declaration) =>
+            (moduleDeclarations ??= MlirCapturePlan.ModuleVariableDeclarations(c.statements, c).ToHashSet())
+                .Contains(declaration);
 
         bool AffixedByPreviousStatement(int argument, int call)
         {
