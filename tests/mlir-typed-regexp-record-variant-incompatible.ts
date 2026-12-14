@@ -12,5 +12,8 @@ function scan(useGfm: boolean, usePedantic: boolean, text: string): boolean {
     return options.profile.url.exec(text) !== null;
 }
 
+const alias = disabled;
+alias.exec = (text: string): RegExpExecArray | null => /^https:/.exec(text);
+
 console.log(normal.tag.test("<a>"), scan(false, false, "https://a"),
     scan(true, false, "http://a"), scan(true, true, "https://a"));

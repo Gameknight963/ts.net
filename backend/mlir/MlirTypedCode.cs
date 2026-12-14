@@ -215,6 +215,7 @@ internal static partial class MlirAssemblyEmitter
         if (binding is { Assembly: "Tsnet.Runtime", Namespace: "", Type: "TypedRegExpMatch" })
             return binding.Method switch
             {
+                "Missing" => Signature(Kind.RegExpMatch),
                 "SplitCapture" => Signature(Kind.OptionalString, Kind.RegExpMatch, Kind.Double),
                 "Present" => Signature(Kind.Boolean, Kind.RegExpMatch),
                 "Length" or "Index" => Signature(Kind.Double, Kind.RegExpMatch),

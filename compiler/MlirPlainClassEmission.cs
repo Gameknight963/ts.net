@@ -91,7 +91,11 @@ internal sealed partial class MlirFrontend
             }
         }
 
-        Value ReadRecordVariantField(Node member, MlirPlainClasses.RecordVariantRead plan)
+        Value ReadRecordVariantField(Node member, MlirPlainClasses.RecordVariantRead plan) =>
+            WithRecordVariantField(member, plan, (record, field) => ReadClrField(record, field));
+
+        Value WithRecordVariantField(Node member, MlirPlainClasses.RecordVariantRead plan,
+            Func<Value, MlirPlainClasses.Field, Value> read)
         {
             int holderSource = N(member.left).left;
             var holder = Expression(holderSource);
@@ -102,9 +106,9 @@ internal sealed partial class MlirFrontend
             Value ReadActiveSlot(int index)
             {
                 var record = ReadClrField(holder, slots[index]);
-                if (index == slots.Length - 1) return ReadClrField(record, plan.Members[index]);
+                if (index == slots.Length - 1) return read(record, plan.Members[index]);
                 var present = Not(RecordsEqual(record, MissingRecord(record.Type)));
-                return Merge(present, () => ReadClrField(record, plan.Members[index]),
+                return Merge(present, () => read(record, plan.Members[index]),
                     () => ReadActiveSlot(index + 1), member);
             }
         }

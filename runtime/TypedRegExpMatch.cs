@@ -19,6 +19,8 @@ public readonly struct TypedRegExpMatch
         this.splitCaptures = splitCaptures;
     }
 
+    public static TypedRegExpMatch Missing() => default;
+
     public static bool Present(TypedRegExpMatch value) => value.match != null || value.splitCaptures != null;
     public static double Length(TypedRegExpMatch value)
     {
