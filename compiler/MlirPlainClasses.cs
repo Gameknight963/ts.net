@@ -2309,11 +2309,40 @@ internal sealed partial class MlirPlainClasses
             }
             var classListPlans = new List<(RecordList Plan, ClassRecordListLayout Layout, int[] ForwardedReads)>();
             var classAttachmentPlans = new List<(int Id, ListAttachment Attachment, int[] FieldReads)>();
-            (int Literal, Field[] Fields) DescribeListProducer(int item)
+            ILookup<int, int> ListReturnStatements() =>
+                classListReturnStatements ??= Enumerable.Range(1, c.node_store.count()).Where(id => N(id).kind == NodeKind.Return)
+                    .ToLookup(id => CallbackOwner(id, c, captures));
+
+            (int Literal, Field[] Fields)[] DescribeListProducer(int item)
             {
-                if (N(item).kind != NodeKind.Call || !PayloadFactory(item, out _, out int literal) ||
-                    incoming[literal] != 1) return default;
-                return (literal, LiteralFields(literal, c, leafStorage: value => OptionalStringStorage(value, c)));
+                int source = item;
+                if (N(item) is { kind: NodeKind.Name } reference)
+                {
+                    if (captures.Captured.Contains(reference.symbol) || declarations[reference.symbol].Count() != 1)
+                        return [];
+                    var (declaration, binding) = declarations[reference.symbol].Single();
+                    if (binding is not { IsVar: false, IsParameter: false, Scope: > 0,
+                            Source: { kind: NodeKind.Variable, constant: true, left: not 0 } local } ||
+                        CallbackOwner(declaration, c, captures) != CallbackOwner(item, c, captures) ||
+                        !captures.BindingPrecedes(declaration, item, incoming, c)) return [];
+                    source = local.left;
+                }
+                if (N(source).kind != NodeKind.Call || incoming[source] != 1) return [];
+                var witnesses = ClosedHelperSites()[source];
+                if (witnesses.Count() != 1) return [];
+                var function = witnesses.Single().Sites.Function;
+                int literal = SoleReturn(function, c);
+                int[] exits = literal != 0 ? [literal] : RecordReturnExpressions(function, c, captures, ListReturnStatements(), incoming);
+                var rows = new List<(int Literal, Field[] Fields)>();
+                foreach (int exit in exits)
+                {
+                    if (MlirCapturePlan.IsExplicitUndefined(exit, c)) continue;
+                    if (incoming[exit] != 1 ||
+                        LiteralFields(exit, c, leafStorage: value => OptionalStringStorage(value, c)) is not {} fields)
+                        return [];
+                    rows.Add((exit, fields));
+                }
+                return rows.ToArray();
             }
             foreach (var (name, write) in constructorRecordLists)
             {
@@ -2367,9 +2396,7 @@ internal sealed partial class MlirPlainClasses
                     if (method.symbol == 0 || !methodReceivers.ContainsKey(method.symbol) ||
                         group.Key == constructorId || method.right != 0 || method.internal_continuation ||
                         ListResults.ContainsKey(method.symbol)) return;
-                    classListReturnStatements ??= Enumerable.Range(1, c.node_store.count()).Where(id => N(id).kind == NodeKind.Return)
-                        .ToLookup(id => CallbackOwner(id, c, captures));
-                    var exits = RecordReturnExpressions(method, c, captures, classListReturnStatements, incoming);
+                    var exits = RecordReturnExpressions(method, c, captures, ListReturnStatements(), incoming);
                     if (exits.Length == 0 || !exits.ToHashSet().SetEquals(group)) return;
                     returningMethods.Add(method.symbol);
                 }

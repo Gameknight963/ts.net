@@ -2189,7 +2189,8 @@ internal sealed partial class MlirPlainClasses
             if (storedInTuple && component.Any(binding => binding.HasMissingInput || binding.MayReceiveMissingRecord))
                 continue;
             if (component.Any(binding => binding.List is { DeferredItems.Count: > 0 }) &&
-                component.Any(binding => binding.HasMissingInput && !HasTrackedLocalUndefined(binding) ||
+                component.Any(binding => binding.HasNullInput ||
+                    HasMissingInputOtherThanTrackedReturn(binding) && !HasTrackedLocalUndefined(binding) ||
                     binding.List is { } source && source.Indices.Any(UnauditedListIndex))) continue;
             var nullable = component.Where(binding => binding.MayReceiveMissingRecord).ToHashSet();
             // Optional formals may forward undefined to a defaulted formal.
