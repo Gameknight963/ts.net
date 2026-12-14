@@ -3890,6 +3890,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         return ClrListCount(Expression(n.left));
                     if (owner.captures.PlainClasses.RecordChoiceReads.TryGetValue(id, out var chosenRecordField))
                         return ReadChosenRecordField(n, chosenRecordField);
+                    if (owner.captures.PlainClasses.RecordVariantReads.TryGetValue(id, out var storedRecordField))
+                        return ReadRecordVariantField(n, storedRecordField);
                     if (owner.captures.PlainClasses.Reads.TryGetValue(id, out var field))
                         return ReadRecordProperty(id, n, field);
                     if (owner.Text(n.name) == "length" && n.fourth == 0 && HasTypedStringReceiver(n.left))

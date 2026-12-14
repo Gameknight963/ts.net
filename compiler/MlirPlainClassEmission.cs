@@ -1,3 +1,4 @@
+using Tsnet.Mlir;
 using static Tsnet.Compiler.CompilerFunctions;
 
 namespace Tsnet.Compiler;
@@ -23,6 +24,8 @@ internal sealed partial class MlirFrontend
     IEnumerable<string> PlainClassFieldDeclarations(MlirPlainClasses.Field field)
     {
         yield return $"\"{LiteralBytes(field.Name)}\" = {ClrFieldType(field)}";
+        if (field.Alternative is {} alternative)
+            yield return $"\"{LiteralBytes(alternative.Name)}\" = {ClrFieldType(alternative)}";
         if (field.OwnKeyFlag != 0) yield return $"\"{LiteralBytes(field.OwnKeyFlag)}\" = i1";
     }
 
@@ -89,6 +92,59 @@ internal sealed partial class MlirFrontend
             }
         }
 
+        Value ReadRecordVariantField(Node member, MlirPlainClasses.RecordVariantRead plan)
+        {
+            int holderSource = N(member.left).left;
+            var holder = Expression(holderSource);
+            RequireClassReadReceiver(holderSource, holder, plan.Slot.Name);
+            var first = ReadClrField(holder, plan.Slot with { Alternative = null });
+            var firstPresent = Not(RecordsEqual(first, MissingRecord(first.Type)));
+            return Merge(firstPresent,
+                () => ReadClrField(first, plan.First),
+                () => ReadClrField(ReadClrField(holder, plan.Slot.Alternative), plan.Second), member);
+        }
+
+        void WriteRecordVariant(Value receiver, MlirPlainClasses.Field slot, int source, Node node, int target = 0)
+        {
+            var input = N(source);
+            var first = slot with { Alternative = null };
+            var second = slot.Alternative;
+            if (input.kind != NodeKind.Conditional)
+            {
+                Store(source);
+                return;
+            }
+            var condition = Condition(input.left);
+            var before = initialized;
+            string yes = Label(), no = Label(), done = Label();
+            Line($"cf.cond_br {condition.Name}, ^{yes}, ^{no}");
+            Mark(yes);
+            initialized = new(before);
+            Store(input.right);
+            Jump(done);
+            Mark(no);
+            initialized = new(before);
+            Store(input.third);
+            Jump(done);
+            Mark(done);
+            initialized = before;
+
+            void Store(int expression)
+            {
+                bool alternate = owner.captures.PlainClasses.RecordVariantInputs[expression];
+                var value = Expression(expression);
+                if (target != 0 && MayBeMissingRecordReceiver(target))
+                {
+                    var missing = RecordsEqual(receiver, MissingRecord(receiver.Type));
+                    Effect("__tsnet_require_field_receiver", Not(missing), Literal(slot.Name));
+                }
+                var live = alternate ? second : first;
+                var inactive = alternate ? first : second;
+                WriteClrField(receiver, live, value, node);
+                WriteClrField(receiver, inactive, MissingRecord(owner.ClrFieldType(inactive)), node);
+            }
+        }
+
         MlirPlainClasses.ClosureObject ClosureMethod =>
             function is { } fn ? owner.captures.PlainClasses.ClosureMethods.GetValueOrDefault(fn.symbol) : null;
 
@@ -151,6 +207,8 @@ internal sealed partial class MlirFrontend
 
         Value ReadClrField(Value receiver, MlirPlainClasses.Field field)
         {
+            if (field.Alternative != null)
+                throw new MlirTypedRejectionException("Dynamic code is disabled. The selected record needs a proven field projection.");
             string storage = MemberStorage(receiver, field);
             return Unpack(Instruction($"\"tsnet.clr_record_read\"({receiver.Name}) {{field = \"{owner.LiteralBytes(field.Name)}\"}} : ({receiver.Type}) -> {storage}", storage));
         }
@@ -386,6 +444,11 @@ internal sealed partial class MlirFrontend
             void Initialize(MlirPlainClasses.Field field)
             {
                 if (field.MethodSymbol != 0 || field.Optional && field.Initializer == 0) return;
+                if (field.Alternative != null)
+                {
+                    WriteRecordVariant(instance, field, field.Initializer, node);
+                    return;
+                }
                 var value = field.Storage switch
                 {
                     PrimitiveValueStorage => PrimitiveArgument(field.Initializer),
@@ -447,6 +510,8 @@ internal sealed partial class MlirFrontend
 
         void WriteClrField(Value instance, MlirPlainClasses.Field field, Value value, Node node)
         {
+            if (field.Alternative != null)
+                throw RejectTyped(node, "The selected record needs a proven field store");
             string storage = MemberStorage(instance, field);
             value = storage switch
             {
@@ -467,6 +532,11 @@ internal sealed partial class MlirFrontend
             int target = N(node.left).left;
             var receiver = Expression(target);
             string op = owner.Op(node);
+            if (field.Alternative != null)
+            {
+                WriteRecordVariant(receiver, field, node.right, node, target);
+                return new("", "void", Missing: true);
+            }
             if (node.kind == NodeKind.Update || op != "=")
             {
                 RequireClassReadReceiver(target, receiver, field.Name);

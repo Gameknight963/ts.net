@@ -104,6 +104,8 @@ internal sealed partial class MlirPlainClasses
         field.RecordSnapshot == other.RecordSnapshot && field.OwnKeyFlag == other.OwnKeyFlag &&
         (field.Nested == null ? other.Nested == null :
             other.Nested != null && SameFieldLayout(field.Nested, other.Nested)) &&
+        (field.Alternative == null ? other.Alternative == null :
+            other.Alternative != null && SameField(field.Alternative, other.Alternative)) &&
         (field.RowLayout == null ? other.RowLayout == null :
             other.RowLayout != null && SameFieldLayout(field.RowLayout, other.RowLayout));
 
@@ -147,7 +149,8 @@ internal sealed partial class MlirPlainClasses
     internal static Field[] LiteralFields(int id, Compiler c, bool allowNested = false, int budget = 16,
         Func<int, string> leafStorage = null, Func<int, int> literalMethod = null, Func<int, int> storedClosure = null,
         Func<int, int, Field[]> recordReference = null, Dictionary<int, LiteralInitializer[]> initializers = null,
-        bool allowDeletionHint = false, Func<int, bool> packedPrimitive = null)
+        bool allowDeletionHint = false, Func<int, bool> packedPrimitive = null,
+        Func<int, int, Field> variantField = null)
     {
         if (budget == 0) return null;
         Node N(int entry) => get_node(entry, c);
@@ -169,7 +172,7 @@ internal sealed partial class MlirPlainClasses
                 if (initializers == null || field is not { left: not 0, right: 0, third: 0, fourth: 0, children: 0, constant: false } ||
                     !is_text(get_token(field.token, c).text, "...", c)) return null;
                 var source = recordReference?.Invoke(field.left, budget - 1);
-                if (source == null || source.Any(item => item.MethodSymbol != 0)) return null;
+                if (source == null || source.Any(item => item.MethodSymbol != 0 || item.Alternative != null)) return null;
                 ordered ??= fields.Select(item => new LiteralInitializer(item)).ToList();
                 ordered.Add(new(null, field.left, source));
                 foreach (var item in source)
@@ -183,6 +186,11 @@ internal sealed partial class MlirPlainClasses
             int size = text_size(field.name, c);
             if (size == 0 || Enumerable.Range(0, size).Any(offset => text_byte(field.name, offset, c) == 0))
                 return null;
+            if (variantField?.Invoke(id, child) is {} variant)
+            {
+                if (!IncludeInitializer(variant)) return null;
+                continue;
+            }
             int closure = storedClosure?.Invoke(field.left) ?? 0;
             if (closure != 0)
             {
@@ -203,7 +211,8 @@ internal sealed partial class MlirPlainClasses
                 nested = value.kind == NodeKind.Object
                     ? LiteralFields(field.left, c, allowNested: true, budget: budget - 1,
                         leafStorage: leafStorage, literalMethod: literalMethod, storedClosure: storedClosure,
-                        recordReference: recordReference, initializers: initializers, packedPrimitive: packedPrimitive)
+                        recordReference: recordReference, initializers: initializers, packedPrimitive: packedPrimitive,
+                        variantField: variantField)
                     : recordReference?.Invoke(field.left, budget - 1);
             if (nested == null) storage ??= leafStorage?.Invoke(field.left);
             int method = storage == null && nested == null && value.kind == NodeKind.FunctionValue

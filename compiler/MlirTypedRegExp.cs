@@ -193,6 +193,11 @@ internal sealed partial class MlirCapturePlan
         var pendingRecordChoices = new HashSet<int>();
         var localRecordChoices = new Dictionary<int, MlirPlainClasses.RecordChoice>();
         var recordChoiceReads = new Dictionary<int, MlirPlainClasses.RecordChoiceRead>();
+        var variantReads = new Dictionary<int, MlirPlainClasses.RecordVariantRead>();
+        var variantInputLayouts = new Dictionary<int, MlirPlainClasses.Field[]>();
+        var variantInputs = new Dictionary<int, bool>();
+        var variantConditionalStores = new HashSet<int>();
+        var variantNames = new Dictionary<int, int>();
         var requiredRecords = new List<(int Id, MlirPlainClasses.Field[] Layout)>();
         var recordMethods = new HashSet<int>();
         var recordMethodCalls = new Dictionary<int, int>();
@@ -410,6 +415,8 @@ internal sealed partial class MlirCapturePlan
         foreach (var (id, field) in recordReads) PlainClasses.Reads.Add(id, field);
         foreach (var (symbol, choice) in localRecordChoices) PlainClasses.LocalRecordChoices.Add(symbol, choice);
         foreach (var (id, choice) in recordChoiceReads) PlainClasses.RecordChoiceReads.Add(id, choice);
+        foreach (var (id, choice) in variantReads) PlainClasses.RecordVariantReads.Add(id, choice);
+        foreach (var (input, alternative) in variantInputs) PlainClasses.RecordVariantInputs.Add(input, alternative);
         foreach (var (id, field) in recordWrites) PlainClasses.Writes.Add(id, field);
         PlainClasses.Methods.UnionWith(recordMethods);
         foreach (var (call, method) in recordMethodCalls) PlainClasses.Calls.Add(call, method);
@@ -944,7 +951,8 @@ internal sealed partial class MlirCapturePlan
                     {
                         var layout = MlirPlainClasses.LiteralFields(value, c, allowNested: true, budget: budget,
                             leafStorage: RegexLeaf, literalMethod: LiteralMethod, storedClosure: storedClosures.GetValueOrDefault,
-                            recordReference: DescribeRecord, initializers: initializers);
+                            recordReference: DescribeRecord, initializers: initializers,
+                            variantField: (holder, property) => DescribeVariant(holder, property, budget - 1));
                         if (layout != null) literals.Add(value, layout);
                         return layout;
                     }
@@ -956,12 +964,112 @@ internal sealed partial class MlirCapturePlan
                             return DescribeRecord(binding.Source.left, budget - 1);
                     }
                     if (PreservesRecord(node)) return DescribeRecord(node.left, budget - 1);
-                    if (node is { kind: NodeKind.Property, left: not 0, right: 0, third: 0, fourth: 0, children: 0 })
-                        return DescribeRecord(node.left, budget - 1)?.FirstOrDefault(field => field.Name == node.name)?.Nested;
+                    if (node is { kind: NodeKind.Property, left: not 0, right: 0, third: 0, fourth: 0, children: 0 } &&
+                        DescribeRecord(node.left, budget - 1)?.FirstOrDefault(field => field.Name == node.name)
+                            is { Alternative: null } member)
+                        return member.Nested;
                     return null;
                 }
                 finally { visiting.Remove(value); }
             }
+
+            MlirPlainClasses.Field DescribeVariant(int holder, int property, int budget)
+            {
+                int declaration = Parent(holder);
+                var binding = N(declaration);
+                if (budget <= 0 || binding is not { kind: NodeKind.Variable, constant: true, fourth: 0 } ||
+                    binding.left != holder || !Declarations.TryGetValue(declaration, out var lexical) ||
+                    lexical is not { Scope: > 0, IsParameter: false, IsVar: false } ||
+                    declarations[binding.symbol].Count() != 1 || Captured.Contains(binding.symbol) ||
+                    List(N(holder).children).Any(child => N(child).kind == NodeKind.Spread)) return null;
+                var propertyNode = N(property);
+                if (N(propertyNode.left).kind is not (NodeKind.Object or NodeKind.Name or NodeKind.Property or
+                    NodeKind.Conditional or NodeKind.Assert)) return null;
+                var producers = new List<int> { propertyNode.left };
+                foreach (int name in names[binding.symbol])
+                {
+                    int access = Parent(name);
+                    var member = N(access);
+                    if (incoming[name] != 1 || incoming[access] != 1 ||
+                        EnclosingFunction(name) != EnclosingFunction(declaration) ||
+                        !BindingPrecedes(declaration, name, incoming, c) ||
+                        member is not { kind: NodeKind.Property, right: 0, third: 0, fourth: 0, children: 0 } ||
+                        member.left != name) return null;
+                    int store = Parent(access);
+                    var assignment = N(store);
+                    if (member.name == propertyNode.name && assignment.left == access && OrdinaryRecordAssignment(assignment))
+                        producers.Add(assignment.right);
+                }
+                if (producers.Count == 1 && N(producers[0]).kind != NodeKind.Conditional) return null;
+
+                var layouts = new List<MlirPlainClasses.Field[]>();
+                var inputs = new Dictionary<int, MlirPlainClasses.Field[]>();
+                foreach (int producer in producers)
+                foreach (int source in VariantArms(producer))
+                {
+                    var layout = DescribeRecord(source, budget);
+                    if (layout == null || !PresentVariantSource(source, budget)) return null;
+                    if (!layouts.Any(previous => MlirPlainClasses.SameFieldLayout(previous, layout)))
+                        layouts.Add(layout);
+                    if (layouts.Count > 2) return null;
+                    inputs.TryAdd(source, layout);
+                }
+                if (layouts.Count != 2) return null;
+                foreach (var (source, layout) in inputs) variantInputLayouts.TryAdd(source, layout);
+                if (!variantNames.TryGetValue(property, out int alternate))
+                {
+                    string label = "__tsnet_variant_" + property;
+                    var members = List(N(holder).children).Select(id => N(id).name).ToArray();
+                    while (members.Any(name => name != 0 && is_text(name, label, c))) label += "_";
+                    byte[] bytes = System.Text.Encoding.UTF8.GetBytes(label);
+                    int start = c.source.length();
+                    c.source.append(bytes);
+                    variantNames.Add(property, alternate = source_text(start, bytes.Length, c));
+                }
+                return new(propertyNode.name, propertyNode.left, null, layouts[0],
+                    Alternative: new(alternate, 0, null, layouts[1]));
+            }
+
+            bool PresentVariantSource(int id, int budget)
+            {
+                if (budget <= 0 || id == 0) return false;
+                var value = N(id);
+                if (value.kind == NodeKind.Object) return true;
+                if (value.kind == NodeKind.Name && declarations[value.symbol].Count() == 1 &&
+                    declarations[value.symbol].Single().Value is { IsParameter: false, IsVar: false,
+                        Source: { kind: NodeKind.Variable, constant: true, left: not 0 } declaration })
+                    return PresentVariantSource(declaration.left, budget - 1);
+                if (PreservesRecord(value)) return PresentVariantSource(value.left, budget - 1);
+                return value is { kind: NodeKind.Property, left: not 0, right: 0, third: 0, fourth: 0, children: 0 } &&
+                    DescribeRecord(value.left, budget - 1)?.FirstOrDefault(field => field.Name == value.name)
+                        is { Nested: not null, Alternative: null, Optional: false, OwnKeyFlag: 0 } &&
+                    PresentVariantSource(value.left, budget - 1);
+            }
+        }
+
+        IEnumerable<int> VariantArms(int syntax)
+        {
+            var value = N(syntax);
+            return value is { kind: NodeKind.Conditional, left: not 0, right: not 0, third: not 0, fourth: 0, children: 0 }
+                ? [value.right, value.third] : [syntax];
+        }
+
+        bool RequireVariantInput(int syntax, MlirPlainClasses.Field field)
+        {
+            foreach (int input in VariantArms(syntax))
+            {
+                if (!variantInputLayouts.TryGetValue(input, out var layout)) return false;
+                bool alternative = !MlirPlainClasses.SameFieldLayout(field.Nested, layout);
+                if (alternative && !MlirPlainClasses.SameFieldLayout(field.Alternative.Nested, layout)) return false;
+                if (!variantInputs.TryAdd(input, alternative) && variantInputs[input] != alternative) return false;
+                requiredRecords.Add((input, alternative ? field.Alternative.Nested : field.Nested));
+            }
+            if (N(syntax).kind == NodeKind.Conditional)
+            {
+                variantConditionalStores.Add(syntax);
+                pendingRecordChoices.Remove(syntax);
+            }
+            return true;
         }
 
         bool PreservesRecord(Node node) =>
@@ -1011,6 +1119,7 @@ internal sealed partial class MlirCapturePlan
 
             bool AddField(MlirPlainClasses.Field field)
             {
+                if (field.Alternative != null) return RequireVariantInput(field.Initializer, field);
                 if (field.Nested != null && N(field.Initializer).kind == NodeKind.Object)
                     return AddLiteralFields(field.Initializer, field.Nested, initializers);
                 else if (field.Nested != null) requiredRecords.Add((field.Initializer, field.Nested));
@@ -1060,6 +1169,7 @@ internal sealed partial class MlirCapturePlan
             if (consumer.kind == NodeKind.Return && consumer.left == id) return BindRecordReturn(parent, layout);
             if (consumer.kind == NodeKind.Conditional && (consumer.right == id || consumer.third == id))
             {
+                if (variantConditionalStores.Contains(parent)) return true;
                 int other = consumer.right == id ? consumer.third : consumer.right;
                 if (N(other).kind == NodeKind.Object && !AddRecordLiteral(other)) return false;
                 if (!recordValues.TryGetValue(consumer.right, out var first) ||
@@ -1069,8 +1179,18 @@ internal sealed partial class MlirCapturePlan
                     return true;
                 }
                 pendingRecordChoices.Remove(parent);
-                return MlirPlainClasses.SameFieldLayout(first, second)
-                    ? QueueRecord(parent, first) : BindRecordChoice(parent, first, second);
+                if (MlirPlainClasses.SameFieldLayout(first, second)) return QueueRecord(parent, first);
+                var use = N(Parent(parent));
+                int holder = Parent(Parent(parent));
+                if (use.kind == NodeKind.Property && use.left == parent && N(holder).kind == NodeKind.Object)
+                    return AddRecordLiteral(holder) && variantConditionalStores.Contains(parent);
+                if (use.right == parent && OrdinaryRecordAssignment(use))
+                {
+                    // The receiver audit may still need to register this store.
+                    pendingRecordChoices.Add(parent);
+                    return true;
+                }
+                return BindRecordChoice(parent, first, second);
             }
             if (consumer.right == id && OrdinaryRecordAssignment(consumer))
             {
@@ -1127,6 +1247,21 @@ internal sealed partial class MlirCapturePlan
         {
             int write = Parent(property);
             var assignment = N(write);
+            if (field.Alternative != null)
+            {
+                if (assignment.left == property && OrdinaryRecordAssignment(assignment))
+                    return incoming[write] == 1 && MlirPlainClasses.IsDiscardedExpression(write, c, this, incoming) &&
+                        !PlainClasses.Writes.ContainsKey(write) &&
+                        RequireVariantInput(assignment.right, field) && recordWrites.TryAdd(write, field);
+                if (assignment is not { kind: NodeKind.Property, right: 0, third: 0, fourth: 0, children: 0 } ||
+                    assignment.left != property || incoming[write] != 1 ||
+                    !MlirPlainClasses.ReadOnlyUse(write, c, Parents, stopAtOuterProperty: true)) return false;
+                var first = field.Nested.FirstOrDefault(item => item.Name == assignment.name);
+                var second = field.Alternative.Nested.FirstOrDefault(item => item.Name == assignment.name);
+                return first is { Optional: false, MethodSymbol: 0, OwnKeyFlag: 0, StoredClosure: 0 } &&
+                    second is { Optional: false, OwnKeyFlag: 0 } && MlirPlainClasses.CompatiblePayloadCopy([first], [second]) &&
+                    variantReads.TryAdd(write, new(field, first, second)) && UseRecordProperty(write, first);
+            }
             if (assignment.left == property && OrdinaryRecordAssignment(assignment))
             {
                 if (field.Nested == null || incoming[write] != 1 || PlainClasses.Writes.ContainsKey(write) ||

@@ -8,7 +8,7 @@ internal sealed partial class MlirPlainClasses
     internal sealed record Field(int Name, int Initializer, string Storage, Field[] Nested = null, int FactoryParameter = 0,
         int MethodSymbol = 0, Node CallbackSignature = default, int StoredClosure = 0, Field[] RowLayout = null,
         bool SharedCell = false, int ArraySlot = 0, bool Optional = false, int PayloadSlot = 0, int RecordSnapshot = 0,
-        int OwnKeyFlag = 0);
+        int OwnKeyFlag = 0, Field Alternative = null);
     internal sealed record Assignment(int Field, int Argument);
     internal sealed record Construction(int ClassSymbol, Field[] Fields, Assignment[] Assignments, int Body = 0,
         int CallbackFirstOptions = 0);
@@ -18,6 +18,9 @@ internal sealed partial class MlirPlainClasses
     internal readonly record struct RecordChoiceRead(int Symbol, Field First, Field Second);
     internal readonly Dictionary<int, RecordChoice> LocalRecordChoices = [];
     internal readonly Dictionary<int, RecordChoiceRead> RecordChoiceReads = [];
+    internal readonly record struct RecordVariantRead(Field Slot, Field First, Field Second);
+    internal readonly Dictionary<int, RecordVariantRead> RecordVariantReads = [];
+    internal readonly Dictionary<int, bool> RecordVariantInputs = [];
     readonly record struct RetainedOptions(int Parameter, int Position, int Reference, int Source, int Fallback, Field[] Layout);
     readonly HashSet<int> sharedPayloadBindings = [];
     readonly HashSet<int> requiredSharedFallbackReads = [];
@@ -152,7 +155,8 @@ internal sealed partial class MlirPlainClasses
         {
             var other = destination.First(member => member.Name == field.Name);
             // Array views also carry per-slot proofs, which would need to be joined.
-            if (field.Optional != other.Optional || PayloadArray(field) || field.PayloadSlot != 0 || other.PayloadSlot != 0 ||
+            if (field.Optional != other.Optional || field.Alternative != null || PayloadArray(field) ||
+                field.PayloadSlot != 0 || other.PayloadSlot != 0 ||
                 field.Nested != null && !CompatiblePayloadCopy(field.Nested, other.Nested)) return false;
         }
         return true;
