@@ -35,6 +35,12 @@ public readonly struct TypedRegExpMatch
         if (!Present(value))
             throw Js.MakeThrown(new JsCaughtError("TypeError", "Cannot set properties of null (setting '0')"));
     }
+
+    public static void RequireCaptureWrite(TypedRegExpMatch value, double index)
+    {
+        if (!Present(value))
+            throw Js.MakeThrown(new JsCaughtError("TypeError", $"Cannot set properties of null (setting '{Js.Text(index)}')"));
+    }
     public static double Length(TypedRegExpMatch value)
     {
         Require(value, "length");

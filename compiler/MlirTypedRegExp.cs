@@ -33,8 +33,8 @@ internal sealed partial class MlirCapturePlan
     internal readonly Dictionary<int, int> RegExpReplacementsNeedingStringFields = [];
     internal readonly HashSet<int> RegExpMatchBindings = [];
     internal readonly HashSet<int> NullableRegExpMatchChoices = [];
-    internal readonly HashSet<int> MutableRegExpWholeCaptures = [];
-    internal readonly HashSet<int> RegExpWholeCaptureWrites = [];
+    internal readonly Dictionary<int, uint[]> MutableRegExpCaptures = [];
+    internal readonly Dictionary<int, uint> RegExpCaptureWrites = [];
     internal readonly HashSet<int> RegExpMatchAssertions = [];
     internal readonly HashSet<int> RegExpMatchPatterns = [];
     internal readonly Dictionary<int, int> RegExpNullComparisons = [];
@@ -62,9 +62,12 @@ internal sealed partial class MlirCapturePlan
         }
     }
 
-    internal static bool IsWholeRegExpCapture(int id, Compiler c) =>
-        id != 0 && get_node(id, c) is { kind: NodeKind.Number } index &&
-        number(get_token(index.token, c).text, c) == 0;
+    internal static uint? RegExpCaptureIndex(int id, Compiler c)
+    {
+        if (id == 0 || get_node(id, c) is not { kind: NodeKind.Number } index) return null;
+        double key = number(get_token(index.token, c).text, c);
+        return key >= 0 && key < uint.MaxValue && key == Math.Truncate(key) ? (uint)key : null;
+    }
 
     internal bool IsCaptureFreeRegExp(int id, Compiler c,
         ILookup<int, KeyValuePair<int, MlirLexicalBinding>> declarations) =>
@@ -1856,10 +1859,11 @@ internal sealed partial class MlirCapturePlan
             var missingCaptures = new Dictionary<int, int>();
             var members = new Dictionary<int, RegExpMatchMember>();
             var stores = new Dictionary<int, int>();
-            var mutableWholeCaptures = new HashSet<int>();
-            var wholeCaptureWrites = new HashSet<int>();
-            var work = new Queue<int>(execs.Concat(variantCalls.Where(call => call.Value.Exec).Select(call => call.Key))
-                .Concat(stringMatches));
+            var mutableCaptures = new Dictionary<int, HashSet<uint>>();
+            var captureWrites = new Dictionary<int, uint>();
+            var matchSources = execs.Concat(variantCalls.Where(call => call.Value.Exec).Select(call => call.Key))
+                .Concat(stringMatches).ToHashSet();
+            var work = new Queue<int>(matchSources);
             while (work.TryDequeue(out int id))
             {
                 if (!matchValues.Add(id)) continue;
@@ -1930,7 +1934,7 @@ internal sealed partial class MlirCapturePlan
                     { kind: NodeKind.ChainIndex, constant: true, left: 0, right: not 0, third: 0, fourth: 0, children: 0, next: 0 } step &&
                     Scalar(step.right, TypeKind.Number);
                 if (use is { kind: NodeKind.Index, right: not 0, third: 0, fourth: 0, children: 0 } &&
-                    use.left == id && incoming[parent] == 1 && IsWholeRegExpCapture(use.right, c) &&
+                    use.left == id && incoming[parent] == 1 && RegExpCaptureIndex(use.right, c) is uint index &&
                     N(id) is { kind: NodeKind.Name, symbol: not 0 } target)
                 {
                     int write = Parent(parent);
@@ -1938,8 +1942,10 @@ internal sealed partial class MlirCapturePlan
                     if (assignment is { kind: NodeKind.Assign, right: not 0, third: 0, fourth: 0, children: 0 } &&
                         assignment.left == parent && incoming[write] == 1 && Op(assignment, "="))
                     {
-                        mutableWholeCaptures.Add(target.symbol);
-                        wholeCaptureWrites.Add(write);
+                        if (!mutableCaptures.TryGetValue(target.symbol, out var indices))
+                            mutableCaptures.Add(target.symbol, indices = []);
+                        indices.Add(index);
+                        captureWrites.Add(write, index);
                         continue;
                     }
                 }
@@ -1966,7 +1972,7 @@ internal sealed partial class MlirCapturePlan
             }
             if (stores.Any(pair => !matchBindings.Contains(pair.Value) || !matchValues.Contains(N(pair.Key).right)) ||
                 matchFallbacks.Any(id => !matchValues.Contains(N(id).left) || !matchValues.Contains(N(id).right)) ||
-                !mutableWholeCaptures.All(UseLocalCaptureOverride) ||
+                (mutableCaptures.Count != 0 && (MayExposeObjectPrototype(c) || !mutableCaptures.Keys.All(UseLocalCaptureOverride))) ||
                 requiredMatchCaptures.Any(id => !members.TryGetValue(id, out var member) || member != RegExpMatchMember.Capture))
                 return false;
             foreach (var (read, plan) in guardedReads)
@@ -1977,8 +1983,8 @@ internal sealed partial class MlirCapturePlan
             }
             RegExpMatchBindings.UnionWith(matchBindings);
             NullableRegExpMatchChoices.UnionWith(nullChoices);
-            MutableRegExpWholeCaptures.UnionWith(mutableWholeCaptures);
-            RegExpWholeCaptureWrites.UnionWith(wholeCaptureWrites);
+            foreach (var (symbol, indices) in mutableCaptures) MutableRegExpCaptures.Add(symbol, indices.Order().ToArray());
+            foreach (var (write, index) in captureWrites) RegExpCaptureWrites.Add(write, index);
             RegExpMatchAssertions.UnionWith(assertions);
             RegExpMatchPatterns.UnionWith(patterns);
             foreach (var (id, operand) in comparisons) RegExpNullComparisons.Add(id, operand);
@@ -1993,6 +1999,8 @@ internal sealed partial class MlirCapturePlan
                 // Another reference to the match could observe the original
                 // capture. Audit every use before keeping it in a local slot.
                 int guardedAssignment = GuardedMatchAssignment(symbol);
+                int source = guardedAssignment != 0 ? N(guardedAssignment).right : declarations[symbol].Single().Value.Source.left;
+                if (!FreshMatch(source, 64)) return false;
                 foreach (int read in names[symbol])
                 {
                     int parent = Parent(read);
@@ -2006,12 +2014,24 @@ internal sealed partial class MlirCapturePlan
                         continue;
                     }
                     int write = Parent(parent);
-                    bool captureWrite = wholeCaptureWrites.Contains(write) && N(write).left == parent;
+                    bool captureWrite = captureWrites.ContainsKey(write) && N(write).left == parent;
                     if (captureWrite || comparisons.ContainsKey(parent) ||
                         BooleanUse(read) || use.kind == NodeKind.Expression && use.left == read) continue;
                     return false;
                 }
                 return true;
+            }
+
+            bool FreshMatch(int expression, int remaining)
+            {
+                if (remaining == 0 || !matchValues.Contains(expression)) return false;
+                if (matchSources.Contains(expression)) return true;
+                var value = N(expression);
+                if (assertions.Contains(expression)) return FreshMatch(value.left, remaining - 1);
+                if (nullChoices.Contains(expression))
+                    return FreshMatch(MatchArmOfNullChoice(expression), remaining - 1);
+                return matchFallbacks.Contains(expression) &&
+                    FreshMatch(value.left, remaining - 1) && FreshMatch(value.right, remaining - 1);
             }
 
             bool MatchPattern(int patternId, Node pattern)

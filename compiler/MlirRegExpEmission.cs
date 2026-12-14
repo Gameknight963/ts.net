@@ -23,6 +23,7 @@ internal sealed partial class MlirFrontend
           func.func private @__tsnet_match_present(!tsnet.regexp_match) -> i1
           func.func private @__tsnet_match_require_iterable(!tsnet.regexp_match)
           func.func private @__tsnet_match_require_capture_write(!tsnet.regexp_match)
+          func.func private @__tsnet_match_require_numbered_capture_write(!tsnet.regexp_match, f64)
           func.func private @__tsnet_match_length(!tsnet.regexp_match) -> f64
           func.func private @__tsnet_match_index(!tsnet.regexp_match) -> f64
           func.func private @__tsnet_match_input(!tsnet.regexp_match) -> !tsnet.string
@@ -68,6 +69,7 @@ internal sealed partial class MlirFrontend
         bindings.Add("__tsnet_match_present", new("Tsnet.Runtime", "", "TypedRegExpMatch", "Present"));
         bindings.Add("__tsnet_match_require_iterable", new("Tsnet.Runtime", "", "TypedRegExpMatch", "RequireIterable"));
         bindings.Add("__tsnet_match_require_capture_write", new("Tsnet.Runtime", "", "TypedRegExpMatch", "RequireWholeCaptureWrite"));
+        bindings.Add("__tsnet_match_require_numbered_capture_write", new("Tsnet.Runtime", "", "TypedRegExpMatch", "RequireCaptureWrite"));
         bindings.Add("__tsnet_match_length", new("Tsnet.Runtime", "", "TypedRegExpMatch", "Length"));
         bindings.Add("__tsnet_match_index", new("Tsnet.Runtime", "", "TypedRegExpMatch", "Index"));
         bindings.Add("__tsnet_match_input", new("Tsnet.Runtime", "", "TypedRegExpMatch", "Input"));
@@ -231,7 +233,31 @@ internal sealed partial class MlirFrontend
             }
         }
 
-        Value WriteRegExpWholeCapture(Node assignment)
+        void AllocateRegExpCaptureOverrides(int symbol)
+        {
+            if (!owner.captures.MutableRegExpCaptures.TryGetValue(symbol, out var indices)) return;
+            foreach (uint index in indices)
+            {
+                Line($"%capture_written_{symbol}_{index} = \"tsnet.local\"() : () -> memref<1xi1>");
+                Line($"%capture_override_{symbol}_{index} = \"tsnet.local\"() : () -> memref<1x!tsnet.string>");
+                Line($"%capture_defined_{symbol}_{index} = \"tsnet.local\"() : () -> memref<1xi1>");
+            }
+        }
+
+        void ResetRegExpCaptureOverrides(int symbol)
+        {
+            if (!owner.captures.MutableRegExpCaptures.TryGetValue(symbol, out var indices)) return;
+            var cleared = Boolean(false);
+            var empty = Text("");
+            foreach (uint index in indices)
+            {
+                Line($"memref.store {cleared.Name}, %capture_written_{symbol}_{index}[%zero_index] : memref<1xi1>");
+                Line($"memref.store {empty.Name}, %capture_override_{symbol}_{index}[%zero_index] : memref<1x!tsnet.string>");
+                Line($"memref.store {cleared.Name}, %capture_defined_{symbol}_{index}[%zero_index] : memref<1xi1>");
+            }
+        }
+
+        Value WriteRegExpCapture(Node assignment, uint index)
         {
             var target = N(assignment.left);
             var receiver = Expression(target.left);
@@ -241,10 +267,11 @@ internal sealed partial class MlirFrontend
             if (value.Addition != null) value = Convert(value, "!tsnet.string", assignment);
             if (value.Type != "!tsnet.string")
                 throw RejectTyped(assignment, "A typed capture needs a string or undefined");
-            Effect("__tsnet_match_require_capture_write", receiver);
-            Line($"memref.store {value.Name}, %capture_override_{symbol}[%zero_index] : memref<1x!tsnet.string>");
-            Line($"memref.store {Defined(value).Name}, %capture_defined_{symbol}[%zero_index] : memref<1xi1>");
-            Line($"memref.store {Boolean(true).Name}, %capture_written_{symbol}[%zero_index] : memref<1xi1>");
+            if (index == 0) Effect("__tsnet_match_require_capture_write", receiver);
+            else Effect("__tsnet_match_require_numbered_capture_write", receiver, Constant(index));
+            Line($"memref.store {value.Name}, %capture_override_{symbol}_{index}[%zero_index] : memref<1x!tsnet.string>");
+            Line($"memref.store {Defined(value).Name}, %capture_defined_{symbol}_{index}[%zero_index] : memref<1xi1>");
+            Line($"memref.store {Boolean(true).Name}, %capture_written_{symbol}_{index}[%zero_index] : memref<1xi1>");
             return value;
         }
 
@@ -258,28 +285,27 @@ internal sealed partial class MlirFrontend
             return member switch
             {
                 MlirCapturePlan.RegExpMatchMember.Index => Call("__tsnet_match_index", "f64", receiver),
-                MlirCapturePlan.RegExpMatchMember.Length => Call("__tsnet_match_length", "f64", receiver),
+                MlirCapturePlan.RegExpMatchMember.Length => ReadLength(),
                 _ => Call("__tsnet_match_input", "!tsnet.string", receiver)
             };
 
             Value ReadCapture(int keyId)
             {
                 int symbol = N(node.left).symbol;
-                if (owner.captures.MutableRegExpWholeCaptures.Contains(symbol) &&
-                    MlirCapturePlan.IsWholeRegExpCapture(keyId, C))
+                if (MlirCapturePlan.RegExpCaptureIndex(keyId, C) is uint index &&
+                    owner.captures.MutableRegExpCaptures.TryGetValue(symbol, out var indices) && indices.Contains(index))
                 {
-                    var written = Instruction($"memref.load %capture_written_{symbol}[%zero_index] : memref<1xi1>", "i1");
-                    return Merge(written, ReadOverride, ReadOriginal, node);
+                    return Merge(CaptureWritten(symbol, index), () => ReadOverride(index), ReadOriginal, node);
                 }
                 return ReadOriginal();
 
-                Value ReadOverride()
+                Value ReadOverride(uint index)
                 {
                     var value = Instruction(
-                        $"memref.load %capture_override_{symbol}[%zero_index] : memref<1x!tsnet.string>", "!tsnet.string");
+                        $"memref.load %capture_override_{symbol}_{index}[%zero_index] : memref<1x!tsnet.string>", "!tsnet.string");
                     value = value with
                     {
-                        Defined = Instruction($"memref.load %capture_defined_{symbol}[%zero_index] : memref<1xi1>", "i1").Name
+                        Defined = Instruction($"memref.load %capture_defined_{symbol}_{index}[%zero_index] : memref<1xi1>", "i1").Name
                     };
                     return captureLength ? StringLength(value) : value;
                 }
@@ -293,6 +319,26 @@ internal sealed partial class MlirFrontend
                         : Unpack(Call("__tsnet_match_capture", "!tsnet.optional_string", receiver, key));
                 }
             }
+
+            Value ReadLength()
+            {
+                var length = Call("__tsnet_match_length", "f64", receiver);
+                int symbol = N(node.left).symbol;
+                if (!owner.captures.MutableRegExpCaptures.TryGetValue(symbol, out var indices)) return length;
+                foreach (uint index in indices)
+                {
+                    if (index == 0) continue;
+                    var extent = Constant((double)index + 1);
+                    var larger = Instruction($"arith.cmpf olt, {length.Name}, {extent.Name} : f64", "i1");
+                    var written = CaptureWritten(symbol, index);
+                    var extend = Instruction($"arith.andi {larger.Name}, {written.Name} : i1", "i1");
+                    length = Instruction($"arith.select {extend.Name}, {extent.Name}, {length.Name} : f64", "f64");
+                }
+                return length;
+            }
         }
+
+        Value CaptureWritten(int symbol, uint index) =>
+            Instruction($"memref.load %capture_written_{symbol}_{index}[%zero_index] : memref<1xi1>", "i1");
     }
 }

@@ -222,6 +222,7 @@ internal static partial class MlirAssemblyEmitter
                 "Present" => Signature(Kind.Boolean, Kind.RegExpMatch),
                 "RequireIterable" => Signature(Kind.Void, Kind.RegExpMatch),
                 "RequireWholeCaptureWrite" => Signature(Kind.Void, Kind.RegExpMatch),
+                "RequireCaptureWrite" => Signature(Kind.Void, Kind.RegExpMatch, Kind.Double),
                 "Length" or "Index" => Signature(Kind.Double, Kind.RegExpMatch),
                 "Input" => Signature(Kind.String, Kind.RegExpMatch),
                 "Capture" => Signature(Kind.OptionalString, Kind.RegExpMatch, Kind.Number),

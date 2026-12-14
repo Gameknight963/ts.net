@@ -546,6 +546,7 @@ try {
         'mlir-typed-regexp-destructuring','mlir-typed-regexp-destructuring-iterator',
         'mlir-typed-regexp-guard-assignment','mlir-typed-regexp-guard-assignment-early-read',
         'mlir-typed-regexp-capture-write','mlir-typed-regexp-capture-write-alias',
+        'mlir-typed-regexp-numbered-capture-write','mlir-typed-regexp-capture-write-from-alias',
         'mlir-typed-string-match-record-arguments','mlir-typed-string-match-record-global','mlir-typed-string-match-record-replaced',
         'mlir-typed-string-match-linked-rules','mlir-typed-string-match-linked-sticky',
         'mlir-typed-regexp-match-fallbacks','mlir-typed-regexp-match-fallbacks-mixed',
@@ -678,6 +679,7 @@ try {
                 'mlir-typed-regexp-destructuring-iterator',
                 'mlir-typed-regexp-guard-assignment-early-read',
                 'mlir-typed-regexp-capture-write-alias',
+                'mlir-typed-regexp-capture-write-from-alias',
                 'mlir-typed-string-match-record-global','mlir-typed-string-match-record-replaced',
                 'mlir-typed-string-match-linked-sticky',
                 'mlir-typed-regexp-match-fallbacks-mixed',
@@ -2712,6 +2714,18 @@ try {
             dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
             if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
                 throw 'Default and typed-only compilation emitted different guarded match assignments'
+            }
+        }
+        if($fixture -eq 'mlir-typed-regexp-numbered-capture-write'){
+            $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
+            if($typedOutput -notmatch 'func.call @__tsnet_match_require_numbered_capture_write\(' -or
+                $typedOutput -notmatch 'memref.store [^\r\n]*%capture_override_\d+_4294967294\[' -or
+                $typedOutput -match 'func.call @__tsnet_(property_get|property_set|method_)'){
+                throw 'Expected numbered capture writes to use typed local storage'
+            }
+            dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
+            if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
+                throw 'Default and typed-only compilation emitted different numbered capture writes'
             }
         }
         if($fixture -eq 'mlir-typed-regexp-capture-write'){
