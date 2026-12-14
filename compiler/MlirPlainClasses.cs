@@ -78,7 +78,7 @@ internal sealed partial class MlirPlainClasses
     internal readonly Dictionary<int, int> StaticMethodAliasClasses = [];
     internal readonly HashSet<int> StaticGettersNeedingReturnTypes = [];
 
-    internal void ValidateClassFieldConstructions()
+    internal void ValidateClassFieldConstructions(Compiler c, MlirCapturePlan captures)
     {
         if (unclaimedClassFieldConstructions.Count != 0)
             throw new MlirTypedRejectionException("Dynamic code is disabled. A class field needs a proven class layout.");
@@ -87,6 +87,20 @@ internal sealed partial class MlirPlainClasses
             !requiredLinkedWrites.IsSubsetOf(provedLinkedWriteValues) ||
             !requiredLinkedConstructions.All(Constructions.ContainsKey))
             throw new MlirTypedRejectionException("Dynamic code is disabled. A linked class field needs a proven class layout.");
+        if (requiredMethodArgumentSites.Count != 0)
+        {
+            var incoming = RecordIncomingEdges(c);
+            var methodCalls = ClassMethodCalls.ToLookup(call => Calls[call]);
+            foreach (var (method, auditedCalls) in requiredMethodArgumentSites)
+                if (!Methods.Contains(method) || !auditedCalls.Where(Live).ToHashSet().SetEquals(methodCalls[method].Where(Live)))
+                    throw new MlirTypedRejectionException("Dynamic code is disabled. A class method argument needs a proven class layout at every call.");
+
+            bool Live(int call)
+            {
+                int callee = get_node(call, c).left;
+                return !captures.IsOmittedStackCaptureRead(callee) && !captures.InEarlyDeadBranch(callee, c, incoming);
+            }
+        }
     }
     internal static bool ReadOnlyUse(int id, Compiler c, Vector<int> parents, bool stopAtOuterProperty = false)
     {
@@ -251,10 +265,15 @@ internal sealed partial class MlirPlainClasses
                     ReadClassDefinition(call) is { Class: { third: 0 } } definition)
                     definitions.Add(binding.symbol, definition);
             }
-            linked = FindLinkedClassFields(c, captures, definitions, SoleFunction, incoming);
+            linked = FindClassUses(c, captures, definitions, SoleFunction, names, incoming);
             requiredLinkedClasses.UnionWith(linked.Classes);
             requiredLinkedWrites.UnionWith(linked.Writes.Keys);
         }
+        ILookup<int, (RootCallSites Sites, int Index)> classMethodSites = null;
+        ILookup<int, (RootCallSites Sites, int Index)> ClassMethodSites() =>
+            classMethodSites ??= linked.MethodSites
+                .SelectMany(sites => sites.Calls.Select((call, index) => (call, sites, index)))
+                .ToLookup(entry => entry.call, entry => (entry.sites, entry.index));
         void SelectCandidate(int id)
         {
             if (attempted.Add(id)) SelectClass(id);
@@ -1400,6 +1419,7 @@ internal sealed partial class MlirPlainClasses
             var helperArguments = new HashSet<int>();
             var constructorHelperCalls = new HashSet<int>();
             var linkedWriteValues = new HashSet<int>();
+            var methodArgumentSites = new Dictionary<int, int[]>();
 
             bool BindMethodCall(int propertyId, int functionId, bool strict, out int callId)
             {
@@ -1432,6 +1452,8 @@ internal sealed partial class MlirPlainClasses
                         localInstances.Contains(value.symbol) || helperParameters.ContainsKey(value.symbol)))) return false;
 
                 var witnesses = ClosedHelperSites()[call];
+                bool methodCall = !witnesses.Any();
+                if (methodCall) witnesses = ClassMethodSites()[call];
                 if (witnesses.Count() != 1) return false;
                 var (sites, index) = witnesses.Single();
                 int position = Array.IndexOf(sites.Arguments[index], argument);
@@ -1448,6 +1470,7 @@ internal sealed partial class MlirPlainClasses
                 if (helperParameters.TryAdd(symbol, sites.Arguments.Select(actuals => actuals[position]).ToArray()))
                     pendingHelperParameters.Enqueue(symbol);
                 helperArguments.Add(argument);
+                if (methodCall) methodArgumentSites.TryAdd(sites.Function.symbol, sites.Calls);
                 if (ownReceiver && IsName(value.left, constructorReceiver)) constructorHelperCalls.Add(call);
                 return true;
             }
@@ -1802,6 +1825,8 @@ internal sealed partial class MlirPlainClasses
                 .ToHashSet();
             Field[] layout = fields.Values.Where(field => !constantFields.Contains(field)).ToArray();
             if (arrayCallbackFields.Values.Any(targets => !arrayCallbackCalls.ContainsValue(targets))) return;
+            foreach (var (method, sites) in methodArgumentSites)
+                requiredMethodArgumentSites.TryAdd(method, sites);
             if (nominal)
             {
                 LinkedClassLayouts.Add(layout, nominalSymbol);

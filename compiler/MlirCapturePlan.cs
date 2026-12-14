@@ -456,7 +456,7 @@ internal sealed partial class MlirCapturePlan
             }
             else if (omittedGuards == null && result.Enabled && result.FindGetterBranches(c) is { Count: > 0 } proved)
                 return Create(c, typedModuleStorage, proved);
-            result.PlainClasses.ValidateClassFieldConstructions();
+            result.PlainClasses.ValidateClassFieldConstructions(c, result);
             // A dead getter branch can prevent the first plan from typing a list.
             result.ValidateScheduledListCallbacks(c);
             if (result.pendingScheduledArrayParameters.Count != 0)

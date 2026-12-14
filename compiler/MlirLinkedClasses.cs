@@ -10,6 +10,7 @@ internal sealed partial class MlirPlainClasses
     readonly HashSet<int> provedLinkedWriteValues = [];
     readonly HashSet<int> requiredLinkedReads = [];
     readonly HashSet<int> requiredLinkedConstructions = [];
+    readonly Dictionary<int, int[]> requiredMethodArgumentSites = [];
 
     internal static string LinkedClassStorage(int symbol) => $"!tsnet.clr_class<\"class{symbol}\">";
 
@@ -21,17 +22,19 @@ internal sealed partial class MlirPlainClasses
         internal readonly Dictionary<(int Class, int Name), LinkedField> Fields = [];
         internal readonly Dictionary<int, LinkedField> Writes = [];
         internal readonly Dictionary<int, LinkedField> Reads = [];
+        internal RootCallSites[] MethodSites = [];
     }
 
-    static LinkedClassPlan FindLinkedClassFields(Compiler c, MlirCapturePlan captures,
-        Dictionary<int, ClassDefinition> classes, Func<int, int> soleFunction, int[] incoming)
+    static LinkedClassPlan FindClassUses(Compiler c, MlirCapturePlan captures,
+        Dictionary<int, ClassDefinition> classes, Func<int, int> soleFunction, ILookup<int, int> names, int[] incoming)
     {
         Node N(int id) => id == 0 ? default : get_node(id, c);
         var plan = new LinkedClassPlan();
-        if (classes.Count < 2) return plan;
+        if (classes.Count == 0) return plan;
         var declaredFields = new Dictionary<(int Class, int Name), Node>();
         var initializers = new Dictionary<(int Class, int Name), int>();
         var receivers = new Dictionary<int, int>();
+        var instanceMethods = new Dictionary<(int Class, int Name), int>();
         foreach (var (symbol, definition) in classes)
         {
             var fields = N(N(definition.Fields).left);
@@ -51,14 +54,17 @@ internal sealed partial class MlirPlainClasses
                 var method = N(id);
                 if (method is not { kind: NodeKind.Property, name: not 0, left: not 0,
                     right: 0, third: 0, fourth: 0, children: 0, constant: false }) continue;
-                RegisterReceiver(soleFunction(method.left));
+                int function = soleFunction(method.left);
+                if (function == 0) continue;
+                instanceMethods.TryAdd((symbol, method.name), function);
+                RegisterReceiver(function);
             }
 
-            bool RegisterReceiver(int id)
+            void RegisterReceiver(int id)
             {
                 var function = N(id);
-                if (function.fourth == 0 || function.fourth != function.children) return false;
-                return receivers.TryAdd(N(function.fourth).symbol, symbol);
+                if (function.fourth != 0 && function.fourth == function.children)
+                    receivers.TryAdd(N(function.fourth).symbol, symbol);
             }
         }
         int Owner(int id)
@@ -72,7 +78,7 @@ internal sealed partial class MlirPlainClasses
         bool FieldRead(Node node) => node is
             { kind: NodeKind.Property, name: not 0, left: not 0, right: 0, third: 0, fourth: 0, children: 0 };
 
-        var assignments = Enumerable.Range(1, incoming.Length - 1)
+        var assignments = classes.Count < 2 ? [] : Enumerable.Range(1, incoming.Length - 1)
             .Where(id => incoming[id] == 1 && MlirCapturePlan.PlainAssignment(N(id), c)).ToArray();
         foreach (int id in assignments)
         {
@@ -88,8 +94,6 @@ internal sealed partial class MlirPlainClasses
                 return new();
             initializers.TryAdd((owner, destination.name), target.symbol);
         }
-        if (initializers.Count == 0) return new();
-
         // An allocation and an observed assignment of the exact owning receiver
         // propose the two field types. SelectClass still checks every use.
         foreach (int id in assignments)
@@ -109,8 +113,6 @@ internal sealed partial class MlirPlainClasses
             plan.Classes.Add(target);
             plan.Writes.Add(id, plan.Fields[(target, backlink.name)]);
         }
-        if (plan.Classes.Count == 0) return new();
-
         var constructedBindings = new Dictionary<int, int>();
         foreach (var group in captures.Declarations.Values.ToLookup(binding => binding.Storage.symbol))
         {
@@ -121,11 +123,12 @@ internal sealed partial class MlirPlainClasses
             int target = ConstructedClass(N(binding.Source.left));
             if (target != 0) constructedBindings.Add(group.Key, target);
         }
-        for (int id = 1; id < incoming.Length; id++)
-        {
-            if (incoming[id] != 1 || !FieldRead(N(id))) continue;
-            if (Link(id) is {} link) plan.Reads.Add(id, link);
-        }
+        if (plan.Classes.Count != 0)
+            for (int id = 1; id < incoming.Length; id++)
+            {
+                if (incoming[id] != 1 || !FieldRead(N(id))) continue;
+                if (Link(id) is {} link) plan.Reads.Add(id, link);
+            }
         foreach (int id in assignments)
         {
             var assignment = N(id);
@@ -133,6 +136,7 @@ internal sealed partial class MlirPlainClasses
                 KnownInstanceClass(assignment.right) == link.Target)
                 plan.Writes.TryAdd(id, link);
         }
+        if (instanceMethods.Count != 0) plan.MethodSites = FindMethodSites().ToArray();
         return plan;
 
         bool AddField(int symbol, int name, int target)
@@ -147,7 +151,7 @@ internal sealed partial class MlirPlainClasses
         {
             var target = N(node.left);
             return node.kind == NodeKind.Construct && target.kind == NodeKind.Name &&
-                plan.Classes.Contains(target.symbol) ? target.symbol : 0;
+                classes.ContainsKey(target.symbol) ? target.symbol : 0;
         }
 
         int KnownInstanceClass(int source)
@@ -165,6 +169,34 @@ internal sealed partial class MlirPlainClasses
             int owner = KnownInstanceClass(read.left);
             if (owner == 0) owner = Link(read.left)?.Target ?? 0;
             return plan.Fields.GetValueOrDefault((owner, read.name));
+        }
+
+        IEnumerable<RootCallSites> FindMethodSites()
+        {
+            var references = new Dictionary<int, List<int>>();
+            for (int id = 1; id < incoming.Length; id++)
+            {
+                var call = N(id);
+                if (call.kind != NodeKind.Call || incoming[id] != 1 || call.children == 0 ||
+                    call.right != 0 || call.third != 0 || call.fourth != 0) continue;
+                var member = N(call.left);
+                if (!FieldRead(member)) continue;
+                int owner = KnownInstanceClass(member.left);
+                if (owner == 0 && plan.Reads.TryGetValue(member.left, out var target)) owner = target.Target;
+                if (!instanceMethods.TryGetValue((owner, member.name), out int methodId)) continue;
+                if (!references.TryGetValue(methodId, out var sites)) references.Add(methodId, sites = []);
+                sites.Add(call.left);
+            }
+            foreach (var (id, sites) in references)
+            {
+                var method = N(id);
+                if (method.right != 0 || method.internal_continuation) continue;
+                int first = method.fourth == 0 ? method.children : N(method.fourth).next;
+                if (OrdinaryCallSites(c, captures, method.symbol, method with { children = first }, names, incoming,
+                    canOmit: parameter => CanOmitMethodParameter(parameter, c) || DefaultMethodOptions(parameter, c),
+                    supportsDefault: parameter => DefaultMethodOptions(parameter, c), references: sites) is {} calls)
+                    yield return calls;
+            }
         }
     }
 }
