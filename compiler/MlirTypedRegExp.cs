@@ -72,7 +72,8 @@ internal sealed partial class MlirCapturePlan
     static int RegExpConstructionOrigin(int id, Compiler c,
         ILookup<int, KeyValuePair<int, MlirLexicalBinding>> declarations,
         Dictionary<int, MlirPlainClasses.Field> reads, Dictionary<int, MlirPlainClasses.Field[]> literals,
-        Dictionary<int, MlirPlainClasses.LiteralInitializer[]> initializers)
+        Dictionary<int, MlirPlainClasses.LiteralInitializer[]> initializers,
+        Func<MlirPlainClasses.Field, bool> acceptField = null)
     {
         // A shared layout does not prove that two regex values have the same flags.
         var visited = new HashSet<int>();
@@ -82,6 +83,7 @@ internal sealed partial class MlirCapturePlan
             if (node.kind == NodeKind.Construct) return id;
             if (reads.TryGetValue(id, out var field) && field.Storage == RegExpStorage)
             {
+                if (acceptField != null && !acceptField(field)) return 0;
                 int literal = ConstInitializer(get_node(node.left, c));
                 if (!literals.TryGetValue(literal, out var fields) ||
                     initializers.TryGetValue(literal, out var steps) &&

@@ -40,6 +40,7 @@ internal sealed partial class MlirCapturePlan
         var declarations = Declarations.ToLookup(pair => pair.Value.Storage.symbol);
         var incoming = MlirPlainClasses.RecordIncomingEdges(c);
         var selected = new Dictionary<int, MlirPlainClasses.ClosureObject>();
+        var replacementKeys = new Dictionary<int, HashSet<byte>>();
 
         bool IsReplacementOperand(int id)
         {
@@ -134,7 +135,13 @@ internal sealed partial class MlirCapturePlan
             StaticCallbacks.Add(source.symbol);
             Captured.Remove(source.symbol);
             foreach (int use in uses) ReplacementCallbacks.Add(use, callback);
+
+            int key = N(callback.children).symbol;
+            if (SafeScalarUses(key, number: false) && ReplacementMatchKeys(uses, c, declarations) is {} keys)
+                replacementKeys.Add(key, keys);
         }
+
+        PlanReplacementLookupTables(moduleDeclarations, replacementKeys, names, incoming, c);
 
         foreach (int id in arrows)
         {

@@ -8,7 +8,7 @@ internal sealed partial class MlirPlainClasses
     internal readonly HashSet<int> ComputedRecordFieldIndices = [];
     internal readonly Dictionary<int, Field[]> RecordFieldSelections = [];
 
-    void PublishSelection(int read, Field[] fields)
+    internal void PublishSelection(int read, Field[] fields)
     {
         Reads.Add(read, fields[0]);
         RecordFieldSelections.Add(read, fields);

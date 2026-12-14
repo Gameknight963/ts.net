@@ -97,3 +97,22 @@ function markUnescapedPipes(row: string): string {
 const bytes = new Uint8Array([1, 2]);
 console.log(bytes[0], Array.isArray(bytes));
 console.log(markUnescapedPipes("|\\|\\\\|"), markUnescapedPipes("\ud83d\ude00|"));
+
+const entityFor = (character: string): string => entities[character];
+try { console.log("<".replace(/[<>]/g, entityFor)); }
+catch { console.log("uninitialized entity table"); }
+
+const entities: Record<string, string> = {
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#39;",
+};
+const entityPatterns = {
+    all: /[&<>"']/g,
+    raw: /[<>"']|&(?!(#\d{1,7}|#[Xx][a-fA-F0-9]{1,6}|\w+);)/g,
+};
+console.log("<&> \"a\" 'b' &amp; &#x26; &plain".replace(entityPatterns.all, entityFor));
+console.log("<&> \"a\" 'b' &amp; &#x26; &plain".replace(entityPatterns.raw, entityFor));
+console.log("unchanged".replace(entityPatterns.raw, entityFor));
