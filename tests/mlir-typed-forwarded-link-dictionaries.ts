@@ -1,7 +1,8 @@
 export {};
 
 type Token = { text: string };
-type Links = Record<string, { href: string; title: string }>;
+type Link = { href: string; title: string };
+type Links = Record<string, Link>;
 type Tokens = Token[] & { links: Links };
 
 function store(links: Links, label: string, href: string, remaining: number): void {
@@ -12,14 +13,22 @@ function store(links: Links, label: string, href: string, remaining: number): vo
     links[label] = { href, title: "reference" };
 }
 
+function outputLink(link: Link | undefined): string {
+    if (!link) return "missing";
+    return link.title === "" ? "empty title " + link.href : link.href + " " + link.title;
+}
+
+function observed(field: string, value: string): string {
+    console.log(field);
+    return value;
+}
+
 class Tokenizer {
     reflink(label: string, links: Links): string {
-        if (label === "__proto__") {
-            const link = links["__proto__"];
-            return link ? link.href : "missing";
-        }
+        if (label === "__proto__") return outputLink(links["__proto__"]);
         const link = links[label];
-        return link ? link.href : "missing";
+        const selected = link;
+        return outputLink(selected);
     }
 }
 
@@ -53,3 +62,4 @@ second.add("__proto__", "/second");
 first.add("reference", "/path");
 console.log(first.href("__proto__"), second.href("__proto__"), first.href("reference"));
 console.log(first.owns("reference"), second.owns("reference"), second.href("reference"));
+console.log(outputLink({ title: observed("title", ""), href: observed("href", "/inline") }));

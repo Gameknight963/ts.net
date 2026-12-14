@@ -76,7 +76,17 @@ internal sealed partial class MlirPlainClasses
             var fieldsByName = layout.ToDictionary(field => field.Name);
             var fieldReads = new Dictionary<int, Field>();
             var lookupBindings = new HashSet<int>();
-            if (!reads.All(UseLookup)) continue;
+            var entryValues = new HashSet<int>();
+            var requiredEntryArguments = new HashSet<int>();
+            var entryArguments = new Dictionary<int, Field[]>();
+            var pendingEntries = new Queue<int>(reads);
+            while (pendingEntries.TryDequeue(out int entry))
+                if (entryValues.Add(entry) && !UseEntry(entry))
+                {
+                    valid = false;
+                    break;
+                }
+            if (!valid || !requiredEntryArguments.All(CheckEntryArgument)) continue;
 
             var mapLayout = new TupleMapLayout(layout, Ordered: false);
             TupleMapCreations.Add(initializer, mapLayout);
@@ -101,6 +111,7 @@ internal sealed partial class MlirPlainClasses
                 captures.Captured.Remove(symbol);
             }
             foreach (var (id, fields) in entries) RecordLiterals.Add(id, fields);
+            foreach (var (id, fields) in entryArguments) RecordLiterals.Add(id, fields);
             foreach (int local in lookupBindings) LocalInstances.Add(local, layout);
             foreach (var (id, field) in fieldReads) Reads.Add(id, field);
             NullableRecordBindings.UnionWith(lookupBindings);
@@ -142,15 +153,25 @@ internal sealed partial class MlirPlainClasses
                 if (incoming[parent] != 1 || N(Parent(parent)) is not { kind: NodeKind.Expression } statement ||
                     statement.left != parent || !MlirCapturePlan.PlainAssignment(use, c) ||
                     incoming[use.right] != 1 || RecordLiterals.ContainsKey(use.right) ||
-                    LiteralFields(use.right, c, leafStorage: StringFieldStorage) is not {} fields) return false;
-                entries.Add(use.right, fields.Select(field => field.Storage == "!tsnet.string"
-                    ? field with { Storage = "!tsnet.optional_string" } : field).ToArray());
+                    EntryFields(use.right) is not {} fields) return false;
+                entries.Add(use.right, fields);
                 writes.Add(parent);
                 return true;
             }
 
             bool ForwardMap(int call, int reference)
             {
+                if (!ForwardedParameter(call, reference, out int target, out var arguments)) return false;
+                requiredArguments.UnionWith(arguments);
+                if (parameters.Add(target))
+                    foreach (int use in names[target]) pending.Enqueue(use);
+                return true;
+            }
+
+            bool ForwardedParameter(int call, int reference, out int target, out IEnumerable<int> arguments)
+            {
+                target = 0;
+                arguments = null;
                 callArguments ??= MapCallArguments(FindRootCallSites(c, captures, names,
                         ids.Where(id => N(id).kind == NodeKind.FunctionValue).ToLookup(id => N(id).symbol), incoming)
                     .Concat(ClosedClassCallSites(c, captures, names, incoming))).ToLookup(site => site.Call);
@@ -160,8 +181,8 @@ internal sealed partial class MlirPlainClasses
                 if (position < 0) return false;
                 int parameter = CallbackNodes(c, group.Function.children).ElementAt(position);
                 var formal = N(parameter);
-                int target = formal.symbol;
-                if (formal.constant || !OrdinaryForwardingParameter(formal) || formal.type == 0 ||
+                target = formal.symbol;
+                if (target == 0 || formal.constant || !OrdinaryForwardingParameter(formal) || formal.type == 0 ||
                     get_type(formal.type, c).kind is not (TypeKind.Shape or TypeKind.Any) ||
                     !captures.Declarations.TryGetValue(parameter, out var lexical) || !lexical.IsParameter ||
                     declarationCounts[target].Count() != 1 || captures.Captured.Contains(target) ||
@@ -170,38 +191,54 @@ internal sealed partial class MlirPlainClasses
                     captures.TypedCallbackBindings.ContainsKey(target) || captures.ClosedScalarParameters.ContainsKey(target) ||
                     TupleMaps.ContainsKey(target) || LocalInstances.ContainsKey(target) || Lists.ContainsKey(target) ||
                     OptionalRecordParameters.Contains(target) || DefaultRecordParameters.Contains(target)) return false;
-                requiredArguments.UnionWith(group.Arguments.Select(arguments => arguments[position]));
-                if (parameters.Add(target))
-                    foreach (int use in names[target]) pending.Enqueue(use);
+                arguments = group.Arguments.Select(actuals => actuals[position]);
                 return true;
             }
 
-            bool UseLookup(int id)
+            bool CheckEntryArgument(int id)
             {
-                if (UseEntry(id)) return true;
-                int variable = Parent(id);
-                if (N(variable) is not { kind: NodeKind.Variable, constant: true, symbol: not 0 } local ||
-                    local.left != id || !captures.Declarations.TryGetValue(variable, out var declared) ||
-                    declared.IsVar || declared.IsParameter || captures.Captured.Contains(local.symbol) ||
-                    declarationCounts[local.symbol].Count() != 1 || LocalInstances.ContainsKey(local.symbol) ||
-                    Instances.ContainsKey(local.symbol)) return false;
-                if (!names[local.symbol].All(read => Precedes(variable, read, declared.Scope == 0) && UseEntry(read)))
-                    return false;
-                return lookupBindings.Add(local.symbol);
+                if (entryValues.Contains(id)) return true;
+                if (id == 0 || incoming[id] != 1 || N(id).kind != NodeKind.Object) return false;
+                if (RecordLiterals.TryGetValue(id, out var published)) return SameFieldLayout(layout, published);
+                if (EntryFields(id) is not {} fields || !SameFieldLayout(layout, fields)) return false;
+                return entryArguments.TryAdd(id, fields);
             }
 
             bool UseEntry(int id)
             {
                 if (incoming[id] != 1) return false;
-                if (RecordPresenceTest(id, c, captures.Parents).Condition != 0) return true;
+                if (IsTruthRead(id, c, captures.Parents, incoming)) return true;
                 int member = Parent(id);
                 var read = N(member);
+                if (read is { kind: NodeKind.Variable, constant: true, symbol: not 0 } local && local.left == id)
+                {
+                    if (!captures.Declarations.TryGetValue(member, out var declared) || declared.IsVar ||
+                        declared.IsParameter || captures.Captured.Contains(local.symbol) ||
+                        declarationCounts[local.symbol].Count() != 1 || LocalInstances.ContainsKey(local.symbol) ||
+                        Instances.ContainsKey(local.symbol) || TupleMaps.ContainsKey(local.symbol) ||
+                        !names[local.symbol].All(reference => Precedes(member, reference, declared.Scope == 0)) ||
+                        !lookupBindings.Add(local.symbol)) return false;
+                    foreach (int reference in names[local.symbol]) pendingEntries.Enqueue(reference);
+                    return true;
+                }
+                if (read.kind == NodeKind.Call && read.left != id)
+                {
+                    if (!ForwardedParameter(member, id, out int parameter, out var arguments) ||
+                        parameters.Contains(parameter)) return false;
+                    requiredEntryArguments.UnionWith(arguments);
+                    if (lookupBindings.Add(parameter))
+                        foreach (int reference in names[parameter]) pendingEntries.Enqueue(reference);
+                    return true;
+                }
                 if (read.left != id || incoming[member] != 1 || Reads.ContainsKey(member) ||
                     !fieldsByName.TryGetValue(RecordReadName(read, c), out var field) ||
                     !ReadOnlyUse(member, c, captures.Parents, stopAtOuterProperty: true)) return false;
                 return fieldReads.TryAdd(member, field);
             }
         }
+
+        Field[] EntryFields(int id) => LiteralFields(id, c, leafStorage: StringFieldStorage)?.Select(field =>
+            field.Storage == "!tsnet.string" ? field with { Storage = "!tsnet.optional_string" } : field).ToArray();
 
         bool Precedes(int declaration, int use, bool module) => module
             ? captures.ModuleBindingPrecedes(declaration, use, incoming, c)
