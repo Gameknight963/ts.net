@@ -1,3 +1,4 @@
+using Tsnet.Mlir;
 using static Tsnet.Compiler.CompilerFunctions;
 
 namespace Tsnet.Compiler;
@@ -29,6 +30,7 @@ internal sealed partial class MlirCapturePlan
     internal readonly Dictionary<int, (MlirPlainClasses.RecordVariantRead Plan, int[] Slots)> GuardedRegExpReads = [];
     internal readonly HashSet<int> StringRegExpMatches = [];
     internal readonly HashSet<int> StringRegExpSearches = [];
+    internal readonly Dictionary<int, int> RegExpReplacementsNeedingStringFields = [];
     internal readonly HashSet<int> RegExpMatchBindings = [];
     internal readonly HashSet<int> NullableRegExpMatchChoices = [];
     internal readonly HashSet<int> MutableRegExpWholeCaptures = [];
@@ -41,6 +43,24 @@ internal sealed partial class MlirCapturePlan
 
     internal bool IsRegExpStringRead(int id) => RegExpMatchReads.TryGetValue(id, out var member) &&
         member is RegExpMatchMember.Capture or RegExpMatchMember.OptionalCapture or RegExpMatchMember.Input;
+
+    void ValidateRegExpReplacementFields(Compiler c)
+    {
+        foreach (var (call, read) in RegExpReplacementsNeedingStringFields)
+        {
+            if (PlainClasses.Reads.GetValueOrDefault(read) is not
+                { Storage: "!tsnet.string" or "!tsnet.optional_string", MethodSymbol: 0, StoredClosure: 0, Alternative: null } ||
+                PlainClasses.RecordFieldSelections.ContainsKey(read) || PlainClasses.RecordChoiceReads.ContainsKey(read) ||
+                PlainClasses.RecordVariantReads.ContainsKey(read) || PlainClasses.InstanceGetterReads.ContainsKey(read) ||
+                PlainClasses.StaticGetterReads.ContainsKey(read) || PlainClasses.Calls.ContainsKey(call) ||
+                PlainClasses.StaticMethodCalls.ContainsKey(call) || RecordClosureCalls.ContainsKey(call))
+            {
+                var token = get_token(get_node(call, c).token, c);
+                throw new MlirTypedRejectionException(
+                    $"Dynamic code is disabled. A regex replacement needs a proven string field at {token.line}:{token.column}.");
+            }
+        }
+    }
 
     internal static bool IsWholeRegExpCapture(int id, Compiler c) =>
         id != 0 && get_node(id, c) is { kind: NodeKind.Number } index &&
@@ -235,6 +255,7 @@ internal sealed partial class MlirCapturePlan
         var storedClosureSites = new Dictionary<int, List<int>>();
         var waitingArguments = new Queue<(int Call, int Value, MlirPlainClasses.Field[] Layout)>();
         var methodArguments = new List<(int Call, int Value, MlirPlainClasses.Field[] Layout)>();
+        var replacementsNeedingStringFields = new Dictionary<int, int>();
         var arrayWork = new Queue<int>();
         var arrayValues = new HashSet<int>();
         var arrayBindings = new HashSet<int>();
@@ -278,7 +299,11 @@ internal sealed partial class MlirCapturePlan
                     if (!BindKnownArgument(argument.Call, argument.Value, argument.Layout)) return;
                     bound = true;
                 }
-                if (!bound) return;
+                // Resolve record methods first. A remaining replacement can use a field
+                // whose string layout will be proved by record selection.
+                if (!bound)
+                    while (waitingArguments.TryDequeue(out var argument))
+                        if (argument.Layout != null || !DeferStringReplacement(argument.Call, argument.Value)) return;
                 continue;
             }
             if (!values.Add(id)) continue;
@@ -409,7 +434,8 @@ internal sealed partial class MlirCapturePlan
         // arguments are being proved. Check each selected parameter against
         // the complete set before publishing any of the representations.
         foreach (var argument in methodArguments)
-            if (!BindKnownArgument(argument.Call, argument.Value, argument.Layout)) return;
+            if (!replacementsNeedingStringFields.ContainsKey(argument.Call) &&
+                !BindKnownArgument(argument.Call, argument.Value, argument.Layout)) return;
         if (pending.Count != 0 || recordWork.Count != 0 || arrayWork.Count != 0 || pendingRecordChoices.Count != 0) return;
         if (!arrayValues.IsSubsetOf(Reachable(arrayLiterals, arrayFlow))) return;
         foreach (var (method, sites) in recordMethodSites)
@@ -449,6 +475,8 @@ internal sealed partial class MlirCapturePlan
         foreach (var (read, slots) in guardedSlots) GuardedRegExpReads.Add(read, (guardedReads[read], slots));
         StringRegExpMatches.UnionWith(stringMatches);
         StringRegExpSearches.UnionWith(stringSearches);
+        foreach (var (call, receiver) in replacementsNeedingStringFields)
+            RegExpReplacementsNeedingStringFields.Add(call, receiver);
         RegExpWrites.UnionWith(writes);
         foreach (var (id, layout) in recordLiterals) PlainClasses.RecordLiterals.Add(id, layout);
         PlainClasses.RecordAssertions.UnionWith(recordAssertions);
@@ -692,16 +720,12 @@ internal sealed partial class MlirCapturePlan
 
         bool StringPatternArgument(Node call, int argument)
         {
-            if (call.children != argument || call.right != 0 || call.third != 0 || call.fourth != 0 ||
-                List(call.children).Any(id => N(id).kind == NodeKind.Spread)) return false;
-            var method = N(call.left);
-            if (method is not { kind: NodeKind.Property, left: not 0, right: 0, third: 0, fourth: 0, children: 0 } ||
-                !(is_text(method.name, "replace", c) || is_text(method.name, "split", c))) return false;
-            if (N(method.left).kind != NodeKind.Undefined && Scalar(method.left, TypeKind.String)) return true;
+            int receiver = StringPatternReceiver(call, argument, allowSplit: true);
+            if (receiver == 0) return false;
+            if (TypedString(receiver)) return true;
             int invocation = Parent(argument);
             if (PlainClasses.Calls.ContainsKey(invocation) || PlainClasses.StaticMethodCalls.ContainsKey(invocation) ||
                 recordMethodCalls.ContainsKey(invocation)) return false;
-            int receiver = method.left;
             // A closed record can prove a string even when the source field is typed as any.
             var field = recordReads.GetValueOrDefault(receiver) ?? PlainClasses.Reads.GetValueOrDefault(receiver);
             if (field is { Storage: "!tsnet.string" or "!tsnet.optional_string", Optional: false, OwnKeyFlag: 0,
@@ -709,6 +733,27 @@ internal sealed partial class MlirCapturePlan
                 !PlainClasses.InstanceGetterReads.ContainsKey(receiver) && !PlainClasses.StaticGetterReads.ContainsKey(receiver) &&
                 !PlainClasses.RecordVariantReads.ContainsKey(receiver)) return true;
             return RequireMatchCapture(receiver);
+        }
+
+        int StringPatternReceiver(Node call, int argument, bool allowSplit)
+        {
+            if (call.children != argument || call.right != 0 || call.third != 0 || call.fourth != 0 ||
+                List(call.children).Any(id => N(id).kind == NodeKind.Spread)) return 0;
+            var method = N(call.left);
+            return method is { kind: NodeKind.Property, left: not 0, right: 0, third: 0, fourth: 0, children: 0 } &&
+                (is_text(method.name, "replace", c) || allowSplit && is_text(method.name, "split", c)) ? method.left : 0;
+        }
+
+        bool DeferStringReplacement(int call, int argument)
+        {
+            int receiver = StringPatternReceiver(N(call), argument, allowSplit: false);
+            if (!values.Contains(argument) || incoming[call] != 1 || incoming[receiver] != 1 ||
+                N(receiver) is not { kind: NodeKind.Property, type: not 0, left: not 0, right: 0,
+                    third: 0, fourth: 0, children: 0 } field ||
+                get_type(field.type, c).kind != TypeKind.Any || MlirPlainClasses.RecordReadName(field, c) == 0 ||
+                !replacementsNeedingStringFields.TryAdd(call, receiver)) return false;
+            needsPresent.Add(argument);
+            return true;
         }
 
         bool TruthOnlyStringMatch(int id, int argument)

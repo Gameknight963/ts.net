@@ -602,6 +602,7 @@ try {
         'mlir-typed-returned-token-list-conflicting-store',
         'mlir-typed-returned-list-initializers','mlir-typed-returned-list-initializers-missing',
         'mlir-typed-regexp-string-field-replace','mlir-typed-regexp-string-field-replace-override',
+        'mlir-typed-regexp-list-field-replace','mlir-typed-regexp-list-field-replace-nonstring',
         'mlir-typed-saved-list-record','mlir-typed-saved-list-record-prototype','mlir-typed-saved-list-record-reassigned',
         'mlir-typed-saved-list-record-local-override',
         'mlir-typed-class-list-forwarded-record-results','mlir-typed-class-list-forwarded-record-results-missing',
@@ -740,6 +741,7 @@ try {
                 'mlir-typed-returned-token-list-conflicting-store',
                 'mlir-typed-returned-list-initializers-missing',
                 'mlir-typed-regexp-string-field-replace-override',
+                'mlir-typed-regexp-list-field-replace-nonstring',
                 'mlir-typed-saved-list-record-prototype','mlir-typed-saved-list-record-reassigned',
                 'mlir-typed-saved-list-record-local-override',
                 'mlir-typed-class-list-forwarded-record-results-missing',
@@ -2784,6 +2786,19 @@ try {
                 $typedOutput -notmatch 'func.call @__tsnet_read_string_index\(' -or
                 $typedOutput -match 'func.call @__tsnet_(construct\(|method_)'){
                 throw 'Expected typed regex replacement and numeric string reads'
+            }
+        }
+        if($fixture -eq 'mlir-typed-regexp-list-field-replace'){
+            $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
+            $replace=[regex]::Match($typedOutput,'(?ms)^  func\.func (?:private )?@hasBlankLine_f\d+\(.*?^  \}').Value
+            $calls=[regex]::Matches($replace,'func\.call @__tsnet_replace_regexp\(')
+            if($calls.Count -ne 2 -or $replace -notmatch '"tsnet\.clr_record_write"[^\r\n]+field = "\\74\\65\\78\\74"' -or
+                $typedOutput -match 'func.call @__tsnet_(method_|frame_)'){
+                throw 'Expected direct regex replacements on typed list fields'
+            }
+            dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
+            if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
+                throw 'Default and typed-only compilation emitted different field replacements'
             }
         }
         if($fixture -eq 'mlir-typed-regexp-string-field-replace'){

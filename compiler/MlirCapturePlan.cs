@@ -518,6 +518,7 @@ internal sealed partial class MlirCapturePlan
                 return Create(c, typedModuleStorage, proved, classVariants: classVariants,
                     classOmissions: classOmissions);
             result.PlainClasses.ValidateClassFieldConstructions(c, result);
+            result.ValidateRegExpReplacementFields(c);
             // A dead getter branch can prevent the first plan from typing a list.
             result.ValidateScheduledListCallbacks(c);
             if (result.pendingScheduledArrayParameters.Count != 0)

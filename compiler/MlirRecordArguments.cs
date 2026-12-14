@@ -2001,6 +2001,8 @@ internal sealed partial class MlirPlainClasses
             if (!fields.TryGetValue(N(write.left).name, out var field)) return false;
             if (NumericRecordFieldUpdate(write))
                 return field.Storage is "f64" or "!tsnet.number";
+            if (field.Storage is "!tsnet.string" or "!tsnet.optional_string" &&
+                captures.RegExpReplacementsNeedingStringFields.ContainsKey(write.right)) return true;
             var value = N(write.right);
             return field.Storage switch
             {
