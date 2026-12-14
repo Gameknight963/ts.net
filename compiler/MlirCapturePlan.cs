@@ -52,11 +52,12 @@ internal sealed partial class MlirCapturePlan
             foreach (var (symbol, slot) in layout) CellSlots.Add(symbol, slot);
     }
 
-    internal static MlirCapturePlan Create(Compiler c, bool typedModuleStorage = false)
-        => Create(c, typedModuleStorage, getterBranches: null);
+    internal static MlirCapturePlan Create(Compiler c, bool typedModuleStorage = false,
+        List<MlirFunctionVariants.ClassMethodVariant> classVariants = null)
+        => Create(c, typedModuleStorage, getterBranches: null, classVariants: classVariants);
 
     static MlirCapturePlan Create(Compiler c, bool typedModuleStorage, Dictionary<int, GetterBranch> getterBranches,
-        OmittedGuardReplay omittedGuards = null)
+        OmittedGuardReplay omittedGuards = null, List<MlirFunctionVariants.ClassMethodVariant> classVariants = null)
     {
         var parents = il_node_parents(c);
         var result = new MlirCapturePlan { Parents = parents };
@@ -330,7 +331,8 @@ internal sealed partial class MlirCapturePlan
             result.PlanIdentityCatches(c);
             result.PlanStaticBindings(c);
             result.FinalizeReturnedClosures();
-            result.PlainClasses.Select(c, result);
+            classVariants?.Clear();
+            result.PlainClasses.Select(c, result, variants: classVariants);
             result.PlanOptionProperties(c, classMethods: true);
             var provedOmissions = result.FindOmittedGuards(c);
             if (omittedGuards == null && provedOmissions.Keys.Any(result.Captured.Contains))
@@ -339,7 +341,7 @@ internal sealed partial class MlirCapturePlan
                 // Keep the original call witnesses so replay cannot justify its own pruning.
                 try
                 {
-                    return Create(c, typedModuleStorage, getterBranches, new(provedOmissions, result.optionBranches));
+                    return Create(c, typedModuleStorage, getterBranches, new(provedOmissions, result.optionBranches), classVariants);
                 }
                 catch (MlirTypedRejectionException)
                 {
@@ -416,7 +418,7 @@ internal sealed partial class MlirCapturePlan
             {
                 // A dead arm can prevent a captured value from getting typed storage.
                 if (result.FindGetterBranches(c) is { Count: > 0 } proved)
-                    return Create(c, typedModuleStorage, proved);
+                    return Create(c, typedModuleStorage, proved, classVariants: classVariants);
                 throw;
             }
             result.PlanLocalArrayParameters(c);
@@ -455,7 +457,7 @@ internal sealed partial class MlirCapturePlan
                         throw new MlirTypedRejectionException("Dynamic code is disabled. A constant getter needs closed dispatch.");
             }
             else if (omittedGuards == null && result.Enabled && result.FindGetterBranches(c) is { Count: > 0 } proved)
-                return Create(c, typedModuleStorage, proved);
+                return Create(c, typedModuleStorage, proved, classVariants: classVariants);
             result.PlainClasses.ValidateClassFieldConstructions(c, result);
             // A dead getter branch can prevent the first plan from typing a list.
             result.ValidateScheduledListCallbacks(c);

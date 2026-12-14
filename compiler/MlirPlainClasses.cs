@@ -162,7 +162,8 @@ internal sealed partial class MlirPlainClasses
         }
     }
 
-    internal void Select(Compiler c, MlirCapturePlan captures, bool beforeRegExp = false, bool ownedArrayLayoutsOnly = false)
+    internal void Select(Compiler c, MlirCapturePlan captures, bool beforeRegExp = false, bool ownedArrayLayoutsOnly = false,
+        List<MlirFunctionVariants.ClassMethodVariant> variants = null)
     {
         Node N(int id) => get_node(id, c);
         bool IsFieldName(int id)
@@ -265,7 +266,7 @@ internal sealed partial class MlirPlainClasses
                     ReadClassDefinition(call) is { Class: { third: 0 } } definition)
                     definitions.Add(binding.symbol, definition);
             }
-            linked = FindClassUses(c, captures, definitions, SoleFunction, names, incoming);
+            linked = FindClassUses(c, captures, definitions, SoleFunction, names, incoming, variants);
             requiredLinkedClasses.UnionWith(linked.Classes);
             requiredLinkedWrites.UnionWith(linked.Writes.Keys);
         }

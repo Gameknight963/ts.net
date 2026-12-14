@@ -8,7 +8,8 @@ using static CompilerFunctions;
 // Straight lowering only. Mutable bindings are entry-block allocas; MLIR's
 // existing promotion passes construct SSA and optimize them.
 internal sealed partial class MlirFrontend(Compiler compiler, bool generalStrings = false, bool noDynamic = false,
-    IReadOnlyDictionary<int, int> recordListPatterns = null)
+    IReadOnlyDictionary<int, int> recordListPatterns = null,
+    List<MlirFunctionVariants.ClassMethodVariant> classVariants = null)
 {
     IReadOnlyDictionary<int, int> RecordListPatterns => recordListPatterns;
     Compiler Source => compiler;
@@ -18,7 +19,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
     readonly Dictionary<int, Node> functions = [];
     readonly HashSet<int> adapters = [];
     readonly HashSet<int> compatibilityBooleanParameters = [];
-    readonly MlirCapturePlan captures = MlirCapturePlan.Create(compiler, typedModuleStorage: noDynamic);
+    readonly MlirCapturePlan captures = MlirCapturePlan.Create(compiler, typedModuleStorage: noDynamic, classVariants: classVariants);
     readonly HashSet<int> numericCells = [];
     readonly Dictionary<int, PrivateClassArrayPlan> packedArrays = [];
     readonly Dictionary<int, int> numberFieldMethods = [];
@@ -953,10 +954,12 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         bindings.Add("__tsnet_uint8_read_int_index", new("Tsnet.Runtime", "", "Js", "MlirReadByteOrZeroAtLong"));
         string assemblyName = Path.GetFileNameWithoutExtension(path);
         (string Source, byte[] Assembly) CompileCandidate(bool typed, bool general = false, string reason = null,
-            IReadOnlyDictionary<int, int> patterns = null)
+            IReadOnlyDictionary<int, int> patterns = null, List<MlirFunctionVariants.ClassMethodVariant> candidates = null,
+            IReadOnlyDictionary<int, int> redirects = null)
         {
             var frontend = new MlirFrontend(compiler, generalStrings: general, noDynamic: typed,
-                recordListPatterns: patterns);
+                recordListPatterns: patterns, classVariants: candidates);
+            CheckMethodVariants(frontend.captures);
             string lowered;
             try { lowered = frontend.Lower(); }
             catch (MlirTypedRejectionException) when (typed && patterns == null)
@@ -965,6 +968,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 if (routing == null) throw;
                 var normalized = new MlirFrontend(compiler, noDynamic: true);
                 if (!routing.PreservesCalls(normalized.captures)) throw;
+                CheckMethodVariants(normalized.captures);
                 lowered = normalized.Lower();
             }
             if (reason != null)
@@ -973,31 +977,48 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 ? MlirSession.TypedDefaultPipeline : pipeline;
             return (lowered, session.CompileAssembly(lowered, assemblyName, bindings, pipeline: candidatePipeline,
                 entryFunction: "__tsnet_body", useRuntimeEntry: !typed, noDynamic: typed));
+
+            void CheckMethodVariants(MlirCapturePlan plan)
+            {
+                if (redirects != null && redirects.Any(entry => !plan.PlainClasses.ClassMethodCalls.Contains(entry.Key) ||
+                    plan.PlainClasses.Calls.GetValueOrDefault(entry.Key) != entry.Value))
+                    throw new MlirTypedRejectionException("Dynamic code is disabled. A specialized call needs a proven class method.");
+            }
         }
 
-        (string Source, byte[] Assembly) CompileTyped()
+        (string Source, byte[] Assembly) CompileTyped(List<MlirFunctionVariants.ClassMethodVariant> candidates = null,
+            IReadOnlyDictionary<int, int> redirects = null)
         {
-            try { return CompileCandidate(typed: true); }
+            try { return CompileCandidate(typed: true, candidates: candidates, redirects: redirects); }
             catch (MlirTypedRejectionException)
             {
                 using var patterns = RecordListPatternLowering.TryCreate(compiler);
                 if (patterns == null) throw;
-                return CompileCandidate(typed: true, patterns: patterns.Indexes);
+                return CompileCandidate(typed: true, patterns: patterns.Indexes, redirects: redirects);
+            }
+        }
+
+        (string Source, byte[] Assembly) CompileWithVariants()
+        {
+            var candidates = new List<MlirFunctionVariants.ClassMethodVariant>();
+            try { return CompileTyped(candidates); }
+            catch (Exception error) when (error is MlirTypedRejectionException ||
+                error is MlirStringRepresentationException && candidates.Count != 0)
+            {
+                using (var methods = MlirFunctionVariants.TryCreateClassMethods(compiler, candidates))
+                    if (methods != null)
+                        try { return CompileTyped(redirects: methods.RedirectedMethodCalls); }
+                        catch (Exception rejected) when (rejected is MlirTypedRejectionException or MlirStringRepresentationException) { }
+                if (error is not MlirTypedRejectionException) throw;
+                using var variants = MlirFunctionVariants.TryCreateGuarded(compiler);
+                if (variants == null) throw;
+                return CompileTyped();
             }
         }
 
         string source;
         byte[] assembly;
-        try
-        {
-            try { (source, assembly) = CompileTyped(); }
-            catch (MlirTypedRejectionException)
-            {
-                using var variants = MlirGuardedFunctionVariants.TryCreate(compiler);
-                if (variants == null) throw;
-                (source, assembly) = CompileTyped();
-            }
-        }
+        try { (source, assembly) = CompileWithVariants(); }
         catch (Exception error) when (!noDynamic && error is MlirTypedRejectionException or MlirStringRepresentationException)
         {
             bindings["__tsnet_log"] = new("Tsnet.Runtime", "", "Js", "ConsoleLogNumber");

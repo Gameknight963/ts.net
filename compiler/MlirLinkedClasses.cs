@@ -29,7 +29,8 @@ internal sealed partial class MlirPlainClasses
     }
 
     static LinkedClassPlan FindClassUses(Compiler c, MlirCapturePlan captures,
-        Dictionary<int, ClassDefinition> classes, Func<int, int> soleFunction, ILookup<int, int> names, int[] incoming)
+        Dictionary<int, ClassDefinition> classes, Func<int, int> soleFunction, ILookup<int, int> names, int[] incoming,
+        List<MlirFunctionVariants.ClassMethodVariant> variants)
     {
         Node N(int id) => id == 0 ? default : get_node(id, c);
         var plan = new LinkedClassPlan();
@@ -38,6 +39,7 @@ internal sealed partial class MlirPlainClasses
         var initializers = new Dictionary<(int Class, int Name), int>();
         var receivers = new Dictionary<int, int>();
         var instanceMethods = new Dictionary<(int Class, int Name), int>();
+        var methodMembers = new Dictionary<int, (int Class, int Property)>();
         foreach (var (symbol, definition) in classes)
         {
             var fields = N(N(definition.Fields).left);
@@ -59,7 +61,8 @@ internal sealed partial class MlirPlainClasses
                     right: 0, third: 0, fourth: 0, children: 0, constant: false }) continue;
                 int function = soleFunction(method.left);
                 if (function == 0) continue;
-                instanceMethods.TryAdd((symbol, method.name), function);
+                if (instanceMethods.TryAdd((symbol, method.name), function))
+                    methodMembers.TryAdd(function, (definition.Binding.left, id));
                 RegisterReceiver(function);
             }
 
@@ -164,6 +167,25 @@ internal sealed partial class MlirPlainClasses
             }
         }
         if (instanceMethods.Count != 0) plan.MethodSites = FindMethodSites().ToArray();
+        if (variants != null)
+            foreach (var sites in plan.MethodSites)
+            {
+                var parameters = CallbackNodes(c, sites.Function.children).ToArray();
+                var defaults = parameters.Where(parameter => plan.Defaults.ContainsKey(N(parameter).symbol)).ToArray();
+                if (defaults.Length != 1) continue;
+                int parameter = defaults[0];
+                var fallback = plan.Defaults[N(parameter).symbol];
+                int function = get_symbol(sites.Function.symbol, c).function;
+                if (!methodMembers.TryGetValue(function, out var member)) continue;
+                var alternatives = sites.Calls.Select((call, index) => (Call: call,
+                    Class: KnownInstanceClass(sites.Arguments[index][fallback.Position]))).ToArray();
+                // Keep an ordinary entry for the default class and for sites
+                // whose value is not known present before lowering.
+                if (alternatives.All(site => site.Class != 0 && site.Class != fallback.Target)) continue;
+                foreach (var group in alternatives.Where(site => site.Class != 0 && site.Class != fallback.Target)
+                    .ToLookup(site => site.Class, site => site.Call))
+                    variants.Add(new(member.Class, member.Property, function, parameter, group.ToArray()));
+            }
         return plan;
 
         bool AddField(int symbol, int name, int target)
@@ -204,7 +226,7 @@ internal sealed partial class MlirPlainClasses
             for (int id = 1; id < incoming.Length; id++)
             {
                 var call = N(id);
-                if (call.kind != NodeKind.Call || incoming[id] != 1 || call.children == 0 ||
+                if (call.kind != NodeKind.Call || incoming[id] != 1 ||
                     call.right != 0 || call.third != 0 || call.fourth != 0) continue;
                 var member = N(call.left);
                 if (!FieldRead(member)) continue;

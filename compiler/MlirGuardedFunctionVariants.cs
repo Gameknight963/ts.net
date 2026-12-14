@@ -4,17 +4,18 @@ namespace Tsnet.Compiler;
 
 // Give a closed string-entry path its own call sites before layout analysis.
 // Keep the original tests and assignments in each body.
-internal sealed class MlirGuardedFunctionVariants(Compiler compiler) : IDisposable
+internal sealed partial class MlirFunctionVariants(Compiler compiler) : IDisposable
 {
     const int MaxVariantNodes = 256;
     readonly Store<Node> originalNodes = compiler.node_store;
     readonly Store<Symbol> originalSymbols = compiler.symbol_store;
+    readonly Store<TextRange> originalTexts = compiler.text_store;
     readonly int originalFunctions = compiler.functions;
     readonly ClassFieldPlan originalFields = compiler.ClassFields;
 
     sealed record Variant(int Function, int[] Nodes, int[] Locals, int[] StringCalls);
 
-    internal static MlirGuardedFunctionVariants TryCreate(Compiler compiler)
+    internal static MlirFunctionVariants TryCreateGuarded(Compiler compiler)
     {
         Node N(int id) => id == 0 ? default : get_node(id, compiler);
         IEnumerable<int> List(int head)
@@ -33,38 +34,14 @@ internal sealed class MlirGuardedFunctionVariants(Compiler compiler) : IDisposab
         var variants = roots.Select(Plan).OfType<Variant>().ToArray();
         if (variants.Length == 0) return null;
 
-        var lowering = new MlirGuardedFunctionVariants(compiler);
-        compiler.node_store = compiler.node_store.Copy();
-        compiler.symbol_store = compiler.symbol_store.Copy();
-        compiler.ClassFields = null;
+        var lowering = Fork(compiler);
         try
         {
-            var symbols = variants.ToDictionary(variant => variant.Function, variant => CloneSymbol(N(variant.Function).symbol));
+            var symbols = variants.ToDictionary(variant => variant.Function, variant => lowering.CloneSymbol(N(variant.Function).symbol));
             var redirects = variants.SelectMany(variant => variant.StringCalls.Select(name => (name, symbol: symbols[variant.Function])))
                 .ToDictionary(entry => entry.name, entry => entry.symbol);
             foreach (var variant in variants)
-            {
-                var localSymbols = variant.Locals.ToDictionary(symbol => symbol, CloneSymbol);
-                localSymbols.Add(N(variant.Function).symbol, symbols[variant.Function]);
-                var nodes = variant.Nodes.ToDictionary(id => id, id => compiler.node_store.add(default));
-                int Map(int id) => id == 0 ? 0 : nodes[id];
-                foreach (int id in variant.Nodes)
-                {
-                    var node = N(id);
-                    int symbol = redirects.GetValueOrDefault(id, localSymbols.GetValueOrDefault(node.symbol, node.symbol));
-                    int copy = nodes[id];
-                    compiler.node_store.put(copy, node with
-                    {
-                        left = Map(node.left), right = Map(node.right), third = Map(node.third), fourth = Map(node.fourth),
-                        children = Map(node.children), next = id == variant.Function ? compiler.functions : Map(node.next),
-                        symbol = symbol
-                    });
-                    CopyHints(id, copy);
-                }
-                int entry = nodes[variant.Function];
-                compiler.functions = entry;
-                compiler.symbol_store.at_mut(symbols[variant.Function]).function = entry;
-            }
+                lowering.CopyFunction(variant, symbols[variant.Function], redirects);
             foreach (var (name, symbol) in redirects) compiler.node_store.at_mut(name).symbol = symbol;
             return lowering;
         }
@@ -144,29 +121,66 @@ internal sealed class MlirGuardedFunctionVariants(Compiler compiler) : IDisposab
             }
         }
 
-        int CloneSymbol(int old)
+    }
+
+    static MlirFunctionVariants Fork(Compiler compiler)
+    {
+        var lowering = new MlirFunctionVariants(compiler);
+        compiler.node_store = compiler.node_store.Copy();
+        compiler.symbol_store = compiler.symbol_store.Copy();
+        compiler.ClassFields = null;
+        return lowering;
+    }
+
+    int CloneSymbol(int old)
+    {
+        int id = compiler.symbol_store.count() + 1;
+        return compiler.symbol_store.add(get_symbol(old, compiler) with { id = id - 1 });
+    }
+
+    int CopyFunction(Variant variant, int target, Dictionary<int, int> redirects = null, int stripDefault = 0)
+    {
+        var localSymbols = variant.Locals.ToDictionary(symbol => symbol, CloneSymbol);
+        localSymbols.Add(originalNodes.get(variant.Function).symbol, target);
+        var nodes = variant.Nodes.ToDictionary(id => id, id => compiler.node_store.add(default));
+        int Map(int id) => id == 0 ? 0 : nodes[id];
+        foreach (int id in variant.Nodes)
         {
-            int id = compiler.symbol_store.count() + 1;
-            return compiler.symbol_store.add(get_symbol(old, compiler) with { id = id - 1 });
+            var node = originalNodes.get(id);
+            int symbol = redirects?.GetValueOrDefault(id, localSymbols.GetValueOrDefault(node.symbol, node.symbol)) ??
+                localSymbols.GetValueOrDefault(node.symbol, node.symbol);
+            int copy = nodes[id];
+            compiler.node_store.put(copy, node with
+            {
+                left = id == stripDefault ? 0 : Map(node.left), right = Map(node.right),
+                third = Map(node.third), fourth = Map(node.fourth), children = Map(node.children),
+                next = id == variant.Function ? compiler.functions : Map(node.next),
+                symbol = symbol, constant = id != stripDefault && node.constant
+            });
+            CopyHints(id, copy);
         }
+        int entry = nodes[variant.Function];
+        compiler.functions = entry;
+        compiler.symbol_store.at_mut(target).function = entry;
+        return entry;
+    }
 
-        void CopyHints(int old, int copy)
+    void CopyHints(int old, int copy)
+    {
+        Copy(compiler.function_sources);
+        Copy(compiler.ArrayParameterHints);
+        Copy(compiler.ScalarArrayParameterHints);
+        CopySet(compiler.NumberStringArrayLiteralHints);
+        CopySet(compiler.ContextualNumberStringArrays);
+        CopySet(compiler.RecordArrayPropertyHints);
+
+        void Copy<T>(Dictionary<int, T> entries)
         {
-            Copy(compiler.function_sources);
-            Copy(compiler.ArrayParameterHints);
-            Copy(compiler.ScalarArrayParameterHints);
-            CopySet(compiler.NumberStringArrayLiteralHints);
-            CopySet(compiler.ContextualNumberStringArrays);
-            CopySet(compiler.RecordArrayPropertyHints);
-
-            void Copy<T>(Dictionary<int, T> entries)
-            {
-                if (entries.TryGetValue(old, out T value)) entries.Add(copy, value);
-            }
-            void CopySet(HashSet<int> entries)
-            {
-                if (entries.Contains(old)) entries.Add(copy);
-            }
+            if (entries.TryGetValue(old, out T value)) entries.Add(copy, value);
+        }
+        void CopySet(HashSet<int> entries)
+        {
+            if (entries.Contains(old)) entries.Add(copy);
         }
     }
 
@@ -184,6 +198,7 @@ internal sealed class MlirGuardedFunctionVariants(Compiler compiler) : IDisposab
         }
         compiler.node_store = originalNodes;
         compiler.symbol_store = originalSymbols;
+        compiler.text_store = originalTexts;
         compiler.functions = originalFunctions;
         compiler.ClassFields = originalFields;
     }
