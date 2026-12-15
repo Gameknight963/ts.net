@@ -3931,7 +3931,12 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     if (owner.captures.PlainClasses.RecordVariantReads.TryGetValue(id, out var storedRecordField))
                         return ReadRecordVariantField(n, storedRecordField);
                     if (owner.captures.PlainClasses.Reads.TryGetValue(id, out var field))
-                        return ReadRecordProperty(id, n, field);
+                    {
+                        var value = ReadRecordProperty(id, n, field);
+                        return field.Storage == PrimitiveValueStorage &&
+                            owner.captures.PrimitiveReads.TryGetValue(id, out var primitive)
+                            ? ReadPrimitive(value, primitive) : value;
+                    }
                     if (owner.Text(n.name) == "length" && n.fourth == 0 && HasTypedStringReceiver(n.left))
                     {
                         var value = Expression(n.left);

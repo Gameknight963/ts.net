@@ -53,6 +53,11 @@ internal sealed partial class MlirCapturePlan
         var incoming = MlirPlainClasses.RecordIncomingEdges(c);
         foreach (int read in fields)
             AddPrimitivePush(read);
+        foreach (int read in fields)
+            if (PlainClasses.Reads.TryGetValue(read, out var field) &&
+                field.Storage == PrimitiveValueStorage && !PlainClasses.ConstantFieldReads.ContainsKey(read) &&
+                TypeOfGuardedRecordFieldRead(read, field, c, Parents, incoming) is {} narrowed)
+                PrimitiveReads.TryAdd(read, (narrowed, false));
 
         foreach (var group in Declarations.GroupBy(entry => entry.Value.Storage.symbol))
         {
@@ -98,6 +103,51 @@ internal sealed partial class MlirCapturePlan
         {
             int push = FindNumberStringArrayPush(read, c, incoming);
             if (push != 0) NumberStringPrimitivePushes.Add(push);
+        }
+
+        TypeKind? TypeOfGuardedRecordFieldRead(int read, MlirPlainClasses.Field field,
+            Compiler c, Vector<int> parents, int[] incoming)
+        {
+            Node N(int id) => id == 0 ? default : get_node(id, c);
+            if (N(read) is not { kind: NodeKind.Property, left: not 0, right: 0, third: 0, fourth: 0, children: 0 } use ||
+                N(use.left) is not { kind: NodeKind.Name, symbol: not 0 } receiver) return null;
+            int bodyValue = read;
+            TypeKind expected = TypeKind.Number;
+            if (N(parents.at(read)) is { kind: NodeKind.Property, left: not 0, right: 0, third: 0, fourth: 0, children: 0 } length &&
+                length.left == read && is_text(length.name, "length", c))
+            {
+                bodyValue = parents.at(read);
+                expected = TypeKind.String;
+            }
+            if (N(parents.at(bodyValue)) is not { kind: NodeKind.Assign, left: not 0 } assignment || assignment.right != bodyValue ||
+                N(assignment.left) is not { kind: NodeKind.Name } target ||
+                !is_text(get_token(assignment.token, c).text, "+=", c)) return null;
+            int assignId = parents.at(bodyValue), statement = parents.at(assignId), blockId = parents.at(statement);
+            if (N(statement) is not { kind: NodeKind.Expression, left: not 0 } expression || expression.left != assignId ||
+                incoming[statement] != 1) return null;
+            Node branch;
+            if (N(blockId) is { kind: NodeKind.If, left: not 0, right: not 0 } directBranch && directBranch.right == statement)
+                branch = directBranch;
+            else if (N(blockId) is { kind: NodeKind.Block, children: not 0 } body && body.children == statement &&
+                N(parents.at(blockId)) is { kind: NodeKind.If, left: not 0, right: not 0 } blockBranch && blockBranch.right == blockId)
+                branch = blockBranch;
+            else return null;
+            if (incoming[branch.left] != 1) return null;
+            var condition = N(branch.left);
+            if (condition is not { kind: NodeKind.Binary, left: not 0, right: not 0, third: 0, fourth: 0, children: 0 } test ||
+                !is_text(get_token(test.token, c).text, "===", c)) return null;
+            int typeOfId = N(test.left).kind == NodeKind.TypeOf ? test.left :
+                N(test.right).kind == NodeKind.TypeOf ? test.right : 0;
+            int tagId = typeOfId == test.left ? test.right : typeOfId == test.right ? test.left : 0;
+            if (typeOfId == 0 || N(typeOfId) is not { left: not 0, right: 0, third: 0, fourth: 0, children: 0 } typeOf ||
+                N(typeOf.left) is not { kind: NodeKind.Property, left: not 0, right: 0, third: 0, fourth: 0, children: 0 } guarded ||
+                N(guarded.left) is not { kind: NodeKind.Name, symbol: not 0 } guardedReceiver) return null;
+            bool sameField = PlainClasses.Reads.TryGetValue(typeOf.left, out var guardedField) && Equals(guardedField, field);
+            bool tagMatches = is_text(get_token(N(tagId).token, c).text, expected == TypeKind.Number ? "number" : "string", c);
+            if (guardedReceiver.symbol != receiver.symbol || guarded.name != use.name || !sameField ||
+                PlainClasses.ConstantFieldReads.ContainsKey(typeOf.left) || incoming[read] != 1 ||
+                incoming[typeOf.left] != 1 || incoming[guarded.left] != 1 || !tagMatches) return null;
+            return expected;
         }
 
         bool IsConsoleArgument(int read)
@@ -309,6 +359,7 @@ internal sealed partial class MlirFrontend
         if (!captures.ClosedScalarParameters.ContainsValue(PrimitiveValueStorage) &&
             !captures.ClosedScalarReturns.ContainsValue(PrimitiveValueStorage) &&
             captures.PrimitiveReturnCalls.Count == 0 &&
+            captures.PrimitiveReads.Count == 0 &&
             captures.NumberStringArrayLiterals.Count == 0 && captures.PrimitiveLocals.Count == 0 &&
             captures.StringOrByteViewInitializers.Count == 0 &&
             !captures.PlainClasses.RecordLiterals.Values.Any(fields => fields.Any(field => field.Storage == PrimitiveValueStorage))) return;
