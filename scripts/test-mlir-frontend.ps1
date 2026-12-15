@@ -3802,6 +3802,8 @@ try {
     & "$PSScriptRoot/test-mlir-modules.ps1" -SkipBuild
     & "$PSScriptRoot/test-mlir-decorators.ps1" -SkipBuild
     & "$PSScriptRoot/test-mlir-builtins.ps1" -SkipBuild
+    & "$PSScriptRoot/test-mlir-union-record-list-filter.ps1" -SkipBuild
+    if($LASTEXITCODE){throw 'Union record filter checks failed'}
     # Expected compiler failures above must not leak a failure exit code to a
     # caller that chains this script with other checks.
     $global:LASTEXITCODE=0
