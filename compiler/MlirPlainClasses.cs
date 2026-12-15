@@ -786,7 +786,7 @@ internal sealed partial class MlirPlainClasses
             {
                 var field = N(fieldId);
                 if (field.kind != NodeKind.ClassField || !IsName(field.left, receiverSymbol) ||
-                    field.right == 0 && !(nominal && (linked.Fields.ContainsKey((nominalSymbol, field.name)) ||
+                    field.right == 0 && !(klass.right != 0 || nominal && (linked.Fields.ContainsKey((nominalSymbol, field.name)) ||
                         linked.ExternalRecordFields.ContainsKey((nominalSymbol, field.name))))) return;
                 if (field.fourth != 0)
                 {
@@ -852,7 +852,7 @@ internal sealed partial class MlirPlainClasses
                     recordListInitializers.Add(field.name, 0);
                     continue;
                 }
-                if (!hasEval && initializer.kind == NodeKind.Undefined && Marker(field.right, "undefined"))
+                if (!hasEval && (field.right == 0 || initializer.kind == NodeKind.Undefined && Marker(field.right, "undefined")))
                 {
                     if (canOmitMembers && IsFieldName(field.name) && !classMemberNames.Contains(field.name) &&
                         MemberAccesses(field.name).All(access =>
@@ -876,7 +876,8 @@ internal sealed partial class MlirPlainClasses
                 {
                     TypeKind.Number => "f64", TypeKind.Boolean => "i1", TypeKind.String => "!tsnet.string", _ => null
                 };
-                Field[] nested = initializer.kind == NodeKind.Object ? LiteralFields(field.right, c, allowNested: true) : null;
+                Field[] nested = initializer.kind == NodeKind.Object ? LiteralFields(field.right, c, allowNested: true,
+                    leafStorage: LateRegExpStorage) : null;
                 if (!IsFieldName(field.name) || (nested == null
                     ? storage == null || !scalar_class_literal(field.right, get_type(initializer.type, c).kind, c)
                     : !RegisterPayloadLiteral(field.right, nested))) return;
