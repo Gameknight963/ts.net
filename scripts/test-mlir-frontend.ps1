@@ -631,7 +631,7 @@ try {
         'mlir-typed-guarded-mutable-records-live-extension',
         'mlir-typed-class-list-guarded-producers','mlir-typed-class-list-guarded-producers-unguarded',
         'mlir-typed-class-list-guarded-producers-destructuring',
-        'mlir-typed-class-union-record-lists','mlir-typed-class-union-record-predicates','mlir-typed-class-union-record-lists-own-keys',
+        'mlir-typed-class-union-record-lists','mlir-typed-class-union-record-predicates','mlir-typed-record-predicate-scalar-captures','mlir-typed-class-union-record-lists-own-keys',
         'mlir-typed-class-record-list-missing-write',
         'mlir-typed-class-list-returns','mlir-typed-class-list-returns-sparse-write',
         'mlir-typed-class-list-attachments','mlir-typed-class-list-attachments-escape',
@@ -857,6 +857,18 @@ try {
         }
         dotnet compiler/bin/Release/net10.0/tsnetc.dll @options --emit-mlir "$directory/selected.mlir" $source "$directory/App.dll"
         if($LASTEXITCODE){throw "Typed or compatibility compilation failed: $fixture"}
+        if($fixture -eq 'mlir-typed-record-predicate-scalar-captures'){
+            $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
+            dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
+            if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
+                throw 'Default and typed-only compilation emitted different captured-predicate code'
+            }
+            $method=[regex]::Match($typedOutput,'(?ms)^  func.func (?:private )?@TokenListChecker_changedBetweenPredicates_f\d+\(.*?^  \}').Value
+            if(!$method -or $method.Contains('!tsnet.value') -or $method.Contains('parent_environment') -or
+                $method.Contains('tsnet.make_function')){
+                throw 'Expected captured scalar predicates to use the typed caller frame'
+            }
+        }
         if($fixture -eq 'mlir-typed-string-array-reassignment'){
             $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
             if($typedOutput -notmatch 'func.call @__tsnet_slice_string_array\(' -or
