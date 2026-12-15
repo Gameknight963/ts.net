@@ -503,7 +503,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         return Encoding.UTF8.GetString(bytes);
     }
     string Op(Node node) => Text(get_token(node.token, compiler).text);
-    bool SupportedType(int type) => get_type(type, compiler).kind is TypeKind.Number or TypeKind.Boolean or TypeKind.String or TypeKind.Void or TypeKind.Any or TypeKind.Unknown or TypeKind.Array or TypeKind.Shape;
+    bool SupportedType(int type) => get_type(type, compiler).kind is TypeKind.Number or TypeKind.Boolean or TypeKind.String or TypeKind.Void or TypeKind.Any or TypeKind.Unknown or TypeKind.Array or TypeKind.Shape or TypeKind.RegExp or TypeKind.RecordUnion;
     string StorageType(Node node)
     {
         if (captures.EmptyOptionParameters.Contains(node.symbol)) return "i1";
@@ -570,7 +570,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             TypeKind.Number => "f64",
             TypeKind.Boolean => compatibilityBooleanParameters.Contains(node.symbol) ? "!tsnet.value" : "i1",
             TypeKind.String => generalStrings ? "!tsnet.value" : "!tsnet.string",
-            TypeKind.Void or TypeKind.Any or TypeKind.Unknown or TypeKind.Array or TypeKind.Shape => "!tsnet.value",
+            TypeKind.Void or TypeKind.Any or TypeKind.Unknown or TypeKind.Array or TypeKind.Shape or TypeKind.RegExp or TypeKind.RecordUnion => "!tsnet.value",
             _ => throw Error(node, "Unsupported value type")
         };
     }

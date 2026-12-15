@@ -136,6 +136,7 @@ func (b *irBuilder) typ(t *checker.Type) int {
 	if t == nil {
 		t = b.c.GetAnyType()
 	}
+	recordUnionView := b.recordUnionView(t)
 	if t.Flags()&(checker.TypeFlagsESSymbolLike|checker.TypeFlagsBigIntLike) != 0 {
 		t = b.c.GetAnyType()
 	}
@@ -167,13 +168,17 @@ func (b *irBuilder) typ(t *checker.Type) int {
 			}
 		}
 	}
-	if b.nativeShapeViews[t] || b.nativeMappedStorageType(t, map[*checker.Type]bool{}) || b.arrayLikeType(t) || b.thenableType(t) || b.collectionInterfaceType(t) {
+	regexpType := nativeRegExpType(t)
+	if !regexpType && (b.nativeShapeViews[t] || b.nativeMappedStorageType(t, map[*checker.Type]bool{}) || b.arrayLikeType(t) || b.thenableType(t) || b.collectionInterfaceType(t)) {
+		recordUnionView = false
 		t = b.c.GetAnyType()
 	}
-	if nativeObjectType(t) {
+	if nativeObjectType(t) && !regexpType {
+		recordUnionView = false
 		t = b.c.GetAnyType()
 	}
 	if len(b.c.GetConstructSignatures(t)) != 0 {
+		recordUnionView = false
 		t = b.c.GetAnyType()
 	}
 	t = b.c.GetBaseTypeOfLiteralType(t)
@@ -183,6 +188,11 @@ func (b *irBuilder) typ(t *checker.Type) int {
 	flags := t.Flags()
 	kind := 4
 	switch {
+	case recordUnionView:
+		kind = 9
+	case regexpType:
+		// Keep the built-in identity without exporting lib.d.ts members as a CLR shape.
+		kind = 8
 	case flags&checker.TypeFlagsNumberLike != 0:
 		kind = 0
 	case flags&checker.TypeFlagsStringLike != 0:
@@ -236,7 +246,7 @@ func (b *irBuilder) typ(t *checker.Type) int {
 		b.types[id-1].element = element
 		return id
 	}
-	if kind != 6 {
+	if kind != 6 && kind != 9 {
 		b.primitives[kind] = id
 		return id
 	}
@@ -1479,7 +1489,8 @@ func (b *irBuilder) lower(n *ast.Node) int {
 	if n.Kind == ast.KindPropertyAccessExpression && row.kind == 5 && row.fourth == 0 &&
 		checkedType != 0 && checkedType != row.typ {
 		checked := b.types[checkedType-1]
-		if checked.kind == 7 && checked.element != 0 && b.types[checked.element-1].kind == 6 &&
+		if checked.kind == 7 && checked.element != 0 &&
+			(b.types[checked.element-1].kind == 6 || b.types[checked.element-1].kind == 9) &&
 			b.c.IsArrayType(b.c.GetTypeAtLocation(n)) {
 			row.arrayParameterHint = 7 // property with checked record array type
 		}

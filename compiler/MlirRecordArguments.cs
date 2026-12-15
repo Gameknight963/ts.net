@@ -214,7 +214,7 @@ internal sealed partial class MlirPlainClasses
         const string primitiveField = MlirCapturePlan.PrimitiveValueStorage;
         Node N(int id) => get_node(id, c);
         bool Shape(Node node) => node.type != 0 && get_type(node.type, c).kind == TypeKind.Shape;
-        bool CouldBeRecord(Node node) => node.type != 0 && get_type(node.type, c).kind is TypeKind.Shape or TypeKind.Any;
+        bool CouldBeRecord(Node node) => node.type != 0 && get_type(node.type, c).kind is TypeKind.Shape or TypeKind.Any or TypeKind.RecordUnion;
         IEnumerable<int> Nodes(int first)
         {
             for (int id = first; id != 0; id = N(id).next) yield return id;
@@ -434,6 +434,8 @@ internal sealed partial class MlirPlainClasses
         var emptyListFields = new List<(RecordBinding Owner, Field Field)>();
         var pendingListFields = new Queue<(RecordBinding Owner, Field Field, int Budget)>();
         var nestedListWrites = new HashSet<int>();
+        var distinctNestedListInitializers = new HashSet<int>();
+        var distinctNestedListFields = new HashSet<(RecordBinding Owner, int Name)>();
         var sourceListWrites = new Dictionary<int, (RecordBinding Source, RecordBinding Owner)>();
         var nestedListOwners = new Dictionary<int, RecordBinding>();
         var listLiteralFields = new Dictionary<int, (RecordBinding Owner, int Name)>();
@@ -460,14 +462,18 @@ internal sealed partial class MlirPlainClasses
 
         int[] RecordReturns(Node function) => RecordReturnExpressions(function, c, captures, functionReturns, incoming);
 
+        var originsByLiteral = literalLists.GroupBy(list => list.Literal).Where(group => group.Count() == 1)
+            .ToDictionary(group => group.Key, group => new RecordBinding(list: group.First()));
         foreach (var list in literalLists)
         {
-            var origin = new RecordBinding(list: list);
+            var origin = originsByLiteral.GetValueOrDefault(list.Literal) ?? new RecordBinding(list: list);
             listOrigins.Add(origin);
             if (list.Flow is { FieldInitializers.Count: > 0 } initializers)
                 foreach (int initializer in initializers.FieldInitializers)
                 {
-                    if (!listFieldInitializers.TryAdd(initializer, (origin, null)))
+                    if (originsByLiteral.TryGetValue(initializer, out var exactOrigin))
+                        listFieldInitializers[initializer] = (exactOrigin, null);
+                    else if (!listFieldInitializers.TryAdd(initializer, (origin, null)))
                     {
                         listFieldInitializers[initializer].Source.Unsupported = true;
                         origin.Unsupported = true;
@@ -560,7 +566,7 @@ internal sealed partial class MlirPlainClasses
                 {
                     // Treat the matching store as a candidate. ConnectSourceListWrites
                     // checks its actual owner and joins the layouts before code is emitted.
-                    return IsDistinctShape(type.element) ||
+                    return IsDistinctRecordType(type.element) ||
                         get_type(type.element, c).kind == TypeKind.Any &&
                         N(member.left) is { kind: NodeKind.Name, symbol: not 0 } receiver &&
                         pendingStoredListFields.Contains((receiver.symbol, member.name));
@@ -571,11 +577,32 @@ internal sealed partial class MlirPlainClasses
                 int call = captures.Parents.at(method);
                 return N(method) is { kind: NodeKind.Property } target && target.left == reference &&
                     is_text(target.name, "push", c) && N(call) is { kind: NodeKind.Call, children: not 0 } invocation &&
-                    invocation.left == method && Nodes(invocation.children).All(item => IsDistinctShape(N(item).type));
+                    invocation.left == method && Nodes(invocation.children).All(item => IsDistinctRecordType(N(item).type));
             }
 
-            bool IsDistinctShape(int type) => type != 0 && get_type(type, c).kind == TypeKind.Shape &&
-                field(type, member.name, c) == 0;
+            int OwnerRecordType()
+            {
+                int lexicalType = owner.Lexical?.Storage.type ?? 0;
+                if (lexicalType != 0 && get_type(lexicalType, c).kind is TypeKind.Shape or TypeKind.RecordUnion)
+                    return lexicalType;
+                if (owner.List is { } sourceList && N(sourceList.Literal).type != 0 &&
+                    get_type(N(sourceList.Literal).type, c) is { kind: TypeKind.Array, element: not 0 } sourceArray &&
+                    get_type(sourceArray.element, c).kind is TypeKind.Shape or TypeKind.RecordUnion)
+                    return sourceArray.element;
+                return 0;
+            }
+
+            bool IsDistinctRecordType(int type)
+            {
+                if (type == 0 || get_type(type, c).kind is not (TypeKind.Shape or TypeKind.RecordUnion)) return false;
+                int ownerType = OwnerRecordType();
+                // Equal row and owner types are recursive self-lists. A distinct type
+                // needs its own nested-list layout, even when it has the same field name.
+                if (ownerType != 0) return type != ownerType;
+                // Unions have no single concrete field layout. Without an owner type proof,
+                // leave them on the fallback path instead of guessing from a shared name.
+                return get_type(type, c).kind == TypeKind.Shape && field(type, member.name, c) == 0;
+            }
         }
 
         var arrayCheckedFields = new HashSet<(int Receiver, int Name)>();
@@ -658,6 +685,7 @@ internal sealed partial class MlirPlainClasses
 
         var predicateCandidates = new Dictionary<int, RecordPredicate>();
         var nestedPredicateCalls = new HashSet<int>();
+        var recordPredicateParameters = new HashSet<int>();
         foreach (var predicate in literalLists.SelectMany(list => list.Predicates?.Values ?? Enumerable.Empty<RecordPredicate>()))
             ReserveNestedPredicates(predicate);
         foreach (int id in ids)
@@ -675,6 +703,7 @@ internal sealed partial class MlirPlainClasses
 
         void ReserveNestedPredicates(RecordPredicate predicate)
         {
+            recordPredicateParameters.Add(predicate.Item);
             foreach (var child in predicate.Children)
                 if (nestedPredicateCalls.Add(child.Call) && child.Records != null)
                     ReserveNestedPredicates(child.Records);
@@ -824,7 +853,7 @@ internal sealed partial class MlirPlainClasses
         bool IsNumericIndex(int id) => id != 0 && N(id).type != 0 && get_type(N(id).type, c).kind == TypeKind.Number;
         bool IsRecordArray(int id) => c.RecordArrayPropertyHints.Contains(ListField(id)) ||
             N(id).type != 0 && get_type(N(id).type, c) is { kind: TypeKind.Array, element: not 0 } array &&
-            get_type(array.element, c).kind is (TypeKind.Shape or TypeKind.Any) ||
+            get_type(array.element, c).kind is (TypeKind.Shape or TypeKind.Any or TypeKind.RecordUnion) ||
             HasClassListField(ListField(id));
 
         bool HasClassListField(int id)
@@ -950,12 +979,24 @@ internal sealed partial class MlirPlainClasses
                 foreach (var field in fields.Where(field => field.Storage == NestedListField))
                 {
                     var (source, previousOwner) = listFieldInitializers[field.Initializer];
-                    if (previousOwner != null)
+                    if (previousOwner != null && previousOwner != binding)
                     {
                         binding.Unsupported = true;
                         return;
                     }
-                    listFieldInitializers[field.Initializer] = (source, binding);
+                    if (previousOwner == null) listFieldInitializers[field.Initializer] = (source, binding);
+                    int elementType = N(field.Initializer).type != 0 &&
+                        get_type(N(field.Initializer).type, c) is { kind: TypeKind.Array, element: not 0 } fieldArray
+                            ? fieldArray.element : 0;
+                    bool distinctRows = elementType != 0 && elementType != N(id).type;
+                    if (distinctRows) distinctNestedListInitializers.Add(field.Initializer);
+                    if (distinctNestedListInitializers.Contains(field.Initializer))
+                    {
+                        distinctNestedListFields.Add((binding, field.Name));
+                        recursiveLiterals[field.Initializer] = source;
+                    }
+                    else recursiveLiterals.TryAdd(field.Initializer, source);
+                    nestedListOwners.TryAdd(field.Initializer, binding);
                     var key = (binding, field.Name);
                     if (!nestedElements.TryGetValue(key, out var child))
                         nestedElements.Add(key, child = new(recursiveListElements: true));
@@ -1179,16 +1220,44 @@ internal sealed partial class MlirPlainClasses
                        StringArrayFieldLiteral(id) != 0) ? MlirCapturePlan.StringArrayStorage : null) ??
                   TypedRecordStringStorage(id) ??
                   PrimitiveParameterFieldStorage(id) ??
-                  (N(id).kind == NodeKind.Array && !ListLiterals.ContainsKey(id) &&
-                      recursiveFieldNames.Contains(N(captures.Parents.at(id)).name) &&
-                      Nodes(N(id).children).All(item => N(item).kind is NodeKind.Object or NodeKind.Name)
-                      ? SelfListField : null) ??
+                  RecordListFieldStorage(id) ??
                   (listFieldInitializers.ContainsKey(id) ? NestedListField : null) ??
                   (DistinctRecordField(id) ? NestedRecordField : null) ??
                   (N(id).kind == NodeKind.Name && Origin(id) is {} source &&
                       (source.Lexical is { IsParameter: false } || directRecordParameters.Contains(source)) ||
                       SelfFieldReceiver(id) != null
                       ? SelfRecordField : null);
+
+        string RecordListFieldStorage(int id)
+        {
+            var value = N(id);
+            if (value is not { kind: NodeKind.Array, type: not 0 } || ListLiterals.ContainsKey(id) ||
+                N(captures.Parents.at(id)) is not { kind: NodeKind.Property, name: not 0, left: var initializer } property ||
+                initializer != id || N(captures.Parents.at(captures.Parents.at(id))) is not { kind: NodeKind.Object, type: not 0 } owner)
+                return null;
+            var array = get_type(value.type, c);
+            if (array is not { kind: TypeKind.Array, element: not 0 } ||
+                !Nodes(value.children).All(item => N(item).kind is NodeKind.Object or NodeKind.Name)) return null;
+
+            if (recursiveFieldNames.Contains(property.name) && array.element == owner.type)
+                return SelfListField;
+            if (get_type(array.element, c).kind is not (TypeKind.Shape or TypeKind.RecordUnion)) return null;
+
+            if (listFieldInitializers.TryGetValue(id, out var current) && current.Owner != null) return null;
+            bool sourceHasSameElementType = current.Source?.List is { } list &&
+                N(list.Literal).type != 0 && get_type(N(list.Literal).type, c) is
+                    { kind: TypeKind.Array, element: not 0 } sourceArray && sourceArray.element == array.element;
+            if (!sourceHasSameElementType)
+            {
+                // The parent list's field initializer may have been attached to its
+                // rows. Give this array a row binding with its own concrete layout.
+                var rows = new RecordBinding(recursiveListElements: true);
+                listFieldInitializers[id] = (rows, null);
+                foreach (int item in Nodes(value.children)) AddInput(rows, item);
+            }
+            distinctNestedListInitializers.Add(id);
+            return NestedListField;
+        }
 
         bool DistinctRecordField(int id)
         {
@@ -1317,7 +1386,11 @@ internal sealed partial class MlirPlainClasses
             foreach (var (call, result) in fieldMaps.Concat(fieldFilters))
             {
                 if (!AuditFieldListResultUses(call, result, sites))
-                    throw new MlirTypedRejectionException("Dynamic code is disabled. A record list result has an unsupported use.");
+                {
+                    var token = get_token(N(call).token, c);
+                    throw new MlirTypedRejectionException(
+                        $"Dynamic code is disabled. A record list result has an unsupported use at {token.line}:{token.column}.");
+                }
                 foreach (int index in result.Indices) elementOrigins.Add(index, result.Output);
             }
         }
@@ -1744,7 +1817,8 @@ internal sealed partial class MlirPlainClasses
 
         foreach (var (symbol, binding) in bindings)
         {
-            if (binding.Lexical.IsParameter && (!suppliedParameters.Contains(symbol) ||
+            if (binding.Lexical.IsParameter && !recordPredicateParameters.Contains(symbol) &&
+                (!suppliedParameters.Contains(symbol) ||
                 captures.Captured.Contains(symbol) && !Shape(binding.Lexical.Storage) && !directRecordParameters.Contains(binding)))
                 binding.Unsupported = true;
             foreach (int reference in names[symbol]) AddUse(binding, reference);
@@ -3131,7 +3205,8 @@ internal sealed partial class MlirPlainClasses
                     foreach (var binding in components[group.Key])
                     {
                         nestedFields.Add(binding, fields);
-                        if (fields.Keys.Any(name => selfListProjections.Contains((binding, name))))
+                        if (fields.Keys.Any(name => selfListProjections.Contains((binding, name)) &&
+                            !distinctNestedListFields.Contains((binding, name))))
                             binding.Unsupported = true;
                         foreach (int id in binding.Assignments)
                         {
@@ -3683,7 +3758,9 @@ internal sealed partial class MlirPlainClasses
             if (densePredicateLayouts.TryGetValue(key, out bool dense)) return dense;
             var literals = recursiveLiterals.Where(entry => valid.GetValueOrDefault(entry.Value) == root)
                 .Select(entry => entry.Key).ToHashSet();
-            var inputs = sourceListWrites.Values.Concat(listFieldInitializers.Values.Where(input => input.Owner != null))
+            var inputs = sourceListWrites.Values.Concat(listFieldInitializers
+                .Where(input => input.Value.Owner != null && !distinctNestedListInitializers.Contains(input.Key))
+                .Select(input => input.Value))
                 .Select(input => input.Source).Distinct()
                 .Where(source => valid.GetValueOrDefault(source) == root).ToArray();
             int[] maps = fieldMaps.Where(entry => valid.GetValueOrDefault(entry.Value.Output) == root)

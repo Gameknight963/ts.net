@@ -31,3 +31,18 @@ func nativeObjectType(t *checker.Type) bool {
 
 	return false
 }
+
+func nativeRegExpType(t *checker.Type) bool {
+	if t == nil || t.Symbol() == nil || t.Symbol().Name != "RegExp" {
+		return false
+	}
+	for _, declaration := range t.Symbol().Declarations {
+		if declaration.Kind != ast.KindInterfaceDeclaration {
+			continue
+		}
+		if file := ast.GetSourceFileOfNode(declaration); file != nil && strings.HasPrefix(file.FileName(), "bundled:///libs/") {
+			return true
+		}
+	}
+	return false
+}

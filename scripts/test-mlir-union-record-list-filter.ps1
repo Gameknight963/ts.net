@@ -16,7 +16,7 @@ try {
     $destination=Join-Path $root 'artifacts/mlir-native/union-record-list-filter'
     [IO.Directory]::CreateDirectory($destination) | Out-Null
     $runtimeConfig='{"runtimeOptions":{"tfm":"net10.0","framework":{"name":"Microsoft.NETCore.App","version":"10.0.0"}}}'
-    foreach($fixture in @('mlir-typed-union-record-list-filter','mlir-typed-union-record-list-filter-missing-field','mlir-typed-union-record-list-filter-alias')) {
+    foreach($fixture in @('mlir-typed-union-record-list-filter','mlir-typed-union-record-list-field-filter-single','mlir-typed-union-record-list-field-filter','mlir-typed-union-record-list-filter-missing-field','mlir-typed-union-record-list-filter-alias')) {
         $directory=Join-Path $destination $fixture
         [IO.Directory]::CreateDirectory($directory) | Out-Null
         $source="tests/$fixture.ts"
@@ -25,7 +25,7 @@ try {
         $expected=(& node "$directory/node/$fixture.js") -join "`n"
         if($LASTEXITCODE){throw "Node failed: $fixture"}
 
-        if($fixture -eq 'mlir-typed-union-record-list-filter') {
+        if($fixture -in @('mlir-typed-union-record-list-filter','mlir-typed-union-record-list-field-filter-single')) {
             dotnet compiler/bin/Release/net10.0/tsnetc.dll --backend mlir --no-dynamic --emit-mlir "$directory/typed.mlir" $source "$directory/Typed.dll"
             if($LASTEXITCODE){throw 'Typed-only compilation failed'}
             dotnet compiler/bin/Release/net10.0/tsnetc.dll --backend mlir --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"

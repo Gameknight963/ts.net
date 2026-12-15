@@ -10,7 +10,7 @@ internal struct TextRange
 
 internal enum TokenKind { End, Name, Number, String, Punctuation }
 
-internal enum TypeKind { Number, String, Boolean, Void, Any, Unknown, Shape, Array }
+internal enum TypeKind { Number, String, Boolean, Void, Any, Unknown, Shape, Array, RegExp, RecordUnion }
 
 internal enum NodeKind
 {

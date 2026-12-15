@@ -351,7 +351,7 @@ internal sealed partial class MlirPlainClasses
             return binding.Storage.type != 0 && binding.Source.left != 0 &&
                 (N(binding.Source.left).kind == NodeKind.Array || binding.Scope > 0 && N(binding.Source.left).kind == NodeKind.Call) &&
                 get_type(binding.Storage.type, c) is { kind: TypeKind.Array, element: not 0 } type &&
-                (get_type(type.element, c).kind == TypeKind.Shape ||
+                (get_type(type.element, c).kind is TypeKind.Shape or TypeKind.RecordUnion ||
                  IsNestedRecordList(type.element, c) ||
                  get_type(type.element, c).kind == TypeKind.Any &&
                  (CanInferFactoryList(binding) || prototypePushArguments.Count != 0 ||
@@ -361,7 +361,7 @@ internal sealed partial class MlirPlainClasses
         var sparseCandidates = captures.Declarations.Where(entry => ConstantBinding(entry.Value) &&
             entry.Value.Scope > 0 && entry.Value.Source.left != 0 && entry.Value.Storage.type != 0 &&
             get_type(entry.Value.Storage.type, c) is { kind: TypeKind.Array, element: not 0 } array &&
-            get_type(array.element, c).kind is TypeKind.Shape or TypeKind.Any &&
+            get_type(array.element, c).kind is TypeKind.Shape or TypeKind.Any or TypeKind.RecordUnion &&
             OrdinaryArray(entry.Value.Source.left)).ToArray();
         var fieldCandidates = captures.Declarations.Values.Where(binding => LocalConstant(binding) &&
             binding.Source.left != 0 && binding.Storage.type != 0 &&
@@ -382,12 +382,12 @@ internal sealed partial class MlirPlainClasses
             !captures.TypedArrayBindings.ContainsKey(binding.Storage.symbol) &&
             (captures.ClosedArrayParameters.Contains(binding.Storage.symbol) ||
              binding.Storage.type != 0 && get_type(binding.Storage.type, c) is { kind: TypeKind.Array, element: not 0 } type &&
-             get_type(type.element, c).kind is TypeKind.Shape or TypeKind.Any)).Select(binding => binding.Storage.symbol).ToHashSet();
+             get_type(type.element, c).kind is TypeKind.Shape or TypeKind.Any or TypeKind.RecordUnion)).Select(binding => binding.Storage.symbol).ToHashSet();
         var assigned = captures.Declarations.Values.Where(binding => UninitializedListBinding(binding) &&
             !captures.Captured.Contains(binding.Storage.symbol) && !Lists.ContainsKey(binding.Storage.symbol) &&
             declarations[binding.Storage.symbol].Count() == 1 && binding.Storage.type != 0 &&
             get_type(binding.Storage.type, c) is { kind: TypeKind.Array, element: not 0 } array &&
-            get_type(array.element, c).kind is TypeKind.Shape or TypeKind.Any).ToArray();
+            get_type(array.element, c).kind is TypeKind.Shape or TypeKind.Any or TypeKind.RecordUnion).ToArray();
         if (candidates.Length == 0 && sparseCandidates.Length == 0 && fieldCandidates.Length == 0 && stringArrayRecords.Length == 0 &&
             defaults.Length == 0 && assigned.Length == 0 && captures.SingletonListParameters.Count == 0 &&
             suppliedParameters.Count == 0 && captures.WeakMapListPlans.Count == 0 && classRecordListFlows.Count == 0 &&
@@ -523,7 +523,7 @@ internal sealed partial class MlirPlainClasses
             // candidate, every initializer must prove its fields from the source.
             else
             {
-                bool erasedElements = get_type(type.element, c).kind == TypeKind.Any;
+                bool erasedElements = get_type(type.element, c).kind is TypeKind.Any or TypeKind.RecordUnion;
                 bool factory = erasedElements && CanInferFactoryList(binding);
                 int count = literalLists.Count;
                 SelectList(binding, visitorCapture, requireLiteralFields:

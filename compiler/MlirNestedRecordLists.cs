@@ -36,7 +36,7 @@ internal sealed partial class MlirPlainClasses
 
     static bool IsNestedRecordList(int element, Compiler c) =>
         element != 0 && get_type(element, c) is { kind: TypeKind.Array, element: not 0 } row &&
-        get_type(row.element, c).kind == TypeKind.Shape;
+        get_type(row.element, c).kind is TypeKind.Shape or TypeKind.RecordUnion;
 
     static IEnumerable<(int Literal, bool Nested)> RecordListFieldLiterals(MlirLexicalBinding binding, Compiler c)
     {
@@ -49,7 +49,7 @@ internal sealed partial class MlirPlainClasses
             int declared = field(binding.Storage.type, member.name, c);
             if (declared == 0 || get_type(get_field(declared, c).type, c) is not
                 { kind: TypeKind.Array, element: not 0 } array) continue;
-            if (get_type(array.element, c).kind == TypeKind.Shape) yield return (member.left, false);
+            if (get_type(array.element, c).kind is TypeKind.Shape or TypeKind.RecordUnion) yield return (member.left, false);
             else if (IsNestedRecordList(array.element, c)) yield return (member.left, true);
         }
     }

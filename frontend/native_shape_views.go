@@ -9,6 +9,28 @@ import (
 const nativeScalarFlags = checker.TypeFlagsStringLike | checker.TypeFlagsNumberLike | checker.TypeFlagsBooleanLike |
 	checker.TypeFlagsESSymbolLike | checker.TypeFlagsBigIntLike
 
+// A union of record types is a structural view of the members they all expose.
+// The IR stores only those common fields here; producer analysis is still
+// responsible for proving the concrete layout used by any generated list.
+func (b *irBuilder) recordUnionView(t *checker.Type) bool {
+	if t == nil || t.Flags()&checker.TypeFlagsUnion == 0 || len(t.Types()) < 2 ||
+		len(b.c.GetPropertiesOfType(t)) == 0 {
+		return false
+	}
+	for _, part := range t.Types() {
+		if part == nil || part.Flags()&checker.TypeFlagsObject == 0 || nativeObjectType(part) ||
+			b.c.IsArrayType(part) || checker.IsTupleType(part) ||
+			len(b.c.GetSignaturesOfType(part, checker.SignatureKindCall)) != 0 ||
+			len(b.c.GetConstructSignatures(part)) != 0 {
+			return false
+		}
+		if symbol := part.Symbol(); symbol != nil && symbol.Flags&ast.SymbolFlagsClass != 0 {
+			return false
+		}
+	}
+	return true
+}
+
 func (b *irBuilder) nativeStorageType(t *checker.Type, seen map[*checker.Type]bool) bool {
 	if t == nil || seen[t] {
 		return false
