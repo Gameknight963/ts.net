@@ -401,7 +401,8 @@ internal sealed partial class MlirPlainClasses
                         output = (discardedResults || booleanResults != null) && !ReturnsValue(target)
                             ? TypeKind.Void : TypeKind.Shape;
                     }
-                    if (output is not (TypeKind.Number or TypeKind.Boolean or TypeKind.String or TypeKind.Shape or TypeKind.Void))
+                    if (output is not (TypeKind.Number or TypeKind.Boolean or TypeKind.String or TypeKind.Shape or TypeKind.Void) &&
+                        !(regexResults && output == TypeKind.RegExp))
                         return false;
                     for (int position = 0; position < parameters.Length; position++)
                     {
@@ -431,7 +432,7 @@ internal sealed partial class MlirPlainClasses
                                 captures.TypedCallbackCalls.ContainsKey(captures.Parents.at(read)))) return false;
                         (supplierParameters ??= []).TryAdd(formal.symbol, actuals[0]);
                     }
-                    if (regexResults && (output != TypeKind.Shape || types.Contains(TypeKind.Shape))) return false;
+                    if (regexResults && (output != TypeKind.RegExp || types.Contains(TypeKind.Shape))) return false;
                     if (signature != null)
                     {
                         if (routedTargets == null && !types.SequenceEqual(signature)) return false;
