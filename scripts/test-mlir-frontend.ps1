@@ -569,6 +569,7 @@ try {
         'mlir-typed-numeric-local-skipped-assignment',
         'mlir-typed-class-helper-arguments','mlir-typed-class-helper-mixed-arguments',
         'mlir-typed-class-instance-fields','mlir-typed-class-instance-field-reassignment',
+        'mlir-typed-class-reference-initializer','mlir-typed-class-reference-initializer-structural-write',
         'mlir-typed-linked-classes','mlir-typed-linked-class-reassignment',
         'mlir-typed-linked-record-fields','mlir-typed-linked-record-fields-escape','mlir-typed-linked-record-fields-incompatible',
         'mlir-typed-linked-rule-groups','mlir-typed-linked-rule-groups-incompatible',
@@ -707,7 +708,7 @@ try {
                 'mlir-typed-regexp-replacement-missing-key',
                 'mlir-typed-numeric-local-skipped-assignment',
                 'mlir-typed-class-helper-mixed-arguments',
-                'mlir-typed-class-instance-field-reassignment',
+                'mlir-typed-class-instance-field-reassignment','mlir-typed-class-reference-initializer-structural-write',
                 'mlir-typed-linked-class-reassignment',
                 'mlir-typed-linked-record-fields-escape','mlir-typed-linked-record-fields-incompatible',
                 'mlir-typed-linked-rule-groups-incompatible',
@@ -886,6 +887,19 @@ try {
             dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
             if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
                 throw 'Default and typed-only compilation emitted different class field code'
+            }
+        }
+        if($fixture -eq 'mlir-typed-class-reference-initializer'){
+            $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
+            if($typedOutput -notmatch '= !tsnet\.clr_record<\{"[^"\r\n]+" = !tsnet\.clr_class<' -or
+                $typedOutput -notmatch 'func\.call @Child_add_f\d+\(' -or
+                $typedOutput -notmatch '"tsnet\.clr_record_read"\(' -or
+                $typedOutput -match 'call @__tsnet_property_get'){
+                throw 'Expected a typed child reference with direct reads and method calls'
+            }
+            dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
+            if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
+                throw 'Default and typed-only compilation emitted different child reference code'
             }
         }
         if($fixture -eq 'mlir-typed-linked-record-fields'){

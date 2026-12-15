@@ -221,6 +221,20 @@ internal sealed partial class MlirPlainClasses
                 return new();
             initializers.TryAdd((owner, destination.name), target.symbol);
         }
+        // A declared class field initialized with a known class instance can
+        // use a CLR reference field. SelectClass still checks every read,
+        // write, construction and escape before the linked layout is emitted.
+        foreach (var ((owner, name), target) in initializers)
+        {
+            if (owner == target || !classes.ContainsKey(target) ||
+                !declaredFields.TryGetValue((owner, name), out var declaration) ||
+                N(declaration.right) is not { kind: NodeKind.Construct, left: not 0 } construction ||
+                N(construction.left) is not { kind: NodeKind.Name, symbol: var constructed } || constructed != target)
+                continue;
+            if (!AddField(owner, name, target)) return new();
+            plan.Classes.Add(owner);
+            plan.Classes.Add(target);
+        }
         // An allocation and an observed assignment of the exact owning receiver
         // propose the two field types. SelectClass still checks every use.
         foreach (int id in assignments)
