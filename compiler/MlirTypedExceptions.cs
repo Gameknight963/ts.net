@@ -153,7 +153,9 @@ internal sealed partial class MlirFrontend
             bool guarded = owner.captures.IdentityCatches.TryGetValue(node.right, out var identity);
             bool finalizer = node.right == 0 && node.third != 0;
             int handler = finalizer ? node.third : guarded ? identity.Tail : node.right;
-            if (!owner.NoDynamic || protectedScope != null || handler == 0 || !finalizer && node.third != 0 ||
+            // A recognized identity catch can have an empty tail: its guard
+            // rethrows non-matching values and intentionally swallows the token.
+            if (!owner.NoDynamic || protectedScope != null || (handler == 0 && !guarded) || !finalizer && node.third != 0 ||
                 !owner.captures.LocalProtectedControlFlow(node.left, C, siblings: false, out bool tryReturns) ||
                 !owner.captures.LocalProtectedControlFlow(handler, C, siblings: guarded, out bool handlerReturns) ||
                 finalizer && handlerReturns)

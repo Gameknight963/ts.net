@@ -220,3 +220,20 @@ function visitRangeForThrow(visitor: { enter?: (offset: number) => void; leave?:
 
 console.log(classifyStopToken(0), classifyStopToken(1), classifyStopToken(2));
 console.log(stopFromVisitor(false), stopFromVisitor(true));
+
+function swallowOnlyExpectedToken(which: number): number {
+    const expected = new Object();
+    try {
+        if (which === 0) throw expected;
+        if (which === 1) throw new Error("unexpected");
+    } catch (error) {
+        if (error !== expected) throw error;
+    }
+    return 10;
+}
+
+try { console.log("expected token", swallowOnlyExpectedToken(0)); }
+catch { console.log("expected token leaked"); }
+try { swallowOnlyExpectedToken(1); console.log("other exception swallowed"); }
+catch { console.log("other exception escaped"); }
+console.log("no exception", swallowOnlyExpectedToken(2));
