@@ -28,6 +28,8 @@ internal sealed partial class MlirPlainClasses
     internal readonly record struct RecordVariantRead(Field Slot, Field[] Members);
     internal readonly Dictionary<int, RecordVariantRead> RecordVariantReads = [];
     internal readonly Dictionary<int, int> RecordVariantInputs = [];
+    internal readonly HashSet<Field> ConstructorInitializedLinkedFields = new(ReferenceEqualityComparer.Instance);
+    internal readonly HashSet<int> ConstructorInitializedLinkedReads = [];
 
     internal static IEnumerable<Field> RecordVariantSlots(Field field)
     {
@@ -783,7 +785,9 @@ internal sealed partial class MlirPlainClasses
             foreach (int fieldId in List(fieldBody.children))
             {
                 var field = N(fieldId);
-                if (field.kind != NodeKind.ClassField || !IsName(field.left, receiverSymbol) || field.right == 0) return;
+                if (field.kind != NodeKind.ClassField || !IsName(field.left, receiverSymbol) ||
+                    field.right == 0 && !(nominal && (linked.Fields.ContainsKey((nominalSymbol, field.name)) ||
+                        linked.ExternalRecordFields.ContainsKey((nominalSymbol, field.name))))) return;
                 if (field.fourth != 0)
                 {
                     if (!brands.Contains(field.symbol) || !IsName(field.fourth, field.symbol) || !Marker(field.third, "1") ||
@@ -793,7 +797,7 @@ internal sealed partial class MlirPlainClasses
                 if (field.third != 0 || field.name == 0 || publicMethods.ContainsKey(field.name)) return;
                 if (nominal && linked.Fields.TryGetValue((nominalSymbol, field.name), out var link))
                 {
-                    if (!IsFieldName(field.name) || UsesFieldReceiver(field.right) ||
+                    if (!IsFieldName(field.name) || field.right != 0 && UsesFieldReceiver(field.right) ||
                         !fields.TryAdd(field.name, link.Field)) return;
                     continue;
                 }
@@ -2731,6 +2735,28 @@ internal sealed partial class MlirPlainClasses
             foreach (var (name, callback) in callbackFields)
             {
                 if (callback.Store == 0 || callback.Optional && !presentCallbackFields.Contains(name)) continue;
+            if (nominal)
+                foreach (var ((_, name), link) in linked.Fields.Where(entry =>
+                    entry.Key.Class == nominalSymbol && (entry.Value.Field.Initializer == 0 ||
+                        MlirCapturePlan.IsExplicitUndefined(entry.Value.Field.Initializer, c))))
+                {
+                    if (constructorBody == 0) continue;
+                    var fieldReads = linked.Reads.Where(read => ReferenceEquals(read.Value, link)).Select(read => read.Key);
+                    if (fieldReads.Any(read => !InConstructor(read) &&
+                        !methodReceivers.ContainsKey(N(CallbackOwner(read, c, captures)).symbol))) continue;
+                    var fieldWrites = linked.Writes.Where(write => ReferenceEquals(write.Value, link)).Select(write => write.Key).ToArray();
+                    var readsInConstructor = fieldReads.Concat(memberInvocations).Where(InConstructor).ToHashSet();
+                    var writesInConstructor = fieldWrites.Where(InConstructor).ToHashSet();
+                    if (writesInConstructor.Count != 0 && captures.ReadsHaveValue(0, false,
+                        readsInConstructor, writesInConstructor, c, incoming,
+                        parameterBody: N(constructorId).left, requiredOnExit: true))
+                    {
+                        // Only suppress the missing-value path when every normal constructor exit
+                        // assigns this field before a constructor read or call can observe it.
+                        ConstructorInitializedLinkedFields.Add(link.Field);
+                        ConstructorInitializedLinkedReads.UnionWith(fieldReads);
+                    }
+                }
                 var readsInConstructor = reads.Where(read => read.Value.Name == name && read.Value.CallbackSignature.symbol != 0)
                     .Select(read => read.Key).Concat(memberInvocations).Where(InConstructor).ToHashSet();
                 if (!captures.ReadsHaveValue(0, false, readsInConstructor, [callback.Store], c, incoming,
@@ -3443,7 +3469,9 @@ internal sealed partial class MlirPlainClasses
             {
                 Reads.Add(read, field);
                 if (ExternalRecord(field) ||
-                    nominal && linked.Reads.ContainsKey(read) && MlirCapturePlan.IsExplicitUndefined(field.Initializer, c))
+                    nominal && linked.Reads.ContainsKey(read) && !ConstructorInitializedLinkedReads.Contains(read) &&
+                        field.Initializer != 0 &&
+                        MlirCapturePlan.IsExplicitUndefined(field.Initializer, c))
                     RecursiveRecordReads.Add(read);
                 if (PayloadArray(field))
                 {

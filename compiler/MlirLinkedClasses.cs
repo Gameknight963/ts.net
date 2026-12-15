@@ -67,7 +67,7 @@ internal sealed partial class MlirPlainClasses
             foreach (int id in CallbackNodes(c, fields.children))
             {
                 var field = N(id);
-                if (field is not { kind: NodeKind.ClassField, name: not 0, right: not 0, third: 0, fourth: 0 } ||
+                if (field is not { kind: NodeKind.ClassField, name: not 0, third: 0, fourth: 0 } ||
                     !declaredFields.TryAdd((symbol, field.name), field)) continue;
                 var init = N(field.right);
                 if (init.kind == NodeKind.Construct && N(init.left) is { kind: NodeKind.Name } cls &&
@@ -216,7 +216,7 @@ internal sealed partial class MlirPlainClasses
                 N(value.left) is not { kind: NodeKind.Name } target || !classes.ContainsKey(target.symbol) ||
                 !receivers.TryGetValue(Owner(destination.left), out int owner) || owner == target.symbol ||
                 !declaredFields.TryGetValue((owner, destination.name), out var field) ||
-                !MlirCapturePlan.IsExplicitUndefined(field.right, c)) continue;
+                field.right != 0 && !MlirCapturePlan.IsExplicitUndefined(field.right, c)) continue;
             if (initializers.TryGetValue((owner, destination.name), out int previous) && previous != target.symbol)
                 return new();
             initializers.TryAdd((owner, destination.name), target.symbol);
@@ -227,10 +227,15 @@ internal sealed partial class MlirPlainClasses
         foreach (var ((owner, name), target) in initializers)
         {
             if (owner == target || !classes.ContainsKey(target) ||
-                !declaredFields.TryGetValue((owner, name), out var declaration) ||
-                N(declaration.right) is not { kind: NodeKind.Construct, left: not 0 } construction ||
-                N(construction.left) is not { kind: NodeKind.Name, symbol: var constructed } || constructed != target)
+                !declaredFields.TryGetValue((owner, name), out var declaration))
                 continue;
+            var initial = N(declaration.right);
+            if (initial.kind == NodeKind.Construct)
+            {
+                if (N(initial.left) is not { kind: NodeKind.Name, symbol: var constructed } || constructed != target) continue;
+            }
+            else if (declaration.right != 0 &&
+                !MlirCapturePlan.IsExplicitUndefined(declaration.right, c)) continue;
             if (!AddField(owner, name, target)) return new();
             plan.Classes.Add(owner);
             plan.Classes.Add(target);
@@ -305,7 +310,8 @@ internal sealed partial class MlirPlainClasses
                 CallbackOwner(id, c, captures) != soleFunction(classes[owner].Class.right) ||
                 !initializers.TryGetValue((owner, child.name), out target)) continue;
             if (!declaredFields.TryGetValue((target, destination.name), out var field) ||
-                !MlirCapturePlan.IsExplicitUndefined(field.right, c) || InheritedObjectProperty(destination.name, c) ||
+                field.right != 0 && !MlirCapturePlan.IsExplicitUndefined(field.right, c) ||
+                InheritedObjectProperty(destination.name, c) ||
                 plan.Fields.ContainsKey((target, destination.name))) continue;
             if (proposeRegexStores)
             {
@@ -323,7 +329,8 @@ internal sealed partial class MlirPlainClasses
                 plan.Classes.Add(target);
             }
             // The seed only proposes a layout. SelectClass checks every store and use.
-            plan.ExternalRecordFields.TryAdd((target, destination.name), new(destination.name, field.right, null, layout));
+            plan.ExternalRecordFields.TryAdd((target, destination.name),
+                new(destination.name, field.right, null, layout, Optional: field.right == 0));
             plan.ExternalRecordStores.Add(id);
             if (adopted) plan.AdoptedRegexFields.Add((target, destination.name));
         }

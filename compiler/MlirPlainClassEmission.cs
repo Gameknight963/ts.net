@@ -461,7 +461,9 @@ internal sealed partial class MlirFrontend
 
             void Initialize(MlirPlainClasses.Field field)
             {
-                if (field.MethodSymbol != 0 || field.Optional && field.Initializer == 0) return;
+                if (field.MethodSymbol != 0 || owner.captures.PlainClasses.ConstructorInitializedLinkedFields.Contains(field) ||
+                    field.Optional && field.Initializer == 0) return;
+                if (field.Initializer == 0 && field.Storage?.StartsWith("!tsnet.clr_class<", StringComparison.Ordinal) == true) return;
                 if (field.Alternative != null)
                 {
                     WriteRecordVariant(instance, field, field.Initializer, node);
