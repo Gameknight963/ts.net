@@ -1413,7 +1413,7 @@ internal sealed partial class MlirCapturePlan
             if (TypedString(id)) return "!tsnet.optional_string";
             return Constructor(id) ||
                 (leaf.kind is NodeKind.Name or NodeKind.Property or NodeKind.Call &&
-                 get_type(leaf.type, c).kind is TypeKind.Any or TypeKind.Unknown or TypeKind.Shape)
+                 get_type(leaf.type, c).kind is TypeKind.Any or TypeKind.Unknown or TypeKind.Shape or TypeKind.RegExp)
                 ? RegExpStorage : null;
         }
 
