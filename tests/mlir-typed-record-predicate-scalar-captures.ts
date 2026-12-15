@@ -7,11 +7,11 @@ type ListItem = { tokens: Token[] };
 type List = { items: ListItem[] };
 
 class TokenListChecker {
-    check(list: List, minimum: number): boolean {
+    check(list: List, minimum: number, kind: string, enabled: boolean): boolean {
         for (const item of list.items) {
             const spaces = item.tokens.filter((token: Token): boolean =>
-                token.type === "space" && token.raw.length >= minimum);
-            if (spaces.length > 0 && spaces.some((token: Token): boolean => token.raw.length > minimum))
+                token.type === kind && enabled && token.raw.length >= minimum);
+            if (spaces.length > 0 && spaces.some((token: Token): boolean => enabled && token.raw.length > minimum))
                 return true;
         }
         return false;
@@ -37,4 +37,5 @@ const list: List = {
     ] }],
 };
 const checker = new TokenListChecker();
-console.log(checker.check(list, 1), checker.check(list, 4), checker.changedBetweenPredicates(list));
+console.log(checker.check(list, 1, "space", true), checker.check(list, 4, "space", true),
+    checker.check(list, 1, "space", false), checker.changedBetweenPredicates(list));
