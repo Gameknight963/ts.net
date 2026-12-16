@@ -268,6 +268,68 @@ internal sealed partial class MlirCapturePlan
             }
         }
 
+        // An absent option callback can be represented by no local at all
+        // when every use is a condition that the existing omitted-value
+        // analysis can fold. This avoids materializing a general undefined
+        // value just to test whether an optional callback exists.
+        foreach (var binding in Declarations.Values)
+        {
+            var local = binding.Source;
+            int symbol = binding.Storage.symbol;
+            if (binding.IsParameter || binding.IsVar || binding.Scope == 0 || !local.constant ||
+                local is not { kind: NodeKind.Variable, left: not 0, right: 0, third: 0, fourth: 0 } ||
+                !AbsentOptionReads.Contains(local.left) || incoming[local.left] != 1 || Captured.Contains(symbol) ||
+                !names[symbol].Any() || declarations[symbol].Count() != 1 ||
+                !names[symbol].All(ConditionUse)) continue;
+            OmittedOptionAliases.Add(symbol);
+
+            bool ConditionUse(int read)
+            {
+                if (incoming[read] != 1) return false;
+                int current = read;
+                int parent;
+                while ((parent = Parents.at(current)) != 0)
+                {
+                    var use = N(parent);
+                    if (use.kind == NodeKind.Function) return false;
+                    if ((use.kind is NodeKind.If or NodeKind.Conditional) && use.left == current)
+                        return KnownFalsyOptionCondition(current, symbol) != null;
+                    current = parent;
+                }
+                return false;
+            }
+
+            bool? KnownFalsyOptionCondition(int id, int option, int budget = 64)
+            {
+                if (budget == 0) return null;
+                var value = N(id);
+                if (AbsentOptionReads.Contains(id) || value is { kind: NodeKind.Name } name && name.symbol == option)
+                    return false;
+                if (value.kind == NodeKind.Unary && is_text(get_token(value.token, c).text, "!", c) &&
+                    KnownFalsyOptionCondition(value.left, option, budget - 1) is bool negated)
+                    return !negated;
+                if (value.kind != NodeKind.Binary) return null;
+                int operation = get_token(value.token, c).text;
+                if (is_text(operation, "&&", c) || is_text(operation, "||", c))
+                {
+                    if (KnownFalsyOptionCondition(value.left, option, budget - 1) is not bool left) return null;
+                    bool isOr = is_text(operation, "||", c);
+                    return left == isOr ? left : KnownFalsyOptionCondition(value.right, option, budget - 1);
+                }
+                if ((is_text(operation, "===", c) || is_text(operation, "!==", c) ||
+                    is_text(operation, "==", c) || is_text(operation, "!=", c)) &&
+                    (IsOption(value.left, option) && IsUndefined(value.right) ||
+                     IsOption(value.right, option) && IsUndefined(value.left)))
+                    return is_text(operation, "===", c) || is_text(operation, "==", c);
+                return null;
+
+                bool IsOption(int expression, int candidate) =>
+                    AbsentOptionReads.Contains(expression) ||
+                    N(expression) is { kind: NodeKind.Name } reference && reference.symbol == candidate;
+                bool IsUndefined(int expression) => N(expression).kind == NodeKind.Undefined;
+            }
+        }
+
         // Keep prototype-dependent reads on the ordinary path if the source
         // can get or modify a prototype explicitly.
         bool MayExposePrototype() => exposesPrototype ??= MayExposeObjectPrototype(c);
