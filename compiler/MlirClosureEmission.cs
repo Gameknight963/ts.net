@@ -35,9 +35,12 @@ internal sealed partial class MlirFrontend
             return record;
         }
 
+        Value CreateRecordClosureCapture(int captureRead) => Expression(captureRead);
+
         internal void EmitTypedClosure(MlirCapturePlan.TypedClosure closure)
         {
-            string recordType = CaptureType(closure.NullableCapture), storage = CaptureStorage(closure.NullableCapture);
+            string recordType = closure.RecordCaptureStorage ?? CaptureType(closure.NullableCapture);
+            string storage = CaptureStorage(closure.NullableCapture);
             var parameters = new List<string>();
             if (closure.CaptureRead != 0)
                 parameters.Add($"%capture: {(closure.ByteCaptureConstants != null ? MlirCapturePlan.Uint8ArrayStorage : recordType)}");
@@ -48,6 +51,8 @@ internal sealed partial class MlirFrontend
                 packedValues.Add(N(closure.CaptureRead).symbol, new("%capture", MlirCapturePlan.Uint8ArrayStorage));
                 foreach (var (symbol, literal) in constants) packedValues.Add(symbol, Expression(literal));
             }
+            else if (closure.CaptureRead != 0 && closure.RecordCaptureStorage != null)
+                packedValues.Add(N(closure.CaptureRead).symbol, new("%capture", recordType));
             else if (closure.CaptureRead != 0)
             {
                 var captured = Instruction($"\"tsnet.clr_record_read\"(%capture) {{field = \"captured\"}} : ({recordType}) -> {storage}", storage);
@@ -69,11 +74,17 @@ internal sealed partial class MlirFrontend
         Value CallReturnedClosure(Node call, int closure)
         {
             var callback = Expression(call.left);
+            var typed = owner.captures.TypedClosures[closure];
+            if (typed.RecordCaptureStorage != null && typed.Parameter == 0)
+            {
+                for (int ignored = call.children; ignored != 0; ignored = N(ignored).next) Expression(ignored);
+                return Unpack(Call(owner.FunctionName(owner.functions[closure]), "!tsnet.number", callback));
+            }
             var first = call.children == 0 ? Constant(0) with { Defined = Boolean(false).Name } : Expression(call.children);
             for (int ignored = call.children == 0 ? 0 : N(call.children).next; ignored != 0; ignored = N(ignored).next)
                 Expression(ignored);
             var argument = Pack(Convert(first, "f64", call));
-            if (owner.captures.TypedClosures[closure].DirectCalls)
+            if (typed.DirectCalls)
                 return Unpack(Call(owner.FunctionName(owner.functions[closure]), "!tsnet.number", callback, argument));
             return Unpack(Instruction($"\"tsnet.clr_number_delegate_call\"({callback.Name}, {argument.Name}) : " +
                 $"({NumberUnaryDelegateType}, !tsnet.number) -> !tsnet.number", "!tsnet.number"));

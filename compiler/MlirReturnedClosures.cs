@@ -9,10 +9,15 @@ internal sealed partial class MlirCapturePlan
     internal readonly Dictionary<int, int> ReturnedClosureFactories = [];
     internal readonly Dictionary<int, int> ReturnedClosureBindings = [];
     internal readonly Dictionary<int, int> ReturnedClosureCalls = [];
+    internal readonly HashSet<int> ReturnedClosureRecordCaptureCandidates = [];
 
-    internal string ReturnedClosureType(int closure) =>
-        TypedClosures[closure].ByteCaptureConstants != null ? Uint8ArrayStorage :
-        TypedClosures[closure].DirectCalls ? NullableClosureCaptureType : UnaryClosureType;
+    internal string ReturnedClosureType(int closure)
+    {
+        var typed = TypedClosures[closure];
+        if (typed.ByteCaptureConstants != null) return Uint8ArrayStorage;
+        if (typed.RecordCaptureStorage != null) return typed.RecordCaptureStorage;
+        return typed.DirectCalls ? NullableClosureCaptureType : UnaryClosureType;
+    }
 
     void FinalizeReturnedClosures()
     {
@@ -22,7 +27,8 @@ internal sealed partial class MlirCapturePlan
             if (closure.ByteCaptureConstants != null) continue;
             if (!closure.DirectCalls) continue;
             if (group.All(binding => StaticBindings.ContainsKey(binding.Key)))
-                foreach (var binding in group) StaticBindings[binding.Key] = NullableClosureCaptureType;
+                foreach (var binding in group)
+                    StaticBindings[binding.Key] = closure.RecordCaptureStorage ?? NullableClosureCaptureType;
             else
                 TypedClosures[group.Key] = closure with { DirectCalls = false };
         }

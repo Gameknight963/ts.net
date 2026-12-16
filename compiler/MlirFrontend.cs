@@ -2131,6 +2131,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             if (owner.captures.TypedCallbackTargets.Contains(fn.symbol)) return CreateTypedCallback(fn);
             if (owner.captures.TypedClosures.TryGetValue(fn.symbol, out var typedClosure))
                 return typedClosure.ByteCaptureConstants != null ? Expression(typedClosure.CaptureRead) :
+                    typedClosure.RecordCaptureStorage != null ? CreateRecordClosureCapture(typedClosure.CaptureRead) :
                     typedClosure.DirectCalls ? CreateClosureCapture(typedClosure.CaptureRead, nullableCapture: true) :
                     CreateTypedClosure(fn, typedClosure.CaptureRead,
                     typedClosure.Parameter == 0 ? NumberDelegateType : NumberUnaryDelegateType, typedClosure.NullableCapture);

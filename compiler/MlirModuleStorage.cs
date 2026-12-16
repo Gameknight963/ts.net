@@ -73,7 +73,7 @@ internal sealed partial class MlirCapturePlan
                 NumericCollectionBindings.TryGetValue(node.symbol, out string collection) ? collection :
                 WeakMapBindings.TryGetValue(node.symbol, out string weakMap) ? weakMap :
                 ReturnedClosureBindings.TryGetValue(node.symbol, out int closure)
-                ? (TypedClosures[closure].ByteCaptureConstants != null ? Uint8ArrayStorage : UnaryClosureType) : kind switch
+                ? ReturnedClosureType(closure) : kind switch
             {
                 TypeKind.Number => literalConstant ? "f64" : "!tsnet.number",
                 TypeKind.Boolean => literalConstant ? "i1" : "!tsnet.optional_boolean",

@@ -267,7 +267,8 @@ internal sealed partial class MlirPlainClasses
                 source.Scope == 0 && !flatModule.Contains(id) ||
                 source.Scope != 0 && captures.Captured.Contains(node.symbol) &&
                     !(source.IsParameter && !node.constant && (captures.CapturedOnlyByLocalArrows(node.symbol) ||
-                        captures.ScheduledRecordCaptureCandidates.Contains(node.symbol)) ||
+                        captures.ScheduledRecordCaptureCandidates.Contains(node.symbol) ||
+                        captures.ReturnedClosureRecordCaptureCandidates.Contains(node.symbol)) ||
                         mutableLocal || capturedConstLocal) ||
                 Instances.ContainsKey(node.symbol) || LocalInstances.ContainsKey(node.symbol) ||
                 LocalRecordChoices.ContainsKey(node.symbol))
