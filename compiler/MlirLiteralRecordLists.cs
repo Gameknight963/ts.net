@@ -643,38 +643,77 @@ internal sealed partial class MlirPlainClasses
             LocalConstant(binding) && OrdinaryArray(binding.Source.left, empty: true) &&
             !captures.TypedArrayBindings.ContainsKey(binding.Storage.symbol);
 
-        (RootCallSites Sites, int Parameter, int Position, int[] Returns, int[] Arguments, int[] Literals,
-            int[][] Aliases)?
+        (RootCallSites Sites, int[] Arguments, int[] Literals, int[][] Aliases,
+            (RootCallSites Sites, int Parameter, int[] Returns, int[] Arguments)[] Stages)?
             ForwardedListResult(int call)
         {
             if (!ListCallsById().TryGetValue(call, out var callSite)) return null;
             var sites = callSite.Sites;
-            int function = get_symbol(sites.Function.symbol, c).function;
-            var target = N(function);
-            if (target.kind != NodeKind.Function || target.right != 0 || target.internal_continuation ||
-                get_type(target.type, c).kind != TypeKind.Array || sites.Calls.Length == 0 ||
-                callSite.Index >= sites.Calls.Length || sites.Calls[callSite.Index] != call) return null;
-            var parameters = CallbackNodes(c, sites.Function.children).ToArray();
+            if (callSite.Index >= sites.Calls.Length || sites.Calls[callSite.Index] != call) return null;
             returns ??= ids.Where(id => N(id).kind == NodeKind.Return).ToLookup(FunctionOwner);
-            var exits = RecordReturnExpressions(target, c, captures, returns, incoming);
-            if (exits.Length == 0 || !AlwaysReturnsOrThrows(target.left, c) ||
-                exits.Any(exit => N(exit) is not { kind: NodeKind.Name } value || value.symbol != N(exits[0]).symbol)) return null;
-            int symbol = N(exits[0]).symbol;
-            if (names[symbol].Any(reference =>
+            var stages = new List<(RootCallSites Sites, int Parameter, int[] Returns, int[] Arguments)>();
+            var visited = new HashSet<int>();
+            int[] rootInputs = null;
+            while (true)
             {
-                int parent = Parent(reference);
-                return parent != 0 && N(parent) is { kind: NodeKind.Assign, left: not 0 } assignment &&
-                    assignment.left == reference;
-            })) return null;
-            int position = Array.FindIndex(parameters, id => N(id).symbol == symbol);
-            if (position < 0) return null;
-            int parameterId = parameters[position];
-            var parameter = N(parameterId);
-            if (!OrdinaryForwardingParameter(parameter) || parameter.left != 0 || parameter.type == 0 ||
-                get_type(parameter.type, c).kind != TypeKind.Array || captures.Captured.Contains(symbol) ||
-                captures.TypedArrayBindings.ContainsKey(symbol) || declarations[symbol].Count() != 1 ||
-                !captures.Declarations.TryGetValue(parameterId, out var declaration) || !declaration.IsParameter)
-                return null;
+                int function = get_symbol(sites.Function.symbol, c).function;
+                var target = N(function);
+                if (target.kind != NodeKind.Function || target.right != 0 || target.internal_continuation ||
+                    get_type(target.type, c).kind != TypeKind.Array || sites.Calls.Length == 0 ||
+                    !visited.Add(sites.Function.symbol)) return null;
+                var exits = RecordReturnExpressions(target, c, captures, returns, incoming);
+                if (exits.Length == 0 || !AlwaysReturnsOrThrows(target.left, c)) return null;
+                int expression = exits[0];
+                int symbol;
+                int position;
+                if (exits.Length == 1 && N(expression) is { kind: NodeKind.Call } returnedCall &&
+                    ListCallsById().TryGetValue(expression, out var nested) &&
+                    nested.Sites.Calls.Length == 1 && nested.Sites.Calls[0] == expression &&
+                    nested.Index < nested.Sites.Arguments.Length &&
+                    FunctionOwner(expression) == function)
+                {
+                    var parameters = CallbackNodes(c, sites.Function.children).ToArray();
+                    var nestedArguments = nested.Sites.Arguments[nested.Index];
+                    position = Array.FindIndex(parameters, parameter =>
+                        nestedArguments.Any(argument => N(argument) is { kind: NodeKind.Name } name &&
+                            name.symbol == N(parameter).symbol));
+                    if (position < 0) return null;
+                    symbol = N(parameters[position]).symbol;
+                    if (nestedArguments.Count(argument => N(argument) is { kind: NodeKind.Name } name &&
+                        name.symbol == symbol) != 1 || !UnreassignedParameter(symbol, parameters[position])) return null;
+                    stages.Add((sites, symbol, exits, sites.Arguments.Select(arguments =>
+                        position < arguments.Length ? arguments[position] : 0).ToArray()));
+                    sites = nested.Sites;
+                    continue;
+                }
+                if (exits.Any(exit => N(exit) is not { kind: NodeKind.Name } value ||
+                    value.symbol != N(expression).symbol)) return null;
+                symbol = N(expression).symbol;
+                var terminalParameters = CallbackNodes(c, sites.Function.children).ToArray();
+                position = Array.FindIndex(terminalParameters, id => N(id).symbol == symbol);
+                if (position < 0 || !UnreassignedParameter(symbol, terminalParameters[position])) return null;
+                var arguments = sites.Arguments.Select(actuals => position < actuals.Length ? actuals[position] : 0).ToArray();
+                if (arguments.Length == 0 || arguments.Any(argument => argument == 0)) return null;
+                stages.Add((sites, symbol, exits, arguments));
+                rootInputs = stages[0].Arguments;
+                break;
+            }
+
+            bool UnreassignedParameter(int symbol, int parameterId)
+            {
+                var parameter = N(parameterId);
+                return OrdinaryForwardingParameter(parameter) && parameter.left == 0 && parameter.type != 0 &&
+                    get_type(parameter.type, c).kind == TypeKind.Array && !captures.Captured.Contains(symbol) &&
+                    !captures.TypedArrayBindings.ContainsKey(symbol) && declarations[symbol].Count() == 1 &&
+                    captures.Declarations.TryGetValue(parameterId, out var declaration) && declaration.IsParameter &&
+                    !names[symbol].Any(reference =>
+                    {
+                        int parent = Parent(reference);
+                        return parent != 0 && N(parent) is { kind: NodeKind.Assign, left: not 0 } assignment &&
+                            assignment.left == reference;
+                    });
+            }
+
             (int Literal, int[] Aliases) SourceLiteral(int input)
             {
                 if (input == 0 || incoming[input] != 1) return (0, []);
@@ -694,11 +733,12 @@ internal sealed partial class MlirPlainClasses
                 }
                 return (0, []);
             }
-            var inputs = sites.Arguments.Select(arguments => position < arguments.Length ? arguments[position] : 0).ToArray();
-            var sources = inputs.Select(SourceLiteral).ToArray();
+            var sources = rootInputs.Select(SourceLiteral).ToArray();
             var literals = sources.Select(source => source.Literal).ToArray();
-            if (inputs.Length == 0 || literals.Any(literal => literal == 0)) return null;
-            return (sites, symbol, position, exits, inputs, literals, sources.Select(source => source.Aliases).ToArray());
+            if (rootInputs.Length == 0 || literals.Any(literal => literal == 0)) return null;
+            var root = stages[0];
+            return (root.Sites, rootInputs, literals,
+                sources.Select(source => source.Aliases).ToArray(), stages.ToArray());
         }
 
         bool UninitializedListBinding(MlirLexicalBinding binding) => binding is
@@ -823,9 +863,14 @@ internal sealed partial class MlirPlainClasses
                 initialStore == 0 ? new Queue<int>(names[list]) : new Queue<int>();
             if (forwardedResult is {} result)
             {
-                if (!flow.Bindings.TryAdd(result.Parameter, false) ||
-                    !requiredReturns.TryAdd(result.Sites.Function.symbol, result.Returns) ||
-                    !requiredArguments.TryAdd(result.Parameter, result.Arguments)) return;
+                foreach (var stage in result.Stages)
+                {
+                    if (!flow.Bindings.TryAdd(stage.Parameter, false) ||
+                        !requiredReturns.TryAdd(stage.Sites.Function.symbol, stage.Returns) ||
+                        !requiredArguments.TryAdd(stage.Parameter, stage.Arguments)) return;
+                    TrackLocalCall(stage.Sites);
+                    checkedValues.UnionWith(stage.Returns);
+                }
                 for (int index = 0; index < result.Arguments.Length; index++)
                 {
                     int argument = result.Arguments[index];
@@ -850,7 +895,8 @@ internal sealed partial class MlirPlainClasses
                     if (inputLiteral != literal && !records.ContainsKey(inputLiteral) &&
                         !IncludeItems(N(inputLiteral).children, requireLiteralFields)) return;
                 }
-                foreach (int reference in names[result.Parameter]) pending.Enqueue(reference);
+                foreach (var stage in result.Stages)
+                    foreach (int reference in names[stage.Parameter]) pending.Enqueue(reference);
             }
             if (initialStore != 0)
             {
