@@ -17,7 +17,9 @@ $cases = @(
     @{ Name = 'nested-zip-roundtrip'; Source = 'artifacts/applications/fflate-browser-audit/nested-zip-roundtrip.ts'; Config = 'artifacts/applications/fflate-browser-audit/nested-zip-roundtrip.tsconfig.json'; IgnoreOutputLine = 1 },
     @{ Name = 'filtered-unzip'; Source = 'artifacts/applications/fflate-browser-audit/typed-fflate-unzip-filtered-manifest.ts'; Config = 'artifacts/applications/fflate-browser-audit/typed-fflate-unzip-filtered-manifest.tsconfig.json'; IgnoreOutputLine = -1 },
     @{ Name = 'stream-dictionary-roundtrip'; Source = 'artifacts/applications/fflate-typed-coverage/fflate-deflate-stream-dictionary.ts'; Config = 'artifacts/applications/fflate-typed-coverage/fflate-deflate-stream-dictionary.tsconfig.json'; IgnoreOutputLine = -1 },
-    @{ Name = 'inflate-callback'; Source = 'artifacts/applications/fflate-typed-coverage/fflate-inflate-callback.ts'; Config = 'artifacts/applications/fflate-typed-coverage/fflate-inflate-callback.tsconfig.json'; IgnoreOutputLine = -1 }
+    @{ Name = 'inflate-callback'; Source = 'artifacts/applications/fflate-typed-coverage/fflate-inflate-callback.ts'; Config = 'artifacts/applications/fflate-typed-coverage/fflate-inflate-callback.tsconfig.json'; IgnoreOutputLine = -1 },
+    @{ Name = 'gzip-text-roundtrip'; Source = 'artifacts/applications/fflate-typed-coverage/fflate-decode-gzip-typed.ts'; Config = 'artifacts/applications/fflate-typed-coverage/fflate-decode-gzip-typed.tsconfig.json'; IgnoreOutputLine = -1 },
+    @{ Name = 'inflate-stream'; Source = 'artifacts/applications/fflate-typed-coverage/fflate-inflate-stream-only.ts'; Config = 'artifacts/applications/fflate-typed-coverage/fflate-inflate-stream-only.tsconfig.json'; IgnoreOutputLine = -1 }
 )
 
 $tempRoot = Join-Path ([IO.Path]::GetTempPath()) ('tsnet-fflate-nondynamic-' + [guid]::NewGuid().ToString('N'))
