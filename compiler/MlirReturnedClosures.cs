@@ -31,6 +31,7 @@ internal sealed partial class MlirCapturePlan
     void PlanReturnedClosures(Compiler c, bool byteCapturesOnly = false)
     {
         Node N(int id) => get_node(id, c);
+        int[] incoming = null;
         int SoleReturn(Node function)
         {
             if (function.left == 0 || function.right != 0 || function.fourth != 0 ||
@@ -41,9 +42,53 @@ internal sealed partial class MlirCapturePlan
             return statement.kind == NodeKind.Return && statement.next == 0 ? statement.left : 0;
         }
 
+        int FactoryResult(Node function, Dictionary<int, int> constants, out int capturedWrite)
+        {
+            capturedWrite = 0;
+            int ordinary = ClosureFactoryReturn(function, c, constants);
+            if (ordinary != 0 || constants?.Count > 0) return ordinary;
+            return ReassignedByteFactoryReturn(function, out capturedWrite);
+        }
+
+        int ReassignedByteFactoryReturn(Node function, out int writeReference)
+        {
+            writeReference = 0;
+            if (function.left == 0 || function.right != 0 || function.fourth != 0 || function.internal_continuation ||
+                function.children == 0 || N(function.children) is not { next: 0 } parameter ||
+                !OrdinaryForwardingParameter(parameter) ||
+                !c.ArrayParameterHints.TryGetValue(function.children, out var family) || family != OwnedArrayFamily.Uint8) return 0;
+
+            var body = N(function.left);
+            if (body.kind != NodeKind.Block || body.children == 0) return 0;
+            incoming ??= MlirPlainClasses.RecordIncomingEdges(c);
+            int statementId = body.children;
+            var statement = N(statementId);
+            if (statement is not { kind: NodeKind.Expression, left: not 0, next: not 0, right: 0,
+                    third: 0, fourth: 0, children: 0 } || incoming[statementId] != 1 ||
+                Parents.at(statementId) != function.left) return 0;
+            int assignmentId = statement.left;
+            var assignment = N(assignmentId);
+            if (assignment is not { kind: NodeKind.Assign, left: not 0, right: not 0, third: 0, fourth: 0,
+                    children: 0 } || !is_text(get_token(assignment.token, c).text, text_assign, c) ||
+                N(assignment.left) is not { kind: NodeKind.Name } target || target.symbol != parameter.symbol ||
+                !TryEncodeByteLiteral(assignment.right, c, out _) || incoming[assignmentId] != 1 ||
+                Parents.at(assignmentId) != statementId || incoming[assignment.left] != 1 ||
+                Parents.at(assignment.left) != assignmentId || incoming[assignment.right] != 1 ||
+                Parents.at(assignment.right) != assignmentId) return 0;
+
+            int returnId = statement.next;
+            var exit = N(returnId);
+            if (exit is not { kind: NodeKind.Return, left: not 0, next: 0 } ||
+                Parents.at(returnId) != function.left || incoming[returnId] != 1 ||
+                incoming[exit.left] != 1 || Parents.at(exit.left) != returnId ||
+                N(exit.left).kind != NodeKind.FunctionValue) return 0;
+            writeReference = assignment.left;
+            return exit.left;
+        }
+
         var factories = RootFunctions.Values.Where(fn => !Captured.Contains(fn.symbol) && !WrittenFunctions.Contains(fn.symbol) &&
                 !ReturnedClosureFactories.ContainsKey(fn.symbol))
-            .Select(fn => (Function: fn, Result: ClosureFactoryReturn(fn, c)))
+            .Select(fn => (Function: fn, Result: FactoryResult(fn, null, out _)))
             .Where(candidate => candidate.Result != 0 && N(candidate.Result).kind == NodeKind.FunctionValue)
             .ToArray();
         if (factories.Length == 0) return;
@@ -68,10 +113,12 @@ internal sealed partial class MlirCapturePlan
             return true;
         }
 
-        bool CaptureUsesStayInClosure(int symbol, int closureSymbol)
+        bool CaptureUsesStayInClosure(int symbol, int closureSymbol, int allowedWrite)
         {
             foreach (int reference in names[symbol])
             {
+                if (reference == allowedWrite && N(Parents.at(reference)) is { kind: NodeKind.Assign } assignment &&
+                    assignment.left == reference) continue;
                 int parent = Parents.at(reference);
                 while (parent != 0 && N(parent).kind != NodeKind.Function) parent = Parents.at(parent);
                 if (parent == 0 || N(parent).symbol != closureSymbol) return false;
@@ -131,13 +178,15 @@ internal sealed partial class MlirCapturePlan
 
             int capture = 0, captureRead = 0, budget = 64;
             Dictionary<int, int> constants = null;
+            int reassignedCapture = 0;
             if (byteCapture)
             {
                 capture = N(factory.children).symbol;
                 constants = [];
-                if (ClosureFactoryReturn(factory, c, constants) != creation ||
-                    !ByteCaptureExpression(expression, capture, parameter.symbol, constants, c, out captureRead) ||
-                    !CaptureUsesStayInClosure(capture, closure.symbol))
+                int result = FactoryResult(factory, constants, out reassignedCapture);
+                bool body = ByteCaptureExpression(expression, capture, parameter.symbol, constants, c, out captureRead);
+                bool uses = CaptureUsesStayInClosure(capture, closure.symbol, reassignedCapture);
+                if (result != creation || !body || !uses)
                     continue;
             }
             bool AllowedRead(int id)
