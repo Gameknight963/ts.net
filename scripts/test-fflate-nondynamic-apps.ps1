@@ -22,7 +22,12 @@ $cases = @(
     @{ Name = 'stream-dictionary-roundtrip'; Source = 'artifacts/applications/fflate-typed-coverage/fflate-deflate-stream-dictionary.ts'; Config = 'artifacts/applications/fflate-typed-coverage/fflate-deflate-stream-dictionary.tsconfig.json'; IgnoreOutputLine = -1 },
     @{ Name = 'inflate-callback'; Source = 'artifacts/applications/fflate-typed-coverage/fflate-inflate-callback.ts'; Config = 'artifacts/applications/fflate-typed-coverage/fflate-inflate-callback.tsconfig.json'; IgnoreOutputLine = -1 },
     @{ Name = 'gzip-text-roundtrip'; Source = 'artifacts/applications/fflate-typed-coverage/fflate-decode-gzip-typed.ts'; Config = 'artifacts/applications/fflate-typed-coverage/fflate-decode-gzip-typed.tsconfig.json'; IgnoreOutputLine = -1 },
-    @{ Name = 'inflate-stream'; Source = 'artifacts/applications/fflate-typed-coverage/fflate-inflate-stream-only.ts'; Config = 'artifacts/applications/fflate-typed-coverage/fflate-inflate-stream-only.tsconfig.json'; IgnoreOutputLine = -1 }
+    @{ Name = 'inflate-stream'; Source = 'artifacts/applications/fflate-typed-coverage/fflate-inflate-stream-only.ts'; Config = 'artifacts/applications/fflate-typed-coverage/fflate-inflate-stream-only.tsconfig.json'; IgnoreOutputLine = -1 },
+    @{ Name = 'gzip-compress'; Source = 'artifacts/applications/fflate-browser-audit/gzip-compress.ts'; Config = 'artifacts/applications/fflate-browser-audit/gzip-compress.tsconfig.json'; IgnoreOutputLine = -1 },
+    @{ Name = 'gunzip-only'; Source = 'artifacts/applications/fflate-browser-audit/gunzip-only.ts'; Config = 'artifacts/applications/fflate-browser-audit/gunzip-only.tsconfig.json'; IgnoreOutputLine = -1 },
+    @{ Name = 'inflate-only'; Source = 'artifacts/applications/fflate-browser-audit/inflate-only.ts'; Config = 'artifacts/applications/fflate-browser-audit/inflate-only.tsconfig.json'; IgnoreOutputLine = -1 },
+    @{ Name = 'binary-crc'; Source = 'artifacts/applications/fflate-browser-audit/binary-crc.ts'; Config = 'artifacts/applications/fflate-browser-audit/binary-crc.tsconfig.json'; IgnoreOutputLine = -1 },
+    @{ Name = 'binary-view'; Source = 'artifacts/applications/fflate-browser-audit/binary-view.ts'; Config = 'artifacts/applications/fflate-browser-audit/binary-view.tsconfig.json'; IgnoreOutputLine = -1 }
 )
 
 $tempRoot = Join-Path ([IO.Path]::GetTempPath()) ('tsnet-fflate-nondynamic-' + [guid]::NewGuid().ToString('N'))
