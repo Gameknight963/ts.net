@@ -18,6 +18,21 @@ internal sealed partial class MlirCapturePlan
         is_text(get_token(target.token, c).text, "Date", c) &&
         (node.children == 0 || get_node(node.children, c) is { kind: not NodeKind.Spread, next: 0 });
 
+    internal static bool IsImmediateNumericPartsDate(Node node, Compiler c)
+    {
+        if (node is not { kind: NodeKind.Construct, left: not 0, right: 0, third: 0, fourth: 0 } ||
+            get_node(node.left, c) is not { kind: NodeKind.BuiltinNamespace } target ||
+            !is_text(get_token(target.token, c).text, "Date", c)) return false;
+        int count = 0;
+        for (int argument = node.children; argument != 0; argument = get_node(argument, c).next)
+        {
+            var value = get_node(argument, c);
+            if (value.kind == NodeKind.Spread || value.type == 0 || get_type(value.type, c).kind != TypeKind.Number ||
+                ++count > 7) return false;
+        }
+        return count is >= 2 and <= 7;
+    }
+
     void PlanClosedDates(Compiler c)
     {
         Node N(int id) => id == 0 ? default : get_node(id, c);
@@ -25,7 +40,8 @@ internal sealed partial class MlirCapturePlan
         var candidates = Declarations.Where(entry => entry.Value is
             { Scope: > 0, IsVar: false, IsParameter: false, Source:
                 { kind: NodeKind.Variable, left: not 0, right: 0, third: 0, fourth: 0, constant: true } source } &&
-            !Captured.Contains(source.symbol) && declarations[source.symbol].Count() == 1 && IsImmediateDate(N(source.left), c)).ToArray();
+            !Captured.Contains(source.symbol) && declarations[source.symbol].Count() == 1 &&
+            (IsImmediateDate(N(source.left), c) || IsImmediateNumericPartsDate(N(source.left), c))).ToArray();
         if (candidates.Length == 0) return;
         var names = Enumerable.Range(1, c.node_store.count()).Where(id => N(id).kind == NodeKind.Name).ToLookup(id => N(id).symbol);
         if (names.SelectMany(group => group).Any(id => is_text(N(id).name, "eval", c))) return;
@@ -70,6 +86,7 @@ internal sealed partial class MlirFrontend
         module.AppendLine("  func.func private @__tsnet_clip_date(f64) -> f64");
         module.AppendLine("  func.func private @__tsnet_parse_date(!tsnet.string) -> f64");
         module.AppendLine("  func.func private @__tsnet_date_from_primitive(!tsnet.primitive_value) -> f64");
+        module.AppendLine("  func.func private @__tsnet_date_from_numeric_parts(f64, f64, f64, f64, f64, f64, f64) -> f64");
         if (captures.DateTimestampCalls.Count != 0)
             module.AppendLine("  func.func private @__tsnet_local_date_field(f64, i32) -> f64");
     }
@@ -80,6 +97,7 @@ internal sealed partial class MlirFrontend
         bindings.Add("__tsnet_clip_date", new("Tsnet.Runtime", "", "Js", "MlirClipDate"));
         bindings.Add("__tsnet_parse_date", new("Tsnet.Runtime", "", "Js", "MlirParseDate"));
         bindings.Add("__tsnet_date_from_primitive", new("Tsnet.Runtime", "", "Js", "MlirDateFromPrimitive"));
+        bindings.Add("__tsnet_date_from_numeric_parts", new("Tsnet.Runtime", "", "Js", "MlirDateFromNumericParts"));
         bindings.Add("__tsnet_local_date_field", new("Tsnet.Runtime", "", "Js", "MlirLocalDateField"));
     }
 
@@ -88,7 +106,8 @@ internal sealed partial class MlirFrontend
         bool IsDateBuiltin(int id) => N(id) is { kind: NodeKind.BuiltinNamespace } builtin &&
             owner.Op(builtin) == "Date";
 
-        bool ImmediateDate(Node node) => MlirCapturePlan.IsImmediateDate(node, C);
+        bool ImmediateDate(Node node) => MlirCapturePlan.IsImmediateDate(node, C) ||
+            MlirCapturePlan.IsImmediateNumericPartsDate(node, C);
 
         bool IsDateNowCall(Node call, Node target) =>
             call is { right: 0, third: 0, fourth: 0, children: 0 } &&
@@ -98,6 +117,19 @@ internal sealed partial class MlirFrontend
         Value DateTimestamp(Node node)
         {
             if (node.children == 0) return Call("__tsnet_date_now", "f64");
+            var arguments = new List<int>();
+            for (int argument = node.children; argument != 0; argument = N(argument).next)
+                arguments.Add(argument);
+            if (arguments.Count > 1)
+            {
+                if (!MlirCapturePlan.IsImmediateNumericPartsDate(node, C))
+                    throw RejectTyped(node, "A multipart Date needs numeric components");
+                var parts = arguments.Select(argument =>
+                    NumericValue(Expect(Expression(argument), "f64", N(argument)), N(argument))).ToList();
+                if (parts.Count == 2) parts.Add(Constant(1));
+                while (parts.Count < 7) parts.Add(Constant(0));
+                return Call("__tsnet_date_from_numeric_parts", "f64", parts.ToArray());
+            }
             return DateInput(node.children);
 
             Value DateInput(int id)

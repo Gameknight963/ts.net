@@ -21,7 +21,14 @@ public static partial class Js
         for (int index = 0; index < Math.Min(arguments.Length, parts.Length); index++) parts[index] = Math.Truncate(Number(arguments[index]));
         return DateFromComponents(parts, utc, true);
     }
-    static double DateFromComponents(double[] parts, bool utc, bool adjustYear)
+    public static double MlirDateFromNumericParts(double year, double month, double day, double hour,
+        double minute, double second, double millisecond)
+    {
+        Span<double> parts = stackalloc double[] { year, month, day, hour, minute, second, millisecond };
+        for (int index = 0; index < parts.Length; index++) parts[index] = Math.Truncate(parts[index]);
+        return DateFromComponents(parts, false, true);
+    }
+    static double DateFromComponents(ReadOnlySpan<double> parts, bool utc, bool adjustYear)
     {
         foreach (double part in parts) if (!double.IsFinite(part)) return double.NaN;
         double year = parts[0]; if (adjustYear && year >= 0 && year <= 99) year += 1900;
