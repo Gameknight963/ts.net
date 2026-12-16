@@ -213,6 +213,11 @@ internal sealed partial class MlirPlainClasses
         const string emptyObjectInitializer = "empty object";
         const string primitiveField = MlirCapturePlan.PrimitiveValueStorage;
         Node N(int id) => get_node(id, c);
+        void AddRecordLiteral(int literal, Field[] layout)
+        {
+            if (!RecordLiterals.TryAdd(literal, layout) && !SameFieldLayout(RecordLiterals[literal], layout))
+                throw new MlirTypedRejectionException("Dynamic code is disabled. A shared object literal has incompatible row layouts.");
+        }
         bool Shape(Node node) => node.type != 0 && get_type(node.type, c).kind == TypeKind.Shape;
         bool CouldBeRecord(Node node) => node.type != 0 && get_type(node.type, c).kind is TypeKind.Shape or TypeKind.Any or TypeKind.RecordUnion;
         IEnumerable<int> Nodes(int first)
@@ -487,8 +492,8 @@ internal sealed partial class MlirPlainClasses
                     if (N(member.left) is { kind: NodeKind.Name, symbol: not 0 } receiver)
                         pendingStoredListFields.Add((receiver.symbol, member.name));
                 }
-            foreach (int index in list.Indices) elementOrigins.Add(index, origin);
-            foreach (int call in list.AtReads ?? []) elementOrigins.Add(call, origin);
+            foreach (int index in list.Indices) AddElementOrigin(index, origin);
+            foreach (int call in list.AtReads ?? []) AddElementOrigin(call, origin);
             foreach (int loop in list.Iterations ?? [])
             {
                 if (IterationBinding(loop, N(loop)) is not {} iteration)
@@ -497,8 +502,8 @@ internal sealed partial class MlirPlainClasses
                     continue;
                 }
                 int symbol = iteration.Storage.symbol;
-                var element = new RecordBinding(iteration);
-                bindings.Add(symbol, element);
+                if (!bindings.TryGetValue(symbol, out var element))
+                    bindings.Add(symbol, element = new(iteration));
                 iterationBindings.Add(symbol);
                 Connect(origin, element);
             }
@@ -523,6 +528,25 @@ internal sealed partial class MlirPlainClasses
             if (first == second) return;
             first.Connected.Add(second);
             second.Connected.Add(first);
+        }
+
+        void AddElementOrigin(int expression, RecordBinding origin)
+        {
+            if (!elementOrigins.TryGetValue(expression, out var previous))
+            {
+                elementOrigins.Add(expression, origin);
+                return;
+            }
+            var previousLayout = previous.List?.Records.Values.FirstOrDefault();
+            var currentLayout = origin.List?.Records.Values.FirstOrDefault();
+            if (previous.List?.Literal == origin.List?.Literal && previousLayout != null && currentLayout != null &&
+                SameFieldLayout(previousLayout, currentLayout))
+                Connect(previous, origin);
+            else
+            {
+                previous.Unsupported = true;
+                origin.Unsupported = true;
+            }
         }
 
         RecordBinding RecursiveElements(RecordBinding owner)
@@ -1391,7 +1415,7 @@ internal sealed partial class MlirPlainClasses
                     throw new MlirTypedRejectionException(
                         $"Dynamic code is disabled. A record list result has an unsupported use at {token.line}:{token.column}.");
                 }
-                foreach (int index in result.Indices) elementOrigins.Add(index, result.Output);
+                foreach (int index in result.Indices) AddElementOrigin(index, result.Output);
             }
         }
 
@@ -3426,7 +3450,7 @@ internal sealed partial class MlirPlainClasses
                 missingSource && !sameSource ||
                 !CompleteSpreadSource(holder.Source, layout, holder.Field))
                 throw new MlirTypedRejectionException("Dynamic code is disabled. A mapped list holder needs a complete spread source.");
-            RecordLiterals.Add(id, layout);
+            AddRecordLiteral(id, layout);
             RecordInitializers.Add(id,
                 [new(null, SpreadSource: holder.Spread, SpreadFields: layout.Where(item => item != field).ToArray(),
                     SkipMissingSpread: missingSource),
@@ -3606,7 +3630,7 @@ internal sealed partial class MlirPlainClasses
                 }).Where(field => field != null).ToArray();
                 if (captures.RecordCopyCalls.TryGetValue(literal, out var copy))
                 {
-                    RecordLiterals.Add(literal, layout);
+                    AddRecordLiteral(literal, layout);
                     var initializers = sourceOrder.Where(field => field.Initializer != 0).ToDictionary(field => field.Initializer);
                     var steps = new List<LiteralInitializer>();
                     foreach (int argument in copy.Inputs)
@@ -3628,10 +3652,10 @@ internal sealed partial class MlirPlainClasses
                     RecordInitializers.Add(literal, steps.ToArray());
                 }
                 else if (sourceOrder.Length == layout.Length && layout.All(field => field.OwnKeyFlag == 0))
-                    RecordLiterals.Add(literal, sourceOrder);
+                    AddRecordLiteral(literal, sourceOrder);
                 else
                 {
-                    RecordLiterals.Add(literal, layout);
+                    AddRecordLiteral(literal, layout);
                     var flags = layout.Where(field => field.OwnKeyFlag != 0 && sourceFields.Any(source => source.Name == field.Name))
                         .Select(field => new LiteralInitializer(null, SetOwnKeyFlag: field.OwnKeyFlag));
                     RecordInitializers.Add(literal, sourceOrder.Select(field => new LiteralInitializer(field)).Concat(flags).ToArray());

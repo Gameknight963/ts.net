@@ -349,7 +349,7 @@ internal sealed partial class MlirPlainClasses
             var binding = entry.Value;
             if (ListAttachments.ContainsKey(binding.Storage.symbol)) return true;
             return binding.Storage.type != 0 && binding.Source.left != 0 &&
-                (N(binding.Source.left).kind == NodeKind.Array || binding.Scope > 0 && N(binding.Source.left).kind == NodeKind.Call) &&
+                N(binding.Source.left).kind is NodeKind.Array or NodeKind.Call &&
                 get_type(binding.Storage.type, c) is { kind: TypeKind.Array, element: not 0 } type &&
                 (get_type(type.element, c).kind is TypeKind.Shape or TypeKind.RecordUnion ||
                  IsNestedRecordList(type.element, c) ||
@@ -490,7 +490,8 @@ internal sealed partial class MlirPlainClasses
         foreach (var (declaration, binding) in candidates)
         {
             int symbol = binding.Storage.symbol;
-            if (defaultListBindings.Contains(symbol)) continue;
+            if (defaultListBindings.Contains(symbol) || Lists.ContainsKey(symbol) ||
+                literalLists.Any(list => list.Symbol == symbol || list.Flow?.Bindings.ContainsKey(symbol) == true)) continue;
             if (ListAttachments.ContainsKey(symbol))
             {
                 SelectList(binding, visitorCapture: false);
@@ -642,6 +643,52 @@ internal sealed partial class MlirPlainClasses
             LocalConstant(binding) && OrdinaryArray(binding.Source.left, empty: true) &&
             !captures.TypedArrayBindings.ContainsKey(binding.Storage.symbol);
 
+        (RootCallSites Sites, int Parameter, int Position, int[] Returns, int[] Arguments, int[] Literals)?
+            ForwardedListResult(int call)
+        {
+            if (!ListCallsById().TryGetValue(call, out var callSite)) return null;
+            var sites = callSite.Sites;
+            int function = get_symbol(sites.Function.symbol, c).function;
+            var target = N(function);
+            if (target.kind != NodeKind.Function || target.right != 0 || target.internal_continuation ||
+                get_type(target.type, c).kind != TypeKind.Array || sites.Calls.Length == 0 ||
+                callSite.Index >= sites.Calls.Length || sites.Calls[callSite.Index] != call) return null;
+            var parameters = CallbackNodes(c, sites.Function.children).ToArray();
+            returns ??= ids.Where(id => N(id).kind == NodeKind.Return).ToLookup(FunctionOwner);
+            var exits = RecordReturnExpressions(target, c, captures, returns, incoming);
+            if (exits.Length == 0 || !AlwaysReturnsOrThrows(target.left, c) ||
+                exits.Any(exit => N(exit) is not { kind: NodeKind.Name } value || value.symbol != N(exits[0]).symbol)) return null;
+            int symbol = N(exits[0]).symbol;
+            if (names[symbol].Any(reference =>
+            {
+                int parent = Parent(reference);
+                return parent != 0 && N(parent) is { kind: NodeKind.Assign, left: not 0 } assignment &&
+                    assignment.left == reference;
+            })) return null;
+            int position = Array.FindIndex(parameters, id => N(id).symbol == symbol);
+            if (position < 0) return null;
+            int parameterId = parameters[position];
+            var parameter = N(parameterId);
+            if (!OrdinaryForwardingParameter(parameter) || parameter.left != 0 || parameter.type == 0 ||
+                get_type(parameter.type, c).kind != TypeKind.Array || captures.Captured.Contains(symbol) ||
+                captures.TypedArrayBindings.ContainsKey(symbol) || declarations[symbol].Count() != 1 ||
+                !captures.Declarations.TryGetValue(parameterId, out var declaration) || !declaration.IsParameter)
+                return null;
+            int SourceLiteral(int input)
+            {
+                if (input == 0 || incoming[input] != 1) return 0;
+                if (OrdinaryArray(input)) return input;
+                if (N(input) is not { kind: NodeKind.Name } name || declarations[name.symbol].Count() != 1)
+                    return 0;
+                var binding = declarations[name.symbol].Single().Value;
+                return ConstantBinding(binding) && OrdinaryArray(binding.Source.left) ? binding.Source.left : 0;
+            }
+            var inputs = sites.Arguments.Select(arguments => position < arguments.Length ? arguments[position] : 0).ToArray();
+            var literals = inputs.Select(SourceLiteral).ToArray();
+            if (inputs.Length == 0 || literals.Any(literal => literal == 0)) return null;
+            return (sites, symbol, position, exits, inputs, literals);
+        }
+
         bool UninitializedListBinding(MlirLexicalBinding binding) => binding is
             { IsVar: false, IsParameter: false, Scope: > 0, Source:
                 { kind: NodeKind.Variable, constant: false, left: not 0, right: 0, third: 0, fourth: 0, children: 0 } source } &&
@@ -656,8 +703,11 @@ internal sealed partial class MlirPlainClasses
         {
             int list = binding?.Storage.symbol ?? 0;
             var attachment = ListAttachments.GetValueOrDefault(list);
+            var forwardedResult = binding != null && binding.Source.left != 0 && N(binding.Source.left).kind == NodeKind.Call
+                ? ForwardedListResult(binding.Source.left) : null;
             int literal = classOrigin?.Literal ?? (weakMap != null ? 0 : initialStore != 0 ? N(initialStore).right : normalization.Assignment != 0
-                ? normalization.Literal : attachment?.Literal ?? binding?.Source.left ?? 0);
+                ? normalization.Literal : attachment?.Literal ?? (forwardedResult is {} forwarded
+                    ? forwarded.Literals[0] : binding?.Source.left ?? 0));
             var sourceLiteral = literal == 0 ? default : N(literal);
             bool suppliedEmpty = suppliedArguments != null && suppliedArguments.All(argument => EmptyRecordListLiteral(N(argument)));
             int nullableItem = normalization.Input;
@@ -759,6 +809,29 @@ internal sealed partial class MlirPlainClasses
             var pending = fieldArguments != null ? new Queue<int>(fieldArguments) :
                 classOrigin != null ? new Queue<int>(classUses) : weakMap != null ? new Queue<int>(mapReads) :
                 initialStore == 0 ? new Queue<int>(names[list]) : new Queue<int>();
+            if (forwardedResult is {} result)
+            {
+                if (!flow.Bindings.TryAdd(result.Parameter, false) ||
+                    !requiredReturns.TryAdd(result.Sites.Function.symbol, result.Returns) ||
+                    !requiredArguments.TryAdd(result.Parameter, result.Arguments)) return;
+                for (int index = 0; index < result.Arguments.Length; index++)
+                {
+                    int argument = result.Arguments[index];
+                    int inputLiteral = result.Literals[index];
+                    checkedValues.Add(argument);
+                    flow.SuppliedLiterals.Add(inputLiteral);
+                    if (N(argument) is { kind: NodeKind.Name } name)
+                    {
+                        if (declarations[name.symbol].Count() != 1) return;
+                        var (declaration, inputBinding) = declarations[name.symbol].Single();
+                        if (!ConstantBinding(inputBinding) || !AddListBinding(name.symbol, inputBinding.Scope == 0)) return;
+                        foreach (int reference in names[name.symbol]) pending.Enqueue(reference);
+                    }
+                    if (inputLiteral != literal && !records.ContainsKey(inputLiteral) &&
+                        !IncludeItems(N(inputLiteral).children, requireLiteralFields)) return;
+                }
+                foreach (int reference in names[result.Parameter]) pending.Enqueue(reference);
+            }
             if (initialStore != 0)
             {
                 if (!AssignListLocal(initialStore, N(initialStore).left)) return;
@@ -985,6 +1058,8 @@ internal sealed partial class MlirPlainClasses
             if (!hasTypedUse || deferredItems.Count == 0 && !emptyFieldSource && !layoutFromField &&
                 (layout == null || sorts.Values.Any(sort => sort.Reads.Any(read =>
                     !fieldsByName.TryGetValue(N(read).name, out var field) || field.Storage != "!tsnet.number")))) return;
+            if (flow.SuppliedLiterals.Any(input => ListLiterals.TryGetValue(input, out var existing) &&
+                !SameFieldLayout(existing, layout))) return;
             if (!inferStoredRows && predicates.Count == 0 && binding != null && CanInferFactoryList(binding) && binding.Storage.type != 0 &&
                 get_type(binding.Storage.type, c) is { kind: TypeKind.Array, element: not 0 } array &&
                 get_type(array.element, c).kind == TypeKind.Any && prototypePushArguments.Count == 0 &&
@@ -1764,7 +1839,8 @@ internal sealed partial class MlirPlainClasses
             captures.PublishWeakMapList(list.Symbol, layout);
         else if (list.Owner == null && list.Symbol != 0)
         {
-            Lists.Add(list.Symbol, layout);
+            if (!Lists.TryAdd(list.Symbol, layout) && !SameFieldLayout(Lists[list.Symbol], layout))
+                throw new MlirTypedRejectionException("Dynamic code is disabled. A list variable has incompatible row layouts.");
             if (list.ScheduledCapture)
                 PendingScheduledRecordLists.Add(list.Symbol);
             else if (!list.Module && captures.Captured.Contains(list.Symbol))
@@ -1783,10 +1859,12 @@ internal sealed partial class MlirPlainClasses
         {
             if (flow.HasDefault) DefaultRecordParameters.Add(list.Symbol);
             DefaultRecordParameters.UnionWith(flow.ForwardedDefaultParameters);
-            foreach (int literal in flow.SuppliedLiterals) ListLiterals.Add(literal, layout);
+            foreach (int literal in flow.SuppliedLiterals) ListLiterals.TryAdd(literal, layout);
             RecordAssertions.UnionWith(flow.Assertions);
             UninitializedRecordLists.UnionWith(flow.Uninitialized);
-            foreach (int function in flow.Results) ListResults.Add(function, layout);
+            foreach (int function in flow.Results)
+                if (!ListResults.TryAdd(function, layout) && !SameFieldLayout(ListResults[function], layout))
+                    throw new MlirTypedRejectionException("Dynamic code is disabled. A list-returning function has incompatible row layouts.");
             OptionalRecordListResults.UnionWith(flow.OptionalResults);
             UndefinedRecordListReturns.UnionWith(flow.UndefinedReturns);
             NullableRecordListValues.UnionWith(flow.NullableValues);
@@ -1800,7 +1878,8 @@ internal sealed partial class MlirPlainClasses
             foreach (var sites in flow.LocalCalls.Values) captures.RequireLocalRecordCalls(sites);
             foreach (var (symbol, moduleAlias) in flow.Bindings)
             {
-                Lists.Add(symbol, layout);
+                if (!Lists.TryAdd(symbol, layout) && !SameFieldLayout(Lists[symbol], layout))
+                    throw new MlirTypedRejectionException("Dynamic code is disabled. A list variable has incompatible row layouts.");
                 if (flow.ScheduledParameters.Contains(symbol)) PendingScheduledRecordLists.Add(symbol);
                 if (moduleAlias)
                 {
@@ -1818,7 +1897,11 @@ internal sealed partial class MlirPlainClasses
         }
         if (list.Rows == null && list.Literal != 0)
         {
-            if (list.Map == null) ListLiterals.Add(list.Literal, layout);
+            if (list.Map == null)
+            {
+                if (!ListLiterals.TryAdd(list.Literal, layout) && !SameFieldLayout(ListLiterals[list.Literal], layout))
+                    throw new MlirTypedRejectionException("Dynamic code is disabled. A shared record list was inferred with incompatible fields.");
+            }
             else PublishRecordMap(list.Literal, list.Map, layout);
         }
         if (list.Sparse)
