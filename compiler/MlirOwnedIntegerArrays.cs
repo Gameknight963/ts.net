@@ -264,6 +264,7 @@ internal sealed partial class MlirCapturePlan
         var projections = new Dictionary<int, string>();
         var fallbacks = new HashSet<int>();
         var recordFields = new Dictionary<int, string>();
+        var returnedRecordArrayProducers = new Dictionary<int, int[]>();
         var recordArrayTests = new HashSet<int>();
         var guardedRecordFields = new Dictionary<(int Receiver, int Name), HashSet<int>>();
         var decodeInputs = new HashSet<int>();
@@ -276,6 +277,9 @@ internal sealed partial class MlirCapturePlan
         var values = new Dictionary<int, string>();
         var bindings = new Dictionary<int, string>();
         var required = new Dictionary<int, string>();
+        foreach (int call in ids)
+            if (ByteCodeUnitSource(N(call), c) is int source && source != 0)
+                required.TryAdd(source, Uint8ArrayStorage);
         var patternBindings = new Dictionary<int, (int Pattern, string Storage, int[] Producers)>();
         Dictionary<int, OwnedTupleColumn> tupleColumns = null;
         var tupleElements = new HashSet<int>();
@@ -299,6 +303,7 @@ internal sealed partial class MlirCapturePlan
         foreach (int id in byteLiterals.Keys) Queue(id, Uint8ArrayStorage);
         foreach (int symbol in Uint8ArrayParameters)
             if (!BindParameterInFunction(symbol, Uint8ArrayStorage)) return;
+        foreach (var (id, storage) in recordFields) Queue(id, storage);
         foreach (var (initializer, field) in PlainClasses.PayloadArrayInitializers)
         {
             if (!Require(initializer, field.Storage)) return;
@@ -445,7 +450,8 @@ internal sealed partial class MlirCapturePlan
             if (storage == Uint8ArrayStorage && byteCodeUnitCall != 0 && incoming[byteCodeUnitCall] == 1 &&
                 ByteCodeUnitSource(N(byteCodeUnitCall), c) == id)
             {
-                byteCodeUnitCalls.Add(byteCodeUnitCall, id);
+                if (byteCodeUnitCalls.TryGetValue(byteCodeUnitCall, out int source) && source != id) return;
+                byteCodeUnitCalls.TryAdd(byteCodeUnitCall, id);
                 continue;
             }
             int windowCall = use.kind == NodeKind.Property ? Parents.at(parent) : 0;
@@ -612,6 +618,9 @@ internal sealed partial class MlirCapturePlan
             if (viewSuccessors.TryGetValue(current, out var destinations))
                 foreach (int destination in destinations)
                     if (viewValues.Add(destination)) views.Enqueue(destination);
+        if (returnedRecordArrayProducers.Values.Any(producers =>
+            producers.Select(viewValues.Contains).Distinct().Count() != 1)) return;
+        viewRecordFields.UnionWith(returnedRecordArrayProducers.Keys.Where(viewValues.Contains));
         var tupleViews = tupleElements.Where(viewValues.Contains).Select(id => tupleColumns[id])
             .Where(column => column.AllowsViews).Distinct().SelectMany(column => column.Producers).ToHashSet();
         if (viewValues.Count != 0 &&
@@ -896,6 +905,7 @@ internal sealed partial class MlirCapturePlan
                 if (PlainProperty(reference) && calls[Parents.at(reference)].Any(site =>
                     site.group.Arguments[site.index].Contains(reference)) &&
                     QueueGuardedRecordField(reference, reference, storage)) return true;
+                if (PlainProperty(reference) && QueueRequiredReturnedRecordProperty(reference, storage)) return true;
                 if (storage == Uint8ArrayStorage && N(reference).kind is NodeKind.Property or NodeKind.Assert &&
                     TryFindByteSetUse(reference, incoming, c, out int set, out _) &&
                     byteSets.TryGetValue(set, out var transfer) && transfer.Window.Source == reference &&
@@ -1225,6 +1235,41 @@ internal sealed partial class MlirCapturePlan
                 producer = field.left;
             }
             return producer;
+        }
+
+        bool QueueRequiredReturnedRecordProperty(int read, string storage)
+        {
+            if (N(read) is not { kind: NodeKind.Property, left: not 0, right: 0, third: 0, fourth: 0,
+                children: 0 } property || incoming[read] != 1 || recordFields.ContainsKey(read) ||
+                N(property.left) is not { kind: NodeKind.Name, symbol: not 0 } receiver ||
+                !Bindings.TryGetValue(receiver.symbol, out var binding) || binding.IsVar || binding.IsParameter ||
+                !binding.Storage.constant || binding.Source is not
+                    { kind: NodeKind.Variable or NodeKind.Binding, left: not 0, right: 0, third: 0, fourth: 0 } declaration ||
+                binding.Scope > 0 && Captured.Contains(receiver.symbol) ||
+                declarations[receiver.symbol].Count() != 1 || N(declaration.left) is not
+                    { kind: NodeKind.Call, left: not 0 } factoryCall || calls[declaration.left].Count() != 1)
+                return false;
+
+            // The record local itself must not escape or be written. Each use
+            // must be a property read so this layout proof covers the whole
+            // record value, not just the selected byte field.
+            foreach (int use in names[receiver.symbol])
+            {
+                var parent = N(Parents.at(use));
+                if (parent is not { kind: NodeKind.Property, left: not 0 } ||
+                    !MlirPlainClasses.ReadOnlyUse(use, c, Parents)) return false;
+            }
+
+            var site = calls[declaration.left].Single();
+            if (!MlirPlainClasses.AlwaysReturnsOrThrows(site.group.Function.left, c)) return false;
+            int owner = get_symbol(site.group.Function.symbol, c).function;
+            int[] producers = returns[owner].Select(statement => RecordArrayProducer(statement, owner, property.name)).ToArray();
+            if (producers.Length == 0 || producers.Any(id => id == 0 || values.GetValueOrDefault(id) != storage)) return false;
+
+            recordFields.Add(read, storage);
+            returnedRecordArrayProducers.Add(read, producers);
+            foreach (int producer in producers) LinkArrayValue(storage, producer, read);
+            return Queue(read, storage);
         }
 
         bool IsArrayFallback(Node node) =>

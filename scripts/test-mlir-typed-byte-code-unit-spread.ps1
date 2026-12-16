@@ -69,4 +69,26 @@ try {
     if ($LASTEXITCODE -or $customActual -cne $customExpected) {
         throw "Compatibility output differs from Node`nExpected:`n$customExpected`nActual:`n$customActual"
     }
+
+    $mixed = 'tests/mlir-typed-byte-code-unit-spread-mixed-return.ts'
+    tsc.cmd $mixed --strict --target ES2022 --module commonjs --outDir $nodeDirectory
+    if ($LASTEXITCODE) { throw 'Mixed-return Node compilation failed' }
+    $mixedExpected = (& node "$nodeDirectory/mlir-typed-byte-code-unit-spread-mixed-return.js") -join "`n"
+    if ($LASTEXITCODE) { throw 'Mixed-return Node run failed' }
+    $previous = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = 'Continue'
+        $diagnostic = (& dotnet compiler/bin/Release/net10.0/tsnetc.dll --backend mlir --no-dynamic $mixed "$directory/MixedRejected.dll" 2>&1) -join "`n"
+        $status = $LASTEXITCODE
+    } finally { $ErrorActionPreference = $previous }
+    if ($status -eq 0 -or $diagnostic -notmatch 'Dynamic code is disabled') {
+        throw 'A returned record with mixed byte-array and byte-view fields must stay on the compatibility path'
+    }
+    & dotnet compiler/bin/Release/net10.0/tsnetc.dll --backend mlir $mixed "$directory/Mixed.dll"
+    if ($LASTEXITCODE) { throw 'Compatibility compilation failed for the mixed return' }
+    [IO.File]::WriteAllText("$directory/Mixed.runtimeconfig.json", $runtimeConfig)
+    $mixedActual = (& dotnet "$directory/Mixed.dll") -join "`n"
+    if ($LASTEXITCODE -or $mixedActual -cne $mixedExpected) {
+        throw "Mixed-return compatibility output differs from Node`nExpected:`n$mixedExpected`nActual:`n$mixedActual"
+    }
 } finally { Pop-Location }
