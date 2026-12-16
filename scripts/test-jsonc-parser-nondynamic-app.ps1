@@ -82,6 +82,36 @@ try {
         }
         Write-Output "jsonc-parser $($case.Name): Node output and paired MLIR match"
     }
+
+    $compatSource = Join-Path $appRoot 'tsnet-api-screen-modify-number.ts'
+    $compatConfig = [IO.Path]::ChangeExtension($compatSource, '.tsconfig.json')
+    $previousErrorActionPreference = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = 'Continue'
+        $strictOutput = @(& dotnet $compiler --backend mlir --project $compatConfig --no-dynamic $compatSource (Join-Path $tempRoot 'modify-number.strict.dll') 2>&1 | ForEach-Object { $_.ToString() })
+        $strictExitCode = $LASTEXITCODE
+    }
+    finally { $ErrorActionPreference = $previousErrorActionPreference }
+    if ($strictExitCode -eq 0) { throw 'modify-number unexpectedly passed with --no-dynamic.' }
+    if (($strictOutput -join "`n") -notmatch 'runtime lexical frame') {
+        throw 'modify-number was rejected for a different reason than its untyped callback environment.'
+    }
+    $compatAssembly = Join-Path $tempRoot 'modify-number.compat.dll'
+    & dotnet $compiler --backend mlir --project $compatConfig $compatSource $compatAssembly
+    if ($LASTEXITCODE -ne 0) { throw 'modify-number failed in compatibility mode.' }
+    $compatNodeOutput = Join-Path $tempRoot 'modify-number-node'
+    New-Item -ItemType Directory -Path $compatNodeOutput | Out-Null
+    & tsc --project $compatConfig --noEmit false --outDir $compatNodeOutput --rootDir $appRoot
+    if ($LASTEXITCODE -ne 0) { throw 'TypeScript failed to prepare the modify-number Node reference.' }
+    $compatNodeEntry = Join-Path $compatNodeOutput 'tsnet-api-screen-modify-number.js'
+    $compatNodeLines = @(& node $compatNodeEntry 2>&1 | ForEach-Object { $_.ToString() })
+    if ($LASTEXITCODE -ne 0) { throw 'Node failed to run modify-number.' }
+    $compatLines = @(& dotnet exec --runtimeconfig $runtimeConfig $compatAssembly 2>&1 | ForEach-Object { $_.ToString() })
+    if ($LASTEXITCODE -ne 0) { throw 'The compatibility assembly for modify-number failed to run.' }
+    if (($compatLines -join "`n") -ne ($compatNodeLines -join "`n")) {
+        throw 'modify-number output differed between Node and compatibility mode.'
+    }
+    Write-Output 'jsonc-parser modify-number: --no-dynamic rejects its callback frame; compatibility mode matches Node'
 }
 finally {
     $resolvedTemp = [IO.Path]::GetFullPath($tempRoot)
