@@ -1,0 +1,9 @@
+{
+  "compilerOptions": {
+    "target": "es2022", "module": "esnext", "moduleResolution": "bundler",
+    "ignoreDeprecations": "6.0", "strict": false, "skipDefaultLibCheck": true,
+    "lib": ["es2022", "dom"], "types": [],
+    "noEmit": true, "allowImportingTsExtensions": true
+  },
+  "include": [], "files": ["fflate-nondynamic-gzip.ts", "../artifacts/applications/fflate-platform.d.ts"]
+}
