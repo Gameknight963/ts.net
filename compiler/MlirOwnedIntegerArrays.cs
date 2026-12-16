@@ -178,6 +178,8 @@ internal sealed partial class MlirCapturePlan
     {
         Node N(int id) => id == 0 ? default : get_node(id, c);
         var ids = Enumerable.Range(1, c.node_store.count());
+        var module = ModuleVariableDeclarations(c.statements, c).ToHashSet();
+        var declarations = Declarations.ToLookup(entry => entry.Value.Storage.symbol);
         var constructors = new Dictionary<int, string>();
         foreach (int call in TextEncoderCalls.Keys) constructors.Add(call, Uint8ArrayStorage);
         var byteLiterals = new Dictionary<int, string>();
@@ -196,7 +198,6 @@ internal sealed partial class MlirCapturePlan
             if (storage != null && PlanAllocation(node, storage) is {} allocation)
                 AddAllocation(id, allocation);
         }
-        var module = ModuleVariableDeclarations(c.statements, c).ToHashSet();
         var aliasCandidates = module.Where(id => N(id) is
             { symbol: not 0, constant: true, left: not 0, right: 0, third: 0, fourth: 0 } binding &&
             BuiltinStorage(N(binding.left)) != null).ToArray();
@@ -216,7 +217,46 @@ internal sealed partial class MlirCapturePlan
             int call = Parents.at(outer);
             return call != 0 && ByteCodeUnitSource(N(call), c) == outer;
         }
-        var declarations = Declarations.ToLookup(entry => entry.Value.Storage.symbol);
+        var moduleOrder = ModuleStatements(c.statements, c)
+            .Select((statement, index) => (statement, index))
+            .ToDictionary(item => item.statement, item => item.index);
+        int ModuleStatement(int id)
+        {
+            for (; id != 0 && !moduleOrder.ContainsKey(id); id = Parents.at(id)) { }
+            return id;
+        }
+        bool ZeroUint8Construction(int id)
+        {
+            var construct = N(id);
+            if (construct is not { kind: NodeKind.Construct, right: 0, third: 0, fourth: 0 }) return false;
+            var target = N(construct.left);
+            bool builtin = target.kind == NodeKind.BuiltinNamespace &&
+                is_text(get_token(target.token, c).text, "Uint8Array", c);
+            if (!builtin && target.kind == NodeKind.Name && target.symbol != 0 &&
+                declarations[target.symbol].Count() == 1)
+            {
+                var (aliasDeclaration, alias) = declarations[target.symbol].Single();
+                if (module.Contains(aliasDeclaration) && !alias.IsVar && !alias.IsParameter && alias.Scope == 0 &&
+                    alias.Source.constant && alias.Source.kind == NodeKind.Variable && alias.Source.left != 0)
+                {
+                    var aliasTarget = N(alias.Source.left);
+                    builtin = aliasTarget.kind == NodeKind.BuiltinNamespace &&
+                        is_text(get_token(aliasTarget.token, c).text, "Uint8Array", c);
+                }
+            }
+            return builtin && (construct.children == 0 ||
+                N(construct.children) is { kind: NodeKind.Number, next: 0 } length &&
+                number(get_token(length.token, c).text, c) == 0);
+        }
+        bool SafeModuleConstructor(int id)
+        {
+            if (constructors.ContainsKey(id) || TextDecoderConstructions.Contains(id) || TextEncoderInitializers.Contains(id))
+                return true;
+            var construct = N(id);
+            if (construct.kind != NodeKind.Construct || N(construct.left).kind != NodeKind.BuiltinNamespace) return false;
+            int name = get_token(N(construct.left).token, c).text;
+            return is_text(name, "TextEncoder", c) || is_text(name, "TextDecoder", c);
+        }
         var aliases = new List<(int Symbol, int[] Conversions)>();
         foreach (int id in aliasCandidates)
         {
@@ -236,8 +276,52 @@ internal sealed partial class MlirCapturePlan
                 sites.Add((site, allocation));
             }
             if (sites.Count == 0 || sites.Count != names[binding.symbol].Count()) continue;
-            foreach (var (site, allocation) in sites) AddAllocation(site, allocation);
+            foreach (var (site, allocation) in sites)
+                if (!constructors.ContainsKey(site) && !byteLiterals.ContainsKey(site) &&
+                    !byteCopies.ContainsKey(site) && !possibleConversions.ContainsKey(site))
+                    AddAllocation(site, allocation);
             aliases.Add((binding.symbol, sites.Where(site => site.Allocation.ArraySource != 0).Select(site => site.Id).ToArray()));
+        }
+        foreach (var decode in TextDecoderCalls.Values)
+        {
+            if (decode.Input == 0 || N(decode.Input) is not { kind: NodeKind.Name, symbol: not 0 } input ||
+                declarations[input.symbol].Count() != 1 || !moduleOrder.ContainsKey(ModuleStatement(decode.Input)))
+                continue;
+            var (declaration, binding) = declarations[input.symbol].Single();
+            if (binding.IsVar || binding.IsParameter || binding.Scope != 0 || !module.Contains(declaration) ||
+                !binding.Source.constant || binding.Source.kind != NodeKind.Variable || binding.Source.left == 0 ||
+                !ZeroUint8Construction(binding.Source.left) ||
+                !ModuleBindingPrecedes(declaration, decode.Input, incoming, c)) continue;
+
+            int declarationOrder = moduleOrder[declaration];
+            int decodeOrder = moduleOrder[ModuleStatement(decode.Input)];
+            bool exposedBeforeDecode = names[input.symbol].Any(read =>
+            {
+                if (read == decode.Input || !ModuleBindingPrecedes(declaration, read, incoming, c)) return false;
+                int statement = ModuleStatement(read);
+                return statement != 0 && moduleOrder[statement] < decodeOrder;
+            });
+            if (exposedBeforeDecode) continue;
+
+            // With no function that captures this binding, earlier unrelated
+            // module effects cannot obtain the array without an evaluated read
+            // (checked above). If a closure does capture it, require a quiet
+            // interval so no earlier call can expose or detach the view.
+            bool capturedByFunction = names[input.symbol].Any(read =>
+                read != decode.Input && FunctionOwner(read) != 0);
+            bool interveningEffect = capturedByFunction && ids.Any(id =>
+            {
+                var node = N(id);
+                if (node.kind is not (NodeKind.Call or NodeKind.Construct or NodeKind.Property or NodeKind.Index or NodeKind.Assign) ||
+                    !ModuleBindingPrecedes(declaration, id, incoming, c)) return false;
+                int statement = ModuleStatement(id);
+                if (statement == 0) return false;
+                int order = moduleOrder[statement];
+                if (order <= declarationOrder || order >= decodeOrder) return false;
+                if (node.kind == NodeKind.Construct && SafeModuleConstructor(id)) return false;
+                return true;
+            });
+            if (!interveningEffect) EmptyTextDecoderInputs.Add(decode.Input);
         }
         if (constructors.Count == 0 && byteLiterals.Count == 0 && byteCopies.Count == 0 &&
             c.ArrayParameterHints.Count == 0 && Uint8ArrayParameters.Count == 0 && !hasRecordKeyLoop) return;
@@ -302,7 +386,10 @@ internal sealed partial class MlirCapturePlan
             LinkArrayValue(storage, left, right);
             LinkArrayValue(storage, right, left);
         }
-        foreach (var (id, storage) in constructors) Queue(id, storage);
+        foreach (var (id, storage) in constructors)
+        {
+            Queue(id, storage);
+        }
         foreach (int id in byteLiterals.Keys) Queue(id, Uint8ArrayStorage);
         foreach (int symbol in Uint8ArrayParameters)
             if (!BindParameterInFunction(symbol, Uint8ArrayStorage)) return;
@@ -834,11 +921,23 @@ internal sealed partial class MlirCapturePlan
 
         string BuiltinStorage(Node target)
         {
-            if (target.kind != NodeKind.BuiltinNamespace) return null;
-            int name = get_token(target.token, c).text;
-            if (is_text(name, "Uint8Array", c)) return Uint8ArrayStorage;
-            if (is_text(name, "Uint16Array", c)) return Uint16ArrayStorage;
-            return is_text(name, "Int32Array", c) ? Int32ArrayStorage : null;
+            string Direct(Node builtin)
+            {
+                if (builtin.kind != NodeKind.BuiltinNamespace) return null;
+                int name = get_token(builtin.token, c).text;
+                if (is_text(name, "Uint8Array", c)) return Uint8ArrayStorage;
+                if (is_text(name, "Uint16Array", c)) return Uint16ArrayStorage;
+                return is_text(name, "Int32Array", c) ? Int32ArrayStorage : null;
+            }
+            if (Direct(target) is { } direct) return direct;
+            if (target.kind != NodeKind.Name || target.symbol == 0 || declarations[target.symbol].Count() != 1)
+                return null;
+            var (declaration, binding) = declarations[target.symbol].Single();
+            if (!module.Contains(declaration) || binding.Scope != 0 || binding.IsVar || binding.IsParameter ||
+                !binding.Source.constant || binding.Source.kind != NodeKind.Variable || binding.Source.left == 0 ||
+                N(binding.Source.left).kind != NodeKind.BuiltinNamespace)
+                return null;
+            return Direct(N(binding.Source.left));
         }
 
         static bool PlainConstruction(Node node) =>

@@ -8,6 +8,7 @@ internal sealed partial class MlirCapturePlan
     internal const string TextDecoderStorage = "!tsnet.text_decoder";
     internal readonly HashSet<int> TextDecoderBindings = [];
     internal readonly HashSet<int> TextDecoderConstructions = [];
+    internal readonly HashSet<int> EmptyTextDecoderInputs = [];
     internal readonly record struct TextDecode(int Receiver, int Input, int Stream);
     internal readonly Dictionary<int, TextDecode> TextDecoderCalls = [];
     readonly HashSet<int> typedDecodeInputs = [];
@@ -104,7 +105,8 @@ internal sealed partial class MlirCapturePlan
     {
         foreach (var call in TextDecoderCalls.Values)
         {
-            if (call.Input == 0 || get_node(call.Input, c).kind == NodeKind.Undefined || typedDecodeInputs.Contains(call.Input))
+            if (call.Input == 0 || get_node(call.Input, c).kind == NodeKind.Undefined ||
+                typedDecodeInputs.Contains(call.Input) || EmptyTextDecoderInputs.Contains(call.Input))
                 continue;
             var token = get_token(get_node(call.Input, c).token, c);
             throw new MlirTypedRejectionException($"Dynamic code is disabled. The TextDecoder input at {token.line}:{token.column} needs typed byte storage.");
@@ -138,7 +140,8 @@ internal sealed partial class MlirFrontend
         Value DecodeText(MlirCapturePlan.TextDecode call, Node node)
         {
             var decoder = Expect(Expression(call.Receiver), TextDecoderStorage, node);
-            bool empty = call.Input == 0 || N(call.Input).kind == NodeKind.Undefined;
+            bool empty = call.Input == 0 || N(call.Input).kind == NodeKind.Undefined ||
+                owner.captures.EmptyTextDecoderInputs.Contains(call.Input);
             if (empty && call.Input != 0 && N(call.Input).left != 0) Expression(N(call.Input).left);
             var input = empty ? default : Expression(call.Input);
             var stream = call.Stream == 0 ? Boolean(false) : Condition(call.Stream);
