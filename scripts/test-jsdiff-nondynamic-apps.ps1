@@ -11,9 +11,27 @@ $cases = @(
     @{ Name = 'parse'; Config = 'tsconfig.json' },
     @{ Name = 'apply'; Config = 'tsconfig.json' },
     @{ Name = 'line-endings-to-unix'; Config = 'line-endings-to-unix.tsconfig.json' },
+    @{ Name = 'line-endings-roundtrip'; Config = 'line-endings-roundtrip.tsconfig.json' },
     @{ Name = 'stock-is-unix-single'; Config = 'stock-is-unix-single.tsconfig.json' },
     @{ Name = 'stock-is-win-single'; Config = 'stock-is-win-single.tsconfig.json' }
 )
+function Invoke-CapturedOutput([string]$file, [string[]]$arguments) {
+    $startInfo = [Diagnostics.ProcessStartInfo]::new()
+    $startInfo.FileName = $file
+    $startInfo.UseShellExecute = $false
+    $startInfo.RedirectStandardOutput = $true
+    $startInfo.RedirectStandardError = $true
+    $quotedArguments = $arguments | ForEach-Object { '"' + $_.Replace('"', '\"') + '"' }
+    $startInfo.Arguments = $quotedArguments -join ' '
+    $process = [Diagnostics.Process]::Start($startInfo)
+    $stdoutTask = $process.StandardOutput.ReadToEndAsync()
+    $stderrTask = $process.StandardError.ReadToEndAsync()
+    $process.WaitForExit()
+    $stdout = $stdoutTask.GetAwaiter().GetResult()
+    $stderr = $stderrTask.GetAwaiter().GetResult()
+    if ($process.ExitCode -ne 0) { throw "$file failed: $stderr" }
+    return $stdout
+}
 if (-not $SkipBuild) {
     & dotnet build (Join-Path $repoRoot 'compiler') -c Release --no-restore --nologo -v quiet
     if ($LASTEXITCODE -ne 0) { throw 'The compiler build failed.' }
@@ -51,18 +69,46 @@ try {
         }
 
         $nodeEntry = Join-Path $nodeOutput ($case.Name + '.mjs')
-        $nodeLines = @(& node $nodeEntry 2>&1 | ForEach-Object { $_.ToString() })
-        if ($LASTEXITCODE -ne 0) { throw "Node failed to run $($case.Name)." }
-        $strictLines = @(& dotnet exec --runtimeconfig $runtimeConfig $strictAssembly 2>&1 | ForEach-Object { $_.ToString() })
-        if ($LASTEXITCODE -ne 0) { throw "The --no-dynamic assembly for $($case.Name) failed to run." }
-        $defaultLines = @(& dotnet exec --runtimeconfig $runtimeConfig $defaultAssembly 2>&1 | ForEach-Object { $_.ToString() })
-        if ($LASTEXITCODE -ne 0) { throw "The default assembly for $($case.Name) failed to run." }
-        $expected = $nodeLines -join "`n"
-        if (($strictLines -join "`n") -ne $expected -or ($defaultLines -join "`n") -ne $expected) {
-            throw "$($case.Name) output differed between Node, --no-dynamic, and default mode."
+        $nodeOutputText = Invoke-CapturedOutput 'node' @($nodeEntry)
+        $strictOutputText = Invoke-CapturedOutput 'dotnet' @('exec', '--runtimeconfig', $runtimeConfig, $strictAssembly)
+        $defaultOutputText = Invoke-CapturedOutput 'dotnet' @('exec', '--runtimeconfig', $runtimeConfig, $defaultAssembly)
+        # Node writes LF while Console.WriteLine uses CRLF; the exact data checks below encode CR as character codes.
+        $nodeOutputText = $nodeOutputText.Replace("`r`n", "`n")
+        $strictOutputText = $strictOutputText.Replace("`r`n", "`n")
+        $defaultOutputText = $defaultOutputText.Replace("`r`n", "`n")
+        if ($strictOutputText -cne $nodeOutputText -or $defaultOutputText -cne $nodeOutputText) {
+            $show = { param($text) $text.Replace("`r", '<CR>').Replace("`n", '<LF>') }
+            throw "$($case.Name) output differed: Node=$(& $show $nodeOutputText), strict=$(& $show $strictOutputText), default=$(& $show $defaultOutputText)"
         }
         Write-Output "jsdiff $($case.Name): Node output and paired MLIR match"
     }
+
+    $exactSource = Join-Path $repoRoot 'tests/jsdiff-line-endings.mts'
+    $exactConfig = Join-Path $repoRoot 'tests/jsdiff-line-endings.tsconfig.json'
+    $exactNodeOutput = Join-Path $tempRoot 'line-endings-exact-node'
+    New-Item -ItemType Directory -Path $exactNodeOutput | Out-Null
+    & tsc --project $exactConfig --noEmit false --outDir $exactNodeOutput --rootDir $repoRoot
+    if ($LASTEXITCODE -ne 0) { throw 'TypeScript failed to prepare the line-ending conversion reference.' }
+    $exactStrictMlir = Join-Path $tempRoot 'line-endings-exact.strict.mlir'
+    $exactDefaultMlir = Join-Path $tempRoot 'line-endings-exact.default.mlir'
+    $exactStrictAssembly = Join-Path $tempRoot 'line-endings-exact.strict.dll'
+    $exactDefaultAssembly = Join-Path $tempRoot 'line-endings-exact.default.dll'
+    & dotnet $compiler --backend mlir --project $exactConfig --no-dynamic --emit-mlir $exactStrictMlir $exactSource $exactStrictAssembly
+    if ($LASTEXITCODE -ne 0) { throw 'Exact line-ending conversion was rejected with --no-dynamic.' }
+    & dotnet $compiler --backend mlir --project $exactConfig --emit-mlir $exactDefaultMlir $exactSource $exactDefaultAssembly
+    if ($LASTEXITCODE -ne 0) { throw 'Exact line-ending conversion failed in default mode.' }
+    if ((Get-FileHash -LiteralPath $exactStrictMlir -Algorithm SHA256).Hash -ne
+        (Get-FileHash -LiteralPath $exactDefaultMlir -Algorithm SHA256).Hash) {
+        throw 'Exact line-ending conversion emitted different MLIR with --no-dynamic.'
+    }
+    $exactNodeEntry = Join-Path $exactNodeOutput 'tests/jsdiff-line-endings.mjs'
+    $exactNodeOutputText = (Invoke-CapturedOutput 'node' @($exactNodeEntry)).Replace("`r`n", "`n")
+    $exactStrictOutput = (Invoke-CapturedOutput 'dotnet' @('exec', '--runtimeconfig', $runtimeConfig, $exactStrictAssembly)).Replace("`r`n", "`n")
+    $exactDefaultOutput = (Invoke-CapturedOutput 'dotnet' @('exec', '--runtimeconfig', $runtimeConfig, $exactDefaultAssembly)).Replace("`r`n", "`n")
+    if ($exactStrictOutput -cne $exactNodeOutputText -or $exactDefaultOutput -cne $exactNodeOutputText) {
+        throw 'Exact line-ending conversion differed between Node, --no-dynamic, and default mode.'
+    }
+    Write-Output 'jsdiff line-ending conversions: exact JSON output and paired MLIR match'
 }
 finally {
     $resolvedTemp = [IO.Path]::GetFullPath($tempRoot)
