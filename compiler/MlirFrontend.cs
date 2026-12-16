@@ -3461,6 +3461,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         return ComparePrototypeMethod(n, prototypeMethod);
                     if (op is "&&" or "||")
                     {
+                        if (op == "&&" && owner.captures.AbsentOptionReads.Contains(id)) return Undefined();
                         if (owner.captures.PlainClasses.GuardedRecordChoices.TryGetValue(id, out var choice))
                         {
                             var left = N(n.left);
@@ -4051,7 +4052,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 MlirCapturePlan.IsMissingOwnedArrayArgument(id, C))
                 return MissingRecord(owner.StorageType(parameter));
             if (owner.captures.OptionalOwnedArrayParameters.Contains(parameter.symbol) &&
-                MlirCapturePlan.IsMissingOwnedArrayArgument(id, C))
+                (MlirCapturePlan.IsMissingOwnedArrayArgument(id, C) || owner.captures.AbsentOptionReads.Contains(id)))
                 return MissingOwnedArrayArgument(parameter);
             if (owner.captures.LocalArrayDefaults.Contains(parameter.symbol) &&
                 MlirCapturePlan.IsMissingOwnedArrayArgument(id, C))

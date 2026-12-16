@@ -17,6 +17,7 @@ internal sealed partial class MlirCapturePlan
         internal readonly HashSet<int> Links = [];
         internal readonly HashSet<int> SuppliedFields = [];
         internal readonly List<int> Reads = [];
+        internal readonly Dictionary<int, int> AbsentShortCircuits = [];
         internal bool Invalid;
         internal bool HasEntry;
         internal bool HasMissingEntry;
@@ -35,12 +36,13 @@ internal sealed partial class MlirCapturePlan
         Node N(int id) => get_node(id, c);
         bool EmptyObject(int id) => id != 0 && EmptyOptionObject(N(id));
         bool EmptyDefault(Node p) => EmptyOptionDefault(p, c);
+        bool OptionalRecordParameter(Node parameter) => MlirPlainClasses.OptionalRecordCandidate(parameter, c);
         bool Candidate(Node parameter) => classMethods
             ? MlirPlainClasses.DefaultMethodOptions(parameter, c) ||
                 MlirPlainClasses.OptionalRecordCandidate(parameter, c) ||
                 parameter.type != 0 && !parameter.constant && OrdinaryForwardingParameter(parameter) &&
                     get_type(parameter.type, c).kind is TypeKind.Shape or TypeKind.Any
-            : EmptyDefault(parameter);
+            : EmptyDefault(parameter) || OptionalRecordParameter(parameter);
         if (classMethods && !PlainClasses.HasClassCallSites ||
             !Declarations.Values.Any(binding => binding.IsParameter && Candidate(binding.Source))) return;
 
@@ -64,7 +66,8 @@ internal sealed partial class MlirCapturePlan
                 var parameter = N(id);
                 int symbol = parameter.symbol;
                 bool hasDefault = EmptyDefault(parameter);
-                bool optional = classMethods && MlirPlainClasses.OptionalRecordCandidate(parameter, c);
+                bool optional = OptionalRecordParameter(parameter) || classMethods &&
+                    MlirPlainClasses.OptionalRecordCandidate(parameter, c);
                 if (Candidate(parameter) && (!hasDefault || incoming[parameter.left] == 1) &&
                     (!Captured.Contains(symbol) || classMethods) &&
                     declarations[symbol].Count() == 1)
@@ -151,6 +154,7 @@ internal sealed partial class MlirCapturePlan
             if (component.Any(member => plans[member].Invalid) ||
                 !component.Any(member => plans[member].HasEntry)) continue;
             var supplied = component.SelectMany(member => plans[member].SuppliedFields).ToHashSet();
+            bool mayBeMissingInput = component.Any(member => plans[member].HasMissingEntry);
             var branches = new Dictionary<int, bool>();
             var guardReads = new HashSet<int>();
             foreach (int member in component.Where(member => !plans[member].HasMissingEntry))
@@ -180,7 +184,11 @@ internal sealed partial class MlirCapturePlan
             {
                 optionGuardReads.UnionWith(guardReads);
                 foreach (int member in component)
+                {
                     AbsentOptionReads.UnionWith(plans[member].Reads.Where(read => !HasSuppliedField(N(read).name)));
+                    AbsentOptionReads.UnionWith(plans[member].AbsentShortCircuits
+                        .Where(entry => !HasSuppliedField(entry.Value)).Select(entry => entry.Key));
+                }
             }
 
             bool HasSuppliedField(int name) => supplied.Contains(name) || supplied.Any(field => same(field, name, c));
@@ -191,13 +199,25 @@ internal sealed partial class MlirCapturePlan
                 // A missing value can share the empty-object representation
                 // only when every use immediately normalizes it with a default.
                 if (plans[symbol].HasMissingEntry)
-                    return names[symbol].All(reference => forwards.TryGetValue(reference, out int target) &&
-                        plans[target].DefaultsToEmpty);
+                {
+                    foreach (int reference in names[symbol])
+                    {
+                        if (forwards.TryGetValue(reference, out int target) &&
+                            (plans[target].DefaultsToEmpty || plans[target].OptionalWithoutDefault))
+                            continue;
+                        bool absent = AuditAbsentPropertyUse(reference, symbol, plans[symbol]);
+                        if (absent) continue;
+                        return false;
+                    }
+                    return true;
+                }
                 foreach (int reference in names[symbol])
                 {
                     if (forwards.ContainsKey(reference) || guardReads.Contains(reference) ||
                         InDeadBranch(reference, branches, c, incoming)) continue;
                     int read = Parents.at(reference);
+                    bool absent = AuditAbsentPropertyUse(reference, symbol, plans[symbol]);
+                    if (absent) continue;
                     if (read == 0 || incoming[reference] != 1 || incoming[read] != 1 ||
                         N(read) is not { kind: NodeKind.Property, name: not 0, right: 0, third: 0, fourth: 0, children: 0 } member ||
                         member.left != reference || MlirPlainClasses.InheritedObjectProperty(member.name, c) ||
@@ -205,6 +225,46 @@ internal sealed partial class MlirCapturePlan
                     plans[symbol].Reads.Add(read);
                 }
                 return true;
+            }
+
+            bool AuditAbsentPropertyUse(int reference, int symbol, OptionPlan plan)
+            {
+                if (incoming[reference] != 1 || N(reference) is not { kind: NodeKind.Name } name || name.symbol != symbol)
+                    return false;
+                int parent = Parents.at(reference);
+                var use = N(parent);
+                if (use is { kind: NodeKind.Property, name: not 0, right: 0, third: 0, fourth: 0, children: 0 } property &&
+                    property.left == reference)
+                {
+                    if (!ReadAbsentProperty(property, parent)) return false;
+                    if (!mayBeMissingInput) return true;
+                    int conjunctionId = Parents.at(parent);
+                    var guardedAnd = N(conjunctionId);
+                    return guardedAnd is { kind: NodeKind.Binary, left: not 0, right: not 0, third: 0,
+                            fourth: 0, children: 0 } && guardedAnd.right == parent &&
+                        is_text(get_token(guardedAnd.token, c).text, "&&", c) && incoming[conjunctionId] == 1 &&
+                        N(guardedAnd.left) is { kind: NodeKind.Name, symbol: not 0 } receiver &&
+                        receiver.symbol == symbol && MarkShortCircuit(conjunctionId, property.name);
+                }
+                if (use is not { kind: NodeKind.Binary, left: not 0, right: not 0, third: 0, fourth: 0, children: 0 } andNode ||
+                    andNode.left != reference || !is_text(get_token(andNode.token, c).text, "&&", c) ||
+                    incoming[parent] != 1 || N(andNode.right) is not
+                        { kind: NodeKind.Property, name: not 0, right: 0, third: 0, fourth: 0, children: 0 } guarded ||
+                    N(guarded.left) is not { kind: NodeKind.Name, symbol: not 0 } guardedReceiver ||
+                    guardedReceiver.symbol != symbol || !ReadAbsentProperty(guarded, andNode.right)) return false;
+                return MarkShortCircuit(parent, guarded.name);
+
+                bool MarkShortCircuit(int expression, int field) =>
+                    plan.AbsentShortCircuits.TryAdd(expression, field) ||
+                    plan.AbsentShortCircuits.GetValueOrDefault(expression) == field;
+
+                bool ReadAbsentProperty(Node property, int read)
+                {
+                    if (MlirPlainClasses.InheritedObjectProperty(property.name, c) ||
+                        !MlirPlainClasses.ReadOnlyUse(read, c, Parents)) return false;
+                    if (!plan.Reads.Contains(read)) plan.Reads.Add(read);
+                    return true;
+                }
             }
         }
 
@@ -270,6 +330,7 @@ internal sealed partial class MlirCapturePlan
                 continue;
             }
             AbsentOptionReads.UnionWith(plan.Reads);
+            AbsentOptionReads.UnionWith(plan.AbsentShortCircuits.Keys);
             EmptyOptionParameters.Add(symbol);
             EmptyOptionArguments.UnionWith(plan.Actuals);
         }

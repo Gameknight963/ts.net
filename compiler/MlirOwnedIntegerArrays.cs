@@ -83,6 +83,7 @@ internal sealed partial class MlirCapturePlan
     {
         foreach (var (site, storage) in OwnedArrayRecordFields)
         {
+            if (AbsentOptionReads.Contains(site)) continue;
             var node = get_node(site, c);
             var fields = node.kind == NodeKind.Assign ? PlainClasses.Writes : PlainClasses.Reads;
             if (fields.TryGetValue(site, out var field) && PayloadFieldStorage(field) == storage) continue;
@@ -1368,7 +1369,7 @@ internal sealed partial class MlirCapturePlan
                 foreach (var arguments in group.Arguments)
                 {
                     int argument = arguments[position];
-                    if (!IsMissingOwnedArrayArgument(argument, c) && !PlanOptionalRecordProjection(argument, storage) &&
+                    if (!MissingArrayArgument(argument) && !PlanOptionalRecordProjection(argument, storage) &&
                         !Require(argument, storage)) return false;
                 }
                 if (hasArrayDefault)
@@ -1381,7 +1382,7 @@ internal sealed partial class MlirCapturePlan
                     int slot = declarations[parameter.symbol].Single().Key;
                     foreach (int read in names[parameter.symbol]) LinkArrayValue(storage, slot, read);
                     bool presentOnEntry = group.Arguments.All(arguments =>
-                        !IsMissingOwnedArrayArgument(arguments[position], c) && !projections.ContainsKey(arguments[position]));
+                        !MissingArrayArgument(arguments[position]) && !projections.ContainsKey(arguments[position]));
                     if (!ProveOptionalArrayUses(get_symbol(group.Function.symbol, c).function, group.Function.left,
                         parameter.symbol, storage, presentOnEntry,
                         group.Arguments.All(arguments => !projections.ContainsKey(arguments[position])))) return false;
@@ -1389,6 +1390,8 @@ internal sealed partial class MlirCapturePlan
                 return true;
             }
             return Bind(parameter.symbol, storage) && group.Arguments.All(arguments => Require(arguments[position], storage));
+
+            bool MissingArrayArgument(int id) => IsMissingOwnedArrayArgument(id, c) || AbsentOptionReads.Contains(id);
         }
 
         int OptionalRecordProjectionField(int id)
@@ -1410,6 +1413,7 @@ internal sealed partial class MlirCapturePlan
 
         bool PlanOptionalRecordProjection(int id, string storage)
         {
+            if (AbsentOptionReads.Contains(id)) return false;
             int field = OptionalRecordProjectionField(id);
             if (field == 0) return false;
             if (projections.TryGetValue(id, out string existing)) return existing == storage;
