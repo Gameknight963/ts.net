@@ -1940,6 +1940,9 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                  owner.captures.NullableOwnedArrayLocals.Contains(node.symbol)) &&
                 (MlirCapturePlan.OwnedIntegerStorage(value.Type) ||
                  MlirCapturePlan.ArrayViewStorage(value.Type))) return OwnedArrayPresent(value);
+            if (MlirCapturePlan.OwnedIntegerStorage(value.Type) ||
+                MlirCapturePlan.ArrayViewStorage(value.Type))
+                return Present(OwnedArrayPresent(value with { Defined = null }), value);
             if (value.Type == MlirCapturePlan.RegExpStorage) return RegExpPresent(value);
             if (value.Type == MlirCapturePlan.RegExpMatchStorage) return Call("__tsnet_match_present", "i1", value);
             if (value.Addition is {} addition)

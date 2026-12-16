@@ -163,6 +163,8 @@ internal sealed partial class MlirCapturePlan
         var use = get_node(id, c);
         if (use.right == read && SupportsTypedArrayIteration(id, use, TypeKind.Number, c)) return true;
         if (use.left != read) return false;
+        if (use.kind is NodeKind.If or NodeKind.Conditional) return true;
+        if (use.kind == NodeKind.Unary && is_text(get_token(use.token, c).text, "!", c)) return true;
         if (allowRecordField && use.kind == NodeKind.Property &&
             get_node(Parents.at(id), c).kind == NodeKind.Object) return true;
         if (use.kind == NodeKind.Expression) return true;
