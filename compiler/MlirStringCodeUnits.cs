@@ -9,6 +9,19 @@ internal sealed partial class MlirCapturePlan
 
     static int ByteCodeUnitSource(Node call, Compiler c)
     {
+        // A single spread over a proven typed byte array has the same code
+        // units as the existing .apply(null, bytes) specialization. The
+        // typed-array representation guarantees the ordinary byte iterator;
+        // values whose iterator can be user-defined never reach this path.
+        if (call is { kind: NodeKind.Call, right: 0, third: 0, fourth: 0 } &&
+            get_node(call.left, c) is { kind: NodeKind.Property, left: not 0, right: 0, third: 0,
+                fourth: 0, children: 0 } directFromCharCode &&
+            is_text(directFromCharCode.name, "fromCharCode", c) &&
+            get_node(directFromCharCode.left, c) is { kind: NodeKind.BuiltinNamespace } directString &&
+            is_text(get_token(directString.token, c).text, "String", c) &&
+            get_node(call.children, c) is { kind: NodeKind.Spread, left: not 0, next: 0 } spread)
+            return spread.left;
+
         int method = MethodReceiver(call, "apply", c);
         if (method == 0 || get_node(method, c) is not
             { kind: NodeKind.Property, left: not 0, right: 0, third: 0, fourth: 0, children: 0 } fromCharCode ||

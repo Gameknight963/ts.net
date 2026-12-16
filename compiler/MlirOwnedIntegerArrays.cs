@@ -441,9 +441,11 @@ internal sealed partial class MlirCapturePlan
                     continue;
                 }
             }
-            if (storage == Uint8ArrayStorage && incoming[parent] == 1 && ByteCodeUnitSource(use, c) == id)
+            int byteCodeUnitCall = use.kind == NodeKind.Spread ? Parents.at(parent) : parent;
+            if (storage == Uint8ArrayStorage && byteCodeUnitCall != 0 && incoming[byteCodeUnitCall] == 1 &&
+                ByteCodeUnitSource(N(byteCodeUnitCall), c) == id)
             {
-                byteCodeUnitCalls.Add(parent, id);
+                byteCodeUnitCalls.Add(byteCodeUnitCall, id);
                 continue;
             }
             int windowCall = use.kind == NodeKind.Property ? Parents.at(parent) : 0;
