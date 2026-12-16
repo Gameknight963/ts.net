@@ -1,0 +1,69 @@
+param([switch]$SkipBuild)
+
+$ErrorActionPreference = 'Stop'
+$repoRoot = Split-Path -Parent $PSScriptRoot
+$compiler = Join-Path $repoRoot 'compiler/bin/Release/net10.0/tsnetc.dll'
+if (-not $SkipBuild) {
+    & dotnet build (Join-Path $repoRoot 'compiler') -c Release --no-restore --nologo -v quiet
+    if ($LASTEXITCODE -ne 0) { throw 'The compiler build failed.' }
+}
+if (-not (Test-Path -LiteralPath $compiler)) { throw "Compiler assembly not found: $compiler" }
+
+$cases = @(
+    @{ Name = 'binary-zip-roundtrip'; Source = 'artifacts/applications/fflate-browser-audit/binary-zip-roundtrip.ts'; Config = 'artifacts/applications/fflate-browser-audit/binary-zip-roundtrip.tsconfig.json'; IgnoreOutputLine = 1 },
+    @{ Name = 'filtered-unzip'; Source = 'artifacts/applications/fflate-browser-audit/typed-fflate-unzip-filtered-manifest.ts'; Config = 'artifacts/applications/fflate-browser-audit/typed-fflate-unzip-filtered-manifest.tsconfig.json'; IgnoreOutputLine = -1 },
+    @{ Name = 'inflate-callback'; Source = 'artifacts/applications/fflate-typed-coverage/fflate-inflate-callback.ts'; Config = 'artifacts/applications/fflate-typed-coverage/fflate-inflate-callback.tsconfig.json'; IgnoreOutputLine = -1 }
+)
+
+$tempRoot = Join-Path ([IO.Path]::GetTempPath()) ('tsnet-fflate-nondynamic-' + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $tempRoot | Out-Null
+try {
+    Copy-Item -LiteralPath (Join-Path (Split-Path -Parent $compiler) 'Tsnet.Runtime.dll') -Destination $tempRoot
+    $runtimeConfig = Join-Path $tempRoot 'runtimeconfig.json'
+    [IO.File]::WriteAllText($runtimeConfig, '{"runtimeOptions":{"tfm":"net10.0","framework":{"name":"Microsoft.NETCore.App","version":"10.0.0"}}}')
+
+    foreach ($case in $cases) {
+        $source = Join-Path $repoRoot $case.Source
+        $config = Join-Path $repoRoot $case.Config
+        $strictMlir = Join-Path $tempRoot ($case.Name + '.strict.mlir')
+        $defaultMlir = Join-Path $tempRoot ($case.Name + '.default.mlir')
+        $strictAssembly = Join-Path $tempRoot ($case.Name + '.strict.dll')
+        $defaultAssembly = Join-Path $tempRoot ($case.Name + '.default.dll')
+
+        & dotnet $compiler --backend mlir --project $config --no-dynamic --emit-mlir $strictMlir $source $strictAssembly
+        if ($LASTEXITCODE -ne 0) { throw "$($case.Name) was rejected with --no-dynamic." }
+        & dotnet $compiler --backend mlir --project $config --emit-mlir $defaultMlir $source $defaultAssembly
+        if ($LASTEXITCODE -ne 0) { throw "$($case.Name) failed in default mode." }
+
+        $strictHash = (Get-FileHash -LiteralPath $strictMlir -Algorithm SHA256).Hash
+        $defaultHash = (Get-FileHash -LiteralPath $defaultMlir -Algorithm SHA256).Hash
+        if ($strictHash -ne $defaultHash) { throw "$($case.Name) emitted different MLIR with --no-dynamic." }
+
+        $nodeLines = @(& node --experimental-strip-types $source 2>&1 | ForEach-Object { $_.ToString() })
+        if ($LASTEXITCODE -ne 0) { throw "Node failed to run $($case.Name)." }
+        $strictLines = @(& dotnet exec --runtimeconfig $runtimeConfig $strictAssembly 2>&1 | ForEach-Object { $_.ToString() })
+        if ($LASTEXITCODE -ne 0) { throw "The --no-dynamic assembly for $($case.Name) failed to run." }
+        $defaultLines = @(& dotnet exec --runtimeconfig $runtimeConfig $defaultAssembly 2>&1 | ForEach-Object { $_.ToString() })
+        if ($LASTEXITCODE -ne 0) { throw "The default assembly for $($case.Name) failed to run." }
+
+        function Normalize-Lines([string[]]$lines, [int]$ignoreLine) {
+            $kept = for ($index = 0; $index -lt $lines.Length; $index++) {
+                if ($index -ne $ignoreLine) { $lines[$index] }
+            }
+            return ($kept -join "`n")
+        }
+        $expected = Normalize-Lines $nodeLines $case.IgnoreOutputLine
+        if ((Normalize-Lines $strictLines $case.IgnoreOutputLine) -ne $expected -or
+            (Normalize-Lines $defaultLines $case.IgnoreOutputLine) -ne $expected) {
+            throw "$($case.Name) output differed between Node, --no-dynamic, and default mode."
+        }
+        Write-Output "$($case.Name): Node output and paired MLIR match"
+    }
+}
+finally {
+    $resolvedTemp = [IO.Path]::GetFullPath($tempRoot)
+    $resolvedParent = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\') + '\'
+    if ($resolvedTemp.StartsWith($resolvedParent, [StringComparison]::OrdinalIgnoreCase)) {
+        Remove-Item -LiteralPath $resolvedTemp -Recurse -Force
+    }
+}
