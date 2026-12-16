@@ -27,7 +27,8 @@ $cases = @(
     @{ Name = 'gunzip-only'; Source = 'artifacts/applications/fflate-browser-audit/gunzip-only.ts'; Config = 'artifacts/applications/fflate-browser-audit/gunzip-only.tsconfig.json'; IgnoreOutputLine = -1 },
     @{ Name = 'inflate-only'; Source = 'artifacts/applications/fflate-browser-audit/inflate-only.ts'; Config = 'artifacts/applications/fflate-browser-audit/inflate-only.tsconfig.json'; IgnoreOutputLine = -1 },
     @{ Name = 'binary-crc'; Source = 'artifacts/applications/fflate-browser-audit/binary-crc.ts'; Config = 'artifacts/applications/fflate-browser-audit/binary-crc.tsconfig.json'; IgnoreOutputLine = -1 },
-    @{ Name = 'binary-view'; Source = 'artifacts/applications/fflate-browser-audit/binary-view.ts'; Config = 'artifacts/applications/fflate-browser-audit/binary-view.tsconfig.json'; IgnoreOutputLine = -1 }
+    @{ Name = 'binary-view'; Source = 'artifacts/applications/fflate-browser-audit/binary-view.ts'; Config = 'artifacts/applications/fflate-browser-audit/binary-view.tsconfig.json'; IgnoreOutputLine = -1 },
+    @{ Name = 'zlib-roundtrip'; Source = 'tests/fflate-nondynamic-zlib.ts'; Config = 'tests/fflate-nondynamic-zlib.tsconfig.json'; IgnoreOutputLine = -1 }
 )
 
 $tempRoot = Join-Path ([IO.Path]::GetTempPath()) ('tsnet-fflate-nondynamic-' + [guid]::NewGuid().ToString('N'))
