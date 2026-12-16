@@ -5,6 +5,23 @@ namespace Tsnet.Compiler;
 
 internal sealed partial class MlirCapturePlan
 {
+    static int ReturnedClosureValue(Node function, Compiler c)
+    {
+        if (function.left == 0 || function.right != 0 || function.fourth != 0 || function.internal_continuation)
+            return 0;
+        Node N(int id) => id == 0 ? default : get_node(id, c);
+        var body = N(function.left);
+        if (body.kind != NodeKind.Block) return body.kind == NodeKind.Return && body.next == 0 ? body.left : 0;
+        int statement = body.children;
+        if (statement == 0) return 0;
+        int last = statement;
+        while (N(last).next != 0) last = N(last).next;
+        if (N(last) is not { kind: NodeKind.Return, left: not 0, next: 0 }) return 0;
+        for (; statement != last; statement = N(statement).next)
+            if (N(statement).kind != NodeKind.Variable) return 0;
+        return N(last).left;
+    }
+
     void PlanReturnedRecordClosureCaptureCandidates(Compiler c)
     {
         Node N(int id) => id == 0 ? default : get_node(id, c);
@@ -17,23 +34,35 @@ internal sealed partial class MlirCapturePlan
 
         var ids = Enumerable.Range(1, c.node_store.count());
         var names = ids.Where(id => N(id).kind == NodeKind.Name).ToLookup(id => N(id).symbol);
+        var declarations = Declarations.ToLookup(entry => entry.Value.Storage.symbol);
         foreach (var factory in RootFunctions.Values)
         {
             if (Captured.Contains(factory.symbol) || WrittenFunctions.Contains(factory.symbol) ||
-                ReturnedClosureFactories.ContainsKey(factory.symbol) || factory.children == 0 ||
-                factory.internal_continuation ||
-                N(factory.children) is not { next: 0, type: not 0 } parameter ||
-                get_type(parameter.type, c).kind != TypeKind.Shape || !OrdinaryForwardingParameter(parameter)) continue;
-            int creation = MlirPlainClasses.SoleReturn(factory, c);
+                ReturnedClosureFactories.ContainsKey(factory.symbol) || factory.internal_continuation) continue;
+            int creation = ReturnedClosureValue(factory, c);
             if (creation == 0 || N(creation) is not
                 { kind: NodeKind.FunctionValue, symbol: not 0, left: not 0, right: 0, third: 0, fourth: 0,
                     children: 0, constant: false } value ||
                 get_symbol(value.symbol, c).function != value.left ||
                 N(value.left) is not { kind: NodeKind.Function, symbol: not 0, type: not 0 } closure ||
-                get_type(closure.type, c).kind != TypeKind.Number ||
-                !names[parameter.symbol].Any(read => Owner(read) == value.left)) continue;
+                get_type(closure.type, c).kind != TypeKind.Number) continue;
 
-            bool closedCapture = names[parameter.symbol].All(read =>
+            int factoryBody = get_symbol(factory.symbol, c).function;
+            var captureSymbols = names.Where(group => group.Any(read => Owner(read) == value.left) &&
+                declarations[group.Key].Any(entry => Owner(entry.Key) == factoryBody &&
+                    entry.Value.Storage.type != 0 && get_type(entry.Value.Storage.type, c).kind == TypeKind.Shape))
+                .Select(group => group.Key).ToArray();
+            if (captureSymbols.Length != 1 || declarations[captureSymbols[0]].Count() != 1) continue;
+            int captureSymbol = captureSymbols[0];
+            var (declaration, binding) = declarations[captureSymbol].Single();
+            bool captureSource = binding.IsParameter
+                ? !binding.Source.constant && OrdinaryForwardingParameter(binding.Source)
+                : !binding.IsVar && binding.Source is { kind: NodeKind.Variable, constant: true, left: not 0,
+                    right: 0, third: 0, fourth: 0 } && TopLevelVariable(declaration, factoryBody, factory.left);
+            if (!captureSource) continue;
+
+            bool closedCapture = names[captureSymbol].Any(read => Owner(read) == value.left) &&
+                names[captureSymbol].All(read =>
             {
                 int parent = Parents.at(read);
                 if (Owner(read) != value.left || N(parent) is not
@@ -42,7 +71,17 @@ internal sealed partial class MlirCapturePlan
                 int assignment = Parents.at(parent);
                 return N(assignment) is not { kind: NodeKind.Assign, left: var target } || target != parent;
             });
-            if (closedCapture) ReturnedClosureRecordCaptureCandidates.Add(parameter.symbol);
+            if (!closedCapture) continue;
+            if (binding.IsParameter) ReturnedClosureRecordCaptureCandidates.Add(captureSymbol);
+            ReturnedClosureRecordCaptures.Add(factory.symbol, captureSymbol);
+        }
+
+        bool TopLevelVariable(int declaration, int function, int body)
+        {
+            if (Owner(declaration) != function) return false;
+            int statement = declaration;
+            while (statement != 0 && Parents.at(statement) != body) statement = Parents.at(statement);
+            return statement != 0 && Parents.at(statement) == body && N(statement).kind == NodeKind.Variable;
         }
     }
 
@@ -106,12 +145,10 @@ internal sealed partial class MlirCapturePlan
 
         foreach (var factory in RootFunctions.Values)
         {
-            if (ReturnedClosureFactories.ContainsKey(factory.symbol) || factory.children == 0 ||
-                factory.internal_continuation ||
-                N(factory.children) is not { next: 0, type: not 0 } captureParameter ||
-                !ReturnedClosureRecordCaptureCandidates.Contains(captureParameter.symbol) ||
-                !PlainClasses.LocalInstances.TryGetValue(captureParameter.symbol, out var layout)) continue;
-            int creation = MlirPlainClasses.SoleReturn(factory, c);
+            if (ReturnedClosureFactories.ContainsKey(factory.symbol) || factory.internal_continuation ||
+                !ReturnedClosureRecordCaptures.TryGetValue(factory.symbol, out int captureSymbol) ||
+                !PlainClasses.LocalInstances.TryGetValue(captureSymbol, out var layout)) continue;
+            int creation = ReturnedClosureValue(factory, c);
             if (creation == 0 || N(creation) is not
                 { kind: NodeKind.FunctionValue, symbol: not 0, left: not 0, right: 0, third: 0, fourth: 0,
                     children: 0, constant: false } value ||
@@ -119,7 +156,7 @@ internal sealed partial class MlirCapturePlan
                 N(value.left) is not { kind: NodeKind.Function, symbol: not 0, type: not 0 } closure ||
                 get_type(closure.type, c).kind != TypeKind.Number ||
                 get_symbol(value.symbol, c).function != value.left ||
-                !CaptureUsesStayInClosure(captureParameter.symbol, closure.symbol)) continue;
+                !CaptureUsesStayInClosure(captureSymbol, closure.symbol)) continue;
 
             int expression = MlirPlainClasses.SoleReturn(closure, c);
             if (expression == 0) continue;
@@ -141,7 +178,7 @@ internal sealed partial class MlirCapturePlan
             bool RecordNumberRead(int id)
             {
                 if (N(id) is not { kind: NodeKind.Property, left: not 0 } property ||
-                    N(property.left) is not { kind: NodeKind.Name } receiver || receiver.symbol != captureParameter.symbol ||
+                    N(property.left) is not { kind: NodeKind.Name } receiver || receiver.symbol != captureSymbol ||
                     !PlainClasses.Reads.TryGetValue(id, out var field) || field.Storage != "f64") return false;
                 captureRead = property.left;
                 return true;
@@ -186,7 +223,7 @@ internal sealed partial class MlirCapturePlan
             TypedClosures.Add(closure.symbol, new(expression, captureRead, closureParameters.FirstOrDefault(),
                 DirectCalls: true, RecordCaptureStorage: captureStorage,
                 AdditionalParameters: closureParameters.Skip(1).ToArray()));
-            Captured.Remove(captureParameter.symbol);
+            Captured.Remove(captureSymbol);
         }
     }
 }

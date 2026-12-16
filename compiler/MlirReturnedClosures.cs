@@ -10,6 +10,7 @@ internal sealed partial class MlirCapturePlan
     internal readonly Dictionary<int, int> ReturnedClosureBindings = [];
     internal readonly Dictionary<int, int> ReturnedClosureCalls = [];
     internal readonly HashSet<int> ReturnedClosureRecordCaptureCandidates = [];
+    internal readonly Dictionary<int, int> ReturnedClosureRecordCaptures = [];
 
     internal string ReturnedClosureType(int closure)
     {

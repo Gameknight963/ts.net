@@ -4,6 +4,16 @@ function makeReader(box: Box): () => number {
     return (): number => box.value;
 }
 
+function makeLocalReader(): () => number {
+    const localBox: Box = { value: 2, label: "local" };
+    return (): number => localBox.value;
+}
+
+function makeAliasReader(input: Box): () => number {
+    const localBox: Box = input;
+    return (): number => localBox.value;
+}
+
 function makeAdder(box: Box): (amount: number) => number {
     return (amount: number): number => box.value + amount;
 }
@@ -24,6 +34,11 @@ const second = makeReader(secondBox);
 firstBox.value = 7;
 secondBox.value = 9;
 console.log(first(), second(), makeReader({ value: 12, label: "inline" })());
+console.log(makeLocalReader()(), makeLocalReader()());
+const aliasBox: Box = { value: 10, label: "alias" };
+const aliasReader = makeAliasReader(aliasBox);
+aliasBox.value = 15;
+console.log(aliasReader());
 console.log(makeAdder(firstBox)(5), makeAdder(secondBox)(-2));
 console.log(makeMixer(firstBox)(2, 3), makeMixer(secondBox)(-1, 4));
 let argumentIndex = 0;

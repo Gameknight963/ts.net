@@ -349,7 +349,8 @@ internal sealed partial class MlirPlainClasses
             .ToDictionary(helper => get_symbol(helper.Arrow.Sites.Function.symbol, c).function);
         foreach (var (symbol, declaration) in capturedConstLocals)
         {
-            if (!captures.CapturedOnlyByLocalArrows(symbol))
+            bool returnedRecordClosure = captures.ReturnedClosureRecordCaptures.Values.Contains(symbol);
+            if (!captures.CapturedOnlyByLocalArrows(symbol) && !returnedRecordClosure)
             {
                 if (InlineVisitorReaders(symbol, declaration) is not {} readers)
                 {
@@ -358,7 +359,7 @@ internal sealed partial class MlirPlainClasses
                 }
                 visitorReaders.Add(symbol, readers);
             }
-            if (!names[symbol].All(read => ReadAfterDeclaration(declaration, read)))
+            if (!returnedRecordClosure && !names[symbol].All(read => ReadAfterDeclaration(declaration, read)))
             {
                 visitorReaders.Remove(symbol);
                 bindings.Remove(symbol);
