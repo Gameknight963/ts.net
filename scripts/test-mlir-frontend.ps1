@@ -610,7 +610,7 @@ try {
         'mlir-typed-returned-token-list','mlir-typed-returned-token-list-own-field',
         'mlir-typed-returned-token-list-conflicting-store',
         'mlir-typed-returned-list-initializers','mlir-typed-returned-list-initializers-missing',
-        'mlir-typed-returned-list-aliases','mlir-typed-returned-list-reassigned',
+        'mlir-typed-returned-list-aliases','mlir-typed-returned-list-alias-chain','mlir-typed-returned-list-reassigned',
         'mlir-typed-returned-list-incompatible-layouts',
         'mlir-typed-regexp-string-field-replace','mlir-typed-regexp-string-field-replace-override',
         'mlir-typed-regexp-list-field-replace','mlir-typed-regexp-list-field-replace-nonstring',
@@ -1561,7 +1561,7 @@ try {
                 throw 'Default and typed-only compilation emitted different list initializers'
             }
         }
-        if($fixture -eq 'mlir-typed-returned-list-aliases'){
+        if($fixture -in @('mlir-typed-returned-list-aliases','mlir-typed-returned-list-alias-chain')){
             $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
             $method=[regex]::Match($typedOutput,'(?ms)^  func.func @preserve_f\d+\(.*?^  \}').Value
             if(!$method -or $method -match '!tsnet\.value|func\.call @__tsnet_(record_field|method_|call_)' -or

@@ -643,7 +643,8 @@ internal sealed partial class MlirPlainClasses
             LocalConstant(binding) && OrdinaryArray(binding.Source.left, empty: true) &&
             !captures.TypedArrayBindings.ContainsKey(binding.Storage.symbol);
 
-        (RootCallSites Sites, int Parameter, int Position, int[] Returns, int[] Arguments, int[] Literals)?
+        (RootCallSites Sites, int Parameter, int Position, int[] Returns, int[] Arguments, int[] Literals,
+            int[][] Aliases)?
             ForwardedListResult(int call)
         {
             if (!ListCallsById().TryGetValue(call, out var callSite)) return null;
@@ -674,19 +675,30 @@ internal sealed partial class MlirPlainClasses
                 captures.TypedArrayBindings.ContainsKey(symbol) || declarations[symbol].Count() != 1 ||
                 !captures.Declarations.TryGetValue(parameterId, out var declaration) || !declaration.IsParameter)
                 return null;
-            int SourceLiteral(int input)
+            (int Literal, int[] Aliases) SourceLiteral(int input)
             {
-                if (input == 0 || incoming[input] != 1) return 0;
-                if (OrdinaryArray(input)) return input;
-                if (N(input) is not { kind: NodeKind.Name } name || declarations[name.symbol].Count() != 1)
-                    return 0;
-                var binding = declarations[name.symbol].Single().Value;
-                return ConstantBinding(binding) && OrdinaryArray(binding.Source.left) ? binding.Source.left : 0;
+                if (input == 0 || incoming[input] != 1) return (0, []);
+                if (OrdinaryArray(input)) return (input, []);
+                var aliases = new List<int>();
+                var seen = new HashSet<int>();
+                int source = input;
+                while (N(source) is { kind: NodeKind.Name } name)
+                {
+                    if (!seen.Add(name.symbol) || declarations[name.symbol].Count() != 1) return (0, []);
+                    var binding = declarations[name.symbol].Single().Value;
+                    if (!ConstantBinding(binding) || binding.Source.left == 0 || incoming[binding.Source.left] != 1)
+                        return (0, []);
+                    aliases.Add(name.symbol);
+                    source = binding.Source.left;
+                    if (OrdinaryArray(source)) return (source, aliases.ToArray());
+                }
+                return (0, []);
             }
             var inputs = sites.Arguments.Select(arguments => position < arguments.Length ? arguments[position] : 0).ToArray();
-            var literals = inputs.Select(SourceLiteral).ToArray();
+            var sources = inputs.Select(SourceLiteral).ToArray();
+            var literals = sources.Select(source => source.Literal).ToArray();
             if (inputs.Length == 0 || literals.Any(literal => literal == 0)) return null;
-            return (sites, symbol, position, exits, inputs, literals);
+            return (sites, symbol, position, exits, inputs, literals, sources.Select(source => source.Aliases).ToArray());
         }
 
         bool UninitializedListBinding(MlirLexicalBinding binding) => binding is
@@ -826,6 +838,14 @@ internal sealed partial class MlirPlainClasses
                         var (declaration, inputBinding) = declarations[name.symbol].Single();
                         if (!ConstantBinding(inputBinding) || !AddListBinding(name.symbol, inputBinding.Scope == 0)) return;
                         foreach (int reference in names[name.symbol]) pending.Enqueue(reference);
+                    }
+                    foreach (int alias in result.Aliases[index])
+                    {
+                        if (alias == (N(argument).kind == NodeKind.Name ? N(argument).symbol : 0)) continue;
+                        if (declarations[alias].Count() != 1) return;
+                        var (declaration, inputBinding) = declarations[alias].Single();
+                        if (!ConstantBinding(inputBinding) || !AddListBinding(alias, inputBinding.Scope == 0)) return;
+                        foreach (int reference in names[alias]) pending.Enqueue(reference);
                     }
                     if (inputLiteral != literal && !records.ContainsKey(inputLiteral) &&
                         !IncludeItems(N(inputLiteral).children, requireLiteralFields)) return;
