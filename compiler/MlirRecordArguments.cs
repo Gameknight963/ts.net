@@ -3756,8 +3756,10 @@ internal sealed partial class MlirPlainClasses
         {
             var key = (root, allowMaps);
             if (densePredicateLayouts.TryGetValue(key, out bool dense)) return dense;
-            var literals = recursiveLiterals.Where(entry => valid.GetValueOrDefault(entry.Value) == root)
-                .Select(entry => entry.Key).ToHashSet();
+            var fieldValues = recursiveLiterals.Where(entry => valid.GetValueOrDefault(entry.Value) == root)
+                .Select(entry => entry.Key).ToArray();
+            var literals = fieldValues.Where(id => N(id).kind == NodeKind.Array).ToHashSet();
+            var returnedLists = fieldValues.Where(id => N(id).kind == NodeKind.Call).ToArray();
             var inputs = sourceListWrites.Values.Concat(listFieldInitializers
                 .Where(input => input.Value.Owner != null && !distinctNestedListInitializers.Contains(input.Key))
                 .Select(input => input.Value))
@@ -3766,9 +3768,13 @@ internal sealed partial class MlirPlainClasses
             int[] maps = fieldMaps.Where(entry => valid.GetValueOrDefault(entry.Value.Output) == root)
                 .Select(entry => entry.Key).ToArray();
             layoutComponents ??= valid.ToLookup(entry => entry.Value, entry => entry.Key);
-            dense = (literals.Count != 0 || inputs.Length != 0) &&
+            var componentLists = layoutComponents[root].Select(binding => binding.List)
+                .Where(list => list != null).Distinct().ToArray();
+            dense = (literals.Count != 0 || inputs.Length != 0 || returnedLists.Length != 0) &&
+                fieldValues.Length == literals.Count + returnedLists.Length &&
                 !layoutComponents[root].Any(binding => binding.List?.Flow is { FieldArguments.Length: > 0 }) &&
                 inputs.All(input => DenseSourceList(input.List)) &&
+                returnedLists.All(IsDenseReturnedList) &&
                 !nestedListWrites.Any(write => literals.Contains(N(write).right) && N(N(write).right).children != 0) &&
                 (maps.Length == 0 || allowMaps && layoutComponents[root].All(binding => binding.List == null)) &&
                 literals.All(literal => Nodes(N(literal).children).All(item => PresentListItem(item))) &&
@@ -3779,10 +3785,22 @@ internal sealed partial class MlirPlainClasses
             densePredicateLayouts.Add(key, dense);
             return dense;
 
+            bool IsDenseReturnedList(int call)
+            {
+                int function = Calls.GetValueOrDefault(call);
+                if (function == 0) function = N(N(call).left).symbol;
+                return function != 0 && ListResults.TryGetValue(function, out var layout) &&
+                    SameFieldLayout(layout, layouts[valid[root]]) &&
+                    componentLists.Any(list => list.Flow?.Results.Contains(function) == true && DenseSourceList(list));
+            }
+
             bool DenseSourceList(RecordList list) =>
                 list is { Module: false, Sparse: false, NullableItem: 0, WeakMap: false, Map: null,
                     Normalization.Assignment: 0, Replacements.Count: 0, CopyMaps: null or { Count: 0 },
-                    Flow: { HasDefault: false, SuppliedLiterals.Count: 0 } } &&
+                    Flow: var flow } && (flow == null ||
+                    (!flow.HasDefault || EmptyRecordListLiteral(N(list.Literal))) &&
+                    flow.SuppliedLiterals.All(input => N(input) is { kind: NodeKind.Array } supplied &&
+                        Nodes(supplied.children).All(item => PresentListItem(item)))) &&
                 !classRecordListLayouts.ContainsKey(list.Literal) &&
                 N(list.Literal) is { kind: NodeKind.Array } literal &&
                 Nodes(literal.children).All(item => PresentListItem(item)) &&
