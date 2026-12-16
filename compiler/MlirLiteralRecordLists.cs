@@ -1100,7 +1100,7 @@ internal sealed partial class MlirPlainClasses
                 sorts.Count != 0 || records.Keys.Any(PrototypeCreations.ContainsKey))) return;
             if (copyMaps.Count != 0 && (replacements.Count != 0 || deferredItems.Count != 0 ||
                 records.Keys.Any(PrototypeCreations.ContainsKey))) return;
-            if (predicates.Count != 0 && (flow.HasDefault || replacements.Count != 0 ||
+            if (predicates.Count != 0 && (replacements.Count != 0 ||
                 records.Keys.Any(PrototypeCreations.ContainsKey))) return;
             // Pop can reduce the minimum count assumed by the indexed-store proofs.
             if (pops.Count != 0 && replacements.Count != 0) return;

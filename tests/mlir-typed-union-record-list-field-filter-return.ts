@@ -36,5 +36,27 @@ const list: List = {
     items: [{ tokens: new Lexer().blockTokens() }],
 };
 
+type Entry = { raw: string };
+
+class EntryBuilder {
+    build(entries: Entry[] = []): Entry[] {
+        entries.push({ raw: "created" });
+        return entries;
+    }
+}
+
+function checkReturnedDefaults(): void {
+    const builder = new EntryBuilder();
+    const first = builder.build();
+    const second = builder.build();
+    first.push({ raw: "first only" });
+    const supplied: Entry[] = [{ raw: "provided" }];
+    const returned = builder.build(supplied);
+    supplied.push({ raw: "shared mutation" });
+    console.log(first.length, second.length, returned.length, supplied.length,
+        returned.some((entry: Entry): boolean => entry.raw === "provided"));
+}
+checkReturnedDefaults();
+
 new Tokenizer().check(list);
 console.log(list.loose);
