@@ -12,6 +12,7 @@ $cases = @(
     @{ Name = 'apply'; Config = 'tsconfig.json' },
     @{ Name = 'line-endings-to-unix'; Config = 'line-endings-to-unix.tsconfig.json' },
     @{ Name = 'line-endings-roundtrip'; Config = 'line-endings-roundtrip.tsconfig.json' },
+    @{ Name = 'line-endings-roundtrip-reverse'; Config = 'line-endings-roundtrip-reverse.tsconfig.json' },
     @{ Name = 'stock-is-unix-single'; Config = 'stock-is-unix-single.tsconfig.json' },
     @{ Name = 'stock-is-win-single'; Config = 'stock-is-win-single.tsconfig.json' },
     @{ Name = 'stock-is-unix-array'; Config = 'stock-is-unix-array.tsconfig.json' },
