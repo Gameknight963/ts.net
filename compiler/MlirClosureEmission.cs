@@ -45,6 +45,9 @@ internal sealed partial class MlirFrontend
             if (closure.CaptureRead != 0)
                 parameters.Add($"%capture: {(closure.ByteCaptureConstants != null ? MlirCapturePlan.Uint8ArrayStorage : recordType)}");
             if (closure.Parameter != 0) parameters.Add("%argument: !tsnet.number");
+            if (closure.AdditionalParameters != null)
+                for (int i = 0; i < closure.AdditionalParameters.Length; i++)
+                    parameters.Add($"%argument{i + 2}: !tsnet.number");
             owner.module.AppendLine($"  func.func private @{owner.FunctionName(function.Value)}({string.Join(", ", parameters)}) -> !tsnet.number {{");
             if (closure.ByteCaptureConstants is {} constants)
             {
@@ -59,6 +62,9 @@ internal sealed partial class MlirFrontend
                 packedValues.Add(N(closure.CaptureRead).symbol, Unpack(captured));
             }
             if (closure.Parameter != 0) packedValues.Add(closure.Parameter, Unpack(new("%argument", "!tsnet.number")));
+            if (closure.AdditionalParameters != null)
+                for (int i = 0; i < closure.AdditionalParameters.Length; i++)
+                    packedValues.Add(closure.AdditionalParameters[i], Unpack(new($"%argument{i + 2}", "!tsnet.number")));
             var result = Pack(Expression(closure.Expression));
             Line($"func.return {result.Name} : !tsnet.number");
             owner.module.AppendLine("  }");
@@ -75,10 +81,19 @@ internal sealed partial class MlirFrontend
         {
             var callback = Expression(call.left);
             var typed = owner.captures.TypedClosures[closure];
-            if (typed.RecordCaptureStorage != null && typed.Parameter == 0)
+            if (typed.RecordCaptureStorage != null)
             {
-                for (int ignored = call.children; ignored != 0; ignored = N(ignored).next) Expression(ignored);
-                return Unpack(Call(owner.FunctionName(owner.functions[closure]), "!tsnet.number", callback));
+                var arguments = new List<Value> { callback };
+                int input = call.children;
+                int parameterCount = (typed.Parameter == 0 ? 0 : 1) + (typed.AdditionalParameters?.Length ?? 0);
+                for (int i = 0; i < parameterCount; i++)
+                {
+                    var value = input == 0 ? Constant(0) with { Defined = Boolean(false).Name } : Expression(input);
+                    arguments.Add(Pack(Convert(value, "f64", call)));
+                    input = input == 0 ? 0 : N(input).next;
+                }
+                for (int ignored = input; ignored != 0; ignored = N(ignored).next) Expression(ignored);
+                return Unpack(Call(owner.FunctionName(owner.functions[closure]), "!tsnet.number", arguments.ToArray()));
             }
             var first = call.children == 0 ? Constant(0) with { Defined = Boolean(false).Name } : Expression(call.children);
             for (int ignored = call.children == 0 ? 0 : N(call.children).next; ignored != 0; ignored = N(ignored).next)

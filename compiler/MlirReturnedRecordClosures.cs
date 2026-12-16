@@ -123,13 +123,19 @@ internal sealed partial class MlirCapturePlan
 
             int expression = MlirPlainClasses.SoleReturn(closure, c);
             if (expression == 0) continue;
-            int closureParameter = 0;
-            if (closure.children != 0)
+            var closureParameters = new List<int>();
+            bool validClosureParameters = true;
+            for (int id = closure.children; id != 0; id = N(id).next)
             {
-                var parameter = N(closure.children);
-                if (parameter.next != 0 || !NumericParameter(parameter)) continue;
-                closureParameter = parameter.symbol;
+                var parameter = N(id);
+                if (!NumericParameter(parameter))
+                {
+                    validClosureParameters = false;
+                    break;
+                }
+                closureParameters.Add(parameter.symbol);
             }
+            if (!validClosureParameters) continue;
 
             int captureRead = 0;
             bool RecordNumberRead(int id)
@@ -142,7 +148,7 @@ internal sealed partial class MlirCapturePlan
             }
             int budget = 64;
             if (!scalar_numeric_expression(expression, id => RecordNumberRead(id) ||
-                N(id) is { kind: NodeKind.Name } name && name.symbol == closureParameter, c, ref budget) || captureRead == 0)
+                N(id) is { kind: NodeKind.Name } name && closureParameters.Contains(name.symbol), c, ref budget) || captureRead == 0)
                 continue;
             string captureStorage = CaptureRecordType(layout);
             if (captureStorage == null) continue;
@@ -177,8 +183,9 @@ internal sealed partial class MlirCapturePlan
             ReturnedClosureFactories.Add(factory.symbol, closure.symbol);
             foreach (int binding in bindings) ReturnedClosureBindings.Add(binding, closure.symbol);
             foreach (int call in calls) ReturnedClosureCalls.Add(call, closure.symbol);
-            TypedClosures.Add(closure.symbol, new(expression, captureRead, closureParameter,
-                DirectCalls: true, RecordCaptureStorage: captureStorage));
+            TypedClosures.Add(closure.symbol, new(expression, captureRead, closureParameters.FirstOrDefault(),
+                DirectCalls: true, RecordCaptureStorage: captureStorage,
+                AdditionalParameters: closureParameters.Skip(1).ToArray()));
             Captured.Remove(captureParameter.symbol);
         }
     }
