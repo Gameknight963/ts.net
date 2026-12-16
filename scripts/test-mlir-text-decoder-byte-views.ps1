@@ -32,9 +32,10 @@ try {
     }
     if ($typed -notmatch '!tsnet\.byte_view' -or
         $typed -notmatch 'func\.call @__tsnet_decode_view\(' -or
+        $typed -notmatch 'func\.call @__tsnet_byte_view_code_units\(' -or
         $typed.Contains('func.call @__tsnet_call_function(') -or
         $typed.Contains('func.call @__tsnet_property_get(')) {
-        throw 'Expected a typed byte view and direct TextDecoder call'
+        throw 'Expected typed byte views for direct TextDecoder and byte-code-unit calls'
     }
 
     $runtimeConfig = '{"runtimeOptions":{"tfm":"net10.0","framework":{"name":"Microsoft.NETCore.App","version":"10.0.0"}}}'

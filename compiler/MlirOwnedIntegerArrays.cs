@@ -204,6 +204,15 @@ internal sealed partial class MlirCapturePlan
             .ToLookup(id => N(id).symbol);
         if (names.SelectMany(group => group).Any(id => is_text(N(id).name, "eval", c))) return;
         var incoming = MlirPlainClasses.RecordIncomingEdges(c);
+        bool TypeAssertion(Node node) => node.kind == NodeKind.Assert &&
+            is_text(get_token(node.token, c).text, "as", c);
+        bool ByteCodeUnitAssertion(int assertion)
+        {
+            int outer = assertion;
+            while (incoming[outer] == 1 && TypeAssertion(N(Parents.at(outer)))) outer = Parents.at(outer);
+            int call = Parents.at(outer);
+            return call != 0 && ByteCodeUnitSource(N(call), c) == outer;
+        }
         var declarations = Declarations.ToLookup(entry => entry.Value.Storage.symbol);
         var aliases = new List<(int Symbol, int[] Conversions)>();
         foreach (int id in aliasCandidates)
@@ -339,6 +348,23 @@ internal sealed partial class MlirCapturePlan
                 ActivateByteRecord(record);
 
         bool tryHints = c.ArrayParameterHints.Count != 0;
+        foreach (var decode in TextDecoderCalls.Values)
+        {
+            if (decode.Input == 0 || N(decode.Input) is not { kind: NodeKind.Name, symbol: not 0 } input ||
+                declarations[input.symbol].Count() != 1) continue;
+            var (declaration, binding) = declarations[input.symbol].Single();
+            if (!binding.IsParameter || !c.ArrayParameterHints.TryGetValue(declaration, out var family) ||
+                family != OwnedArrayFamily.Uint8 ||
+                !functions.ContainsKey(N(FunctionOwner(declaration)).symbol)) continue;
+
+            // TextDecoder is one of the few consumers that identifies the
+            // intended typed-array representation from the use itself. Seed
+            // the parameter only when every call site is in the closed-call
+            // set; BindParameter verifies each incoming value before the
+            // representation reaches the body.
+            if (!BindParameterInFunction(input.symbol, Uint8ArrayStorage) ||
+                !Queue(decode.Input, Uint8ArrayStorage)) return;
+        }
         while (true)
         {
             if (!pending.TryDequeue(out int id))
@@ -461,6 +487,11 @@ internal sealed partial class MlirCapturePlan
                 is_text(get_token(use.token, c).text, "non-null assertion", c))
             {
                 assertions.Add(parent);
+                if (!Queue(parent, storage)) return;
+                LinkArrayValue(storage, id, parent);
+            }
+            else if (use.left == id && TypeAssertion(use) && ByteCodeUnitAssertion(parent))
+            {
                 if (!Queue(parent, storage)) return;
                 LinkArrayValue(storage, id, parent);
             }

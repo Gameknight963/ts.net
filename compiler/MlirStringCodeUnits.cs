@@ -75,6 +75,8 @@ internal sealed partial class MlirFrontend
 
         Value ReadByteCodeUnits(int source, Node call)
         {
+            while (N(source) is { kind: NodeKind.Assert, left: not 0 } assertion &&
+                is_text(get_token(assertion.token, C).text, "as", C)) source = assertion.left;
             var bytes = Expression(source);
             return bytes.Type == ByteViewStorage
                 ? Call("__tsnet_byte_view_code_units", "!tsnet.string", bytes)
