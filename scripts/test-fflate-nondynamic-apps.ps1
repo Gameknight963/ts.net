@@ -11,6 +11,9 @@ if (-not (Test-Path -LiteralPath $compiler)) { throw "Compiler assembly not foun
 
 $cases = @(
     @{ Name = 'binary-zip-roundtrip'; Source = 'artifacts/applications/fflate-browser-audit/binary-zip-roundtrip.ts'; Config = 'artifacts/applications/fflate-browser-audit/binary-zip-roundtrip.tsconfig.json'; IgnoreOutputLine = 1 },
+    @{ Name = 'binary-zip-only'; Source = 'artifacts/applications/fflate-browser-audit/binary-zip-zip-only.ts'; Config = 'artifacts/applications/fflate-browser-audit/binary-zip-zip-only.tsconfig.json'; IgnoreOutputLine = 1 },
+    @{ Name = 'binary-unzip-only'; Source = 'artifacts/applications/fflate-browser-audit/binary-zip-unzip-only.ts'; Config = 'artifacts/applications/fflate-browser-audit/binary-zip-unzip-only.tsconfig.json'; IgnoreOutputLine = 1 },
+    @{ Name = 'nested-zip-roundtrip'; Source = 'artifacts/applications/fflate-browser-audit/nested-zip-roundtrip.ts'; Config = 'artifacts/applications/fflate-browser-audit/nested-zip-roundtrip.tsconfig.json'; IgnoreOutputLine = 1 },
     @{ Name = 'filtered-unzip'; Source = 'artifacts/applications/fflate-browser-audit/typed-fflate-unzip-filtered-manifest.ts'; Config = 'artifacts/applications/fflate-browser-audit/typed-fflate-unzip-filtered-manifest.tsconfig.json'; IgnoreOutputLine = -1 },
     @{ Name = 'inflate-callback'; Source = 'artifacts/applications/fflate-typed-coverage/fflate-inflate-callback.ts'; Config = 'artifacts/applications/fflate-typed-coverage/fflate-inflate-callback.tsconfig.json'; IgnoreOutputLine = -1 }
 )
