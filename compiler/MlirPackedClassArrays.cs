@@ -35,13 +35,15 @@ internal sealed partial class MlirFrontend
                 return false;
             int first = typed ? candidate.next : entry;
             if (!owner.packedArrays.TryGetValue(first, out var plan)) return false;
-            if (owner.captures.PlainClasses.Constructions.ContainsKey(plan.Construction)) return false;
+            if (!typed && owner.captures.PlainClasses.Constructions.ContainsKey(plan.Construction)) return false;
             Node construction = N(plan.Construction);
             bool literalRecord = construction.kind == NodeKind.Object;
-            if (typed && (!literalRecord || plan.Declaration != entry ||
+            if (typed && (plan.Declaration != entry ||
                 !owner.captures.PlainClasses.ListLiterals.ContainsKey(candidate.left) ||
                 !owner.captures.PlainClasses.ListPushes.Contains(plan.Push) ||
-                !owner.captures.PlainClasses.RecordLiterals.ContainsKey(plan.Construction)))
+                (literalRecord
+                    ? !owner.captures.PlainClasses.RecordLiterals.ContainsKey(plan.Construction)
+                    : construction.kind != NodeKind.Construct)))
                 return false;
             Node condition = N(N(first).right);
             if (condition.right == 0) return false;

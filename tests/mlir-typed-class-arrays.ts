@@ -71,6 +71,24 @@ function fill(): number {
 
 console.log(fill());
 
+class PackedPoint {
+    value = 0;
+    name = "item";
+    enabled = true;
+    constructor(value: number) { this.value = value; }
+}
+
+function packedConstruction(): number {
+    const values: PackedPoint[] = [];
+    for (let i = 0; i < 16; i++) values.push(new PackedPoint(i));
+    let sum = 0;
+    for (let i = 0; i < values.length; i++)
+        sum += values[i].value + values[i].name.length + (values[i].enabled ? 1 : 0);
+    return sum;
+}
+
+console.log("packed construction", packedConstruction());
+
 class IntegralPoint {
     coordinate = 0;
     constructor(value: number) { this.coordinate = value; }
