@@ -28,7 +28,7 @@ internal sealed partial class MlirCapturePlan
         }
     }
 
-    void PlanReturnedClosures(Compiler c)
+    void PlanReturnedClosures(Compiler c, bool byteCapturesOnly = false)
     {
         Node N(int id) => get_node(id, c);
         int SoleReturn(Node function)
@@ -41,7 +41,8 @@ internal sealed partial class MlirCapturePlan
             return statement.kind == NodeKind.Return && statement.next == 0 ? statement.left : 0;
         }
 
-        var factories = RootFunctions.Values.Where(fn => !Captured.Contains(fn.symbol) && !WrittenFunctions.Contains(fn.symbol))
+        var factories = RootFunctions.Values.Where(fn => !Captured.Contains(fn.symbol) && !WrittenFunctions.Contains(fn.symbol) &&
+                !ReturnedClosureFactories.ContainsKey(fn.symbol))
             .Select(fn => (Function: fn, Result: ClosureFactoryReturn(fn, c)))
             .Where(candidate => candidate.Result != 0 && N(candidate.Result).kind == NodeKind.FunctionValue)
             .ToArray();
@@ -67,6 +68,33 @@ internal sealed partial class MlirCapturePlan
             return true;
         }
 
+        bool CaptureUsesStayInClosure(int symbol, int closureSymbol)
+        {
+            foreach (int reference in names[symbol])
+            {
+                int parent = Parents.at(reference);
+                while (parent != 0 && N(parent).kind != NodeKind.Function) parent = Parents.at(parent);
+                if (parent == 0 || N(parent).symbol != closureSymbol) return false;
+            }
+            return true;
+        }
+
+        bool KnownByteArrayInput(int id, bool early)
+        {
+            if (TryEncodeByteLiteral(id, c, out _)) return true;
+            var input = N(id);
+            if (input.kind == NodeKind.Name)
+            {
+                if (!early && TypedArrayBindings.GetValueOrDefault(input.symbol) == Uint8ArrayStorage) return true;
+                if (declarations[input.symbol].Count() == 1 && declarations[input.symbol].Single() is
+                    { IsParameter: false, IsVar: false, Source: { constant: true, left: not 0 } } binding)
+                    input = N(binding.Source.left);
+            }
+            return input.kind == NodeKind.Construct && input.left != 0 &&
+                N(input.left).kind == NodeKind.BuiltinNamespace &&
+                is_text(get_token(N(input.left).token, c).text, "Uint8Array", c);
+        }
+
         foreach (var (factory, creation) in factories)
         {
             var value = N(creation);
@@ -87,6 +115,7 @@ internal sealed partial class MlirCapturePlan
             bool byteCapture = factory.children != 0 && N(factory.children) is { next: 0 } inputParameter &&
                 OrdinaryForwardingParameter(inputParameter) && !NumericParameter(inputParameter) &&
                 declarations[inputParameter.symbol].Count() == 1;
+            if (byteCapturesOnly && !byteCapture) continue;
             if (!byteCapture && SoleReturn(factory) != creation) continue;
             bool validParameters = true;
             for (int id = factory.children; !byteCapture && id != 0; id = N(id).next)
@@ -107,7 +136,8 @@ internal sealed partial class MlirCapturePlan
                 capture = N(factory.children).symbol;
                 constants = [];
                 if (ClosureFactoryReturn(factory, c, constants) != creation ||
-                    !ByteCaptureExpression(expression, capture, parameter.symbol, constants, c, out captureRead))
+                    !ByteCaptureExpression(expression, capture, parameter.symbol, constants, c, out captureRead) ||
+                    !CaptureUsesStayInClosure(capture, closure.symbol))
                     continue;
             }
             bool AllowedRead(int id)
@@ -133,8 +163,8 @@ internal sealed partial class MlirCapturePlan
                 if (byteCapture)
                 {
                     int input = N(call).children;
-                    if (!TryEncodeByteLiteral(input, c, out string hex)) return false;
-                    literals[input] = hex;
+                    if (!KnownByteArrayInput(input, byteCapturesOnly)) return false;
+                    if (TryEncodeByteLiteral(input, c, out string hex)) literals[input] = hex;
                 }
                 int consumer = Parents.at(call);
                 if (DirectCall(consumer, call))

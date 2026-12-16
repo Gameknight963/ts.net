@@ -316,6 +316,10 @@ internal sealed partial class MlirCapturePlan
             result.PlanRecordCopies(c);
             // Close class uses before proving array storage for fields, methods and delegates.
             result.PlainClasses.Select(c, result, ownedArrayLayoutsOnly: true);
+            // Returned byte readers can store their captured array as the
+            // closure state. Establish that shape before array provenance so
+            // the parameter's closed callers can prove its storage.
+            result.PlanReturnedClosures(c, byteCapturesOnly: true);
             result.PlanOwnedIntegerArrays(c);
             result.ConfirmTupleViewBranches();
             result.PlanStringOrByteViewAliases(c);

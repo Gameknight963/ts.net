@@ -198,7 +198,7 @@ internal sealed partial class MlirCapturePlan
             { symbol: not 0, constant: true, left: not 0, right: 0, third: 0, fourth: 0 } binding &&
             BuiltinStorage(N(binding.left)) != null).ToArray();
         if (constructors.Count == 0 && byteLiterals.Count == 0 && byteCopies.Count == 0 && aliasCandidates.Length == 0 &&
-            c.ArrayParameterHints.Count == 0 && !hasRecordKeyLoop) return;
+            c.ArrayParameterHints.Count == 0 && Uint8ArrayParameters.Count == 0 && !hasRecordKeyLoop) return;
 
         var names = ids.Where(id => N(id).kind == NodeKind.Name && !PlainClasses.ConstructorRoutingNames.Contains(id))
             .ToLookup(id => N(id).symbol);
@@ -237,7 +237,7 @@ internal sealed partial class MlirCapturePlan
             aliases.Add((binding.symbol, sites.Where(site => site.Allocation.ArraySource != 0).Select(site => site.Id).ToArray()));
         }
         if (constructors.Count == 0 && byteLiterals.Count == 0 && byteCopies.Count == 0 &&
-            c.ArrayParameterHints.Count == 0 && !hasRecordKeyLoop) return;
+            c.ArrayParameterHints.Count == 0 && Uint8ArrayParameters.Count == 0 && !hasRecordKeyLoop) return;
         FindRecordSortCaptures(c, names, incoming);
         var functionValues = ids.Where(id => N(id).kind == NodeKind.FunctionValue).ToLookup(id => N(id).symbol);
         var functions = MlirPlainClasses.FindRootCallSites(c, this, names, functionValues, incoming,
@@ -297,6 +297,8 @@ internal sealed partial class MlirCapturePlan
         }
         foreach (var (id, storage) in constructors) Queue(id, storage);
         foreach (int id in byteLiterals.Keys) Queue(id, Uint8ArrayStorage);
+        foreach (int symbol in Uint8ArrayParameters)
+            if (!BindParameterInFunction(symbol, Uint8ArrayStorage)) return;
         foreach (var (initializer, field) in PlainClasses.PayloadArrayInitializers)
         {
             if (!Require(initializer, field.Storage)) return;
@@ -1652,7 +1654,9 @@ internal sealed partial class MlirCapturePlan
             if (declarations[symbol].Count() != 1 || TypedArrayBindings.ContainsKey(symbol)) return false;
             var (id, binding) = declarations[symbol].Single();
             if (binding.Scope == 0 ? !module.Contains(id) : Captured.Contains(symbol) &&
-                !CapturedOnlyByLocalArrows(symbol) && !CapturedOnlyByRecordSorts(symbol)) return false;
+                !CapturedOnlyByLocalArrows(symbol) && !CapturedOnlyByRecordSorts(symbol) &&
+                !TypedClosures.Values.Any(closure => closure.ByteCaptureConstants != null &&
+                    closure.CaptureRead != 0 && N(closure.CaptureRead).symbol == symbol)) return false;
             if (!bindings.TryAdd(symbol, storage)) return bindings[symbol] == storage;
             foreach (int use in names[symbol]) LinkArrayValue(storage, id, use);
             bool borrow = CanBorrowCapturedReference(symbol);
