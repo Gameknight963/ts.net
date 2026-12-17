@@ -1170,7 +1170,10 @@ func (b *irBuilder) lower(n *ast.Node) int {
 			b.nodes[row.fourth-1].typ = b.typ(b.c.GetStringType())
 		}
 		if n.Kind == ast.KindParameter && (n.Initializer() != nil || n.AsParameterDeclaration().QuestionToken != nil) {
-			if initializer := n.Initializer(); initializer != nil && initializer.Kind == ast.KindArrayLiteralExpression {
+			initializer := n.Initializer()
+			emptyArrayDefault := initializer != nil && initializer.Kind == ast.KindArrayLiteralExpression &&
+				len(initializer.AsArrayLiteralExpression().Elements.Nodes) == 0
+			if initializer != nil && initializer.Kind == ast.KindArrayLiteralExpression {
 				array := b.types[row.typ-1]
 				if array.kind == 7 && array.element != 0 {
 					switch b.types[array.element-1].kind {
@@ -1181,7 +1184,9 @@ func (b *irBuilder) lower(n *ast.Node) int {
 					}
 				}
 			}
-			if b.types[row.typ-1].kind != 0 && b.types[row.typ-1].kind != 2 {
+			arrayOfRecordUnion := emptyArrayDefault && b.types[row.typ-1].kind == 7 && b.types[row.typ-1].element != 0 &&
+				b.types[b.types[row.typ-1].element-1].kind == 9
+			if b.types[row.typ-1].kind != 0 && b.types[row.typ-1].kind != 2 && !arrayOfRecordUnion {
 				row.typ = b.typ(b.c.GetAnyType())
 			}
 			row.constant = 1
