@@ -31,7 +31,8 @@ $cases = @(
     @{ Name = 'visitor-property-names'; Source = 'tsnet-api-screen-visitor-property-names.ts' },
     @{ Name = 'visitor-tree-state'; Source = 'tsnet-api-screen-visitor-tree-state.ts' },
     @{ Name = 'literal-edges'; Source = 'tsnet-api-screen-literal-edges.ts' },
-    @{ Name = 'literal-path'; Source = 'tsnet-api-screen-literal-path.ts' }
+    @{ Name = 'literal-path'; Source = 'tsnet-api-screen-literal-path.ts' },
+    @{ Name = 'recursive-tree'; Root = 'repo'; Source = 'tests/jsonc-parser-recursive-tree.ts' }
 )
 if (-not $SkipBuild) {
     & dotnet build (Join-Path $repoRoot 'compiler') -c Release --no-restore --nologo -v quiet
@@ -49,7 +50,8 @@ try {
     $runtimeConfig = Join-Path $tempRoot 'runtimeconfig.json'
     [IO.File]::WriteAllText($runtimeConfig, '{"runtimeOptions":{"tfm":"net10.0","framework":{"name":"Microsoft.NETCore.App","version":"10.0.0"}}}')
     foreach ($case in $cases) {
-        $source = Join-Path $appRoot $case.Source
+        $sourceRoot = if ($case.Root -eq 'repo') { $repoRoot } else { $appRoot }
+        $source = Join-Path $sourceRoot $case.Source
         $config = [IO.Path]::ChangeExtension($source, '.tsconfig.json')
         $strictMlir = Join-Path $tempRoot ($case.Name + '.strict.mlir')
         $defaultMlir = Join-Path $tempRoot ($case.Name + '.default.mlir')
@@ -67,7 +69,7 @@ try {
 
         $nodeOutput = Join-Path $tempRoot ($case.Name + '-node')
         New-Item -ItemType Directory -Path $nodeOutput | Out-Null
-        & tsc --project $config --noEmit false --outDir $nodeOutput --rootDir $appRoot
+        & tsc --project $config --noEmit false --outDir $nodeOutput --rootDir $sourceRoot
         if ($LASTEXITCODE -ne 0) { throw "TypeScript failed to prepare the Node reference for $($case.Name)." }
         $nodeEntry = Join-Path $nodeOutput ([IO.Path]::ChangeExtension($case.Source, '.js'))
         $nodeLines = @(& node $nodeEntry 2>&1 | ForEach-Object { $_.ToString() })
