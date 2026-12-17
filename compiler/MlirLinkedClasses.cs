@@ -399,7 +399,7 @@ internal sealed partial class MlirPlainClasses
             plan.ExternalRecordCandidateReads = Enumerable.Range(1, incoming.Length - 1)
                 .Where(id => incoming[id] == 1 && FieldRead(N(id)))
                 .Select(id => (Id: id, Target: new ExternalRecordTarget(
-                    KnownInstanceClass(N(id).left), N(id).name)))
+                    LinkedInstanceClass(N(id).left), N(id).name)))
                 .Where(read => targets.Contains(read.Target) &&
                     !(N(captures.Parents.at(read.Id)) is { kind: NodeKind.Assign } assignment && assignment.left == read.Id))
                 .ToLookup(read => read.Target, read => read.Id);
@@ -506,6 +506,12 @@ internal sealed partial class MlirPlainClasses
             int owner = KnownInstanceClass(read.left);
             if (owner == 0) owner = Link(read.left)?.Target ?? 0;
             return plan.Fields.GetValueOrDefault((owner, read.name));
+        }
+
+        int LinkedInstanceClass(int source)
+        {
+            int known = KnownInstanceClass(source);
+            return known != 0 ? known : Link(source)?.Target ?? 0;
         }
 
         IEnumerable<RootCallSites> FindMethodSites()
