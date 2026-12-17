@@ -813,6 +813,11 @@ internal sealed partial class MlirPlainClasses
             var argumentBindings = new Dictionary<int, int>();
             var checkedValues = new HashSet<int>();
             bool differentLiteralRows = classOrigin?.DifferentLiteralRows == true;
+            // A declared union permits distinct literal rows, but every row still
+            // needs a mergeable scalar layout before the list can stay typed.
+            bool declaredUnionRows = binding?.Storage.type is not 0 &&
+                get_type(binding.Storage.type, c) is { kind: TypeKind.Array, element: not 0 } declaredArray &&
+                get_type(declaredArray.element, c).kind == TypeKind.RecordUnion;
             var requiredClassFields = differentLiteralRows
                 ? layout.Where(field => classOrigin.Records.Values.Concat(classOrigin.ProducerRows ?? [])
                     .All(row => row.Any(item => item.Name == field.Name))).ToArray()
@@ -823,6 +828,8 @@ internal sealed partial class MlirPlainClasses
                 for (int item = first; item != 0; item = N(item).next)
                 {
                     if (incoming[item] != 1) return false;
+                    if (declaredUnionRows && N(item).type != 0 &&
+                        get_type(N(item).type, c).kind is TypeKind.Any or TypeKind.Unknown) return false;
                     int initializer = item;
                     Field[] fields;
                     if (prototypePushArguments.TryGetValue(item, out var prototype))
@@ -852,7 +859,10 @@ internal sealed partial class MlirPlainClasses
                         expected.Storage != field.Storage && (classOrigin == null && fieldArguments == null ||
                             field.Storage != "!tsnet.string" || expected.Storage != "!tsnet.optional_string")))
                     {
+                        bool closedUnionRows = declaredUnionRows && deferredItems.Count == 0 &&
+                            OptionalLiteralListFields(records.Values.Append(fields).ToArray(), c) != null;
                         if (!requireLiteralFields && !inferStoredRows &&
+                            !closedUnionRows &&
                             (classOrigin is not { DifferentLiteralRows: true } ||
                              fields.Any(field => !fieldsByName.TryGetValue(field.Name, out var expected) ||
                                 field.Storage != expected.Storage && OptionalCopyStorage(field.Storage) != expected.Storage) ||
@@ -1110,6 +1120,8 @@ internal sealed partial class MlirPlainClasses
             if (pendingForwardedPushes is { Count: > 0 } || requiredArguments.Values.Concat(requiredReturns.Values).Concat(requiredStores.Values)
                 .Any(values => values.Any(value => !checkedValues.Contains(value))))
                 return;
+            if (declaredUnionRows && differentLiteralRows &&
+                (deferredItems.Count != 0 || OptionalLiteralListFields(records.Values.ToArray(), c) == null)) return;
             flow.Results.UnionWith(requiredReturns.Keys);
             if (classMethods != null) flow.Results.UnionWith(classMethods);
             if (inferStoredRows && (!flow.HasFieldDestinations || deferredItems.Count != 0)) return;
