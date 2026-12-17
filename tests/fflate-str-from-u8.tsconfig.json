@@ -1,0 +1,9 @@
+{
+  "extends": "../artifacts/applications/fflate-browser/tsconfig.tsnet.json",
+  "files": [
+    "fflate-str-from-u8.ts",
+    "../artifacts/applications/fflate-browser/index.ts",
+    "../artifacts/applications/fflate-browser/worker.ts",
+    "../artifacts/applications/fflate/tsnet-browser-node-types.d.ts"
+  ]
+}
