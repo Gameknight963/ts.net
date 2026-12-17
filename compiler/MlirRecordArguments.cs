@@ -168,7 +168,9 @@ internal sealed partial class MlirPlainClasses
     }
     sealed record LinkedRecordUses(Dictionary<int, Field> Reads, Dictionary<int, Field[]> ComparisonOperands,
         List<int> Assertions, Dictionary<int, (Field[] Fields, bool Self)> Selections);
-    sealed record MappedListHolder(RecordBinding Owner, RecordBinding Source, int Spread, int Field, int Value);
+    readonly record struct MappedListOverride(int Name, int Initializer);
+    sealed record MappedListHolder(RecordBinding Owner, RecordBinding Source, int Spread, int Field, int Value,
+        MappedListOverride[] Overrides);
 
     internal static int SoleReturn(Node function, Compiler c)
     {
@@ -1112,22 +1114,51 @@ internal sealed partial class MlirPlainClasses
             if (literal is not { kind: NodeKind.Object, constant: false, left: 0, right: 0, third: 0, fourth: 0, children: not 0 } ||
                 N(literal.children) is not { kind: NodeKind.Spread, left: not 0, right: 0, third: 0, fourth: 0, children: 0, next: not 0 } spread ||
                 !is_text(get_token(spread.token, c).text, "...", c) || incoming[literal.children] != 1 ||
-                N(spread.next) is not { kind: NodeKind.Property, name: not 0, left: not 0, right: 0, third: 0, fourth: 0, children: 0, next: 0, constant: false } property ||
-                incoming[spread.next] != 1 || !mappedListFields.TryGetValue(property.left, out var elements) ||
-                InheritedObjectProperty(property.name, c) ||
                 N(spread.left) is not { kind: NodeKind.Name } read || incoming[spread.left] != 1 ||
                 Origin(spread.left) is not { Lexical: { Scope: > 0 } lexical, Optional: null } source ||
                 declarations[read.symbol].Count() != 1 ||
                 (!lexical.IsParameter && !ReadAfterDeclaration(declarations[read.symbol].Single().Key, spread.left)) ||
                 !consumed.Add(spread.left)) return false;
 
+            int mapProperty = 0;
+            var overrides = new List<MappedListOverride>();
+            var names = new HashSet<int>();
+            for (int propertyId = spread.next; propertyId != 0; propertyId = N(propertyId).next)
+            {
+                var property = N(propertyId);
+                if (property is not { kind: NodeKind.Property, name: not 0, left: not 0, right: 0,
+                        third: 0, fourth: 0, children: 0, constant: false } ||
+                    InheritedObjectProperty(property.name, c) || !names.Add(property.name)) return false;
+                if (mappedListFields.ContainsKey(property.left))
+                {
+                    if (mapProperty != 0) return false;
+                    mapProperty = propertyId;
+                    continue;
+                }
+                // Only replace declared scalar fields. This keeps this path to plain
+                // data writes and prevents nested values or arbitrary getters from
+                // changing the meaning of the spread.
+                int declared = lexical.Storage.type != 0 ? field(lexical.Storage.type, property.name, c) : 0;
+                if (declared == 0 || N(property.left).type == 0) return false;
+                var declaredType = get_type(get_field(declared, c).type, c);
+                var valueType = get_type(N(property.left).type, c);
+                if (valueType.kind != declaredType.kind ||
+                    declaredType.kind is not (TypeKind.Number or TypeKind.Boolean or TypeKind.String) ||
+                    get_type(N(property.left).type, c).kind == TypeKind.Any) return false;
+                overrides.Add(new(property.name, property.left));
+            }
+            if (mapProperty == 0 || incoming[mapProperty] != 1) return false;
+            var propertyNode = N(mapProperty);
+            if (!mappedListFields.TryGetValue(propertyNode.left, out var elements)) return false;
+
             // The fresh holder shares the source's layout, never its value.
             Connect(owner, source);
-            var key = (owner, property.name);
+            var key = (owner, propertyNode.name);
             if (nestedElements.TryGetValue(key, out var child)) Connect(child, elements);
             else nestedElements.Add(key, elements);
-            nestedNames.Add(property.name);
-            mappedListHolders.Add(id, new(owner, source, spread.left, property.name, property.left));
+            nestedNames.Add(propertyNode.name);
+            mappedListHolders.Add(id, new(owner, source, spread.left, propertyNode.name, propertyNode.left,
+                overrides.ToArray()));
             return true;
         }
 
@@ -3453,10 +3484,28 @@ internal sealed partial class MlirPlainClasses
                 !CompleteSpreadSource(holder.Source, layout, holder.Field))
                 throw new MlirTypedRejectionException("Dynamic code is disabled. A mapped list holder needs a complete spread source.");
             AddRecordLiteral(id, layout);
-            RecordInitializers.Add(id,
-                [new(null, SpreadSource: holder.Spread, SpreadFields: layout.Where(item => item != field).ToArray(),
-                    SkipMissingSpread: missingSource),
-                 new(field with { Initializer = holder.Value })]);
+            var overriddenFields = holder.Overrides.Select(item => item.Name).Append(holder.Field).ToHashSet();
+            var initializers = new List<LiteralInitializer>
+            {
+                new(null, SpreadSource: holder.Spread,
+                    SpreadFields: layout.Where(item => !overriddenFields.Contains(item.Name)).ToArray(),
+                    SkipMissingSpread: missingSource)
+            };
+            for (int property = N(id).children; property != 0; property = N(property).next)
+            {
+                if (N(property).kind == NodeKind.Spread) continue;
+                var syntax = N(property);
+                if (syntax.name == holder.Field)
+                {
+                    initializers.Add(new(field with { Initializer = syntax.left }));
+                    continue;
+                }
+                var explicitField = holder.Overrides.Single(item => item.Name == syntax.name &&
+                    item.Initializer == syntax.left);
+                var targetField = layout.Single(item => item.Name == explicitField.Name);
+                initializers.Add(new(targetField with { Initializer = explicitField.Initializer }));
+            }
+            RecordInitializers.Add(id, initializers.ToArray());
         }
 
         bool CompleteSpreadSource(RecordBinding source, Field[] layout, int overwritten)
