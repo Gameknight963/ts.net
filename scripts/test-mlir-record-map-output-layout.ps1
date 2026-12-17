@@ -35,7 +35,36 @@ try {
         if ($output -cne $nodeOutput) { throw "The $mode assembly differed from Node." }
     }
 
-    Write-Output 'Record map with a distinct output shape: Node results and paired MLIR match.'
+    $widenedSource = Join-Path $repoRoot 'tests/mlir-typed-record-map-widened-alias.ts'
+    & tsc $widenedSource --strict --target ES2022 --module commonjs --outDir $nodeDirectory
+    if ($LASTEXITCODE -ne 0) { throw 'TypeScript failed to compile the widened-alias fixture.' }
+    $widenedNodeOutput = @(& node (Join-Path $nodeDirectory 'mlir-typed-record-map-widened-alias.js') 2>&1 |
+        ForEach-Object { $_.ToString() }) -join "`n"
+    if ($LASTEXITCODE -ne 0) { throw 'Node failed to run the widened-alias fixture.' }
+
+    $previousErrorActionPreference = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = 'Continue'
+        $strictErrors = @(& dotnet $compiler --backend mlir --no-dynamic `
+            --emit-mlir (Join-Path $tempRoot 'widened.strict.mlir') $widenedSource `
+            (Join-Path $tempRoot 'widened.strict.dll') 2>&1 | ForEach-Object { $_.ToString() })
+        $strictExitCode = $LASTEXITCODE
+    }
+    finally { $ErrorActionPreference = $previousErrorActionPreference }
+    if ($strictExitCode -eq 0 -or ($strictErrors -join "`n") -notmatch 'Dynamic code is disabled') {
+        throw '--no-dynamic accepted a mapped array that is mutated through a narrower alias.'
+    }
+
+    & dotnet $compiler --backend mlir --emit-mlir (Join-Path $tempRoot 'widened.default.mlir') `
+        $widenedSource (Join-Path $tempRoot 'widened.default.dll')
+    if ($LASTEXITCODE -ne 0) { throw 'The widened-alias fixture failed in compatibility mode.' }
+    $widenedOutput = @(& dotnet exec --runtimeconfig (Join-Path $tempRoot 'runtimeconfig.json') `
+        (Join-Path $tempRoot 'widened.default.dll') 2>&1 | ForEach-Object { $_.ToString() }) -join "`n"
+    if ($LASTEXITCODE -ne 0 -or $widenedOutput -cne $widenedNodeOutput) {
+        throw 'Compatibility mode did not preserve the widened alias behavior.'
+    }
+
+    Write-Output 'Record-map output shapes match Node; writes through widened aliases are rejected in typed mode.'
 }
 finally {
     $resolvedTemp = [IO.Path]::GetFullPath($tempRoot)

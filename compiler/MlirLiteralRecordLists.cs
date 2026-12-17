@@ -1175,6 +1175,7 @@ internal sealed partial class MlirPlainClasses
                 layout.All(field => field.Storage == "!tsnet.number")) return;
             if ((iterations.Count != 0 || reversals.Count != 0) && deferredItems.Any(item => N(item).kind == NodeKind.Index)) return;
             var mapOutputBindings = new Dictionary<int, Field[]>();
+            var changingMapBindings = new HashSet<int>();
             bool discoveredMapAlias;
             do
             {
@@ -1188,17 +1189,46 @@ internal sealed partial class MlirPlainClasses
                     if (copyMaps.TryGetValue(outputBinding.Source.left, out var outputMap) && outputMap.RecordReads != null)
                     {
                         mapOutputBindings.Add(symbol, outputMap.Fields);
+                        if (!SameFieldLayout(layout, outputMap.Fields)) changingMapBindings.Add(symbol);
                         discoveredMapAlias = true;
                     }
                     else if (N(outputBinding.Source.left) is { kind: NodeKind.Name } alias &&
                         mapOutputBindings.TryGetValue(alias.symbol, out var aliasLayout))
                     {
                         mapOutputBindings.Add(symbol, aliasLayout);
+                        if (changingMapBindings.Contains(alias.symbol)) changingMapBindings.Add(symbol);
                         discoveredMapAlias = true;
                     }
                 }
             }
             while (discoveredMapAlias);
+            bool SafeMappedListBinding(int symbol)
+            {
+                foreach (int read in names[symbol])
+                {
+                    int useId = Parent(read);
+                    if (useId == 0 || incoming[read] != 1 || incoming[useId] != 1) return false;
+                    var use = N(useId);
+                    if (use.kind == NodeKind.Variable && use.left == read &&
+                        captures.Declarations.TryGetValue(useId, out var alias) &&
+                        flow.Bindings.ContainsKey(alias.Storage.symbol) && declarations[alias.Storage.symbol].Count() == 1)
+                    {
+                        var (_, local) = declarations[alias.Storage.symbol].Single();
+                        if (!local.IsVar && !local.IsParameter && local.Source.constant && local.Source.left == read) continue;
+                    }
+                    if (use.kind == NodeKind.Property && use.left == read && use.right == 0 &&
+                        is_text(use.name, "map", c) && copyMaps.ContainsKey(Parent(useId))) continue;
+                    if (use.kind == NodeKind.Property && use.left == read && use.right == 0 &&
+                        is_text(use.name, "length", c) && ReadOnly(useId)) continue;
+                    if (use.kind == NodeKind.Index && use.left == read && use.right != 0 && N(use.right).type != 0 &&
+                        get_type(N(use.right).type, c).kind == TypeKind.Number && ReadOnly(useId)) continue;
+                    return false;
+                }
+                return true;
+            }
+            if (changingMapBindings.Any(symbol => !SafeMappedListBinding(symbol)))
+                throw new MlirTypedRejectionException(
+                    "Dynamic code is disabled. A mapped record list is written to or escapes its typed layout.");
             literalLists.Add(new(list, literal, binding?.Scope == 0, records, lengths, pushes, indices, copies, sorts,
                 deferredItems, replacements, map, Flow: flow, CopyMaps: copyMaps, Predicates: predicates,
                 MapOutputBindings: mapOutputBindings,
