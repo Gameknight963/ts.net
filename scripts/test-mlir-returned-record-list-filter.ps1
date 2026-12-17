@@ -52,6 +52,40 @@ try {
         }
     }
 
+    $returnedUnion='mlir-typed-returned-union-list-filter'
+    $returnedUnionDir=Join-Path $destination $returnedUnion
+    [IO.Directory]::CreateDirectory($returnedUnionDir) | Out-Null
+    $returnedUnionSource="tests/$returnedUnion.ts"
+    tsc.cmd $returnedUnionSource --strict --target ES2022 --module commonjs --outDir "$returnedUnionDir/node"
+    if($LASTEXITCODE){throw 'Node compilation failed for the returned union-list case'}
+    $returnedUnionExpected=(& node "$returnedUnionDir/node/$returnedUnion.js") -join "`n"
+    if($LASTEXITCODE){throw 'Node failed for the returned union-list case'}
+    foreach($mode in @('typed','default')) {
+        $arguments=@('--backend','mlir','--emit-mlir',"$returnedUnionDir/$mode.mlir")
+        if($mode -eq 'typed'){$arguments+= '--no-dynamic'}
+        $arguments+= @($returnedUnionSource,"$returnedUnionDir/$mode.dll")
+        & dotnet compiler/bin/Release/net10.0/tsnetc.dll @arguments
+        if($LASTEXITCODE){throw "$mode compilation failed for the returned union-list case"}
+    }
+    $returnedUnionTyped=[IO.File]::ReadAllText("$returnedUnionDir/typed.mlir")
+    if($returnedUnionTyped -cne [IO.File]::ReadAllText("$returnedUnionDir/default.mlir")){
+        throw 'Default and typed-only compilation emitted different code for the returned union-list case'
+    }
+    if($returnedUnionTyped -notmatch '!tsnet\.clr_record_list<' -or
+        $returnedUnionTyped -notmatch '"tsnet\.clr_record_read"' -or
+        $returnedUnionTyped.Contains('tsnet.make_function') -or
+        $returnedUnionTyped.Contains('func.call @__tsnet_call_function(')){
+        throw 'Expected typed returned union rows and a direct filter predicate'
+    }
+    Copy-Item runtime/bin/Release/net10.0/Tsnet.Runtime.dll $returnedUnionDir -Force
+    foreach($mode in @('typed','default')) {
+        [IO.File]::WriteAllText("$returnedUnionDir/$mode.runtimeconfig.json",$runtimeConfig)
+        $actual=(& dotnet "$returnedUnionDir/$mode.dll") -join "`n"
+        if($LASTEXITCODE -or $actual -cne $returnedUnionExpected){
+            throw "$mode output differs from Node for the returned union-list case`nExpected:`n$returnedUnionExpected`nActual:`n$actual"
+        }
+    }
+
     $open='mlir-typed-union-record-list-field-filter-open'
     $openDir=Join-Path $destination $open
     [IO.Directory]::CreateDirectory($openDir) | Out-Null

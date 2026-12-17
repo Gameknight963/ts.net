@@ -841,7 +841,7 @@ internal sealed partial class MlirPlainClasses
                         fields = PrototypeCreations[initializer].Layout;
                     }
                     else fields = LiteralFields(item, c,
-                        leafStorage: classOrigin == null && !inferStoredRows && fieldArguments == null
+                        leafStorage: classOrigin == null && !inferStoredRows && fieldArguments == null && !declaredUnionRows
                             ? null : value => OptionalStringStorage(value, c));
                     if (fields == null)
                     {
