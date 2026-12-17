@@ -658,6 +658,7 @@ internal sealed partial class MlirPlainClasses
             var payloadLiterals = new Dictionary<int, Field[]>();
             var payloadRegExpInputs = new HashSet<int>();
             var payloadBindings = new Dictionary<int, (MlirLexicalBinding Binding, Field[] Layout)>();
+            var constructorRecordParameterLayouts = new Dictionary<int, Field[]>();
             var payloadInputs = new Dictionary<int, Field[]>();
             var staticConstructorOptions = new HashSet<int>();
             var payloadFactories = new Dictionary<int, (RootCallSites Sites, Field[] Layout)>();
@@ -926,7 +927,8 @@ internal sealed partial class MlirPlainClasses
                     {
                         TypeKind.Number => "!tsnet.number", TypeKind.Boolean => "!tsnet.optional_boolean",
                         TypeKind.String => "!tsnet.optional_string",
-                        TypeKind.Shape or TypeKind.Any => RecordParameter(param.symbol) || retainedOptionReads.Contains(param.symbol)
+                        TypeKind.Shape or TypeKind.Any => RecordParameter(param.symbol) ||
+                            ConstructorRecordParameter(param.symbol) || retainedOptionReads.Contains(param.symbol)
                             ? "!tsnet.clr_record" : "!tsnet.clr_delegate",
                         _ => null
                     };
@@ -1063,6 +1065,13 @@ internal sealed partial class MlirPlainClasses
                         var assignment = N(write);
                         if (N(assignment.right).kind == NodeKind.Object)
                             return (ConstructorPayloadLayout(assignment.right, declaredType, name), write);
+                        if (N(assignment.right) is { kind: NodeKind.Name } recordParameter &&
+                            parameters.TryGetValue(recordParameter.symbol, out var recordArgument) &&
+                            recordArgument.Storage == "!tsnet.clr_record" && !recordArgument.Optional &&
+                            ConstructorRecordParameterLayout(recordParameter.symbol, declaredType, name) is {} parameterLayout)
+                        {
+                            return (parameterLayout, write);
+                        }
                         int reference = RetainedOptionReference(assignment.right);
                         if (reference == 0) continue;
                         int symbol = N(reference).symbol;
@@ -1079,6 +1088,63 @@ internal sealed partial class MlirPlainClasses
                         return (layout, write);
                     }
                     return default;
+                }
+
+                bool ConstructorRecordParameter(int symbol)
+                {
+                    foreach (int read in names[symbol])
+                    {
+                        int writeId = Parent(read);
+                        var write = N(writeId);
+                        if (write is not { kind: NodeKind.Assign, right: var source, left: not 0 } || source != read ||
+                            !MlirCapturePlan.PlainAssignment(write, c) || incoming[writeId] != 1 ||
+                            CallbackOwner(writeId, c, captures) != constructorId ||
+                            N(write.left) is not { kind: NodeKind.Property, name: not 0, left: not 0,
+                                right: 0, third: 0, fourth: 0, children: 0 } target ||
+                            !uninitializedFields.Contains(target.name) ||
+                            N(target.left) is not { kind: NodeKind.ResolveThis, constant: false, left: not 0 } receiver ||
+                            !IsName(receiver.left, thisSymbol)) continue;
+                        int member = CompilerFunctions.field(N(klass.fourth).type, target.name, c);
+                        if (member != 0 && get_type(get_field(member, c).type, c).kind == TypeKind.Shape)
+                        {
+                            return true;
+                        }
+                    }
+                    return false;
+                }
+
+                Field[] ConstructorRecordParameterLayout(int symbol, int declaredType, int ownerField)
+                {
+                    if (names[symbol].Count() != 1 || captures.Captured.Contains(symbol)) return null;
+                    int position = parameters[symbol].Position;
+                    Field[] layout = null;
+                    var constructionSites = new List<int>();
+                    foreach (int reference in names[nominalSymbol])
+                    {
+                        int use = Parent(reference);
+                        if (use == 0 || N(use) is not { kind: NodeKind.Construct, left: var target } || target != reference)
+                            return null;
+                        constructionSites.Add(use);
+                    }
+                    if (constructionSites.Count == 0) return null;
+                    foreach (int site in constructionSites)
+                    {
+                        var arguments = List(N(site).children).ToArray();
+                        if (position >= arguments.Length || arguments[position] == 0 ||
+                            N(arguments[position]).kind == NodeKind.Spread || N(arguments[position]).type == 0 ||
+                            get_type(N(arguments[position]).type, c).kind != TypeKind.Shape) return null;
+                        var input = ConstructorPayloadLayout(arguments[position], declaredType, ownerField);
+                        if (input == null || layout != null && !SameClosedRecordLayout(layout, input)) return null;
+                        layout ??= input;
+                    }
+                    if (layout == null) return null;
+                    foreach (int site in constructionSites)
+                    {
+                        int argument = List(N(site).children).ElementAt(position);
+                        if (!AcceptPayloadInput(argument, layout)) return null;
+                    }
+                    constructorRecordParameterLayouts[symbol] = layout;
+                    return layout;
                 }
 
                 ListAttachment FindClassListAttachment(int write, int fieldName)
@@ -1700,6 +1766,15 @@ internal sealed partial class MlirPlainClasses
                     return MatchPayloadLayout(existing.Layout, layout);
                 if (sharedPayloadBindings.Contains(source.symbol))
                     return MatchPayloadLayout(Instances[source.symbol], layout, shared: true);
+                if (constructorRecordParameterLayouts.TryGetValue(source.symbol, out var constructorLayout))
+                {
+                    if (!SameClosedRecordLayout(constructorLayout, layout) ||
+                        declarations[source.symbol].Count() != 1 ||
+                        !declarations[source.symbol].Single().Value.IsParameter || captures.Captured.Contains(source.symbol))
+                        return false;
+                    payloadBindings.Add(source.symbol, (declarations[source.symbol].Single().Value, constructorLayout));
+                    return true;
+                }
                 if (source.kind != NodeKind.Variable || source.left == 0 || source.fourth != 0 ||
                     !captures.Declarations.TryGetValue(declarationId, out var lexical) ||
                     lexical.IsVar || lexical.IsParameter || !Binding(declarationId) && !LocalConstant(declarationId) ||

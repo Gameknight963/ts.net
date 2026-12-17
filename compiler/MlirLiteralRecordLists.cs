@@ -157,6 +157,24 @@ internal sealed partial class MlirPlainClasses
         (field.RowLayout == null ? other.RowLayout == null :
             other.RowLayout != null && SameFieldLayout(field.RowLayout, other.RowLayout));
 
+    internal static bool SameClosedRecordLayout(Field[] left, Field[] right)
+    {
+        if (left.Length != right.Length) return false;
+        for (int index = 0; index < left.Length; index++)
+            if (!SameClosedField(left[index], right[index])) return false;
+        return true;
+
+        static bool SameClosedField(Field first, Field second) => SameField(first, second) &&
+            first.Optional == second.Optional &&
+            SameNested(first.Nested, second.Nested) && SameNested(first.RowLayout, second.RowLayout) &&
+            (first.Alternative == null ? second.Alternative == null :
+                second.Alternative != null && SameClosedField(first.Alternative, second.Alternative));
+
+        static bool SameNested(Field[] first, Field[] second) => first == null
+            ? second == null
+            : second != null && SameClosedRecordLayout(first, second);
+    }
+
     static bool HasLiteralDeletionHint(Node node, Compiler c) =>
         node is { kind: NodeKind.Object, right: not 0, children: not 0 } &&
         get_node(node.right, c) is { kind: NodeKind.Undefined, left: 0 } hint &&
