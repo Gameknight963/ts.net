@@ -309,15 +309,76 @@ internal sealed partial class MlirCapturePlan
             // interval so no earlier call can expose or detach the view.
             bool capturedByFunction = names[input.symbol].Any(read =>
                 read != decode.Input && FunctionOwner(read) != 0);
+            // Function bodies are dormant here; their module-scope call nodes remain in the scan.
+            bool SafeLocalInitializer(int callId)
+            {
+                // Ignore only a direct IIFE whose work stays in fresh local arrays and local variables.
+                if (N(callId) is not { kind: NodeKind.Call, left: not 0, children: 0, right: 0, third: 0, fourth: 0 } call ||
+                    incoming[callId] != 1 || incoming[call.left] != 1 ||
+                    N(call.left) is not { kind: NodeKind.FunctionValue, left: not 0 } value ||
+                    N(value.left) is not { kind: NodeKind.Function, children: 0, left: not 0 } function)
+                    return false;
+
+                int owner = value.left;
+                var localSymbols = declarations.SelectMany(group => group)
+                    .Where(declaration => FunctionOwner(declaration.Key) == owner)
+                    .Select(declaration => declaration.Value.Storage.symbol).ToHashSet();
+                var localArrays = new HashSet<int>();
+                foreach (int constructId in ids.Where(id => FunctionOwner(id) == owner && N(id).kind == NodeKind.Construct))
+                {
+                    var construct = N(constructId);
+                    if (N(construct.left).kind != NodeKind.BuiltinNamespace ||
+                        BuiltinStorage(N(construct.left)) is null || construct.children == 0 ||
+                        N(construct.children) is not { kind: NodeKind.Number, next: 0 }) return false;
+                    int declaration = Parents.at(constructId);
+                    if (N(declaration) is not { kind: NodeKind.Variable, left: var initializer, symbol: not 0 } ||
+                        initializer != constructId) return false;
+                    localArrays.Add(N(declaration).symbol);
+                }
+
+                bool LocalArrayReceiver(int id) => N(id) is { kind: NodeKind.Name, symbol: not 0 } receiver &&
+                    localArrays.Contains(receiver.symbol);
+                bool LocalTarget(int id) => N(id) is { kind: NodeKind.Name, symbol: not 0 } target &&
+                    localSymbols.Contains(target.symbol) || N(id) is { kind: NodeKind.Index, left: not 0 } index &&
+                    LocalArrayReceiver(index.left);
+
+                foreach (int id in ids.Where(id => FunctionOwner(id) == owner))
+                {
+                    var node = N(id);
+                    bool safe = node.kind switch
+                    {
+                        NodeKind.Number or NodeKind.String or NodeKind.Boolean or NodeKind.Null or NodeKind.Undefined or
+                            NodeKind.Binary or NodeKind.Unary or NodeKind.Conditional or NodeKind.Sequence or NodeKind.Block or
+                            NodeKind.Variable or NodeKind.Return or NodeKind.If or NodeKind.While or NodeKind.Do or NodeKind.For or
+                            NodeKind.Break or NodeKind.Continue or NodeKind.Expression => true,
+                        NodeKind.Function => id == owner,
+                        NodeKind.Name => localSymbols.Contains(node.symbol),
+                        NodeKind.Construct => N(node.left).kind == NodeKind.BuiltinNamespace &&
+                            BuiltinStorage(N(node.left)) is not null && node.children != 0 &&
+                            N(node.children) is { kind: NodeKind.Number, next: 0 },
+                        NodeKind.BuiltinNamespace => N(Parents.at(id)) is { kind: NodeKind.Construct, left: var target } && target == id,
+                        NodeKind.Index => LocalArrayReceiver(node.left),
+                        NodeKind.Property => is_text(node.name, "length", c) && LocalArrayReceiver(node.left),
+                        NodeKind.Assign => LocalTarget(node.left),
+                        NodeKind.Update => N(node.left) is { kind: NodeKind.Name, symbol: not 0 } updated &&
+                            localSymbols.Contains(updated.symbol),
+                        _ => false
+                    };
+                    if (!safe) return false;
+                }
+                return true;
+            }
             bool interveningEffect = capturedByFunction && ids.Any(id =>
             {
                 var node = N(id);
-                if (node.kind is not (NodeKind.Call or NodeKind.Construct or NodeKind.Property or NodeKind.Index or NodeKind.Assign) ||
+                if (FunctionOwner(id) != 0 ||
+                    node.kind is not (NodeKind.Call or NodeKind.Construct or NodeKind.Property or NodeKind.Index or NodeKind.Assign) ||
                     !ModuleBindingPrecedes(declaration, id, incoming, c)) return false;
                 int statement = ModuleStatement(id);
                 if (statement == 0) return false;
                 int order = moduleOrder[statement];
                 if (order <= declarationOrder || order >= decodeOrder) return false;
+                if (node.kind == NodeKind.Call && SafeLocalInitializer(id)) return false;
                 if (node.kind == NodeKind.Construct && SafeModuleConstructor(id)) return false;
                 return true;
             });
