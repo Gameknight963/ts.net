@@ -9,17 +9,18 @@ internal sealed partial class MlirPlainClasses
         Dictionary<int, Field> RecordReads = null, LiteralInitializer[] Initializers = null,
         Dictionary<int, int> StringFieldMaps = null);
 
-    internal readonly Dictionary<int, (RecordMap Map, Field[] Layout)> RecordMaps = [];
+    internal readonly Dictionary<int, (RecordMap Map, Field[] InputLayout, Field[] OutputLayout)> RecordMaps = [];
     internal readonly HashSet<int> RequiredStringFieldMaps = [];
 
-    void PublishRecordMap(int call, RecordMap map, Field[] layout)
+    void PublishRecordMap(int call, RecordMap map, Field[] inputLayout)
     {
-        RecordMaps.Add(call, (map, layout));
+        var outputLayout = map.RecordReads == null ? inputLayout : map.Fields;
+        RecordMaps.Add(call, (map, inputLayout, outputLayout));
         ErasedFunctions.Add(map.FunctionSymbol);
         if (map.RecordReads == null) return;
-        RecordLiterals.Add(map.Element, layout);
-        RecordInitializers.Add(map.Element, map.Initializers);
-        foreach (var (id, field) in map.RecordReads) Reads.Add(id, field);
+        RecordLiterals[map.Element] = outputLayout;
+        if (map.Initializers != null) RecordInitializers[map.Element] = map.Initializers;
+        foreach (var (id, field) in map.RecordReads) Reads[id] = field;
         if (map.StringFieldMaps == null) return;
         RequiredStringFieldMaps.UnionWith(map.StringFieldMaps.Keys);
         DenseStringArrayFieldReads.UnionWith(map.StringFieldMaps.Values);
@@ -64,8 +65,20 @@ internal sealed partial class MlirPlainClasses
         Dictionary<int, int> stringFieldMaps = null;
         var fields = LiteralFields(exit.left, c, leafStorage: FieldInitializerStorage,
             recordReference: (id, _) => IsCell(id) ? inputLayout : null, initializers: initializers);
-        if (fields == null || inputLayout != null && (!SameFieldLayout(inputLayout, fields) ||
-            !initializers.ContainsKey(exit.left))) return null;
+        if (fields == null) return null;
+        LiteralInitializer[] recordInitializers = null;
+        if (inputLayout != null)
+        {
+            if (initializers.TryGetValue(exit.left, out var spreadInitializers))
+                recordInitializers = spreadInitializers;
+            else if (N(exit.left).kind == NodeKind.Object)
+                recordInitializers = fields.Select(field => new LiteralInitializer(field)).ToArray();
+            else return null;
+            if (fields.Any(field => field.Optional || field.OwnKeyFlag != 0 || field.Alternative != null ||
+                    !SameFieldLayout(inputLayout, fields) &&
+                    field.Storage is not ("!tsnet.number" or "f64" or "!tsnet.optional_boolean" or
+                        "i1" or "!tsnet.string" or "!tsnet.optional_string"))) return null;
+        }
 
         var captured = new HashSet<int>();
         Dictionary<int, Field> recordReads = inputLayout == null ? null : [];
@@ -105,7 +118,7 @@ internal sealed partial class MlirPlainClasses
                 return null;
         }
         return new(method.left, arrow.left, arrow.symbol, exit.left, cell.symbol, index.symbol, fields, captured.ToArray(),
-            recordReads, initializers?.GetValueOrDefault(exit.left), stringFieldMaps);
+            recordReads, recordInitializers, stringFieldMaps);
 
         string FieldInitializerStorage(int id)
         {
@@ -191,13 +204,15 @@ internal sealed partial class MlirFrontend
 {
     sealed partial class Body
     {
-        Value EmitRecordMap(MlirPlainClasses.RecordMap map, MlirPlainClasses.Field[] layout)
+        Value EmitRecordMap(MlirPlainClasses.RecordMap map, MlirPlainClasses.Field[] inputLayout,
+            MlirPlainClasses.Field[] outputLayout)
         {
             var source = Expression(map.Receiver);
             bool recordInput = map.RecordReads != null;
-            string elementType = owner.PlainClassType(layout);
-            string type = owner.PlainClassType(layout, list: true);
-            if (source.Type != (recordInput ? type : StringArrayStorage))
+            string elementType = owner.PlainClassType(recordInput ? inputLayout : outputLayout);
+            string type = owner.PlainClassType(outputLayout, list: true);
+            string inputType = recordInput ? owner.PlainClassType(inputLayout, list: true) : StringArrayStorage;
+            if (source.Type != inputType)
                 throw RejectTyped(N(map.Receiver), "Mapping records requires a typed source with the planned layout");
             if (recordInput) RequireRecordListReceiver(map.Receiver, source, () => Text("map"));
             var list = Instruction($"\"tsnet.clr_list_new\"() : () -> {type}", type);

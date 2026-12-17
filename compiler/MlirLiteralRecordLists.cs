@@ -61,6 +61,7 @@ internal sealed partial class MlirPlainClasses
         Dictionary<int, RecordSort> Sorts, List<int> DeferredItems, Dictionary<int, int?> Replacements,
         RecordMap Map, NestedRows Rows = null, RecordListOwner Owner = null, RecordListFlow Flow = null,
         Dictionary<int, RecordMap> CopyMaps = null, Dictionary<int, RecordPredicate> Predicates = null,
+        Dictionary<int, Field[]> MapOutputBindings = null,
         MlirCapturePlan.SingletonListNormalization Normalization = default, int NullableItem = 0, bool Sparse = false,
         HashSet<int> Iterations = null, HashSet<int> ReverseReceivers = null, bool ScheduledCapture = false,
         HashSet<int> Pops = null, bool WeakMap = false, HashSet<int> AtReads = null, bool DifferentLiteralRows = false,
@@ -1173,8 +1174,34 @@ internal sealed partial class MlirPlainClasses
                 iterations.Count == 0 && reversals.Count == 0 && pops.Count == 0 && atReads.Count == 0 &&
                 layout.All(field => field.Storage == "!tsnet.number")) return;
             if ((iterations.Count != 0 || reversals.Count != 0) && deferredItems.Any(item => N(item).kind == NodeKind.Index)) return;
+            var mapOutputBindings = new Dictionary<int, Field[]>();
+            bool discoveredMapAlias;
+            do
+            {
+                discoveredMapAlias = false;
+                foreach (int symbol in flow.Bindings.Keys)
+                {
+                    if (mapOutputBindings.ContainsKey(symbol) || declarations[symbol].Count() != 1) continue;
+                    var (_, outputBinding) = declarations[symbol].Single();
+                    if (outputBinding is not { IsVar: false, IsParameter: false, Source:
+                            { kind: NodeKind.Variable, constant: true, left: not 0 } }) continue;
+                    if (copyMaps.TryGetValue(outputBinding.Source.left, out var outputMap) && outputMap.RecordReads != null)
+                    {
+                        mapOutputBindings.Add(symbol, outputMap.Fields);
+                        discoveredMapAlias = true;
+                    }
+                    else if (N(outputBinding.Source.left) is { kind: NodeKind.Name } alias &&
+                        mapOutputBindings.TryGetValue(alias.symbol, out var aliasLayout))
+                    {
+                        mapOutputBindings.Add(symbol, aliasLayout);
+                        discoveredMapAlias = true;
+                    }
+                }
+            }
+            while (discoveredMapAlias);
             literalLists.Add(new(list, literal, binding?.Scope == 0, records, lengths, pushes, indices, copies, sorts,
                 deferredItems, replacements, map, Flow: flow, CopyMaps: copyMaps, Predicates: predicates,
+                MapOutputBindings: mapOutputBindings,
                 Normalization: normalization, NullableItem: nullableItem, Iterations: iterations, ReverseReceivers: reversals,
                 Pops: pops, WeakMap: weakMap != null, AtReads: atReads, DifferentLiteralRows: differentLiteralRows));
             if (classOrigin != null || fieldArguments != null) returnedClassListBindings.UnionWith(flow.Bindings.Keys);
@@ -1946,9 +1973,8 @@ internal sealed partial class MlirPlainClasses
         if (list.CopyMaps != null)
             foreach (var (call, map) in list.CopyMaps)
             {
-                if (layout.Any(field => field.Optional || field.OwnKeyFlag != 0) ||
-                    !SameFieldLayout(layout, map.Fields))
-                    throw new MlirTypedRejectionException("Dynamic code is disabled. Mapping records requires a shared field layout.");
+                if (layout.Any(field => field.Optional || field.OwnKeyFlag != 0))
+                    throw new MlirTypedRejectionException("Dynamic code is disabled. Mapping records requires a complete input layout.");
                 PublishRecordMap(call, map, layout);
             }
         if (list.Flow is {} flow)
@@ -1974,7 +2000,8 @@ internal sealed partial class MlirPlainClasses
             foreach (var sites in flow.LocalCalls.Values) captures.RequireLocalRecordCalls(sites);
             foreach (var (symbol, moduleAlias) in flow.Bindings)
             {
-                if (!Lists.TryAdd(symbol, layout) && !SameFieldLayout(Lists[symbol], layout))
+                var bindingLayout = list.MapOutputBindings?.GetValueOrDefault(symbol) ?? layout;
+                if (!Lists.TryAdd(symbol, bindingLayout) && !SameFieldLayout(Lists[symbol], bindingLayout))
                     throw new MlirTypedRejectionException("Dynamic code is disabled. A list variable has incompatible row layouts.");
                 if (flow.ScheduledParameters.Contains(symbol)) PendingScheduledRecordLists.Add(symbol);
                 if (moduleAlias)
@@ -2019,7 +2046,11 @@ internal sealed partial class MlirPlainClasses
             }
         foreach (int id in list.Indices)
         {
-            ListReads.Add(id, layout);
+            var read = get_node(id, c);
+            int symbol = read.left != 0 && get_node(read.left, c) is { kind: NodeKind.Name } receiver
+                ? receiver.symbol : 0;
+            var readLayout = symbol != 0 ? list.MapOutputBindings?.GetValueOrDefault(symbol) ?? layout : layout;
+            ListReads.Add(id, readLayout);
             RecordSavedRowOrigin(id);
         }
         foreach (var (id, index) in list.Replacements) RecordListWrites.Add(id, index);

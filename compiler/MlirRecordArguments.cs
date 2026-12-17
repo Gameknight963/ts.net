@@ -3779,7 +3779,7 @@ internal sealed partial class MlirPlainClasses
                                 field.Storage is not ("!tsnet.number" or "!tsnet.optional_boolean" or "!tsnet.string" or
                                     MlirCapturePlan.StringArrayStorage)) ||
                             PlanRecordMap(operation, c, captures, names, declarations, incoming, null, layout,
-                                denseStringFields) is not {} copy)
+                                denseStringFields) is not {} copy || !SameFieldLayout(layout, copy.Fields))
                             throw new MlirTypedRejectionException("Dynamic code is disabled. A field map needs a complete record layout.");
                         PublishRecordMap(operation, copy, layout);
                         PublishFieldListResult(map, layout);
@@ -3813,7 +3813,7 @@ internal sealed partial class MlirPlainClasses
         }
 
         if (requiredDenseMaps.Any(call => !RecordMaps.TryGetValue(call, out var map) ||
-            map.Layout.Any(field => field.Storage == MlirCapturePlan.StringArrayStorage &&
+            map.OutputLayout.Any(field => field.Storage == MlirCapturePlan.StringArrayStorage &&
                 !MapPreservesStringField(map.Map, field.Name))))
             throw new MlirTypedRejectionException("Dynamic code is disabled. A mapped list used by a predicate needs a dense result.");
 
