@@ -55,6 +55,7 @@ internal sealed partial class MlirPlainClasses
         while (pending.TryPop(out int current))
         {
             var node = N(current);
+            if (node.kind == NodeKind.Property && DirectReceiverFieldRead(current)) continue;
             if (incoming[current] != 1 || node.kind is NodeKind.FunctionValue or NodeKind.ClassValue or NodeKind.Arguments or
                     NodeKind.ResolveThis or NodeKind.Assign or NodeKind.Update or NodeKind.Construct ||
                 node.kind == NodeKind.Unary && is_text(get_token(node.token, c).text, "delete", c))
@@ -152,6 +153,30 @@ internal sealed partial class MlirPlainClasses
                 id = access.left;
             }
             return false;
+        }
+
+        bool DirectReceiverFieldRead(int id)
+        {
+            var property = N(id);
+            if (incoming[id] != 1 || !ReadOnlyUse(id, c, captures.Parents) ||
+                property is not { kind: NodeKind.Property, left: not 0, right: 0, third: 0, fourth: 0, children: 0 } ||
+                N(property.left) is not { kind: NodeKind.ResolveThis, constant: false, left: not 0 } resolved ||
+                N(resolved.left) is not { kind: NodeKind.Name, symbol: not 0 } receiver ||
+                !captures.PlainClasses.Receivers.ContainsKey(receiver.symbol)) return false;
+
+            int owner = FunctionOwner(source, c, captures);
+            if (owner == 0 || N(N(owner).fourth).symbol != receiver.symbol ||
+                !captures.PlainClasses.Reads.TryGetValue(id, out var field) || field.MethodSymbol != 0 ||
+                field.Optional || field.Nested != null || field.Alternative != null ||
+                field.Storage is not ("f64" or "!tsnet.number" or "i1" or "!tsnet.optional_boolean" or
+                    "!tsnet.string" or "!tsnet.optional_string") ||
+                captures.PlainClasses.InstanceGetterReads.ContainsKey(id) ||
+                captures.PlainClasses.StaticGetterReads.ContainsKey(id) ||
+                captures.PlainClasses.ConstantFieldReads.ContainsKey(id) ||
+                captures.PlainClasses.RecordVariantReads.ContainsKey(id)) return false;
+
+            borrowedReceivers.Add(resolved.left);
+            return true;
         }
     }
 
