@@ -1100,15 +1100,26 @@ internal sealed partial class MlirPlainClasses
                             !MlirCapturePlan.PlainAssignment(write, c) || incoming[writeId] != 1 ||
                             CallbackOwner(writeId, c, captures) != constructorId ||
                             N(write.left) is not { kind: NodeKind.Property, name: not 0, left: not 0,
-                                right: 0, third: 0, fourth: 0, children: 0 } target ||
-                            !uninitializedFields.Contains(target.name) ||
-                            N(target.left) is not { kind: NodeKind.ResolveThis, constant: false, left: not 0 } receiver ||
-                            !IsName(receiver.left, thisSymbol)) continue;
-                        int member = CompilerFunctions.field(N(klass.fourth).type, target.name, c);
-                        if (member != 0 && get_type(get_field(member, c).type, c).kind == TypeKind.Shape)
+                                right: 0, third: 0, fourth: 0, children: 0 } target) continue;
+                        if (uninitializedFields.Contains(target.name) &&
+                            N(target.left) is { kind: NodeKind.ResolveThis, constant: false, left: not 0 } receiver &&
+                            IsName(receiver.left, thisSymbol))
                         {
-                            return true;
+                            int member = CompilerFunctions.field(N(klass.fourth).type, target.name, c);
+                            if (member != 0 && get_type(get_field(member, c).type, c).kind == TypeKind.Shape)
+                                return true;
                         }
+
+                        if (N(target.left) is not { kind: NodeKind.Property, type: not 0 } nestedReceiver ||
+                            !linked.Reads.TryGetValue(target.left, out var nestedClass) ||
+                            !linked.ExternalRecordStores.Contains(writeId) ||
+                            !linked.ExternalRecordFields.TryGetValue((nestedClass.Target, target.name), out var external) ||
+                            external.Nested is not {} externalLayout) continue;
+                        int nestedField = CompilerFunctions.field(nestedReceiver.type, target.name, c);
+                        if (nestedField == 0 || get_type(get_field(nestedField, c).type, c).kind != TypeKind.Shape)
+                            continue;
+                        if (ConstructorRecordParameterLayout(symbol, get_field(nestedField, c).type, target.name) is {} parameterLayout &&
+                            SameClosedRecordLayout(externalLayout, parameterLayout)) return true;
                     }
                     return false;
                 }
@@ -1116,7 +1127,11 @@ internal sealed partial class MlirPlainClasses
                 Field[] ConstructorRecordParameterLayout(int symbol, int declaredType, int ownerField)
                 {
                     if (names[symbol].Count() != 1 || captures.Captured.Contains(symbol)) return null;
-                    int position = parameters[symbol].Position;
+                    if (constructorId == 0 || N(constructorId).fourth == 0) return null;
+                    int firstParameter = N(N(constructorId).fourth).next;
+                    int position = Array.FindIndex(CallbackNodes(c, firstParameter).ToArray(),
+                        parameter => N(parameter).symbol == symbol);
+                    if (position < 0) return null;
                     Field[] layout = null;
                     var constructionSites = new List<int>();
                     foreach (int reference in names[nominalSymbol])
@@ -2086,6 +2101,9 @@ internal sealed partial class MlirPlainClasses
                         optionalCallbackInvocations.Add(writeId, (field.Name, CallbackReceiver(receiver)));
                     return valid;
                 }
+                if (ExternalRecord(field) && linked.ExternalConstructorRecordStores.Contains(writeId) &&
+                    write.kind == NodeKind.Assign && write.left == propertyId && write.right != 0 && field.Nested != null)
+                    return writes.TryAdd(writeId, field);
                 if (write.kind is NodeKind.Assign or NodeKind.Update && write.left == propertyId)
                 {
                     if (incoming[writeId] > 1 || property.third != 0 || property.children != 0 ||
@@ -2140,7 +2158,9 @@ internal sealed partial class MlirPlainClasses
                 }
                 else if (field.Storage != MlirCapturePlan.RegExpStorage &&
                     !ReadOnlyUse(propertyId, c, captures.Parents, stopAtOuterProperty: field.ArraySlot != 0 || PayloadArray(field))) return false;
-                return reads.TryAdd(propertyId, field);
+                if (reads.TryAdd(propertyId, field)) return true;
+                bool sameRead = reads.TryGetValue(propertyId, out var existingRead) && ReferenceEquals(existingRead, field);
+                return ExternalRecord(field) && sameRead;
             }
             bool IsDeclaredRecordList(int name)
             {
@@ -3625,6 +3645,14 @@ internal sealed partial class MlirPlainClasses
                     captures.Captured.Remove(symbol);
                 }
                 else LocalInstances.Add(symbol, entry.Layout);
+            }
+            foreach (var (symbol, parameterLayout) in constructorRecordParameterLayouts)
+            {
+                if (LocalInstances.TryGetValue(symbol, out var existing))
+                {
+                    if (!SameClosedRecordLayout(existing, parameterLayout)) return;
+                }
+                else LocalInstances.Add(symbol, parameterLayout);
             }
             foreach (var (methodCall, method) in calls)
             {

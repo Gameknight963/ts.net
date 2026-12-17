@@ -42,6 +42,7 @@ internal sealed partial class MlirPlainClasses
         internal readonly Dictionary<int, int> PayloadCopies = [];
         internal readonly Dictionary<(int Class, int Name), Field> ExternalRecordFields = [];
         internal readonly HashSet<int> ExternalRecordStores = [];
+        internal readonly HashSet<int> ExternalConstructorRecordStores = [];
         internal readonly Dictionary<int, ExternalRecordTarget> ExternalRecordCandidates = [];
         internal ILookup<ExternalRecordTarget, int> ExternalRecordCandidateReads;
         internal readonly HashSet<(int Class, int Name)> AdoptedRegexFields = [];
@@ -377,9 +378,16 @@ internal sealed partial class MlirPlainClasses
                 plan.ExternalRecordCandidates.Add(id, new(target, destination.name));
                 continue;
             }
-            bool adopted = captures.PlainClasses.RegexRecordStores.TryGetValue(id, out var layout);
+            bool adopted = captures.PlainClasses.RegexRecordStores.TryGetValue(id, out var layout) &&
+                captures.PlainClasses.RegexRecordRootStores.ContainsValue(id);
+            bool constructorRecordParameter = false;
             layout ??= DescribeClosedRecord(assignment.right, 16, c, constantInitializer,
                 leafStorage: syntax => PayloadRegExpStorage(syntax, c));
+            if (layout == null)
+            {
+                layout = ClosedConstructorRecordParameterLayout(owner, id, target, destination.name);
+                constructorRecordParameter = layout != null;
+            }
             if (layout == null) continue;
             if (owner != 0)
             {
@@ -391,6 +399,7 @@ internal sealed partial class MlirPlainClasses
             plan.ExternalRecordFields.TryAdd((target, destination.name),
                 new(destination.name, field.right, null, layout, Optional: field.right == 0));
             plan.ExternalRecordStores.Add(id);
+            if (constructorRecordParameter) plan.ExternalConstructorRecordStores.Add(id);
             if (adopted) plan.AdoptedRegexFields.Add((target, destination.name));
         }
         if (plan.ExternalRecordCandidates.Count != 0)
@@ -512,6 +521,49 @@ internal sealed partial class MlirPlainClasses
         {
             int known = KnownInstanceClass(source);
             return known != 0 ? known : Link(source)?.Target ?? 0;
+        }
+
+        Field[] ClosedConstructorRecordParameterLayout(int owner, int store, int target, int fieldName)
+        {
+            var assignment = N(store);
+            if (owner == 0 || N(assignment.right) is not { kind: NodeKind.Name } parameter ||
+                !declaredFields.ContainsKey((target, fieldName)) ||
+                N(assignment.left).type == 0 || get_type(N(assignment.left).type, c).kind != TypeKind.Shape ||
+                captures.Captured.Contains(parameter.symbol) || names[parameter.symbol].Count() != 1) return null;
+
+            int constructor = soleFunction(classes[owner].Class.right);
+            if (constructor == 0 || CallbackOwner(store, c, captures) != constructor) return null;
+            var function = N(constructor);
+            int firstParameter = function.fourth == 0 ? function.children : N(function.fourth).next;
+            var parameters = CallbackNodes(c, firstParameter).ToArray();
+            int position = Array.FindIndex(parameters, id => N(id).symbol == parameter.symbol);
+            if (position < 0 || !OrdinaryForwardingParameter(N(parameters[position])) ||
+                N(parameters[position]).type == 0 || get_type(N(parameters[position]).type, c).kind != TypeKind.Shape)
+                return null;
+
+            var sites = new List<int>();
+            foreach (int reference in names[owner])
+            {
+                int site = captures.Parents.at(reference);
+                if (site == 0 || N(site) is not { kind: NodeKind.Construct, left: var callee } || callee != reference)
+                    return null;
+                sites.Add(site);
+            }
+            if (sites.Count == 0) return null;
+
+            Field[] layout = null;
+            foreach (int site in sites)
+            {
+                var arguments = CallbackNodes(c, N(site).children).ToArray();
+                if (position >= arguments.Length || arguments[position] == 0 ||
+                    N(arguments[position]).kind == NodeKind.Spread || N(arguments[position]).type == 0 ||
+                    get_type(N(arguments[position]).type, c).kind != TypeKind.Shape) return null;
+                var input = DescribeClosedRecord(arguments[position], 16, c, constantInitializer,
+                    leafStorage: syntax => PayloadRegExpStorage(syntax, c));
+                if (input == null || layout != null && !SameClosedRecordLayout(layout, input)) return null;
+                layout ??= input;
+            }
+            return layout;
         }
 
         IEnumerable<RootCallSites> FindMethodSites()
