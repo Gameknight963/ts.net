@@ -237,11 +237,13 @@ internal sealed partial class MlirCapturePlan
             declarations.Add(binding); result.Bindings.Add(symbol, binding);
             declarationOwners.Add(symbol, source.Owner); result.Captured.Add(symbol);
         }
+        result.PlanInlinedPrivateArrows(c);
         var snapshotReads = result.PlanLoopClosureSnapshots(c);
         for (int id = 1; id <= c.node_store.count(); id++)
         {
             var node = get_node(id, c);
-            if (node.kind != NodeKind.Name || node.symbol == 0 || snapshotReads.Contains(id) || omittedGuardReads.Contains(id) ||
+            if (node.kind != NodeKind.Name || node.symbol == 0 || result.IsInlinedPrivateArrowRead(id) ||
+                snapshotReads.Contains(id) || omittedGuardReads.Contains(id) ||
                 result.IsOmittedStackCaptureRead(id) || deadClassUse?.Invoke(id) == true ||
                 branchIncoming != null && result.InDeadBranch(id, c, branchIncoming)) continue;
             int parentId = parents.at(id); var parent = parentId == 0 ? default : get_node(parentId, c);

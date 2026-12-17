@@ -84,6 +84,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         {
             var node = get_node(id, compiler);
             if (node.kind == NodeKind.FunctionValue && !captures.PlainClasses.Methods.Contains(node.symbol) &&
+                !captures.InlinedPrivateArrowFunctions.Contains(node.symbol) &&
                 !captures.ModuleArrowBindings.ContainsKey(node.symbol) &&
                 !captures.LocalArrowFunctions.ContainsKey(node.symbol) &&
                 !captures.ImmediateArrows.ContainsKey(node.symbol) &&
@@ -468,7 +469,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         module.AppendLine("  func.func private @__tsnet_parse_number(%value: !tsnet.optional_string) -> f64");
         module.AppendLine("  func.func private @__tsnet_boolean_text(%value: i1) -> !tsnet.string");
         foreach (var f in functions.Values)
-            if (captures.TypedClosures.TryGetValue(f.symbol, out var typedClosure))
+            if (captures.InlinedPrivateArrowFunctions.Contains(f.symbol)) continue;
+            else if (captures.TypedClosures.TryGetValue(f.symbol, out var typedClosure))
                 new Body(this, f).EmitTypedClosure(typedClosure);
             else if (captures.NumberPromiseHandlers.Contains(f.symbol) && captures.LoopClosureSnapshots.TryGetValue(f.symbol, out var promiseSnapshot))
                 new Body(this, f).EmitTypedClosure(new(promiseSnapshot.Expression, promiseSnapshot.CounterRead, promiseSnapshot.Parameter));
@@ -3575,6 +3577,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 }
                 case NodeKind.Call:
                 {
+                    if (owner.captures.InlinedPrivateArrowCalls.TryGetValue(id, out int inlineExpression))
+                        return Expression(inlineExpression);
                     if (owner.captures.PlainClasses.RecordListAtReads.TryGetValue(id, out var listAt))
                         return ReadRecordListAt(n, listAt);
                     if (owner.captures.DateTimestampCalls.TryGetValue(id, out var date))

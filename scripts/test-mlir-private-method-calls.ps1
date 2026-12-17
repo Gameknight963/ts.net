@@ -41,6 +41,20 @@ try {
         throw 'Private call did not lower to a direct call to its typed method body'
     }
 
+    foreach ($methodName in @('incrementLater', 'readLater')) {
+        $arrowStart = $typed.IndexOf("func.func private @Counter_${methodName}")
+        if ($arrowStart -lt 0) { throw "Counter.$methodName was not emitted" }
+        $arrowEnd = $typed.IndexOf("`n  }", $arrowStart)
+        if ($arrowEnd -lt 0) { throw "Counter.$methodName body was not closed" }
+        $arrowBody = $typed.Substring($arrowStart, $arrowEnd - $arrowStart)
+        if ($arrowBody -notmatch 'func\.call @Counter__f\d+\(' -or
+            $arrowBody.Contains('@__tsnet_private_get') -or
+            $arrowBody.Contains('@__tsnet_call_function') -or
+            $arrowBody.Contains('@__tsnet_frame_read_slot')) {
+            throw "Local private-call arrow in $methodName did not inline to a typed method call"
+        }
+    }
+
     $runtimeConfig = '{"runtimeOptions":{"tfm":"net10.0","framework":{"name":"Microsoft.NETCore.App","version":"10.0.0"}}}'
     Copy-Item runtime/bin/Release/net10.0/Tsnet.Runtime.dll $directory -Force
     foreach ($mode in @('typed', 'default')) {
@@ -50,4 +64,26 @@ try {
             throw "$mode output differs from Node`nExpected:`n$expected`nActual:`n$actual"
         }
     }
+
+    $escapeSource = 'tests/mlir-private-arrow-escape.ts'
+    $escapeNodeDirectory = Join-Path $directory 'escape-node'
+    tsc.cmd $escapeSource --strict --target ES2022 --module ES2022 --outDir $escapeNodeDirectory
+    if ($LASTEXITCODE) { throw 'Escaping-arrow Node compilation failed' }
+    $escapeExpected = (& node "$escapeNodeDirectory/mlir-private-arrow-escape.js") -join "`n"
+    if ($LASTEXITCODE) { throw 'Escaping-arrow Node execution failed' }
+    & dotnet compiler/bin/Release/net10.0/tsnetc.dll --backend mlir $escapeSource "$directory/escape.dll"
+    if ($LASTEXITCODE) { throw 'Escaping-arrow compatibility compilation failed' }
+    [IO.File]::WriteAllText("$directory/escape.runtimeconfig.json", $runtimeConfig)
+    Copy-Item runtime/bin/Release/net10.0/Tsnet.Runtime.dll $directory -Force
+    $escapeActual = (& dotnet "$directory/escape.dll") -join "`n"
+    if ($LASTEXITCODE -or $escapeActual -cne $escapeExpected) {
+        throw "Escaping-arrow compatibility output differs from Node`nExpected:`n$escapeExpected`nActual:`n$escapeActual"
+    }
+    $previousErrorActionPreference = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $null = & dotnet compiler/bin/Release/net10.0/tsnetc.dll --backend mlir --no-dynamic $escapeSource "$directory/escape-typed.dll" 2>&1
+        $escapeTypedExit = $LASTEXITCODE
+    } finally { $ErrorActionPreference = $previousErrorActionPreference }
+    if ($escapeTypedExit -eq 0) { throw 'An escaping private-call arrow unexpectedly passed --no-dynamic' }
 } finally { Pop-Location }

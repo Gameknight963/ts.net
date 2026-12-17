@@ -52,7 +52,8 @@ internal sealed partial class MlirCapturePlan
 
     void FindLocalArrows(Compiler c)
     {
-        var candidates = Declarations.Where(entry => entry.Value.Scope > 0 && !entry.Value.IsVar &&
+        var candidates = Declarations.Where(entry => !ElidedLocalFunctionBindings.Contains(entry.Value.Storage.symbol) &&
+            entry.Value.Scope > 0 && !entry.Value.IsVar &&
             !entry.Value.IsParameter && entry.Value.Source is
                 { kind: NodeKind.Variable, left: not 0, right: 0, third: 0, fourth: 0 } &&
             N(LocalFunctionInitializer(entry.Value.Source, c)).kind == NodeKind.FunctionValue).ToArray();

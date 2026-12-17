@@ -17,6 +17,10 @@ class Counter {
         return enabled ? value + 1 : value;
     }
 
+    #constant(): number {
+        return 9;
+    }
+
     #fail(_value: number): number {
         events.push("private-fail");
         throw new Error();
@@ -24,6 +28,18 @@ class Counter {
 
     increment(value: number, enabled: boolean): number {
         return this.#add(value, enabled);
+    }
+
+    incrementLater(value: number, enabled: boolean): number {
+        const invoke = (): number => this.#add(value, enabled);
+        const beforeMutation = invoke();
+        value++;
+        return beforeMutation + invoke();
+    }
+
+    readLater(): number {
+        const invoke = (): number => this.#constant();
+        return invoke();
     }
 
     ignore(value: number, enabled: boolean): void {
@@ -39,6 +55,10 @@ const counter = new Counter();
 console.log(counter.increment(first(), second()));
 console.log(events.join(","));
 events.length = 0;
+console.log(counter.incrementLater(first(), second()));
+console.log(events.join(","));
+events.length = 0;
+console.log(counter.readLater());
 counter.ignore(first(), second());
 console.log(events.join(","));
 events.length = 0;
