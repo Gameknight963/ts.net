@@ -33,6 +33,7 @@ internal sealed partial class MlirPlainClasses
     internal readonly HashSet<int> CompletionListBindings = [];
     internal readonly HashSet<int> CompletionListProjections = [];
     internal readonly Dictionary<int, (int Value, bool Equal)> ListTrueComparisons = [];
+    internal readonly HashSet<int> ListReferenceComparisons = [];
     internal readonly Dictionary<int, Node> RecordSortComparators = [];
     internal sealed record RecordSort(Node Comparator, int[] Reads, int Capture);
     sealed record RecordListFlow(HashSet<int> Results, Dictionary<int, bool> Bindings,
@@ -48,6 +49,7 @@ internal sealed partial class MlirPlainClasses
         internal readonly HashSet<int> CompletionBindings = [];
         internal readonly HashSet<int> CompletionProjections = [];
         internal readonly Dictionary<int, (int Value, bool Equal)> TrueComparisons = [];
+        internal readonly HashSet<int> ReferenceComparisons = [];
         internal readonly HashSet<int> ScheduledParameters = [];
         internal readonly Dictionary<int, int> MissingScheduledArguments = [];
         internal readonly HashSet<int> ForwardedDefaultParameters = [];
@@ -952,6 +954,17 @@ internal sealed partial class MlirPlainClasses
                     flow.TrueComparisons.Add(id, test);
                     continue;
                 }
+                if (member is { kind: NodeKind.Binary, left: not 0, right: not 0, third: 0, fourth: 0, children: 0 } &&
+                    (member.left == reference || member.right == reference) &&
+                    get_token(member.token, c).text is var equality &&
+                    (is_text(equality, "==", c) || is_text(equality, "===", c) ||
+                     is_text(equality, "!=", c) || is_text(equality, "!==", c)))
+                {
+                    int other = member.left == reference ? member.right : member.left;
+                    if (N(other).kind != NodeKind.Name || incoming[other] != 1) return;
+                    flow.ReferenceComparisons.Add(id);
+                    continue;
+                }
                 if (member is { kind: NodeKind.ForOf, constant: true, left: not 0, third: 0,
                         fourth: not 0, children: 0 } && member.right == reference && nullableItem == 0)
                 {
@@ -1229,6 +1242,17 @@ internal sealed partial class MlirPlainClasses
             if (changingMapBindings.Any(symbol => !SafeMappedListBinding(symbol)))
                 throw new MlirTypedRejectionException(
                     "Dynamic code is disabled. A mapped record list is written to or escapes its typed layout.");
+            bool FlowListSymbol(int symbol) => symbol == list || flow.Bindings.ContainsKey(symbol);
+            foreach (int comparison in flow.ReferenceComparisons)
+            {
+                var expression = N(comparison);
+                if (N(expression.left) is not { kind: NodeKind.Name } left ||
+                    N(expression.right) is not { kind: NodeKind.Name } right ||
+                    !FlowListSymbol(left.symbol) || !FlowListSymbol(right.symbol)) return;
+                var leftLayout = mapOutputBindings.GetValueOrDefault(left.symbol) ?? layout;
+                var rightLayout = mapOutputBindings.GetValueOrDefault(right.symbol) ?? layout;
+                if (!SameFieldLayout(leftLayout, rightLayout)) return;
+            }
             literalLists.Add(new(list, literal, binding?.Scope == 0, records, lengths, pushes, indices, copies, sorts,
                 deferredItems, replacements, map, Flow: flow, CopyMaps: copyMaps, Predicates: predicates,
                 MapOutputBindings: mapOutputBindings,
@@ -2027,6 +2051,7 @@ internal sealed partial class MlirPlainClasses
             CompletionListBindings.UnionWith(flow.CompletionBindings);
             CompletionListProjections.UnionWith(flow.CompletionProjections);
             foreach (var (comparison, test) in flow.TrueComparisons) ListTrueComparisons.TryAdd(comparison, test);
+            ListReferenceComparisons.UnionWith(flow.ReferenceComparisons);
             foreach (var sites in flow.LocalCalls.Values) captures.RequireLocalRecordCalls(sites);
             foreach (var (symbol, moduleAlias) in flow.Bindings)
             {

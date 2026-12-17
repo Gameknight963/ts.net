@@ -2994,6 +2994,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         bool EagerBinary(Node node, int id) => node.kind == NodeKind.Binary && owner.Op(node) is not ("&&" or "||") &&
             !owner.captures.ScheduledCallbackTypeTests.ContainsKey(id) &&
             !owner.captures.PlainClasses.ListTrueComparisons.ContainsKey(id) &&
+            !owner.captures.PlainClasses.ListReferenceComparisons.Contains(id) &&
             !owner.captures.OwnedArrayPresenceComparisons.ContainsKey(id) &&
             !owner.captures.PlainClasses.RecordComparisons.Contains(id) &&
             !owner.captures.PlainClasses.PrototypeMethodComparisons.ContainsKey(id) &&
@@ -3463,6 +3464,17 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     }
                     if (owner.captures.PlainClasses.RecordComparisons.Contains(id))
                         return CompareRecords(n, op == "!==");
+                    if (owner.captures.PlainClasses.ListReferenceComparisons.Contains(id))
+                    {
+                        var left = Expression(n.left);
+                        var right = Expression(n.right);
+                        if (left.Type != right.Type || !left.Type.StartsWith("!tsnet.clr_record_list<", StringComparison.Ordinal) ||
+                            left.Defined != null || right.Defined != null || left.Missing || right.Missing)
+                            throw RejectTyped(n, "A list identity comparison needs two non-optional typed lists with the same layout");
+                        var equal = Instruction(
+                            $"\"tsnet.clr_record_equal\"({left.Name}, {right.Name}) : ({left.Type}, {right.Type}) -> i1", "i1");
+                        return op is "!=" or "!==" ? Not(equal) : equal;
+                    }
                     if (owner.captures.PlainClasses.PrototypeMethodComparisons.TryGetValue(id, out var prototypeMethod))
                         return ComparePrototypeMethod(n, prototypeMethod);
                     if (op is "&&" or "||")
