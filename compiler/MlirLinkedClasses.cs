@@ -5,6 +5,7 @@ namespace Tsnet.Compiler;
 internal sealed partial class MlirPlainClasses
 {
     internal readonly Dictionary<Field[], int> LinkedClassLayouts = [];
+    internal readonly Dictionary<int, int> LinkedClassParameters = [];
     readonly HashSet<int> requiredLinkedClasses = [];
     readonly HashSet<int> requiredLinkedWrites = [];
     readonly HashSet<int> provedLinkedWriteValues = [];
@@ -49,13 +50,15 @@ internal sealed partial class MlirPlainClasses
 
     static LinkedClassPlan FindClassUses(Compiler c, MlirCapturePlan captures,
         Dictionary<int, ClassDefinition> classes, Func<int, int> soleFunction, ILookup<int, int> names, int[] incoming,
-        List<MlirFunctionVariants.ClassMethodVariant> variants, Func<int, int> constantInitializer, bool proposeRegexStores)
+        List<MlirFunctionVariants.ClassMethodVariant> variants, Func<int, int> constantInitializer,
+        Dictionary<int, int> parameterClassTargets, bool proposeRegexStores)
     {
         Node N(int id) => id == 0 ? default : get_node(id, c);
         var plan = new LinkedClassPlan();
         if (classes.Count == 0) return plan;
         var declaredFields = new Dictionary<(int Class, int Name), Node>();
         var initializers = new Dictionary<(int Class, int Name), int>();
+        var initializerStores = new Dictionary<(int Class, int Name), List<int>>();
         var receivers = new Dictionary<int, int>();
         // Private methods can use links already found by the class scan.
         var privateReceivers = new Dictionary<int, int>();
@@ -118,6 +121,68 @@ internal sealed partial class MlirPlainClasses
         var ordinaryAssignments = classes.Count == 0 ? [] : Enumerable.Range(1, incoming.Length - 1)
             .Where(id => incoming[id] == 1 && MlirCapturePlan.PlainAssignment(N(id), c)).ToArray();
         var assignments = classes.Count < 2 ? [] : ordinaryAssignments;
+        var constructedBindings = new Dictionary<int, int>();
+        foreach (var group in captures.Declarations.Values.ToLookup(binding => binding.Storage.symbol))
+        {
+            if (group.Count() != 1) continue;
+            var binding = group.Single();
+            if (binding.IsParameter || binding.IsVar || binding.Source is not
+                { kind: NodeKind.Variable, constant: true, left: not 0 }) continue;
+            int target = ConstructedClass(N(binding.Source.left));
+            if (target != 0) constructedBindings.Add(group.Key, target);
+        }
+        var parameterInstanceClasses = new Dictionary<int, int>();
+        foreach (var (classSymbol, definition) in classes)
+        {
+            int constructor = soleFunction(definition.Class.right);
+            var function = N(constructor);
+            if (function.kind != NodeKind.Function) continue;
+            int firstParameter = function.fourth == 0 ? function.children : N(function.fourth).next;
+            var parameters = CallbackNodes(c, firstParameter).ToArray();
+            var constructorSites = names[classSymbol].Select(reference =>
+            {
+                int site = captures.Parents.at(reference);
+                return site != 0 && N(site) is { kind: NodeKind.Construct, left: var target } && target == reference
+                    ? site : 0;
+            }).ToArray();
+            if (constructorSites.Length == 0 || constructorSites.Any(site => site == 0)) continue;
+
+            for (int position = 0; position < parameters.Length; position++)
+            {
+                var parameter = N(parameters[position]);
+                if (!OrdinaryForwardingParameter(parameter) || parameter.type == 0 ||
+                    get_type(parameter.type, c) is not { kind: TypeKind.Shape, name: not 0 } declared)
+                    continue;
+                int targetClass = 0;
+                bool valid = true;
+                foreach (int site in constructorSites)
+                {
+                    var arguments = CallbackNodes(c, N(site).children).ToArray();
+                    if (position >= arguments.Length || N(arguments[position]).kind == NodeKind.Spread)
+                    {
+                        valid = false;
+                        break;
+                    }
+                    int argument = arguments[position];
+                    int actualClass = N(argument).kind == NodeKind.Name
+                        ? constructedBindings.GetValueOrDefault(N(argument).symbol)
+                        : ConstructedClass(N(argument));
+                    if (actualClass == 0 || N(argument).type == 0 ||
+                        get_type(N(argument).type, c) is not { kind: TypeKind.Shape, name: var actualFamily } ||
+                        actualFamily != declared.name || targetClass != 0 && targetClass != actualClass)
+                    {
+                        valid = false;
+                        break;
+                    }
+                    targetClass = actualClass;
+                }
+                if (valid && targetClass != 0)
+                {
+                    parameterInstanceClasses.TryAdd(parameter.symbol, targetClass);
+                    parameterClassTargets.TryAdd(parameter.symbol, targetClass);
+                }
+            }
+        }
         HashSet<int> moduleDefaults = null;
         bool IsModuleDefault(int symbol) => (moduleDefaults ??= captures.Declarations.Values
             .Where(binding => binding.Scope == 0 && !binding.IsParameter && !binding.IsVar &&
@@ -211,15 +276,17 @@ internal sealed partial class MlirPlainClasses
         {
             var assignment = N(id);
             var destination = N(assignment.left);
-            var value = N(assignment.right);
-            if (!FieldRead(destination) || value.kind != NodeKind.Construct ||
-                N(value.left) is not { kind: NodeKind.Name } target || !classes.ContainsKey(target.symbol) ||
-                !receivers.TryGetValue(Owner(destination.left), out int owner) || owner == target.symbol ||
+            int target = KnownInstanceClass(assignment.right);
+            if (!FieldRead(destination) || target == 0 || !classes.ContainsKey(target) ||
+                !receivers.TryGetValue(Owner(destination.left), out int owner) || owner == target ||
                 !declaredFields.TryGetValue((owner, destination.name), out var field) ||
                 field.right != 0 && !MlirCapturePlan.IsExplicitUndefined(field.right, c)) continue;
-            if (initializers.TryGetValue((owner, destination.name), out int previous) && previous != target.symbol)
+            if (initializers.TryGetValue((owner, destination.name), out int previous) && previous != target)
                 return new();
-            initializers.TryAdd((owner, destination.name), target.symbol);
+            initializers.TryAdd((owner, destination.name), target);
+            if (!initializerStores.TryGetValue((owner, destination.name), out var stores))
+                initializerStores.Add((owner, destination.name), stores = []);
+            stores.Add(id);
         }
         // A declared class field initialized with a known class instance can
         // use a CLR reference field. SelectClass still checks every read,
@@ -239,6 +306,8 @@ internal sealed partial class MlirPlainClasses
             if (!AddField(owner, name, target)) return new();
             plan.Classes.Add(owner);
             plan.Classes.Add(target);
+            if (initializerStores.TryGetValue((owner, name), out var stores))
+                foreach (int store in stores) plan.Writes.TryAdd(store, plan.Fields[(owner, name)]);
         }
         // An allocation and an observed assignment of the exact owning receiver
         // propose the two field types. SelectClass still checks every use.
@@ -281,16 +350,6 @@ internal sealed partial class MlirPlainClasses
             plan.Classes.Add(owner);
             plan.Classes.Add(target);
             plan.PayloadCopies.Add(id, assignment.right);
-        }
-        var constructedBindings = new Dictionary<int, int>();
-        foreach (var group in captures.Declarations.Values.ToLookup(binding => binding.Storage.symbol))
-        {
-            if (group.Count() != 1) continue;
-            var binding = group.Single();
-            if (binding.IsParameter || binding.IsVar || binding.Source is not
-                { kind: NodeKind.Variable, constant: true, left: not 0 }) continue;
-            int target = ConstructedClass(N(binding.Source.left));
-            if (target != 0) constructedBindings.Add(group.Key, target);
         }
         foreach (int id in ordinaryAssignments)
         {
@@ -435,7 +494,9 @@ internal sealed partial class MlirPlainClasses
             if (receiver != 0)
                 return receivers.TryGetValue(receiver, out int owner) ? owner : privateReceivers.GetValueOrDefault(receiver);
             var node = N(source);
-            return node.kind == NodeKind.Name ? constructedBindings.GetValueOrDefault(node.symbol) : ConstructedClass(node);
+            return node.kind == NodeKind.Name
+                ? constructedBindings.GetValueOrDefault(node.symbol, parameterInstanceClasses.GetValueOrDefault(node.symbol))
+                : ConstructedClass(node);
         }
 
         LinkedField Link(int source)

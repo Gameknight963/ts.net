@@ -381,7 +381,7 @@ internal sealed partial class MlirPlainClasses
 
         LinkedClassPlan BuildLinkedPlan() =>
             FindClassUses(c, captures, ClassDefinitions(), SoleFunction, names, incoming, variants, ConstantInitializer,
-                proposeRegexStores: beforeRegExp);
+                LinkedClassParameters, proposeRegexStores: beforeRegExp);
 
         void FindPrototypeMethodComparisons()
         {
@@ -888,6 +888,7 @@ internal sealed partial class MlirPlainClasses
             int constructorId = 0, argumentCount = 0, requiredArgumentCount = 0, constructorBody = 0, constructorReceiver = 0;
             CallbackRouting? routing = null;
             var assignments = new List<Assignment>();
+            var linkedConstructorWrites = new HashSet<int>();
             if (klass.right != 0)
             {
                 constructorId = SoleFunction(klass.right);
@@ -918,7 +919,9 @@ internal sealed partial class MlirPlainClasses
                 foreach (int parameter in List(N(constructor.fourth).next))
                 {
                     var param = N(parameter);
-                    string storage = c.ArrayParameterHints.TryGetValue(parameter, out var arrayFamily)
+                    int linkedClass = LinkedClassParameters.GetValueOrDefault(param.symbol);
+                    string storage = linkedClass != 0 ? LinkedClassStorage(linkedClass) :
+                        c.ArrayParameterHints.TryGetValue(parameter, out var arrayFamily)
                         ? MlirCapturePlan.OwnedArrayStorage(arrayFamily) : get_type(param.type, c).kind switch
                     {
                         TypeKind.Number => "!tsnet.number", TypeKind.Boolean => "!tsnet.optional_boolean",
@@ -1032,6 +1035,8 @@ internal sealed partial class MlirPlainClasses
                     var resolve = N(left.left);
                     if (resolve.kind != NodeKind.ResolveThis || resolve.constant || !IsName(resolve.left, thisSymbol)) return false;
                     copies.Add((left.name, parameter.Position, parameter.Storage, expression.left, right.symbol, parameter.Optional));
+                    if (parameter.Storage.StartsWith("!tsnet.clr_class<", StringComparison.Ordinal))
+                        linkedConstructorWrites.Add(expression.left);
                     return true;
                 }
 
@@ -1526,6 +1531,17 @@ internal sealed partial class MlirPlainClasses
                 ProposedLinks().SharedOptionClasses.Contains(nominalSymbol)) return;
             var reads = new Dictionary<int, Field>();
             var writes = new Dictionary<int, Field>();
+            var linkedConstructorWriteProofs = new HashSet<int>();
+            foreach (int store in linkedConstructorWrites)
+            {
+                var assignment = N(store);
+                var destination = N(assignment.left);
+                if (!linked.Writes.TryGetValue(store, out var link) || link.Target == 0 ||
+                    !fields.TryGetValue(destination.name, out var field) || field.Storage != link.Field.Storage ||
+                    field.Name != link.Field.Name) return;
+                writes.Add(store, field);
+                linkedConstructorWriteProofs.Add(store);
+            }
             var nullableIndices = new HashSet<int>();
             var calls = new Dictionary<int, int>();
             var privateReferences = new HashSet<int>();
@@ -1935,10 +1951,10 @@ internal sealed partial class MlirPlainClasses
                 }
                 if (nominal && linked.Fields.TryGetValue((nominalSymbol, field.Name), out var link) && field == link.Field)
                 {
-                    if (!linked.Reads.TryGetValue(propertyId, out var read) || read != link) return false;
                     if (write.kind is NodeKind.Assign or NodeKind.Update && write.left == propertyId)
                         return linked.Writes.TryGetValue(writeId, out var assignment) &&
                             assignment == link && writes.TryAdd(writeId, field);
+                    if (!linked.Reads.TryGetValue(propertyId, out var read) || read != link) return false;
                     return reads.TryAdd(propertyId, field);
                 }
                 if (NominalOption(field))
@@ -2145,6 +2161,8 @@ internal sealed partial class MlirPlainClasses
                     return true;
                 if (captures.WeakMapKeys.Contains(receiver) || captures.WeakMapKeyArguments.Contains(receiver)) return true;
                 var property = N(propertyId);
+                if (property.kind == NodeKind.Construct && property.left != receiver &&
+                    ConstructorClassArgument(source, property)) return true;
                 if (nominal && property.right == receiver &&
                     linked.Writes.TryGetValue(propertyId, out var assignment) && assignment.Target == nominalSymbol)
                     return linkedWriteValues.Add(propertyId);
@@ -2194,6 +2212,22 @@ internal sealed partial class MlirPlainClasses
                 if (property.fourth != 0) privateReferences.Add(property.fourth);
                 MarkNullableReceiver();
                 return true;
+
+                bool ConstructorClassArgument(int argument, Node construction)
+                {
+                    if (N(construction.left) is not { kind: NodeKind.Name } target ||
+                        !ClassDefinitions().TryGetValue(target.symbol, out var targetDefinition)) return false;
+                    var actuals = CallbackNodes(c, construction.children).ToArray();
+                    int position = Array.IndexOf(actuals, argument);
+                    if (position < 0) return false;
+                    int targetConstructor = SoleFunction(targetDefinition.Class.right);
+                    var targetFunction = N(targetConstructor);
+                    if (targetFunction.kind != NodeKind.Function) return false;
+                    int first = targetFunction.fourth == 0 ? targetFunction.children : N(targetFunction.fourth).next;
+                    var parameters = CallbackNodes(c, first).ToArray();
+                    return position < parameters.Length &&
+                        LinkedClassParameters.GetValueOrDefault(N(parameters[position]).symbol) == nominalSymbol;
+                }
 
                 void MarkNullableReceiver()
                 {
@@ -2758,6 +2792,9 @@ internal sealed partial class MlirPlainClasses
                         ConstructorInitializedLinkedReads.UnionWith(fieldReads);
                     }
                 }
+            foreach (var (name, callback) in callbackFields)
+            {
+                if (callback.Store == 0 || callback.Optional && !presentCallbackFields.Contains(name)) continue;
                 var readsInConstructor = reads.Where(read => read.Value.Name == name && read.Value.CallbackSignature.symbol != 0)
                     .Select(read => read.Key).Concat(memberInvocations).Where(InConstructor).ToHashSet();
                 if (!captures.ReadsHaveValue(0, false, readsInConstructor, [callback.Store], c, incoming,
@@ -3302,6 +3339,7 @@ internal sealed partial class MlirPlainClasses
             {
                 LinkedClassLayouts.Add(layout, nominalSymbol);
                 provedLinkedWriteValues.UnionWith(linkedWriteValues);
+                provedLinkedWriteValues.UnionWith(linkedConstructorWriteProofs);
                 foreach (var field in layout)
                     if (linked.Fields.ContainsKey((nominalSymbol, field.Name)) && N(field.Initializer).kind == NodeKind.Construct)
                         requiredLinkedConstructions.Add(field.Initializer);
