@@ -1391,7 +1391,7 @@ internal sealed partial class MlirCapturePlan
 
         bool PreservesRecord(Node node) =>
             node is { kind: NodeKind.Assert, left: not 0, right: 0, third: 0, fourth: 0, children: 0, type: not 0 } &&
-            get_type(node.type, c).kind is TypeKind.Any or TypeKind.Unknown or TypeKind.Shape;
+            get_type(node.type, c).kind is TypeKind.Any or TypeKind.Unknown or TypeKind.Shape or TypeKind.RegExp;
 
         int LiteralMethod(int initializer)
         {
@@ -1411,10 +1411,13 @@ internal sealed partial class MlirCapturePlan
         {
             var leaf = N(id);
             if (TypedString(id)) return "!tsnet.optional_string";
-            return Constructor(id) ||
-                (leaf.kind is NodeKind.Name or NodeKind.Property or NodeKind.Call &&
-                 get_type(leaf.type, c).kind is TypeKind.Any or TypeKind.Unknown or TypeKind.Shape or TypeKind.RegExp)
-                ? RegExpStorage : null;
+            if (Constructor(id) || RegExpConstructionOrigin(id, c, declarations, PlainClasses.Reads,
+                    PlainClasses.RecordLiterals, PlainClasses.RecordInitializers) != 0)
+                return RegExpStorage;
+            if (leaf.kind == NodeKind.FunctionValue) return null;
+            return leaf.type != 0 &&
+                get_type(leaf.type, c).kind is TypeKind.Any or TypeKind.Unknown or TypeKind.Shape or TypeKind.RegExp
+                ? "!tsnet.value" : null;
         }
 
         bool AddLiteralFields(int id, MlirPlainClasses.Field[] layout,
