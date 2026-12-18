@@ -180,6 +180,7 @@ internal sealed partial class MlirCapturePlan
             declarationOwners.TryAdd(node.symbol, moduleBinding ? 0 : asyncSource ? asyncScope.Owner : Function(id));
             if (!result.Bindings.ContainsKey(node.symbol) || parameter) result.Bindings[node.symbol] = binding;
         }
+        result.PlanUnreferencedLocalFunctions(c);
         var omittedGuardReads = new HashSet<int>();
         Func<int, bool> deadClassUse = null;
         if (typedModuleStorage)
@@ -219,7 +220,7 @@ internal sealed partial class MlirCapturePlan
         for (int id = 1; id <= c.node_store.count(); id++)
         {
             var node = get_node(id, c);
-            if (node.kind == NodeKind.Name && node.symbol != 0 && !result.IsOmittedStackCaptureRead(id) && !omittedGuardReads.Contains(id) &&
+            if (!result.InUnreferencedLocalFunction(id, c) && node.kind == NodeKind.Name && node.symbol != 0 && !result.IsOmittedStackCaptureRead(id) && !omittedGuardReads.Contains(id) &&
                 deadClassUse?.Invoke(id) != true &&
                 (branchIncoming == null || !result.InDeadBranch(id, c, branchIncoming)))
                 referencedSymbols.Add(node.symbol);
@@ -242,7 +243,7 @@ internal sealed partial class MlirCapturePlan
         for (int id = 1; id <= c.node_store.count(); id++)
         {
             var node = get_node(id, c);
-            if (node.kind != NodeKind.Name || node.symbol == 0 || result.IsInlinedPrivateArrowRead(id) ||
+            if (result.InUnreferencedLocalFunction(id, c) || node.kind != NodeKind.Name || node.symbol == 0 || result.IsInlinedPrivateArrowRead(id) ||
                 snapshotReads.Contains(id) || omittedGuardReads.Contains(id) ||
                 result.IsOmittedStackCaptureRead(id) || deadClassUse?.Invoke(id) == true ||
                 branchIncoming != null && result.InDeadBranch(id, c, branchIncoming)) continue;
