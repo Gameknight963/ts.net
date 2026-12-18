@@ -68,6 +68,17 @@ try {
     if (($mutableStrict -join "`n") -notmatch 'runtime lexical frame') {
         throw 'The mutable caller capture was rejected for an unexpected reason.'
     }
+    $recordRebindSource = 'tests/mlir-closure-factory-record-rebind.ts'
+    try {
+        $ErrorActionPreference = 'Continue'
+        $recordRebindStrict = @(& dotnet compiler/bin/Release/net10.0/tsnetc.dll --backend mlir --no-dynamic $recordRebindSource "$directory/record-rebind.strict.dll" 2>&1)
+        $recordRebindExitCode = $LASTEXITCODE
+    }
+    finally { $ErrorActionPreference = $previousErrorActionPreference }
+    if ($recordRebindExitCode -eq 0) { throw 'A rebound record capture unexpectedly passed with --no-dynamic.' }
+    if (($recordRebindStrict -join "`n") -notmatch 'runtime lexical frame') {
+        throw 'The rebound record capture was rejected for an unexpected reason.'
+    }
     & dotnet compiler/bin/Release/net10.0/tsnetc.dll --backend mlir $aliasSource "$directory/alias.default.dll"
     if ($LASTEXITCODE) { throw 'Compatibility compilation failed for the aliased local closure factory.' }
     $aliasNodeDirectory = Join-Path $directory 'alias-node'

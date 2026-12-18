@@ -45,3 +45,23 @@ function readInitializedLocal(initial: number): number {
 }
 
 console.log(readThroughLocalFactory(4), readInitializedLocal(8));
+
+function makeBox(value: number) {
+    return {
+        read: (): number => value,
+        write: (next: number): void => { value = next; }
+    };
+}
+
+function readBoxThroughFactory(initial: number, updated: number): number {
+    const box = makeBox(initial);
+    const alias = box;
+    function makeReader(): () => number {
+        return () => box.read();
+    }
+    const read = makeReader();
+    alias.write(updated);
+    return read();
+}
+
+console.log(readBoxThroughFactory(7, 11), readBoxThroughFactory(2, 5));

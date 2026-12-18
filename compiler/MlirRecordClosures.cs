@@ -163,7 +163,9 @@ internal sealed partial class MlirCapturePlan
                     if (group.Count() != 1) { valid = false; break; }
                     var (id, declared) = group.Single();
                     if (Owner(id) != outer) continue;
-                    if (declared.IsVar || ScalarClosureStorage(declared.Storage, c) == null ||
+                    string scalarStorage = ScalarClosureStorage(declared.Storage, c);
+                    var record = PlainClasses.LocalInstances.GetValueOrDefault(symbol);
+                    if (declared.IsVar || scalarStorage == null && record == null ||
                         (declared.IsParameter ? !OrdinaryForwardingParameter(declared.Source) :
                             !declared.Source.constant || !LocalDeclaration(id) || !local.EntryCalls.All(call => Follows(id, call))) ||
                         names[symbol].Any(read => incoming[read] != 1 || WritesBinding(read, allowWrite: false) ||
@@ -1518,6 +1520,14 @@ internal sealed partial class MlirCapturePlan
         }
         bool IsCapturedLocal(Node node) => node is { kind: NodeKind.Variable, constant: false } &&
             Captured.Contains(node.symbol);
+        MlirPlainClasses.Field ClosureField(Node binding)
+        {
+            if (ScalarClosureStorage(binding, c) is { } storage)
+                return new(binding.name, 0, storage);
+            // A nested CLR record field keeps the original class reference, preserving aliases.
+            return PlainClasses.LocalInstances.TryGetValue(binding.symbol, out var record)
+                ? new(binding.name, 0, "!tsnet.clr_record", Nested: record) : null;
+        }
         var nested = Declarations.Where(entry => entry.Value is { Scope: > 0, IsParameter: false, IsVar: false,
                 Source: { kind: NodeKind.Variable, left: not 0, right: 0, third: 0, fourth: 0 } source } &&
             N(source.left) is { kind: NodeKind.FunctionValue, left: not 0 } value &&
@@ -1576,8 +1586,7 @@ internal sealed partial class MlirCapturePlan
             if (closure.DirectFunctions?.Keys.Any(symbol => directUses[symbol].Count() != 1) == true ||
                 closure.Bindings.Any(id => PlainClasses.Instances.ContainsKey(N(id).symbol) ||
                 PlainClasses.LocalInstances.ContainsKey(N(id).symbol))) continue;
-            var state = closure.State.Select(N).ToDictionary(binding => binding.symbol,
-                binding => new MlirPlainClasses.Field(binding.name, 0, ScalarClosureStorage(binding, c)));
+            var state = closure.State.Select(N).ToDictionary(binding => binding.symbol, ClosureField);
             SelectRecordClosure(closure, state, module, c);
             if (closure.DirectFunctions != null)
                 foreach (var (binding, direct) in closure.DirectFunctions)
