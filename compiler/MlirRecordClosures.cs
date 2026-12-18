@@ -120,9 +120,11 @@ internal sealed partial class MlirCapturePlan
 
             int[] state = absentClosures != null ? [] : List(factory.children).Concat(statements.Take(statements.Length - 1))
                 .Where(id => Captured.Contains(N(id).symbol)).ToArray();
-            if (absentClosures == null && state.Length == 0 || state.Select(id => N(id).name).Distinct().Count() != state.Length ||
-                mutableScalars && (!state.Any(id => LocalDeclaration(id) && !N(id).constant) ||
-                    !state.All(id => ScalarClosureStorage(N(id), c) != null)) ||
+            bool isLocalFactory = localFactories?.ContainsKey(factory.symbol) == true;
+            // A local factory can close over caller-owned values; its fields are added below.
+            if ((absentClosures == null && state.Length == 0 && !isLocalFactory) ||
+                state.Select(id => N(id).name).Distinct().Count() != state.Length ||
+                mutableScalars && !state.All(id => ScalarClosureStorage(N(id), c) != null) ||
                 !state.All(ValidCapture)) continue;
             if (otherwiseId != 0)
             {
@@ -177,7 +179,7 @@ internal sealed partial class MlirCapturePlan
                     foreach (var (caller, captures) in siblingCaptures)
                         if (readers.Contains(caller)) captures.Add(declared.Storage);
                 }
-                if (!valid || fields.Select(id => N(id).name).Distinct().Count() != fields.Count) continue;
+                if (!valid || fields.Count == 0 || fields.Select(id => N(id).name).Distinct().Count() != fields.Count) continue;
                 state = fields.ToArray();
                 directFunctions = new() { [bindingSymbol] = new(factorySites, forwarded.DistinctBy(node => node.symbol).ToArray()) };
                 foreach (var (binding, sibling) in local.Siblings)
@@ -1493,6 +1495,15 @@ internal sealed partial class MlirCapturePlan
         Node N(int id) => get_node(id, c);
         bool HasMutableState(Node factory) => factory.left != 0 && N(factory.left).kind == NodeKind.Block &&
             HasCapturedLocal(N(factory.left).children);
+        bool ReturnsClosure(Node factory)
+        {
+            if (factory.left == 0 || N(factory.left).kind != NodeKind.Block) return false;
+            int last = 0;
+            for (int statement = N(factory.left).children; statement != 0; statement = N(statement).next)
+                last = statement;
+            return last != 0 && N(last) is { kind: NodeKind.Return, left: not 0 } exit &&
+                N(exit.left) is { kind: NodeKind.FunctionValue, left: not 0 };
+        }
         bool HasCapturedLocal(int statement)
         {
             for (; statement != 0; statement = N(statement).next)
@@ -1509,7 +1520,9 @@ internal sealed partial class MlirCapturePlan
             Captured.Contains(node.symbol);
         var nested = Declarations.Where(entry => entry.Value is { Scope: > 0, IsParameter: false, IsVar: false,
                 Source: { kind: NodeKind.Variable, left: not 0, right: 0, third: 0, fourth: 0 } source } &&
-            N(source.left) is { kind: NodeKind.FunctionValue, left: not 0 } value && HasMutableState(N(value.left))).ToArray();
+            N(source.left) is { kind: NodeKind.FunctionValue, left: not 0 } value &&
+            // Include direct closure factories even when the captured state belongs to their caller.
+            (HasMutableState(N(value.left)) || ReturnsClosure(N(value.left)))).ToArray();
         if (nested.Length == 0 && !RootFunctions.Values.Any(HasMutableState) &&
             !ModuleArrows.Values.Any(arrow => HasMutableState(arrow.Function)))
             return;

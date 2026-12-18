@@ -26,3 +26,22 @@ const second = createCursor(10);
 console.log(first.advance("ab"), first.current());
 first.reset();
 console.log(first.advance("x"), first.current(), second.current());
+
+function readThroughLocalFactory(value: number): number {
+    function makeReader(): () => number {
+        return () => value;
+    }
+    const firstReader = makeReader();
+    const secondReader = makeReader();
+    return firstReader() + secondReader();
+}
+
+function readInitializedLocal(initial: number): number {
+    const value = initial + 1;
+    function makeReader(): () => number {
+        return () => value;
+    }
+    return makeReader()();
+}
+
+console.log(readThroughLocalFactory(4), readInitializedLocal(8));

@@ -44,5 +44,42 @@ try {
             throw "$mode output differs from Node`nExpected:`n$expected`nActual:`n$actual"
         }
     }
+
+    $aliasSource = 'tests/mlir-closure-factory-alias.ts'
+    $previousErrorActionPreference = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = 'Continue'
+        $aliasStrict = @(& dotnet compiler/bin/Release/net10.0/tsnetc.dll --backend mlir --no-dynamic $aliasSource "$directory/alias.strict.dll" 2>&1)
+        $aliasStrictExitCode = $LASTEXITCODE
+    }
+    finally { $ErrorActionPreference = $previousErrorActionPreference }
+    if ($aliasStrictExitCode -eq 0) { throw 'The aliased local closure factory unexpectedly passed with --no-dynamic.' }
+    if (($aliasStrict -join "`n") -notmatch 'runtime lexical frame') {
+        throw 'The aliased local closure factory was rejected for an unexpected reason.'
+    }
+    $mutableSource = 'tests/mlir-closure-factory-mutable-capture.ts'
+    try {
+        $ErrorActionPreference = 'Continue'
+        $mutableStrict = @(& dotnet compiler/bin/Release/net10.0/tsnetc.dll --backend mlir --no-dynamic $mutableSource "$directory/mutable.strict.dll" 2>&1)
+        $mutableStrictExitCode = $LASTEXITCODE
+    }
+    finally { $ErrorActionPreference = $previousErrorActionPreference }
+    if ($mutableStrictExitCode -eq 0) { throw 'A mutable caller capture unexpectedly passed with --no-dynamic.' }
+    if (($mutableStrict -join "`n") -notmatch 'runtime lexical frame') {
+        throw 'The mutable caller capture was rejected for an unexpected reason.'
+    }
+    & dotnet compiler/bin/Release/net10.0/tsnetc.dll --backend mlir $aliasSource "$directory/alias.default.dll"
+    if ($LASTEXITCODE) { throw 'Compatibility compilation failed for the aliased local closure factory.' }
+    $aliasNodeDirectory = Join-Path $directory 'alias-node'
+    tsc.cmd $aliasSource --strict --target ES2022 --module commonjs --outDir $aliasNodeDirectory
+    if ($LASTEXITCODE) { throw 'Node compilation failed for the aliased local closure factory.' }
+    $aliasExpected = (& node "$aliasNodeDirectory/mlir-closure-factory-alias.js") -join "`n"
+    if ($LASTEXITCODE) { throw 'Node execution failed for the aliased local closure factory.' }
+    [IO.File]::WriteAllText("$directory/alias.default.runtimeconfig.json", $runtimeConfig)
+    $aliasActual = (& dotnet "$directory/alias.default.dll") -join "`n"
+    if ($LASTEXITCODE -or $aliasActual -cne $aliasExpected) {
+        throw "Default mode for the aliased local closure factory differs from Node`nExpected:`n$aliasExpected`nActual:`n$aliasActual"
+    }
+    'An aliased local closure factory remains on the compatibility path.'
     $expected
 } finally { Pop-Location }
