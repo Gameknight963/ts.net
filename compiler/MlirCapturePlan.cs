@@ -443,6 +443,7 @@ internal sealed partial class MlirCapturePlan
             result.PlanTypedPromises(c);
             result.PlanUncalledPrivateArrows(c);
             result.PlanProvisionalLocalStringArrays(c);
+            result.PlanCapturedLocalArrayParameters(c);
             result.PlanPrimitiveLocals(c, nullableStringsOnly: true);
             result.PlanReturnedRecordClosureCaptureCandidates(c);
             result.PlainClasses.SelectRecordArguments(c, result);

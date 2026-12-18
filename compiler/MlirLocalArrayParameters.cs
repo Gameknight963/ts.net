@@ -65,6 +65,24 @@ internal sealed partial class MlirCapturePlan
             if (plan.Storage == StringArrayStorage) ProvisionalLocalStringArrays.Add(symbol);
     }
 
+    void PlanCapturedLocalArrayParameters(Compiler c)
+    {
+        if (localArrowCandidates.Count == 0) return;
+        var ids = Enumerable.Range(1, c.node_store.count());
+        var names = ids.Where(id => get_node(id, c).kind == NodeKind.Name)
+            .ToLookup(id => get_node(id, c).symbol);
+        var functions = ids.Where(id => get_node(id, c).kind == NodeKind.FunctionValue)
+            .ToLookup(id => get_node(id, c).symbol);
+        var incoming = MlirPlainClasses.RecordIncomingEdges(c);
+        var sites = MlirPlainClasses.FindRootCallSites(c, this, names, functions, incoming)
+            .Concat(localArrowCandidates.Values.Select(arrow => arrow.Sites))
+            .DistinctBy(group => group.Function.symbol);
+        var plans = FindLocalArrayParameters(c, sites, allowCaptured: true)
+            .Where(plan => Captured.Contains(plan.Key))
+            .ToDictionary(plan => plan.Key, plan => plan.Value);
+        PublishArrayParameters(plans);
+    }
+
     internal bool IsReadOnlyLocalStringArgument(int id) => readOnlyStringArguments.ContainsKey(id);
 
     internal void RequireReadOnlyLocalStringArgument(int id)
