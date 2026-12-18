@@ -490,7 +490,7 @@ internal sealed partial class MlirCapturePlan
         foreach (var (symbol, readers) in localArrowReaders)
         {
             if (!Captured.Contains(symbol) || !readers.IsSubsetOf(eligible)) continue;
-            if (localArrowCellCandidates.TryGetValue(symbol, out var field)) LocalArrowCells.Add(symbol, field);
+            if (localArrowCellCandidates.TryGetValue(symbol, out var field)) LocalArrowCells.TryAdd(symbol, field);
             if (localArrowReferenceCandidates.Contains(symbol) && !UsesDirectValue(symbol))
                 LocalArrowArrayReferences.Add(symbol);
             if (HasScalarArray(symbol))

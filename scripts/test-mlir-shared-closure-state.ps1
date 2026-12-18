@@ -31,7 +31,7 @@ try {
         throw 'Default and typed-only compilation emitted different code'
     }
     if ($typed -notmatch 'clr_record_read' -or $typed -notmatch 'clr_record_write' -or
-        $typed -match 'func\.call @__tsnet_(get|set|method|call)_') {
+        $typed -match 'func\.call @__tsnet_(get|set|method|call|frame)_') {
         throw 'Expected captured state to use typed record fields and direct calls'
     }
 
@@ -42,6 +42,34 @@ try {
         $actual = (& dotnet "$directory/$mode.dll") -join "`n"
         if ($LASTEXITCODE -or $actual -cne $expected) {
             throw "$mode output differs from Node`nExpected:`n$expected`nActual:`n$actual"
+        }
+    }
+
+    $mutableSource = 'tests/mlir-closure-factory-mutable-capture.ts'
+    $mutableNodeDirectory = Join-Path $directory 'mutable-node'
+    tsc.cmd $mutableSource --strict --target ES2022 --module commonjs --outDir $mutableNodeDirectory
+    if ($LASTEXITCODE) { throw 'Node compilation failed for mutable closure captures.' }
+    $mutableExpected = (& node "$mutableNodeDirectory/mlir-closure-factory-mutable-capture.js") -join "`n"
+    if ($LASTEXITCODE) { throw 'Node execution failed for mutable closure captures.' }
+    foreach ($mode in @('typed', 'default')) {
+        $arguments = @('--backend', 'mlir', '--emit-mlir', "$directory/mutable-$mode.mlir")
+        if ($mode -eq 'typed') { $arguments += '--no-dynamic' }
+        $arguments += @($mutableSource, "$directory/mutable-$mode.dll")
+        & dotnet compiler/bin/Release/net10.0/tsnetc.dll @arguments
+        if ($LASTEXITCODE) { throw "$mode compilation failed for mutable closure captures." }
+    }
+    $mutableTyped = [IO.File]::ReadAllText("$directory/mutable-typed.mlir")
+    if ($mutableTyped -cne [IO.File]::ReadAllText("$directory/mutable-default.mlir")) {
+        throw 'Default and typed-only compilation emitted different code for mutable closure captures.'
+    }
+    if ($mutableTyped -match 'func\.call @__tsnet_(get|set|method|call|frame)_') {
+        throw 'Mutable closure captures used a runtime helper instead of typed closure fields.'
+    }
+    foreach ($mode in @('typed', 'default')) {
+        [IO.File]::WriteAllText("$directory/mutable-$mode.runtimeconfig.json", $runtimeConfig)
+        $actual = (& dotnet "$directory/mutable-$mode.dll") -join "`n"
+        if ($LASTEXITCODE -or $actual -cne $mutableExpected) {
+            throw "$mode output for mutable closure captures differs from Node`nExpected:`n$mutableExpected`nActual:`n$actual"
         }
     }
 
@@ -56,17 +84,6 @@ try {
     if ($aliasStrictExitCode -eq 0) { throw 'The aliased local closure factory unexpectedly passed with --no-dynamic.' }
     if (($aliasStrict -join "`n") -notmatch 'runtime lexical frame') {
         throw 'The aliased local closure factory was rejected for an unexpected reason.'
-    }
-    $mutableSource = 'tests/mlir-closure-factory-mutable-capture.ts'
-    try {
-        $ErrorActionPreference = 'Continue'
-        $mutableStrict = @(& dotnet compiler/bin/Release/net10.0/tsnetc.dll --backend mlir --no-dynamic $mutableSource "$directory/mutable.strict.dll" 2>&1)
-        $mutableStrictExitCode = $LASTEXITCODE
-    }
-    finally { $ErrorActionPreference = $previousErrorActionPreference }
-    if ($mutableStrictExitCode -eq 0) { throw 'A mutable caller capture unexpectedly passed with --no-dynamic.' }
-    if (($mutableStrict -join "`n") -notmatch 'runtime lexical frame') {
-        throw 'The mutable caller capture was rejected for an unexpected reason.'
     }
     $recordRebindSource = 'tests/mlir-closure-factory-record-rebind.ts'
     try {

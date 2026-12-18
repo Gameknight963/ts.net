@@ -136,6 +136,7 @@ internal sealed partial class MlirCapturePlan
             }
 
             Dictionary<int, LocalArrow> directFunctions = null;
+            var sharedCells = new Dictionary<int, MlirPlainClasses.Field>();
             if (localFactories?.GetValueOrDefault(factory.symbol) is {} local)
             {
                 int outer = local.Owner;
@@ -165,16 +166,21 @@ internal sealed partial class MlirCapturePlan
                     if (Owner(id) != outer) continue;
                     string scalarStorage = ScalarClosureStorage(declared.Storage, c);
                     var record = PlainClasses.LocalInstances.GetValueOrDefault(symbol);
+                    bool sharedScalar = !declared.IsParameter && !declared.Source.constant &&
+                        (scalarStorage is "!tsnet.number" or "!tsnet.optional_boolean");
                     if (declared.IsVar || scalarStorage == null && record == null ||
                         (declared.IsParameter ? !OrdinaryForwardingParameter(declared.Source) :
-                            !declared.Source.constant || !LocalDeclaration(id) || !local.EntryCalls.All(call => Follows(id, call))) ||
-                        names[symbol].Any(read => incoming[read] != 1 || WritesBinding(read, allowWrite: false) ||
+                            !LocalDeclaration(id) || !local.EntryCalls.All(call => Follows(id, call)) ||
+                            !declared.Source.constant && !sharedScalar) ||
+                        names[symbol].Any(read => incoming[read] != 1 || WritesBinding(read, allowWrite: sharedScalar) ||
                             !declared.IsParameter && Owner(read) == outer && !Follows(id, read) ||
                             !groupOwners.Contains(Owner(read))))
                     {
                         valid = false;
                         break;
                     }
+                    if (sharedScalar)
+                        sharedCells.TryAdd(symbol, new(declared.Storage.name, 0, scalarStorage));
                     var readers = names[symbol].Select(Owner).ToHashSet();
                     if (readers.Contains(factoryId) || readers.Contains(value.left)) forwarded.Add(declared.Storage);
                     if (readers.Contains(value.left)) fields.Add(id);
@@ -241,6 +247,7 @@ internal sealed partial class MlirCapturePlan
             }
             if (closed && (calls.Count != 0 || storedValues.Count != 0))
             {
+                foreach (var (symbol, cell) in sharedCells) LocalArrowCells.TryAdd(symbol, cell);
                 closures.Add(function.symbol, new(factory, function, creation,
                     state, bindings.ToArray(), calls.ToArray(), storedValues.ToArray(), directFunctions,
                     deferredArguments.ToArray(), origins, selfCalls.ToArray()));
@@ -1522,6 +1529,8 @@ internal sealed partial class MlirCapturePlan
             Captured.Contains(node.symbol);
         MlirPlainClasses.Field ClosureField(Node binding)
         {
+            if (LocalArrowCells.TryGetValue(binding.symbol, out var cell))
+                return new(binding.name, 0, "!tsnet.clr_record", Nested: [cell], SharedCell: true);
             if (ScalarClosureStorage(binding, c) is { } storage)
                 return new(binding.name, 0, storage);
             // A nested CLR record field keeps the original class reference, preserving aliases.
