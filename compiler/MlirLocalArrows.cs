@@ -242,8 +242,8 @@ internal sealed partial class MlirCapturePlan
                 // Module bindings keep their own storage and initialization checks.
                 if (outer.Scope == 0 && Owner(outerId) == 0) continue;
                 bool mutable = outer.IsParameter
-                    ? names[symbol].Any(read => N(Parent(read)) is { kind: NodeKind.Assign } assignment &&
-                        assignment.left == read && PlainAssignment(assignment, c))
+                    ? names[symbol].Any(read => N(Parent(read)) is { kind: NodeKind.Assign or NodeKind.Update } assignment &&
+                        assignment.left == read)
                     : !outer.Source.constant;
                 if (Owner(outerId) != owner || outer.IsVar || outer.Storage.type == 0 ||
                     (outer.IsParameter ? !OrdinaryForwardingParameter(outer.Source) :
@@ -266,7 +266,7 @@ internal sealed partial class MlirCapturePlan
                 bool scalar = type.kind is TypeKind.Number or TypeKind.Boolean;
                 int block = Parent(outerId), body = N(owner).left;
                 bool bodyDeclaration = block == body || Parent(block) == body && IsDeclaratorGroup(block, incoming, c);
-                if (mutable && (grouped && !scalar || (outer.IsParameter ? scalar : !bodyDeclaration))) return false;
+                if (mutable && (grouped && !scalar || !outer.IsParameter && !bodyDeclaration)) return false;
                 captures.TryAdd(symbol, outer.Storage);
                 if (mutable && scalar)
                     cells.TryAdd(symbol, new(get_symbol(symbol, c).name, 0,

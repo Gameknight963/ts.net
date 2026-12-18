@@ -2303,7 +2303,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             {
                 if (Captured(slot.Key) || owner.captures.IdentityCatchBindings.Contains(slot.Key) ||
                     owner.captures.StringOrRegExpParameters.Contains(slot.Key) ||
-                    IsPrimitiveParameter(slot.Key) || owner.captures.NumberStringIterationBindings.Contains(slot.Key) ||
+                    IsPrimitiveParameter(slot.Key) && !owner.captures.LocalArrowCells.ContainsKey(slot.Key) ||
+                    owner.captures.NumberStringIterationBindings.Contains(slot.Key) ||
                     owner.captures.PrimitiveLocals.Contains(slot.Key) || owner.captures.PrimitiveIndexLocals.Contains(slot.Key)) continue;
                 if (owner.captures.FixedViewArrayBindings.ContainsKey(slot.Key) ||
                     owner.captures.VisitorStateFields.ContainsKey(slot.Key)) continue;
@@ -2339,7 +2340,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     if (owner.captures.RegexCallbackParameters.Contains(p.symbol))
                         argument = argument with { Defined = null };
                     if (owner.captures.PlainClasses.Receivers.ContainsKey(p.symbol) ||
-                        owner.captures.StringOrRegExpParameters.Contains(p.symbol) || IsPrimitiveParameter(p.symbol))
+                        owner.captures.StringOrRegExpParameters.Contains(p.symbol) ||
+                        IsPrimitiveParameter(p.symbol) && !owner.captures.LocalArrowCells.ContainsKey(p.symbol))
                     {
                         packedValues.Add(p.symbol, argument);
                         continue;
