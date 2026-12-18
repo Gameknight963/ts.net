@@ -101,6 +101,7 @@ internal sealed partial class MlirFrontend
     void DeclareByteViewHelpers()
     {
         var storages = captures.OwnedArrayViews.Values.Select(view => view.Storage)
+            .Concat(captures.TypedArrayBindings.Values.Where(MlirCapturePlan.ArrayViewStorage))
             .Concat(captures.OwnedArrayRecordFields.Values.Where(MlirCapturePlan.ArrayViewStorage))
             .Concat(captures.OwnedArrayTupleElements.Values.Where(MlirCapturePlan.ArrayViewStorage))
             .Concat(captures.GuardedOwnedArrayInitializers.Values.Where(MlirCapturePlan.ArrayViewStorage))

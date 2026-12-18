@@ -416,6 +416,7 @@ internal sealed partial class MlirCapturePlan
         var recordArrayTests = new HashSet<int>();
         var guardedRecordFields = new Dictionary<(int Receiver, int Name), HashSet<int>>();
         var decodeInputs = new HashSet<int>();
+        var openByteViewParameters = new HashSet<int>();
         var byteArrayToNumbers = new HashSet<int>();
         var byteJoinReceivers = new HashSet<int>();
         var byteCodeUnitCalls = new Dictionary<int, int>();
@@ -512,16 +513,20 @@ internal sealed partial class MlirCapturePlan
                 declarations[input.symbol].Count() != 1) continue;
             var (declaration, binding) = declarations[input.symbol].Single();
             if (!binding.IsParameter || !c.ArrayParameterHints.TryGetValue(declaration, out var family) ||
-                family != OwnedArrayFamily.Uint8 ||
-                !functions.ContainsKey(N(FunctionOwner(declaration)).symbol)) continue;
+                family != OwnedArrayFamily.Uint8) continue;
 
-            // TextDecoder is one of the few consumers that identifies the
-            // intended typed-array representation from the use itself. Seed
-            // the parameter only when every call site is in the closed-call
-            // set; BindParameter verifies each incoming value before the
-            // representation reaches the body.
-            if (!BindParameterInFunction(input.symbol, Uint8ArrayStorage) ||
+            // A declared Uint8Array parameter has a typed ABI even when the
+            // function is exported and has no closed set of internal callers.
+            // The worklist still validates every use in the body. Open byte
+            // array boundaries use views to preserve subarray offset/length.
+            int owner = N(FunctionOwner(declaration)).symbol;
+            bool hasClosedCallSites = functions.ContainsKey(owner);
+            if ((hasClosedCallSites
+                    ? !BindParameterInFunction(input.symbol, Uint8ArrayStorage)
+                    : CanUseOptionalArray(binding.Source) || CanUseArrayDefault(binding.Source) ||
+                      !Bind(input.symbol, Uint8ArrayStorage)) ||
                 !Queue(decode.Input, Uint8ArrayStorage)) return;
+            if (!hasClosedCallSites) openByteViewParameters.Add(declaration);
         }
         while (true)
         {
@@ -763,6 +768,7 @@ internal sealed partial class MlirCapturePlan
         // Representation follows values into their destinations. In particular a
         // view parameter does not force the caller's original array off byte[].
         var viewValues = arrayViews.Keys.ToHashSet();
+        viewValues.UnionWith(openByteViewParameters);
         viewValues.UnionWith(byteRecordReads);
         viewValues.UnionWith(requiredByteListFields.Keys);
         var views = new Queue<int>(viewValues);

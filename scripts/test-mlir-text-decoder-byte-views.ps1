@@ -49,15 +49,35 @@ try {
     }
 
     $openSource = 'tests/mlir-typed-text-decoder-open-parameter.ts'
-    $previous = $ErrorActionPreference
-    try {
-        $ErrorActionPreference = 'Continue'
-        $diagnostic = (& dotnet compiler/bin/Release/net10.0/tsnetc.dll --backend mlir --no-dynamic $openSource "$directory/Rejected.dll" 2>&1) -join "`n"
-        $status = $LASTEXITCODE
-    } finally { $ErrorActionPreference = $previous }
-    if ($status -eq 0 -or $diagnostic -notmatch 'Dynamic code is disabled') {
-        throw 'An open byte-array parameter should remain rejected in typed-only mode'
+    $openNodeDirectory = Join-Path $directory 'open-node'
+    tsc.cmd $openSource --strict --target ES2022 --module ES2022 --outDir $openNodeDirectory
+    if ($LASTEXITCODE) { throw 'Node compilation failed for the open parameter' }
+    $openExpected = (& node "$openNodeDirectory/mlir-typed-text-decoder-open-parameter.js") -join "`n"
+    if ($LASTEXITCODE) { throw 'Node failed for the open parameter' }
+    foreach ($mode in @('typed', 'default')) {
+        $arguments = @('--backend', 'mlir', '--emit-mlir', "$directory/open-$mode.mlir")
+        if ($mode -eq 'typed') { $arguments += '--no-dynamic' }
+        $arguments += @($openSource, "$directory/open-$mode.dll")
+        & dotnet compiler/bin/Release/net10.0/tsnetc.dll @arguments
+        if ($LASTEXITCODE) { throw "$mode compilation failed for the open parameter" }
     }
-    & dotnet compiler/bin/Release/net10.0/tsnetc.dll --backend mlir $openSource "$directory/Open.dll"
-    if ($LASTEXITCODE) { throw 'Compatibility compilation failed for the open parameter' }
+    $openTyped = [IO.File]::ReadAllText("$directory/open-typed.mlir")
+    if ($openTyped -cne [IO.File]::ReadAllText("$directory/open-default.mlir")) {
+        throw 'Default and typed-only compilation emitted different code for the open parameter'
+    }
+    if ($openTyped -notmatch '!tsnet\.byte_view' -or
+        $openTyped -notmatch 'func\.func @decode_f\d+\(%a\d+: !tsnet\.byte_view(?:,|\))' -or
+        $openTyped -notmatch 'func\.call @__tsnet_decode_view\(' -or
+        $openTyped.Contains('func.call @__tsnet_decode_bytes(') -or
+        $openTyped.Contains('func.call @__tsnet_call_function(') -or
+        $openTyped.Contains('func.call @__tsnet_property_get(')) {
+        throw 'Expected a typed byte-view ABI for the open TextDecoder parameter'
+    }
+    foreach ($mode in @('typed', 'default')) {
+        [IO.File]::WriteAllText("$directory/open-$mode.runtimeconfig.json", $runtimeConfig)
+        $actual = (& dotnet "$directory/open-$mode.dll") -join "`n"
+        if ($LASTEXITCODE -or $actual -cne $openExpected) {
+            throw "$mode open-parameter output differs from Node`nExpected:`n$openExpected`nActual:`n$actual"
+        }
+    }
 } finally { Pop-Location }
