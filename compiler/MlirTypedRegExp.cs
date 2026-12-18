@@ -117,7 +117,9 @@ internal sealed partial class MlirCapturePlan
         while (id != 0 && visited.Add(id))
         {
             var node = get_node(id, c);
-            if (node.kind == NodeKind.Construct) return id;
+            if (node.kind == NodeKind.Construct)
+                return get_node(node.left, c) is { kind: NodeKind.BuiltinNamespace } target &&
+                    is_text(get_token(target.token, c).text, "RegExp", c) ? id : 0;
             if (reads.TryGetValue(id, out var field) && field.Storage == RegExpStorage)
             {
                 if (acceptField != null && !acceptField(field)) return 0;
@@ -204,6 +206,9 @@ internal sealed partial class MlirCapturePlan
         var closureCalls = PlainClasses.Calls.Where(call => LiveSyntax(call.Key))
             .ToLookup(call => call.Value, call => call.Key);
         var rootCalls = MlirPlainClasses.FindRootCallSites(c, this, names, functionValues, incoming).ToArray();
+        var rootCallSymbols = rootCalls.Select(group => group.Function.symbol).ToHashSet();
+        rootCalls = rootCalls.Concat(ClosedModuleFunctionCallSites()
+            .Where(group => !rootCallSymbols.Contains(group.Function.symbol))).ToArray();
         var directCallsByFunction = rootCalls.ToDictionary(group => group.Function.symbol, group => group.Calls);
         var staticGetterSites = PlainClasses.StaticGetterReads.Where(site => LiveSyntax(site.Key))
             .ToLookup(site => site.Value.GetterSymbol, site => site.Key);
@@ -272,6 +277,50 @@ internal sealed partial class MlirCapturePlan
         // Array reads are the only sources of a missing reference in this representation.
         var regexFlow = new List<(int From, int To)>();
         var needsPresent = new HashSet<int>();
+
+        IEnumerable<MlirPlainClasses.RootCallSites> ClosedModuleFunctionCallSites()
+        {
+            foreach (var values in functionValues)
+            {
+                int functionSymbol = values.Key;
+                if (values.Count() != 1 || RootFunctions.ContainsKey(functionSymbol) ||
+                    Captured.Contains(functionSymbol) || WrittenFunctions.Contains(functionSymbol)) continue;
+                int valueId = values.Single();
+                var value = N(valueId);
+                if (value is not { kind: NodeKind.FunctionValue, left: not 0, right: 0, third: 0, fourth: 0 } ||
+                    N(value.left) is not { kind: NodeKind.Function, right: 0, fourth: 0,
+                        internal_continuation: false } function || function.symbol != functionSymbol ||
+                    incoming[valueId] != 1) continue;
+                int[] declarationSites = Declarations.Where(entry => entry.Value.Scope == 0 &&
+                    !entry.Value.IsVar && !entry.Value.IsParameter &&
+                    entry.Value.Source is { kind: NodeKind.Variable, left: not 0,
+                        right: 0, third: 0, fourth: 0 } declaration && declaration.left == valueId)
+                    .Select(entry => entry.Key).ToArray();
+                if (declarationSites.Length != 1) continue;
+                var binding = N(declarationSites[0]);
+                if (Declarations.GetValueOrDefault(declarationSites[0]) is not { Scope: 0, IsVar: false, IsParameter: false } ||
+                    declarations[binding.symbol].Count() != 1) continue;
+                var parameters = MlirPlainClasses.CallbackNodes(c, function.children).ToArray();
+                var calls = new List<int>();
+                var arguments = new List<int[]>();
+                bool closed = true;
+                foreach (int reference in names[binding.symbol])
+                {
+                    int callId = Parents.at(reference);
+                    if (incoming[reference] != 1 || callId == 0 || incoming[callId] > 1 ||
+                        N(callId) is not { kind: NodeKind.Call, right: 0, third: 0, fourth: 0 } call ||
+                        call.left != reference) { closed = false; break; }
+                    var actuals = MlirPlainClasses.CallbackNodes(c, call.children).ToArray();
+                    if (actuals.Length != parameters.Length || actuals.Any(argument => N(argument).kind == NodeKind.Spread))
+                    { closed = false; break; }
+                    calls.Add(callId);
+                    arguments.Add(actuals);
+                }
+                if (closed && calls.Count != 0)
+                    yield return new(function, calls.ToArray(), arguments.ToArray());
+            }
+        }
+
         requiredValues.UnionWith(PlainClasses.PayloadRegExpInputs.Where(LiveSyntax));
         needsPresent.UnionWith(requiredValues);
         var requiredMatchCaptures = new HashSet<int>();
