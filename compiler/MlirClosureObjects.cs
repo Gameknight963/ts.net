@@ -7,7 +7,7 @@ internal sealed partial class MlirPlainClasses
 {
     internal sealed record ClosureObject(int? Self, Dictionary<int, Field> State, Field[] Layout,
         ClosureInitializer[] Initializers = null, int DelegateTarget = 0, bool ListReceiver = false,
-        HashSet<int> CheckedStringCaptures = null);
+        HashSet<int> CheckedStringCaptures = null, Dictionary<int, Node> Methods = null);
     internal sealed record ClosureInitializer(Field Field, bool IsSelector);
     internal sealed record ClosureMethodChoice(Field Selector, Node WhenTrue, Node WhenFalse);
     internal sealed record MixedArrayCaptureReaders(HashSet<int> Methods, HashSet<int> Visitors);
@@ -518,7 +518,7 @@ internal sealed partial class MlirPlainClasses
                 }
             var layout = state.Values.Concat(initializers.Select(initializer => initializer.Field)).ToArray();
             var closure = new ClosureObject(self, state, layout, initializers.Count == 0 ? null : initializers.ToArray(),
-                CheckedStringCaptures: checkedStrings);
+                CheckedStringCaptures: checkedStrings, Methods: methods);
             ClosureObjects.Add(objectId, closure);
             if (self is int bindingSymbol)
             {

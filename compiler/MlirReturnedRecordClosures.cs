@@ -124,6 +124,19 @@ internal sealed partial class MlirCapturePlan
             return true;
         }
 
+        MlirPlainClasses.Field[] CapturedRecordLayout(int symbol)
+        {
+            if (PlainClasses.LocalInstances.TryGetValue(symbol, out var localLayout)) return localLayout;
+            if (!Declarations.TryGetValue(symbol, out var binding) ||
+                binding.Source is not { kind: NodeKind.Variable, left: not 0 }) return null;
+            var initializer = N(binding.Source.left);
+            if (initializer is not { kind: NodeKind.Call, right: 0, third: 0, fourth: 0 } ||
+                N(initializer.left) is not { kind: NodeKind.Name, symbol: not 0 } callee) return null;
+            int factory = callee.symbol;
+            if (ModuleFunctionAliases.TryGetValue(factory, out var alias)) factory = alias.symbol;
+            return PlainClasses.RecordResults.GetValueOrDefault(factory);
+        }
+
         string LiteralBytes(int id)
         {
             var escaped = new StringBuilder();
@@ -146,8 +159,9 @@ internal sealed partial class MlirCapturePlan
         foreach (var factory in RootFunctions.Values)
         {
             if (ReturnedClosureFactories.ContainsKey(factory.symbol) || factory.internal_continuation ||
-                !ReturnedClosureRecordCaptures.TryGetValue(factory.symbol, out int captureSymbol) ||
-                !PlainClasses.LocalInstances.TryGetValue(captureSymbol, out var layout)) continue;
+                !ReturnedClosureRecordCaptures.TryGetValue(factory.symbol, out int captureSymbol)) continue;
+            var layout = CapturedRecordLayout(captureSymbol);
+            if (layout == null) continue;
             int creation = ReturnedClosureValue(factory, c);
             if (creation == 0 || N(creation) is not
                 { kind: NodeKind.FunctionValue, symbol: not 0, left: not 0, right: 0, third: 0, fourth: 0,
@@ -177,10 +191,33 @@ internal sealed partial class MlirCapturePlan
             int captureRead = 0;
             bool RecordNumberRead(int id)
             {
-                if (N(id) is not { kind: NodeKind.Property, left: not 0 } property ||
-                    N(property.left) is not { kind: NodeKind.Name } receiver || receiver.symbol != captureSymbol ||
-                    !PlainClasses.Reads.TryGetValue(id, out var field) || field.Storage != "f64") return false;
-                captureRead = property.left;
+                if (N(id) is { kind: NodeKind.Property, left: not 0 } property &&
+                    N(property.left) is { kind: NodeKind.Name } receiver && receiver.symbol == captureSymbol &&
+                    PlainClasses.Reads.TryGetValue(id, out var field) && field.Storage == "f64")
+                {
+                    captureRead = property.left;
+                    return true;
+                }
+                if (N(id) is not { kind: NodeKind.Call, right: 0, third: 0, fourth: 0, children: 0 } call ||
+                    N(call.left) is not { kind: NodeKind.Property, left: not 0 } member ||
+                    N(member.left) is not { kind: NodeKind.Name } instance || instance.symbol != captureSymbol) return false;
+                int method = PlainClasses.Calls.GetValueOrDefault(id);
+                if (method == 0)
+                {
+                    var closureObjects = PlainClasses.ClosureObjects.Values.Where(value =>
+                        ReferenceEquals(value.Layout, layout)).Take(2).ToArray();
+                    if (closureObjects.Length == 1 && closureObjects[0].Methods != null &&
+                        closureObjects[0].Methods.TryGetValue(member.name, out var implementation))
+                        method = implementation.symbol;
+                    if (method == 0 || PlainClasses.Calls.TryGetValue(id, out int existing) && existing != method)
+                        return false;
+                }
+                if (!PlainClasses.ClosureMethods.TryGetValue(method, out var owner) ||
+                    !ReferenceEquals(owner.Layout, layout) ||
+                    get_type(N(get_symbol(method, c).function).type, c).kind != TypeKind.Number ||
+                    N(get_symbol(method, c).function).children != 0) return false;
+                PlainClasses.Calls.TryAdd(id, method);
+                captureRead = member.left;
                 return true;
             }
             int budget = 64;
