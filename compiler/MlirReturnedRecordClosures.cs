@@ -68,8 +68,9 @@ internal sealed partial class MlirCapturePlan
                 if (Owner(read) != value.left || N(parent) is not
                     { kind: NodeKind.Property, left: var receiver, right: 0, third: 0, fourth: 0, children: 0 } ||
                     receiver != read) return false;
-                int assignment = Parents.at(parent);
-                return N(assignment) is not { kind: NodeKind.Assign, left: var target } || target != parent;
+                // Whether a property write is safe is checked after resolving
+                // this captured value's exact record layout.
+                return true;
             });
             if (!closedCapture) continue;
             if (binding.IsParameter) ReturnedClosureRecordCaptureCandidates.Add(captureSymbol);
@@ -118,8 +119,6 @@ internal sealed partial class MlirCapturePlan
                     receiver != read) return false;
                 int owner = Owner(read);
                 if (owner == 0 || N(owner).symbol != closure) return false;
-                int write = Parents.at(parent);
-                if (N(write) is { kind: NodeKind.Assign, left: var target } && target == parent) return false;
             }
             return true;
         }
@@ -188,8 +187,25 @@ internal sealed partial class MlirCapturePlan
             }
             if (!validClosureParameters) continue;
 
-            int captureRead = 0;
+            int captureReference = 0;
+            int budget = 64;
+            var capturedNumberReads = new Dictionary<int, MlirPlainClasses.Field>();
             var capturedNumberWrites = new Dictionary<int, MlirPlainClasses.Field>();
+            bool CapturedNumberField(Node property, out MlirPlainClasses.Field field)
+            {
+                field = null;
+                if (property is not { kind: NodeKind.Property, left: not 0, right: 0, third: 0, fourth: 0, children: 0 } ||
+                    N(property.left) is not { kind: NodeKind.Name } receiver || receiver.symbol != captureSymbol)
+                    return false;
+                var matches = layout.Where(candidate => candidate.Name == property.name).Take(2).ToArray();
+                if (matches.Length != 1 || matches[0].Storage is not ("f64" or "!tsnet.number")) return false;
+                field = matches[0];
+                return true;
+            }
+
+            bool NumericLeaf(int id) => RecordNumberUse(id) ||
+                N(id) is { kind: NodeKind.Name } name && closureParameters.Contains(name.symbol);
+
             bool RecordNumberUse(int id)
             {
                 var update = N(id);
@@ -198,24 +214,34 @@ internal sealed partial class MlirCapturePlan
                         is_text(get_token(update.token, c).text, text_decrement, c)))
                 {
                     var target = N(update.left);
-                    if (target is { kind: NodeKind.Property, left: not 0, right: 0, third: 0, fourth: 0, children: 0 } updateProperty &&
-                        N(updateProperty.left) is { kind: NodeKind.Name } updateReceiver && updateReceiver.symbol == captureSymbol)
+                    if (CapturedNumberField(target, out var writtenField))
                     {
-                        var matchingFields = layout.Where(field => field.Name == updateProperty.name).Take(2).ToArray();
-                        if (matchingFields.Length == 1 && matchingFields[0].Storage is "f64" or "!tsnet.number")
-                        {
-                            captureRead = updateProperty.left;
-                            capturedNumberWrites[id] = matchingFields[0];
-                            return true;
-                        }
+                        captureReference = target.left;
+                        capturedNumberWrites[id] = writtenField;
+                        return true;
                     }
                     return false;
                 }
-                if (N(id) is { kind: NodeKind.Property, left: not 0 } property &&
-                    N(property.left) is { kind: NodeKind.Name } receiver && receiver.symbol == captureSymbol &&
-                    PlainClasses.Reads.TryGetValue(id, out var field) && field.Storage == "f64")
+                var expression = N(id);
+                if (expression.kind == NodeKind.Assign && expression.type != 0 && expression.left != 0 && expression.right != 0 &&
+                    get_type(expression.type, c).kind == TypeKind.Number &&
+                    (is_text(get_token(expression.token, c).text, text_assign, c) ||
+                        is_text(get_token(expression.token, c).text, text_add_assign, c) ||
+                        is_text(get_token(expression.token, c).text, text_subtract_assign, c) ||
+                        is_text(get_token(expression.token, c).text, text_multiply_assign, c) ||
+                        is_text(get_token(expression.token, c).text, text_divide_assign, c)) &&
+                    CapturedNumberField(N(expression.left), out var assignedField) &&
+                    scalar_numeric_expression(expression.right, NumericLeaf, c, ref budget))
                 {
-                    captureRead = property.left;
+                    captureReference = N(expression.left).left;
+                    capturedNumberWrites[id] = assignedField;
+                    return true;
+                }
+                if (N(id) is { kind: NodeKind.Property, left: not 0 } property &&
+                    CapturedNumberField(property, out var field))
+                {
+                    captureReference = property.left;
+                    capturedNumberReads[id] = field;
                     return true;
                 }
                 if (N(id) is not { kind: NodeKind.Call, right: 0, third: 0, fourth: 0, children: 0 } call ||
@@ -237,12 +263,10 @@ internal sealed partial class MlirCapturePlan
                     get_type(N(get_symbol(method, c).function).type, c).kind != TypeKind.Number ||
                     N(get_symbol(method, c).function).children != 0) return false;
                 PlainClasses.Calls.TryAdd(id, method);
-                captureRead = member.left;
+                captureReference = member.left;
                 return true;
             }
-            int budget = 64;
-            if (!scalar_numeric_expression(expression, id => RecordNumberUse(id) ||
-                N(id) is { kind: NodeKind.Name } name && closureParameters.Contains(name.symbol), c, ref budget) || captureRead == 0)
+            if (!scalar_numeric_expression(expression, NumericLeaf, c, ref budget) || captureReference == 0)
                 continue;
             string captureStorage = CaptureRecordType(layout);
             if (captureStorage == null) continue;
@@ -274,14 +298,17 @@ internal sealed partial class MlirCapturePlan
             }
             if (!names[factory.symbol].All(CollectUses) || calls.Count == 0) continue;
 
-            if (capturedNumberWrites.Any(write => PlainClasses.Writes.TryGetValue(write.Key, out var existing) &&
-                    !ReferenceEquals(existing, write.Value))) continue;
+            if (capturedNumberReads.Any(read => PlainClasses.Reads.TryGetValue(read.Key, out var existing) &&
+                    !Equals(existing, read.Value)) ||
+                capturedNumberWrites.Any(write => PlainClasses.Writes.TryGetValue(write.Key, out var existing) &&
+                    !Equals(existing, write.Value))) continue;
+            foreach (var (read, field) in capturedNumberReads) PlainClasses.Reads.TryAdd(read, field);
             foreach (var (write, field) in capturedNumberWrites) PlainClasses.Writes.TryAdd(write, field);
 
             ReturnedClosureFactories.Add(factory.symbol, closure.symbol);
             foreach (int binding in bindings) ReturnedClosureBindings.Add(binding, closure.symbol);
             foreach (int call in calls) ReturnedClosureCalls.Add(call, closure.symbol);
-            TypedClosures.Add(closure.symbol, new(expression, captureRead, closureParameters.FirstOrDefault(),
+            TypedClosures.Add(closure.symbol, new(expression, captureReference, closureParameters.FirstOrDefault(),
                 DirectCalls: true, RecordCaptureStorage: captureStorage,
                 AdditionalParameters: closureParameters.Skip(1).ToArray()));
             Captured.Remove(captureSymbol);

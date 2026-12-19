@@ -47,16 +47,19 @@ try {
 
     $ir = [IO.File]::ReadAllText($strictMlir)
     $typedFunctions = [regex]::Matches($ir, '(?m)^  func.func private @function__f\d+\(%capture: !tsnet\.clr_record<.*\) -> !tsnet\.number \{')
-    if ($typedFunctions.Count -lt 2) { throw 'The mutable closures did not receive typed record references.' }
+    if ($typedFunctions.Count -lt 5) { throw 'The mutable closures did not receive typed record references.' }
+    $readWriteFunctions = 0
     foreach ($match in $typedFunctions) {
         $end = $ir.IndexOf("`n  }", $match.Index)
         if ($end -lt 0) { throw 'A typed record closure has no end marker.' }
         $body = $ir.Substring($match.Index, $end - $match.Index)
-        if ($body -notmatch 'tsnet\.clr_record_read' -or $body -notmatch 'tsnet\.clr_record_write' -or
+        if ($body -notmatch 'tsnet\.clr_record_write' -or
             $body -match '__tsnet_frame_read_slot|__tsnet_index_set_number|tsnet\.record_number_read') {
             throw 'A mutable record closure still uses lexical frames or dynamic property access.'
         }
+        if ($body -match 'tsnet\.clr_record_read') { $readWriteFunctions++ }
     }
+    if ($readWriteFunctions -lt 4) { throw 'Numeric updates did not read and write captured fields directly.' }
     foreach ($assembly in @($strictAssembly, $defaultAssembly)) {
         $actual = @(& dotnet exec --runtimeconfig $runtimeConfig $assembly 2>&1 | ForEach-Object { $_.ToString() }) -join "`n"
         if ($LASTEXITCODE -ne 0 -or $actual -ne $expected) { throw 'A mutable record closure result differed from Node.' }
@@ -87,8 +90,34 @@ try {
         throw 'Compatibility mode changed closure identity behavior.'
     }
 
+    $dynamicName = 'mlir-returned-record-update-closure-dynamic'
+    $dynamicSource = Join-Path $root "tests/$dynamicName.ts"
+    $dynamicProject = Join-Path $root "tests/$dynamicName.tsconfig.json"
+    tsc --project $dynamicProject --noEmit false --outDir $nodeOutput
+    if ($LASTEXITCODE -ne 0) { throw 'TypeScript failed to prepare the dynamic property reference.' }
+    $dynamicExpected = @(& node (Join-Path $nodeOutput "$dynamicName.js") 2>&1 | ForEach-Object { $_.ToString() }) -join "`n"
+    if ($LASTEXITCODE -ne 0) { throw 'Node failed to run the dynamic property reference.' }
+    $previousErrorActionPreference = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = 'Continue'
+        $dynamicStrict = @(& dotnet $compiler --backend mlir --project $dynamicProject --no-dynamic $dynamicSource (Join-Path $temp 'dynamic.strict.dll') 2>&1 | ForEach-Object { $_.ToString() })
+        $dynamicStrictExitCode = $LASTEXITCODE
+    }
+    finally { $ErrorActionPreference = $previousErrorActionPreference }
+    if ($dynamicStrictExitCode -eq 0 -or ($dynamicStrict -join "`n") -notmatch 'runtime lexical frame') {
+        throw 'A dynamic property write did not remain on the compatibility path.'
+    }
+    $dynamicAssembly = Join-Path $temp 'dynamic.default.dll'
+    & dotnet $compiler --backend mlir --project $dynamicProject $dynamicSource $dynamicAssembly
+    if ($LASTEXITCODE -ne 0) { throw 'The dynamic property case failed in compatibility mode.' }
+    $dynamicActual = @(& dotnet exec --runtimeconfig $runtimeConfig $dynamicAssembly 2>&1 | ForEach-Object { $_.ToString() }) -join "`n"
+    if ($LASTEXITCODE -ne 0 -or $dynamicActual -ne $dynamicExpected) {
+        throw 'Compatibility mode changed dynamic property behavior.'
+    }
+
     Write-Output "Typed mutable record closures match Node: $expected"
     Write-Output "Closure identity remains on the compatibility path: $identityExpected"
+    Write-Output "Dynamic property writes remain compatible: $dynamicExpected"
 }
 finally {
     $resolvedTemp = [IO.Path]::GetFullPath($temp)
