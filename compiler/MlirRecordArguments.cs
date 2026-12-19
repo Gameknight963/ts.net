@@ -279,6 +279,16 @@ internal sealed partial class MlirPlainClasses
             if (read.left == index && name != 0 && CouldBeRecord(read))
                 projectedRecordNames.Add(name);
         }
+        foreach (int spreadId in Enumerable.Range(1, c.node_store.count()))
+        {
+            var spread = N(spreadId);
+            int parent = captures.Parents.at(spreadId);
+            if (spread is not { kind: NodeKind.Spread, left: not 0 } || parent == 0 ||
+                N(parent).kind != NodeKind.Object ||
+                N(spread.left) is not { kind: NodeKind.Property } property ||
+                RecordReadName(property, c) == 0 || !CouldBeRecord(property)) continue;
+            projectedRecordNames.Add(RecordReadName(property, c));
+        }
         HashSet<int> nestedRecordNames = null;
         foreach (var group in declarations)
         {
@@ -1171,14 +1181,32 @@ internal sealed partial class MlirPlainClasses
                     third: 0, fourth: 0, children: 0 } spread ||
                 !is_text(get_token(spread.token, c).text, "...", c) ||
                 incoming[literal.children] != 1 || incoming[spread.left] != 1 ||
-                N(spread.left) is not { kind: NodeKind.Name } read ||
-                Origin(spread.left) is not { Lexical: { Scope: > 0 } } source ||
-                source == owner || declarations[read.symbol].Count() != 1) return false;
+                N(spread.left) is not { kind: NodeKind.Name or NodeKind.Property }) return false;
             // Mapped list holders have their own proof and retain their existing path.
             for (int property = spread.next; property != 0; property = N(property).next)
                 if (N(property) is { kind: NodeKind.Property, left: not 0 } member &&
                     mappedListFields.ContainsKey(member.left)) return false;
-            if (!consumed.Add(spread.left)) return false;
+            var read = N(spread.left);
+            RecordBinding source;
+            if (read.kind == NodeKind.Name)
+            {
+                source = Origin(spread.left);
+                if (source?.Lexical is not { Scope: > 0 } ||
+                    declarations[read.symbol].Count() != 1 || source == owner ||
+                    !consumed.Add(spread.left)) return false;
+            }
+            else
+            {
+                if (RecordReadName(read, c) == 0 || incoming[read.left] != 1 ||
+                    N(read.left).kind != NodeKind.Name ||
+                    Origin(read.left) is not {} parent ||
+                    !RegisterLinkedRead(spread.left, spread.left, parent)) return false;
+                var key = (parent, RecordReadName(read, c));
+                source = nestedRecords.GetValueOrDefault(key);
+                if (source == null)
+                    nestedRecords.Add(key, source = new(nestedRecord: true));
+                pendingRecordReads.Add((parent, spread.left, source));
+            }
             recordSpreads.Add(id, new(owner, source, spread.left));
             return true;
         }
@@ -2624,6 +2652,7 @@ internal sealed partial class MlirPlainClasses
                 clears: binding.Rebindings);
         }
         var copySources = recordCopyInputs.ToDictionary(input => input, input => Origin(input));
+        var spreadSources = recordSpreads.Values.ToDictionary(spread => spread.SourceExpression, spread => spread.Source);
         var copiedInputs = copySources.Where(entry => entry.Value != null).ToLookup(entry => entry.Value, entry => entry.Key);
         var tupleOverlays = captures.RecordCopyCalls.Values.Where(copy => copy.TupleOverrides)
             .Select(copy => copy.TupleInput).ToHashSet();
@@ -2640,7 +2669,7 @@ internal sealed partial class MlirPlainClasses
             var uncheckedInputs = callbackRecords.Values.SelectMany(records => records)
                 .Concat(borrowedConstructorLayouts.Keys).ToHashSet();
             foreach (int input in baseInputs)
-                if ((copySources.GetValueOrDefault(input) ?? Origin(input)) is {} binding &&
+                if ((copySources.GetValueOrDefault(input) ?? spreadSources.GetValueOrDefault(input) ?? Origin(input)) is {} binding &&
                     ProveBaseFields(binding, out bool stableOrder) is {} proof)
                 {
                     provenBaseFields.Add(input, proof);
@@ -2675,19 +2704,23 @@ internal sealed partial class MlirPlainClasses
                 bool Collect(RecordBinding binding, int budget)
                 {
                     if (visited.Contains(binding)) return true;
-                    if (budget == 0 || binding.Lexical is not { Scope: > 0, Source.kind: NodeKind.Variable } lexical ||
+                    if (budget == 0 || binding.Lexical is not { Scope: > 0, Source.kind: NodeKind.Variable } &&
+                        !binding.NestedRecord ||
                         binding.Unsupported || binding.HasOtherValueInput || binding.HasMissingInput ||
                         binding.MayReceiveMissingRecord || binding.HasDefault || uncheckedInputs.Contains(binding) ||
                         binding.Assignments.Count != 0 || binding.Deletes.Count != 0 || binding.HasDeletionHint)
                         return false;
-                    int symbol = lexical.Source.symbol;
-                    if (tupleRecordAliases.ContainsKey(symbol) || iterationBindings.Contains(symbol) ||
-                        captures.Captured.Contains(symbol)) return false;
-                    if (lexical.IsParameter)
+                    if (binding.Lexical is {} lexical)
                     {
-                        int owner = ReturnOwner(declarations[symbol].Single().Key);
-                        if (ConstructorRecordParameters.Contains(symbol) || Constructors.Contains(N(owner).symbol) ||
-                            !ProveOptionalRecordPresence(binding)) return false;
+                        int symbol = lexical.Source.symbol;
+                        if (tupleRecordAliases.ContainsKey(symbol) || iterationBindings.Contains(symbol) ||
+                            captures.Captured.Contains(symbol)) return false;
+                        if (lexical.IsParameter)
+                        {
+                            int owner = ReturnOwner(declarations[symbol].Single().Key);
+                            if (ConstructorRecordParameters.Contains(symbol) || Constructors.Contains(N(owner).symbol) ||
+                                !ProveOptionalRecordPresence(binding)) return false;
+                        }
                     }
                     // The shared layout may also hold the result of
                     // this copy. Follow only values that reach the base itself.
@@ -3944,8 +3977,14 @@ internal sealed partial class MlirPlainClasses
                     !CopyStorageFits(field.Storage, target.Storage))))
                 throw new MlirTypedRejectionException("Dynamic code is disabled. An object spread needs exact data fields.");
             RecordInitializers[literal] = RecordInitializers[literal].Select(step =>
-                step.SpreadSource == 0 ? step : step with
+                step.SpreadSource == 0
+                    ? step.Field == null ? step : step with
+                    {
+                        Field = destination.Single(actual => actual.Name == step.Field.Name)
+                    }
+                    : step with
                 {
+                    SkipMissingSpread = N(step.SpreadSource).kind == NodeKind.Property,
                     SpreadFields = step.SpreadFields.Select(field => source.Single(actual => actual.Name == field.Name)).ToArray(),
                     FieldsToCopy = step.FieldsToCopy?.Select(field => source.Single(actual => actual.Name == field.Name)).ToArray()
                 }).ToArray();

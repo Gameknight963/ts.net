@@ -14,7 +14,9 @@ try {
     try {
         Copy-Item runtime/bin/Release/net10.0/Tsnet.Runtime.dll $directory
         $config = '{"runtimeOptions":{"tfm":"net10.0","framework":{"name":"Microsoft.NETCore.App","version":"10.0.0"}}}'
-        foreach ($name in @('mlir-typed-record-spreads', 'mlir-record-spread-key-order',
+        foreach ($name in @('mlir-typed-record-spreads', 'mlir-record-spread-nested',
+            'mlir-record-spread-nested-shapes', 'mlir-record-spread-nested-getter',
+            'mlir-record-spread-nested-delete', 'mlir-record-spread-key-order',
             'mlir-record-spread-unstable-order', 'mlir-record-spread-getter',
             'mlir-record-spread-alias-delete', 'mlir-record-spread-define-property',
             'mlir-record-spread-two-sources', 'mlir-record-spread-missing',
@@ -25,7 +27,7 @@ try {
             if ($LASTEXITCODE) { throw "TypeScript failed: $name" }
             $expected = (& node (Join-Path $nodeDirectory "$name.js")) -join "`n"
             if ($LASTEXITCODE) { throw "Node failed: $name" }
-            $typed = $name -eq 'mlir-typed-record-spreads'
+            $typed = $name -in @('mlir-typed-record-spreads', 'mlir-record-spread-nested')
             foreach ($mode in @('strict', 'default')) {
                 $assembly = Join-Path $directory "$name-$mode.dll"
                 $mlir = Join-Path $directory "$name-$mode.mlir"
