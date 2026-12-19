@@ -74,8 +74,37 @@ try {
         throw 'Compatibility mode changed the closure identity case.'
     }
 
+    $appName = 'jsonc-parser-returned-scanner-closure'
+    $appSource = Join-Path $root "tests/$appName.mts"
+    $appProject = Join-Path $root "tests/$appName.tsconfig.json"
+    tsc --project $appProject --noEmit false --outDir $nodeOutput
+    if ($LASTEXITCODE -ne 0) { throw 'TypeScript failed to prepare the JSONC scanner reference.' }
+    $appPackage = Join-Path $nodeOutput 'artifacts/applications/jsonc-parser/package.json'
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $appPackage) | Out-Null
+    [IO.File]::WriteAllText($appPackage, '{"type":"module"}')
+    $appExpected = @(& node (Join-Path $nodeOutput "tests/$appName.mjs") 2>&1 | ForEach-Object { $_.ToString() }) -join "`n"
+    if ($LASTEXITCODE -ne 0) { throw 'Node failed to run the JSONC scanner reference.' }
+
+    $appStrictMlir = Join-Path $temp 'jsonc-scanner.strict.mlir'
+    $appDefaultMlir = Join-Path $temp 'jsonc-scanner.default.mlir'
+    $appStrictAssembly = Join-Path $temp 'jsonc-scanner.strict.dll'
+    $appDefaultAssembly = Join-Path $temp 'jsonc-scanner.default.dll'
+    & dotnet $compiler --backend mlir --project $appProject --no-dynamic --emit-mlir $appStrictMlir $appSource $appStrictAssembly
+    if ($LASTEXITCODE -ne 0) { throw 'The JSONC scanner closure was rejected with --no-dynamic.' }
+    & dotnet $compiler --backend mlir --project $appProject --emit-mlir $appDefaultMlir $appSource $appDefaultAssembly
+    if ($LASTEXITCODE -ne 0) { throw 'The JSONC scanner closure failed in default mode.' }
+    if ((Get-FileHash -LiteralPath $appStrictMlir -Algorithm SHA256).Hash -ne
+        (Get-FileHash -LiteralPath $appDefaultMlir -Algorithm SHA256).Hash) {
+        throw 'The JSONC scanner closure emitted different MLIR with --no-dynamic.'
+    }
+    foreach ($assembly in @($appStrictAssembly, $appDefaultAssembly)) {
+        $appActual = @(& dotnet exec --runtimeconfig $runtimeConfig $assembly 2>&1 | ForEach-Object { $_.ToString() }) -join "`n"
+        if ($LASTEXITCODE -ne 0 -or $appActual -ne $appExpected) { throw 'A compiled JSONC scanner result differed from Node.' }
+    }
+
     Write-Output "Typed returned-record method closure matches Node: $expected"
     Write-Output "Closure identity comparison remains on the compatibility path: $identityExpected"
+    Write-Output "JSONC scanner closure matches Node: $appExpected"
 }
 finally {
     $resolvedTemp = [IO.Path]::GetFullPath($temp)
