@@ -3786,7 +3786,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     if (owner.captures.StringPredicates.TryGetValue(id, out var predicate))
                         return EmitStringPredicate(predicate);
                     if (TryTypedArrayMethodCall(n, out var arrayResult)) return arrayResult;
-                    if (TryTypedStringMethod(n, out var stringResult)) return stringResult;
+                    if (TryTypedStringMethod(id, n, out var stringResult)) return stringResult;
                     if (TryTypedJsonStringify(n, out var jsonResult)) return jsonResult;
                     if (TryTypedMathCall(n, out var mathResult)) return mathResult;
                     if (TryTypedNumberBuiltin(n, out var numberResult)) return numberResult;
