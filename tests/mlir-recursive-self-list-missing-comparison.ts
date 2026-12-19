@@ -8,6 +8,7 @@ function makeNode(): NodeView {
     const root: NodeView = { offset: 0, parent: undefined, children: [] };
     const child: NodeView = { offset: 1, parent: root };
     root.children!.push(child);
+    console.log(root.parent === undefined, child.parent !== undefined);
     return child;
 }
 

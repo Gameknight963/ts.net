@@ -167,7 +167,8 @@ internal sealed partial class MlirPlainClasses
         internal readonly Dictionary<int, RecordPredicate> Predicates = [];
     }
     sealed record LinkedRecordUses(Dictionary<int, Field> Reads, Dictionary<int, Field[]> ComparisonOperands,
-        List<int> Assertions, Dictionary<int, (Field[] Fields, bool Self)> Selections);
+        List<int> Assertions, Dictionary<int, (Field[] Fields, bool Self)> Selections,
+        List<(int Comparison, int Missing)> MissingComparisons);
     readonly record struct MappedListOverride(int Name, int Initializer);
     sealed record MappedListHolder(RecordBinding Owner, RecordBinding Source, int Spread, int Field, int Value,
         MappedListOverride[] Overrides);
@@ -2237,7 +2238,7 @@ internal sealed partial class MlirPlainClasses
 
         var directRecursiveListReads = recursiveUses.Values.Select(use => use.Field).ToHashSet();
         bool CollectLinkedUses(int[] reads, Dictionary<int, Field> fields, List<int> linkedReads, List<int> linkedWrites,
-            LinkedRecordUses uses)
+            HashSet<int> selfFieldsWithoutNull, LinkedRecordUses uses)
         {
             var pending = new Queue<(int Read, Field Field, Field[] ReceiverLayout)>(
                 reads.Select(id => (id, fields[RecordReadName(N(id), c)], (Field[])null)));
@@ -2266,6 +2267,21 @@ internal sealed partial class MlirPlainClasses
 
                 if (incoming[member] != 1) return false;
                 var access = N(member);
+                if (childLayout == null && field.Storage == SelfRecordField &&
+                    selfFieldsWithoutNull.Contains(field.Name) &&
+                    access is { kind: NodeKind.Binary, left: not 0, right: not 0,
+                        third: 0, fourth: 0, children: 0 } &&
+                    (access.left == receiver || access.right == receiver) &&
+                    (is_text(get_token(access.token, c).text, "===", c) ||
+                     is_text(get_token(access.token, c).text, "!==", c)))
+                {
+                    int other = access.left == receiver ? access.right : access.left;
+                    if (incoming[other] == 1 && N(other).left == 0 && IsMissing(N(other)))
+                    {
+                        uses.MissingComparisons.Add((member, other));
+                        continue;
+                    }
+                }
                 if (childLayout != null && access is { kind: NodeKind.Binary, left: not 0, right: not 0,
                     third: 0, fourth: 0, children: 0 } && (access.left == receiver || access.right == receiver) &&
                     (is_text(get_token(access.token, c).text, "===", c) || is_text(get_token(access.token, c).text, "!==", c)))
@@ -3023,8 +3039,22 @@ internal sealed partial class MlirPlainClasses
             {
                 var linkedReads = new List<int>();
                 var linkedWrites = new List<int>();
-                links = new([], [], [], []);
-                if (!CollectLinkedUses(reads, fields, linkedReads, linkedWrites, links)) continue;
+                // A CLR missing reference can stand for undefined only when null cannot
+                // enter this closed recursive field through a literal or another input.
+                var selfFieldsWithoutNull = new HashSet<int>();
+                if (!hasNullInput && sourceInputs.Length == 0 && copies == null &&
+                    component.All(binding => !binding.HasOtherValueInput && binding.ComputedAssignments.Count == 0))
+                    foreach (int name in selfFields)
+                        if (!assignments.Any(id => N(N(id).left).name == name) &&
+                            component.All(binding => binding.Literals.Values.All(literalFields =>
+                                literalFields.Where(field => field.Name == name).All(field =>
+                                    field.Storage == SelfRecordField &&
+                                        component.Contains(Origin(field.Initializer) ?? SelfFieldReceiver(field.Initializer)) ||
+                                    field.Storage == missingField &&
+                                        (field.Initializer == 0 || N(field.Initializer).kind != NodeKind.Null)))))
+                            selfFieldsWithoutNull.Add(name);
+                links = new([], [], [], [], []);
+                if (!CollectLinkedUses(reads, fields, linkedReads, linkedWrites, selfFieldsWithoutNull, links)) continue;
                 root.Reads.AddRange(linkedReads);
                 root.Assignments.AddRange(linkedWrites);
             }
@@ -3380,6 +3410,13 @@ internal sealed partial class MlirPlainClasses
             }
             foreach (var (operand, layout) in links.ComparisonOperands)
                 linkedComparisonOperands.Add(operand, layout);
+            foreach (var (comparison, missing) in links.MissingComparisons)
+            {
+                var layout = layouts[valid[root]];
+                if (!MissingRecords.TryAdd(missing, layout) && !SameFieldLayout(MissingRecords[missing], layout))
+                    throw new InvalidOperationException("Conflicting recursive record comparison layouts");
+                RecordComparisons.Add(comparison);
+            }
         }
         foreach (var (operand, layout) in linkedComparisonOperands)
         {
