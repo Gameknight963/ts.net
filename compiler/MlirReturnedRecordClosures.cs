@@ -189,8 +189,28 @@ internal sealed partial class MlirCapturePlan
             if (!validClosureParameters) continue;
 
             int captureRead = 0;
-            bool RecordNumberRead(int id)
+            var capturedNumberWrites = new Dictionary<int, MlirPlainClasses.Field>();
+            bool RecordNumberUse(int id)
             {
+                var update = N(id);
+                if (update is { kind: NodeKind.Update, token: not 0, left: not 0, right: 0, third: 0, fourth: 0, children: 0 } &&
+                    (is_text(get_token(update.token, c).text, text_increment, c) ||
+                        is_text(get_token(update.token, c).text, text_decrement, c)))
+                {
+                    var target = N(update.left);
+                    if (target is { kind: NodeKind.Property, left: not 0, right: 0, third: 0, fourth: 0, children: 0 } updateProperty &&
+                        N(updateProperty.left) is { kind: NodeKind.Name } updateReceiver && updateReceiver.symbol == captureSymbol)
+                    {
+                        var matchingFields = layout.Where(field => field.Name == updateProperty.name).Take(2).ToArray();
+                        if (matchingFields.Length == 1 && matchingFields[0].Storage is "f64" or "!tsnet.number")
+                        {
+                            captureRead = updateProperty.left;
+                            capturedNumberWrites[id] = matchingFields[0];
+                            return true;
+                        }
+                    }
+                    return false;
+                }
                 if (N(id) is { kind: NodeKind.Property, left: not 0 } property &&
                     N(property.left) is { kind: NodeKind.Name } receiver && receiver.symbol == captureSymbol &&
                     PlainClasses.Reads.TryGetValue(id, out var field) && field.Storage == "f64")
@@ -221,7 +241,7 @@ internal sealed partial class MlirCapturePlan
                 return true;
             }
             int budget = 64;
-            if (!scalar_numeric_expression(expression, id => RecordNumberRead(id) ||
+            if (!scalar_numeric_expression(expression, id => RecordNumberUse(id) ||
                 N(id) is { kind: NodeKind.Name } name && closureParameters.Contains(name.symbol), c, ref budget) || captureRead == 0)
                 continue;
             string captureStorage = CaptureRecordType(layout);
@@ -253,6 +273,10 @@ internal sealed partial class MlirCapturePlan
                 return true;
             }
             if (!names[factory.symbol].All(CollectUses) || calls.Count == 0) continue;
+
+            if (capturedNumberWrites.Any(write => PlainClasses.Writes.TryGetValue(write.Key, out var existing) &&
+                    !ReferenceEquals(existing, write.Value))) continue;
+            foreach (var (write, field) in capturedNumberWrites) PlainClasses.Writes.TryAdd(write, field);
 
             ReturnedClosureFactories.Add(factory.symbol, closure.symbol);
             foreach (int binding in bindings) ReturnedClosureBindings.Add(binding, closure.symbol);
