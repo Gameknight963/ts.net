@@ -32,7 +32,9 @@ $cases = @(
     @{ Name = 'visitor-tree-state'; Source = 'tsnet-api-screen-visitor-tree-state.ts' },
     @{ Name = 'literal-edges'; Source = 'tsnet-api-screen-literal-edges.ts' },
     @{ Name = 'literal-path'; Source = 'tsnet-api-screen-literal-path.ts' },
-    @{ Name = 'recursive-tree'; Root = 'repo'; Source = 'tests/jsonc-parser-recursive-tree.ts' }
+    @{ Name = 'recursive-tree'; Root = 'repo'; Source = 'tests/jsonc-parser-recursive-tree.ts' },
+    @{ Name = 'strip-comments'; Source = 'tsnet-strip-comments.ts' },
+    @{ Name = 'strip-comments-omitted'; Source = 'tsnet-strip-comments-omitted.ts' }
 )
 if (-not $SkipBuild) {
     & dotnet build (Join-Path $repoRoot 'compiler') -c Release --no-restore --nologo -v quiet
