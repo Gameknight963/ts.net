@@ -151,6 +151,8 @@ internal sealed partial class MlirPlainClasses
 
     static bool SameField(Field field, Field other) =>
         field.Name == other.Name && field.Storage == other.Storage && field.MethodSymbol == other.MethodSymbol &&
+        field.CallbackSignatureType == other.CallbackSignatureType &&
+        (field.CallbackSignatureType != 0 || field.CallbackSignature.symbol == other.CallbackSignature.symbol) &&
         field.StoredClosure == other.StoredClosure && field.ArraySlot == other.ArraySlot &&
         field.RecordSnapshot == other.RecordSnapshot && field.OwnKeyFlag == other.OwnKeyFlag &&
         (field.Nested == null ? other.Nested == null :
@@ -407,7 +409,7 @@ internal sealed partial class MlirPlainClasses
             declarations[entry.Value.Storage.symbol].Count() == 1).ToArray();
         var suppliedParameters = captures.Declarations.Values.Where(binding => binding.IsParameter &&
             !binding.Source.constant && OrdinaryForwardingParameter(binding.Source) &&
-            declarations[binding.Storage.symbol].Count() == 1 && !captures.Captured.Contains(binding.Storage.symbol) &&
+            declarations[binding.Storage.symbol].Count() == 1 &&
             !captures.TypedArrayBindings.ContainsKey(binding.Storage.symbol) &&
             (captures.ClosedArrayParameters.Contains(binding.Storage.symbol) ||
              binding.Storage.type != 0 && get_type(binding.Storage.type, c) is { kind: TypeKind.Array, element: not 0 } type &&
@@ -590,11 +592,22 @@ internal sealed partial class MlirPlainClasses
                         captures.StaticBindings.ContainsKey(symbol) || LocalInstances.ContainsKey(symbol) ||
                         literalLists.Any(list => list.Symbol == symbol || list.Flow?.Bindings.ContainsKey(symbol) == true) ||
                         !captures.Declarations.TryGetValue(declaration, out var binding) || !binding.IsParameter) continue;
+                    bool visitorCapture = captures.Captured.Contains(symbol);
+                    if (visitorCapture)
+                    {
+                        int owner = FunctionOwner(declaration);
+                        if (owner == 0 || !names[symbol].All(reference =>
+                        {
+                            int reader = FunctionOwner(reference);
+                            int use = reader == owner ? reference : captures.InlineVisitorCreation(reader, owner, c, incoming);
+                            return use != 0 && captures.InsideFunctionBody(use, owner, incoming, c);
+                        })) continue;
+                    }
                     var actuals = site.Arguments.Select(arguments => arguments[ordinal]).ToArray();
                     bool classMethod = site.Calls.Any(ClassMethodCalls.Contains);
                     if (actuals.Length != 0 && actuals.All(argument => argument != 0 &&
-                        OrdinaryArray(argument, empty: classMethod)))
-                        SelectList(binding, visitorCapture: false, suppliedArguments: actuals);
+                        OrdinaryArray(argument, empty: classMethod || visitorCapture)))
+                        SelectList(binding, visitorCapture, suppliedArguments: actuals);
                 }
             }
         }
@@ -1062,7 +1075,8 @@ internal sealed partial class MlirPlainClasses
                 else if (member.kind == NodeKind.Property && member.right == 0 &&
                     is_text(member.name, "length", c) && ReadOnly(id))
                     lengths.Add(id);
-                else if (suppliedArguments != null) return;
+                else if (suppliedArguments != null && !(visitorCapture && suppliedEmpty &&
+                    member.kind == NodeKind.Property && is_text(member.name, "push", c))) return;
                 else if (member.kind == NodeKind.Property && is_text(member.name, "at", c))
                 {
                     int call = Parent(id);

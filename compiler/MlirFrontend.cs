@@ -3248,6 +3248,27 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         Expression(n.left);
                         return Undefined();
                     }
+                    if (owner.captures.PlainClasses.NullableOptionalCallbackCalls.Contains(id) &&
+                        owner.captures.TypedOptionalCallbackCalls.TryGetValue(id, out var nullableCallback))
+                    {
+                        var callback = Expression(nullableCallback.Read);
+                        var present = Instruction($"\"tsnet.clr_delegate_present\"({callback.Name}) : ({callback.Type}) -> i1", "i1");
+                        string invoke = Label(), done = Label();
+                        var beforeArguments = new HashSet<int>(initialized);
+                        Line($"cf.cond_br {present.Name}, ^{invoke}, ^{done}");
+                        Mark(invoke);
+                        InvokeTypedCallback(n with { kind = NodeKind.Call, left = nullableCallback.Read,
+                            children = nullableCallback.Arguments }, nullableCallback.Signature,
+                            direct: false, compared: false, callbackOverride: callback);
+                        Jump(done);
+                        Mark(done);
+                        initialized = beforeArguments;
+                        return Undefined();
+                    }
+                    if (owner.captures.TypedOptionalCallbackCalls.TryGetValue(id, out var typedOptionalCallback))
+                        return InvokeTypedCallback(n with { kind = NodeKind.Call, left = typedOptionalCallback.Read,
+                            children = typedOptionalCallback.Arguments }, typedOptionalCallback.Signature,
+                            direct: false, compared: false);
                     if (owner.captures.PlainClasses.RecordListAtReads.TryGetValue(id, out var optionalListAt))
                         return ReadRecordListAt(n, optionalListAt);
                     if (owner.captures.PlainClasses.OptionalRecordScalarReads.TryGetValue(id, out var optionalField))

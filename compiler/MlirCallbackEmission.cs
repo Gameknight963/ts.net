@@ -117,10 +117,10 @@ internal sealed partial class MlirFrontend
             return callback;
         }
 
-        Value InvokeTypedCallback(Node call, Node target, bool direct, bool compared)
+        Value InvokeTypedCallback(Node call, Node target, bool direct, bool compared, Value? callbackOverride = null)
         {
-            var callback = direct && owner.captures.ElidedScheduledCallbackCallees.Contains(call.left)
-                ? default : Expression(call.left);
+            var callback = callbackOverride ?? (direct && owner.captures.ElidedScheduledCallbackCallees.Contains(call.left)
+                ? default : Expression(call.left));
             var parameters = owner.Parameters(target).ToArray();
             var inputs = new Value[parameters.Length];
             int argument = call.children;

@@ -35,6 +35,7 @@ internal sealed partial class MlirPlainClasses
     internal readonly HashSet<int> RecordListIterations = [];
     internal readonly Dictionary<int, Field> RecursiveFieldDeletes = [];
     internal readonly HashSet<int> AbsentOptionalCallbackCalls = [];
+    internal readonly HashSet<int> NullableOptionalCallbackCalls = [];
 
     static int OptionalRecordScalarMember(Node chain, Compiler c, int[] incoming) =>
         chain is { kind: NodeKind.OptionalChain, constant: false, children: not 0, right: 0, third: 0, fourth: 0 } &&
@@ -218,6 +219,7 @@ internal sealed partial class MlirPlainClasses
         const string missingField = "";
         const string emptyObjectInitializer = "empty object";
         const string primitiveField = MlirCapturePlan.PrimitiveValueStorage;
+        var provisionalCallbackTargets = new HashSet<int>();
         Node N(int id) => get_node(id, c);
         void AddRecordLiteral(int literal, Field[] layout)
         {
@@ -561,7 +563,8 @@ internal sealed partial class MlirPlainClasses
         {
             if (!recursiveElements.TryGetValue(owner, out var elements))
             {
-                recursiveElements.Add(owner, elements = new(recursiveListElements: true));
+                recursiveElements.Add(owner, elements = new(recursiveListElements: true,
+                    recordType: owner.RecordType != 0 ? owner.RecordType : owner.Lexical?.Storage.type ?? 0));
                 Connect(owner, elements);
             }
             return elements;
@@ -579,7 +582,9 @@ internal sealed partial class MlirPlainClasses
                     // literal, if any, initializes this field.
                     nestedNames.Add(member.name);
                     if (!possibleInitializedFields.TryGetValue(key, out var candidate))
-                        possibleInitializedFields.Add(key, candidate = new(recursiveListElements: true));
+                        possibleInitializedFields.Add(key, candidate = new(recursiveListElements: true,
+                            recordType: member.type != 0 && get_type(member.type, c) is { kind: TypeKind.Array, element: not 0 } candidateArray
+                                ? candidateArray.element : 0));
                     return candidate;
                 }
                 selfListProjections.Add(key);
@@ -587,7 +592,9 @@ internal sealed partial class MlirPlainClasses
             }
             nestedNames.Add(member.name);
             if (!nestedElements.TryGetValue(key, out var elements))
-                nestedElements.Add(key, elements = new(recursiveListElements: true));
+                nestedElements.Add(key, elements = new(recursiveListElements: true,
+                    recordType: member.type != 0 && get_type(member.type, c) is { kind: TypeKind.Array, element: not 0 } elementArray
+                        ? elementArray.element : 0));
             return elements;
 
             bool HasDistinctElements(int reference, Node member)
@@ -614,6 +621,8 @@ internal sealed partial class MlirPlainClasses
 
             int OwnerRecordType()
             {
+                if (owner.RecordType != 0 && get_type(owner.RecordType, c).kind is TypeKind.Shape or TypeKind.RecordUnion)
+                    return owner.RecordType;
                 int lexicalType = owner.Lexical?.Storage.type ?? 0;
                 if (lexicalType != 0 && get_type(lexicalType, c).kind is TypeKind.Shape or TypeKind.RecordUnion)
                     return lexicalType;
@@ -741,8 +750,26 @@ internal sealed partial class MlirPlainClasses
                     ReserveNestedPredicates(child.Records);
         }
 
-        foreach (int id in ids)
+        var listUseDepths = new Dictionary<int, int>();
+        int ListUseDepth(int id)
         {
+            var path = new Stack<int>();
+            int current = id;
+            while (current != 0 && !listUseDepths.ContainsKey(current))
+            {
+                path.Push(current);
+                current = captures.Parents.at(current);
+            }
+            int depth = current == 0 ? 0 : listUseDepths[current];
+            while (path.TryPop(out int child)) listUseDepths[child] = ++depth;
+            return listUseDepths[id];
+        }
+        var typedFieldIndices = ids.Where(id => N(id) is { kind: NodeKind.Index, left: not 0 } index &&
+                N(index.left).kind == NodeKind.Property && IsRecordArray(index.left))
+            .OrderByDescending(ListUseDepth).ThenBy(id => id).ToArray();
+        foreach (int id in typedFieldIndices.Concat(ids))
+        {
+            if (recursiveUses.ContainsKey(id)) continue;
             if (nestedPredicateCalls.Contains(id)) continue;
             var operation = N(id);
             bool arrayTest = IsCertifiedArrayTest(operation, c);
@@ -856,7 +883,7 @@ internal sealed partial class MlirPlainClasses
                 if (predicate != null) fieldPredicates.Add(id, predicate);
                 return;
             }
-            var output = new RecordBinding(recursiveListElements: true);
+            var output = new RecordBinding(recursiveListElements: true, recordType: elements.RecordType);
             Connect(elements, output);
             if (filter) fieldFilters.Add(id, new(output, [], [], [], [], predicate));
             else fieldMaps.Add(id, new(output, [], [], [], []));
@@ -953,7 +980,7 @@ internal sealed partial class MlirPlainClasses
                 foreach (int argument in copy.Inputs)
                 {
                     if (copy.IsRecordInput(argument) || N(argument).children == 0) continue;
-                    var source = LiteralFields(argument, c, leafStorage: LiteralFieldStorage,
+                    var source = LiteralFields(argument, c, leafStorage: value => LiteralFieldStorage(value),
                         packedPrimitive: value => captures.IsPackedPrimitive(value, c));
                     if (source == null || source.Any(field => field.Storage is SelfRecordField or SelfListField or NestedRecordField))
                     {
@@ -976,8 +1003,9 @@ internal sealed partial class MlirPlainClasses
                 local.Source.left == id && N(value) is { kind: NodeKind.Object, left: 0, right: 0, third: 0,
                     fourth: 0, children: 0, constant: false }
                     ? emptyObjectInitializer : NestedSelfFieldReceiver(binding, value) != null
-                        ? SelfRecordField : LiteralFieldStorage(value), allowDeletionHint: true,
-                packedPrimitive: value => captures.IsPackedPrimitive(value, c)) is { } fields &&
+                        ? SelfRecordField : LiteralFieldStorage(value, binding), allowDeletionHint: true,
+                packedPrimitive: value => captures.IsPackedPrimitive(value, c),
+                describeField: (_, property) => CallbackLiteralField(N(property).name, N(property).left)) is { } fields &&
                 !RecordLiterals.ContainsKey(id))
             {
                 foreach (var field in fields.Where(field => field.Storage == SelfRecordField))
@@ -1031,7 +1059,7 @@ internal sealed partial class MlirPlainClasses
                     nestedListOwners.TryAdd(field.Initializer, binding);
                     var key = (binding, field.Name);
                     if (!nestedElements.TryGetValue(key, out var child))
-                        nestedElements.Add(key, child = new(recursiveListElements: true));
+                        nestedElements.Add(key, child = new(recursiveListElements: true, recordType: elementType));
                     initializedFields.TryAdd(key, child);
                     Connect(child, source);
                 }
@@ -1268,7 +1296,7 @@ internal sealed partial class MlirPlainClasses
         static bool IsMissing(Node node) => node.kind == NodeKind.Undefined &&
             node.right == 0 && node.third == 0 && node.fourth == 0 && node.children == 0;
 
-        string LiteralFieldStorage(int id) =>
+        string LiteralFieldStorage(int id, RecordBinding ownerBinding = null) =>
             incoming[id] == 1 && MlirCapturePlan.IsMissingOwnedArrayValue(id, c)
                 ? missingField
                 : (captures.IsStringOrByteView(id, c) ? MlirCapturePlan.StringOrByteViewStorage : null) ??
@@ -1281,7 +1309,7 @@ internal sealed partial class MlirPlainClasses
                        StringArrayFieldLiteral(id) != 0) ? MlirCapturePlan.StringArrayStorage : null) ??
                   TypedRecordStringStorage(id) ??
                   PrimitiveParameterFieldStorage(id) ??
-                  RecordListFieldStorage(id) ??
+                  RecordListFieldStorage(id, ownerBinding) ??
                   (listFieldInitializers.ContainsKey(id) ? NestedListField : null) ??
                   (DistinctRecordField(id) ? NestedRecordField : null) ??
                   (N(id).kind == NodeKind.Name && Origin(id) is {} source &&
@@ -1289,18 +1317,105 @@ internal sealed partial class MlirPlainClasses
                       SelfFieldReceiver(id) != null
                       ? SelfRecordField : null);
 
-        string RecordListFieldStorage(int id)
+        Field CallbackLiteralField(int name, int initializer)
+        {
+            if (name == 0 || initializer == 0)
+                return null;
+            if (MlirCapturePlan.IsExplicitUndefined(initializer, c))
+            {
+                int missingProperty = captures.Parents.at(initializer);
+                int missingLiteral = missingProperty == 0 ? 0 : captures.Parents.at(missingProperty);
+                int missingDeclaredField = missingLiteral != 0 && N(missingLiteral) is { kind: NodeKind.Object, type: not 0 } missingObject
+                    ? CompilerFunctions.field(missingObject.type, name, c) : 0;
+                return missingDeclaredField != 0 && get_field(missingDeclaredField, c) is { optional: true, callbackSignature: not 0 }
+                    ? new(name, initializer, missingField) : null;
+            }
+            if (N(initializer).kind != NodeKind.FunctionValue) return null;
+            var target = MlirPlainClasses.InlineCallback(initializer, c, names, functionValues, incoming);
+            if (target.symbol == 0 || target.type == 0 ||
+                target.right != 0 || target.third != 0 || target.fourth != 0 || target.internal_continuation ||
+                captures.TypedClosures.ContainsKey(target.symbol) ||
+                captures.LoopClosureSnapshots.ContainsKey(target.symbol) ||
+                captures.VisitorStateCallbacks.Contains(target.symbol)) return null;
+            int function = get_symbol(target.symbol, c).function;
+            if (function != N(initializer).left) return null;
+            var returnKind = get_type(target.type, c).kind;
+            int property = captures.Parents.at(initializer);
+            int literal = property == 0 ? 0 : captures.Parents.at(property);
+            int declaredField = literal != 0 && N(literal) is { kind: NodeKind.Object, type: not 0 } objectLiteral
+                ? CompilerFunctions.field(objectLiteral.type, name, c) : 0;
+            int signatureType = declaredField == 0 ? 0 : get_field(declaredField, c).callbackSignature;
+            if (signatureType != 0)
+            {
+                var signature = get_type(signatureType, c);
+                if (signature.kind != TypeKind.CallbackSignature) return null;
+                var declaredReturn = (signature.flags & 1) != 0 ? TypeKind.Void : get_type(signature.element, c).kind;
+                bool hasValueReturn = MlirPlainClasses.ValueReturningFunctions(c, captures).Contains(function);
+                if (declaredReturn == TypeKind.Void
+                    ? returnKind is not (TypeKind.Void or TypeKind.Any) || hasValueReturn
+                    : returnKind != declaredReturn) return null;
+                var targetParameters = MlirPlainClasses.CallbackNodes(c, target.children).ToArray();
+                int declaredParameter = signature.fields;
+                for (int index = 0; index < targetParameters.Length; index++)
+                {
+                    if (declaredParameter == 0 || N(targetParameters[index]).type == 0 ||
+                        get_type(N(targetParameters[index]).type, c).kind != get_type(get_field(declaredParameter, c).type, c).kind)
+                        return null;
+                    declaredParameter = get_field(declaredParameter, c).next;
+                }
+                if (declaredParameter != 0) return null;
+            }
+            else if (returnKind != TypeKind.Void &&
+                (returnKind != TypeKind.Any || MlirPlainClasses.ValueReturningFunctions(c, captures).Contains(function))) return null;
+            // The callback layout is provisional. The later closure pass must
+            // prove every outer capture and call site before this delegate field
+            // can be emitted; rejecting captures here would hide the callback
+            // from that analysis and force the whole record through a frame.
+            foreach (int parameter in MlirPlainClasses.CallbackNodes(c, target.children))
+            {
+                var formal = N(parameter);
+                if (formal.constant || formal.third != 0 || !OrdinaryForwardingParameter(formal) ||
+                    formal.type == 0 || get_type(formal.type, c).kind is TypeKind.Any or TypeKind.Unknown or TypeKind.Void)
+                    return null;
+            }
+            if (signatureType != 0)
+            {
+                provisionalCallbackTargets.Add(target.symbol);
+            }
+            return new(name, initializer, "!tsnet.clr_delegate", CallbackSignature: target)
+                { CallbackSignatureType = signatureType };
+        }
+
+        string RecordListFieldStorage(int id, RecordBinding ownerBinding)
         {
             var value = N(id);
-            if (value is not { kind: NodeKind.Array, type: not 0 } || ListLiterals.ContainsKey(id) ||
+            if (value is not { kind: NodeKind.Array, type: not 0 } || ListLiterals.ContainsKey(id) && value.children != 0 ||
                 N(captures.Parents.at(id)) is not { kind: NodeKind.Property, name: not 0, left: var initializer } property ||
                 initializer != id || N(captures.Parents.at(captures.Parents.at(id))) is not { kind: NodeKind.Object, type: not 0 } owner)
                 return null;
-            var array = get_type(value.type, c);
+
+            int ownerType = ownerBinding?.Lexical?.Storage.type ?? owner.type;
+            int arrayType = value.type;
+            if (value.children == 0 && ownerType != 0 &&
+                field(ownerType, property.name, c) is int declaredField && declaredField != 0 &&
+                get_type(get_field(declaredField, c).type, c) is { kind: TypeKind.Array, element: not 0 } declaredArray &&
+                get_type(arrayType, c) is { kind: TypeKind.Array, element: not 0 } initializerArray &&
+                get_type(initializerArray.element, c).kind is not (TypeKind.Shape or TypeKind.RecordUnion) &&
+                get_type(declaredArray.element, c).kind is TypeKind.Shape or TypeKind.RecordUnion)
+                arrayType = get_field(declaredField, c).type;
+            var array = get_type(arrayType, c);
             if (array is not { kind: TypeKind.Array, element: not 0 } ||
                 !Nodes(value.children).All(item => N(item).kind is NodeKind.Object or NodeKind.Name)) return null;
 
-            if (recursiveFieldNames.Contains(property.name) && array.element == owner.type)
+            int recordType = ownerType;
+            bool recursiveOwnerType = ownerBinding == null
+                ? array.element == owner.type
+                : ownerBinding.Lexical is { Storage.type: not 0 } &&
+                    get_type(recordType, c).kind is TypeKind.Shape or TypeKind.RecordUnion &&
+                    (array.element == recordType || value.children == 0 && get_type(array.element, c).kind == TypeKind.Any) &&
+                    RecursiveSelfListOwner(ownerBinding, property.name) &&
+                    !ownerBinding.Unsupported && !ownerBinding.HasOtherValueInput;
+            if (recursiveFieldNames.Contains(property.name) && recursiveOwnerType)
                 return SelfListField;
             if (get_type(array.element, c).kind is not (TypeKind.Shape or TypeKind.RecordUnion)) return null;
 
@@ -1312,12 +1427,19 @@ internal sealed partial class MlirPlainClasses
             {
                 // The parent list's field initializer may have been attached to its
                 // rows. Give this array a row binding with its own concrete layout.
-                var rows = new RecordBinding(recursiveListElements: true);
+                var rows = new RecordBinding(recursiveListElements: true, recordType: array.element);
                 listFieldInitializers[id] = (rows, null);
                 foreach (int item in Nodes(value.children)) AddInput(rows, item);
             }
             distinctNestedListInitializers.Add(id);
             return NestedListField;
+        }
+
+        bool RecursiveSelfListOwner(RecordBinding candidate, int name)
+        {
+            var connected = RecordAliases(candidate).ToHashSet();
+            return recursiveUses.Values.Any(use => N(use.Field).name == name &&
+                connected.Contains(use.Owner) && connected.Contains(use.Elements));
         }
 
         bool DistinctRecordField(int id)
@@ -1472,7 +1594,7 @@ internal sealed partial class MlirPlainClasses
                     case NodeKind.Expression:
                         break;
                     case NodeKind.Property when use.right == 0 && is_text(use.name, "length", c) &&
-                        ReadOnlyUse(id, c, captures.Parents):
+                            ReadOnlyUse(id, c, captures.Parents):
                         result.Lengths.Add(id);
                         break;
                     case NodeKind.Property when result.Filter == null && N(captures.Parents.at(id)).kind == NodeKind.Object:
@@ -1483,9 +1605,10 @@ internal sealed partial class MlirPlainClasses
                         int invocation = captures.Parents.at(id);
                         var predicateCall = N(invocation);
                         bool some = is_text(use.name, "some", c);
+                        var predicatePlan = PlanRecordPredicate(invocation, value, some, c, captures, incoming);
                         if (MlirCapturePlan.MethodReceiver(predicateCall, some ? "some" : "every", c) != value ||
                             predicateCall.left != id ||
-                            PlanRecordPredicate(invocation, value, some, c, captures, incoming) is not {} predicate ||
+                            predicatePlan is not {} predicate ||
                             !result.Predicates.TryAdd(invocation, predicate)) return false;
                         break;
                     }
@@ -1499,8 +1622,8 @@ internal sealed partial class MlirPlainClasses
                             Lists.ContainsKey(use.symbol) || captures.TypedArrayBindings.ContainsKey(use.symbol) ||
                             !result.Bindings.TryAdd(use.symbol, module) || (module ? !flatModule.Contains(id) :
                                 captures.Captured.Contains(use.symbol) ||
-                                !names[use.symbol].All(read => ReturnOwner(read) == ReturnOwner(id) &&
-                                    captures.BindingPrecedes(id, read, incoming, c)))) return false;
+                                    !names[use.symbol].All(read => ReturnOwner(read) == ReturnOwner(id) &&
+                                        captures.BindingPrecedes(id, read, incoming, c)))) return false;
                         foreach (int read in names[use.symbol]) pending.Enqueue(read);
                         break;
                     }
@@ -1517,6 +1640,7 @@ internal sealed partial class MlirPlainClasses
                 }
             }
             return true;
+
         }
         RegisterTupleRecordInputs();
         var recordCalls = directCalls.AsEnumerable();
@@ -1547,7 +1671,8 @@ internal sealed partial class MlirPlainClasses
         {
             int symbol = site.Function.symbol;
             return !otherRecordFunctions.Contains(symbol) && !Methods.Contains(symbol) && !ErasedFunctions.Contains(symbol) &&
-                !captures.TypedCallbackTargets.Contains(symbol) && !captures.RecordCopyFunctions.Contains(symbol);
+                !captures.TypedCallbackTargets.Contains(symbol) && !provisionalCallbackTargets.Contains(symbol) &&
+                !captures.RecordCopyFunctions.Contains(symbol);
         }).ToArray();
         foreach (var callSites in otherRecordSites.Concat(localRecordSites))
         {
@@ -1606,7 +1731,8 @@ internal sealed partial class MlirPlainClasses
                 rowResults.Contains(symbol)) return;
             var expressions = RecordReturnExpressions(function, c, captures, functionReturns, incoming, out bool implicitUndefined);
             if (expressions.Length == 0) return;
-            var result = new RecordBinding(result: symbol, allReturnsPresent: expressions.Length > 1)
+            var result = new RecordBinding(result: symbol, allReturnsPresent: expressions.Length > 1,
+                recordType: get_type(function.type, c).kind == TypeKind.Shape ? function.type : 0)
             {
                 HasImplicitUndefinedReturn = implicitUndefined,
                 HasMissingInput = implicitUndefined,
@@ -2529,6 +2655,7 @@ internal sealed partial class MlirPlainClasses
         ResolveNestedFieldLayouts();
         var linkedUses = new Dictionary<RecordBinding, LinkedRecordUses>();
         var pendingAbsentCallbackCalls = new Dictionary<RecordBinding, int[]>();
+        var pendingNullableCallbackCalls = new Dictionary<RecordBinding, int[]>();
         bool? exposesObjectPrototype = null;
         foreach (var component in LayoutOrder())
         {
@@ -2816,6 +2943,8 @@ internal sealed partial class MlirPlainClasses
                 .Where(type => type != 0 && get_type(type, c).kind == TypeKind.Shape)
                 .Distinct().ToArray();
             var absentCallbackCalls = new List<int>();
+            var nullableCallbackCalls = new List<int>();
+            var nullableCallbackNames = new HashSet<int>();
             if (literals.Length != 0 && declaredRecordTypes.Length != 0 && sourceInputs.Length == 0 &&
                 copies == null && assignments.Length == 0 &&
                 component.All(binding => binding.Deletes.Count == 0 && binding.ComputedAssignments.Count == 0 &&
@@ -2830,13 +2959,28 @@ internal sealed partial class MlirPlainClasses
                     int name = group.Key;
                     if (name == 0 || optionalFields.ContainsKey(name) ||
                         InheritedObjectProperty(name, c) ||
-                        literals.Any(literal => literal.Value.Any(field => field.Name == name)) ||
                         declaredRecordTypes.Any(type =>
                         {
                             int member = field(type, name, c);
                             return member == 0 || !get_field(member, c).optional ||
                                 get_field(member, c).callbackSignature == 0;
                         })) continue;
+                    var supplied = literals.SelectMany(literal => literal.Value.Where(field => field.Name == name))
+                        .ToArray();
+                    var callable = supplied.Where(field => field.Storage == "!tsnet.clr_delegate").ToArray();
+                    bool allAbsent = callable.Length == 0;
+                    if (supplied.Any(field => field.Storage != "!tsnet.clr_delegate" &&
+                            (field.Storage != missingField || !MlirCapturePlan.IsExplicitUndefined(field.Initializer, c))) ||
+                        !allAbsent && (callable.Length >= literals.Length ||
+                        callable[0] is not { CallbackSignature.symbol: not 0,
+                            CallbackSignatureType: not 0 } firstCallback ||
+                        callable.Any(field => field.CallbackSignature.symbol == 0 ||
+                            field.CallbackSignatureType != firstCallback.CallbackSignatureType) ||
+                        declaredRecordTypes.Any(type =>
+                        {
+                            int member = field(type, name, c);
+                            return get_field(member, c).callbackSignature != firstCallback.CallbackSignatureType;
+                        }))) continue;
                     var calls = new List<int>();
                     foreach (int read in group)
                     {
@@ -2855,8 +2999,17 @@ internal sealed partial class MlirPlainClasses
                     }
                     if (calls.Count != group.Count())
                         continue;
-                    optionalFields.Add(name, new(name, 0, "i1"));
-                    absentCallbackCalls.AddRange(calls);
+                    if (allAbsent)
+                    {
+                        optionalFields.Add(name, new(name, 0, "i1"));
+                        absentCallbackCalls.AddRange(calls);
+                    }
+                    else
+                    {
+                        optionalFields.Add(name, callable[0] with { Initializer = 0 });
+                        nullableCallbackNames.Add(name);
+                        nullableCallbackCalls.AddRange(calls);
+                    }
                 }
             }
             // Different TypeScript views can share a CLR class when their declared
@@ -2915,7 +3068,7 @@ internal sealed partial class MlirPlainClasses
                 var rowFields = OptionalLiteralListFields(literals.Select(literal =>
                     literal.Value.Where(field => children?.ContainsKey(field.Name) != true &&
                         !selfFields.Contains(field.Name) && !selfListFields.Contains(field.Name) &&
-                        !primitiveFields.Contains(field.Name)).ToArray()).ToArray(), c);
+                        !primitiveFields.Contains(field.Name) && !nullableCallbackNames.Contains(field.Name)).ToArray()).ToArray(), c);
                 if (rowFields == null || rowFields.Keys.Any(optionalFields.ContainsKey)) continue;
                 foreach (var (name, field) in rowFields) optionalFields.Add(name, field);
                 optionalLiteralFields = [..rowFields.Keys];
@@ -3227,6 +3380,8 @@ internal sealed partial class MlirPlainClasses
             layouts.Add(root, layout);
             if (absentCallbackCalls.Count != 0)
                 pendingAbsentCallbackCalls.Add(root, absentCallbackCalls.ToArray());
+            if (nullableCallbackCalls.Count != 0)
+                pendingNullableCallbackCalls.Add(root, nullableCallbackCalls.ToArray());
             if (links != null) linkedUses.Add(root, links);
             if (droppedFields)
                 foreach (var (id, literalFields) in literals) projectedLiterals.Add(id, literalFields);
@@ -3495,6 +3650,8 @@ internal sealed partial class MlirPlainClasses
 
         foreach (var (root, calls) in pendingAbsentCallbackCalls)
             if (layouts.ContainsKey(root)) AbsentOptionalCallbackCalls.UnionWith(calls);
+        foreach (var (root, calls) in pendingNullableCallbackCalls)
+            if (layouts.ContainsKey(root)) NullableOptionalCallbackCalls.UnionWith(calls);
 
         var linkedComparisonOperands = new Dictionary<int, Field[]>();
         foreach (var (root, links) in linkedUses)
@@ -3758,6 +3915,45 @@ internal sealed partial class MlirPlainClasses
             {
                 var field = layout.First(field => field.Name == RecordReadName(N(read), c));
                 Reads.Add(read, field);
+                if (field.CallbackSignature.symbol != 0)
+                {
+                    int call = captures.Parents.at(read);
+                    var target = field.CallbackSignature;
+                    int arguments = 0;
+                    bool optionalCall = false;
+                    if (N(call) is { kind: NodeKind.Call, left: var callee } invocation && callee == read)
+                        arguments = invocation.children;
+                    else if (N(call) is { kind: NodeKind.OptionalChain, left: var chainCallee,
+                            children: not 0, constant: false } chain && chainCallee == read &&
+                        N(chain.children) is { kind: NodeKind.ChainCall, constant: true, next: 0 } chainInvocation)
+                    {
+                        optionalCall = true;
+                        arguments = chainInvocation.children;
+                    }
+                    bool returnsVoid = field.CallbackSignatureType != 0
+                        ? (get_type(field.CallbackSignatureType, c).flags & 1) != 0
+                        : get_type(target.type, c).kind == TypeKind.Void;
+                    if (incoming[call] != 1 || (returnsVoid || field.CallbackSignatureType == 0) &&
+                            !IsDiscardedExpression(call, c, captures, incoming) ||
+                        Nodes(arguments).Any(argument => N(argument).kind == NodeKind.Spread) ||
+                        Nodes(arguments).Count() != Nodes(target.children).Count() ||
+                        binding.Assignments.Any(id => N(N(id).left).name == field.Name) ||
+                        binding.Deletes.Any(id => RecordReadName(N(N(id).left), c) == field.Name) ||
+                        binding.Literals.Values.Any(fields => !fields.Any(value => value.Name == field.Name &&
+                            (field.CallbackSignatureType != 0
+                                ? value.CallbackSignatureType == field.CallbackSignatureType
+                                : value.CallbackSignature.symbol == target.symbol)) &&
+                            !NullableOptionalCallbackCalls.Contains(call)))
+                        throw new MlirTypedRejectionException(
+                            "Dynamic code is disabled. A typed callback field must be called directly with its declared arguments.");
+                    if (optionalCall)
+                        captures.TypedOptionalCallbackCalls.Add(call, (target, read, arguments));
+                    if (captures.TypedCallbackCalls.TryGetValue(call, out var existing) && existing.symbol != target.symbol)
+                        throw new MlirTypedRejectionException("Dynamic code is disabled. A callback field has conflicting call signatures.");
+                    if (!optionalCall) captures.TypedCallbackCalls.TryAdd(call, target);
+                    captures.TypedCallbackTargets.Add(target.symbol);
+                    if (returnsVoid) captures.VoidCallbackTargets.Add(target.symbol);
+                }
                 if (field.Storage is SelfRecordField or NestedRecordField) RecursiveRecordReads.Add(read);
                 if (field.Storage == SelfListField || field.RowLayout != null) RecursiveListFields.Add(read);
                 if (field.Storage == primitiveField)
@@ -3914,8 +4110,9 @@ internal sealed partial class MlirPlainClasses
                     else if (recursiveSearches.Contains(operation)) RecordListSearches.Add(operation);
                     else if (fieldPredicates.TryGetValue(operation, out var predicate))
                     {
-                        if (nestedFields.GetValueOrDefault(use.Owner)?.ContainsKey(N(use.Field).name) != true ||
-                            !DensePredicateLayout(valid[use.Elements], allowMaps: true))
+                        bool nestedField = nestedFields.GetValueOrDefault(use.Owner)?.ContainsKey(N(use.Field).name) == true;
+                        bool denseList = DensePredicateLayout(valid[use.Elements], allowMaps: true);
+                        if (!nestedField || !denseList)
                             throw new MlirTypedRejectionException("Dynamic code is disabled. A record predicate needs a dense list.");
                         var root = valid[use.Elements];
                         PublishPredicateTree(operation, predicate, root, layouts[root]);
@@ -4103,6 +4300,14 @@ internal sealed partial class MlirPlainClasses
         if (AuditedTupleRecordBindings.Any(entry =>
             !RecordPatterns.TryGetValue(entry.Value, out var fields) || !fields.Any(field => field.Symbol == entry.Key)))
             throw new MlirTypedRejectionException("Dynamic code is disabled. A forwarded tuple record needs a proven tuple layout.");
+
+        foreach (var callback in RecordLiterals.Values.SelectMany(fields => fields)
+            .Where(field => field.CallbackSignatureType != 0 && field.CallbackSignature.symbol != 0))
+        {
+            captures.TypedCallbackTargets.Add(callback.CallbackSignature.symbol);
+            if ((get_type(callback.CallbackSignatureType, c).flags & 1) != 0)
+                captures.VoidCallbackTargets.Add(callback.CallbackSignature.symbol);
+        }
 
         void RegisterTupleRecordInputs()
         {

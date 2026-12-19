@@ -4,7 +4,7 @@ namespace Tsnet.Compiler;
 
 internal sealed partial class MlirPlainClasses
 {
-    internal sealed record CallbackFieldRead(int Name, int CallbackParameter);
+    internal sealed record CallbackFieldRead(int Name, int CallbackParameter, int SignatureType = 0);
 
     internal sealed record CallbackFieldRecord(int Parameter, Dictionary<int, CallbackFieldRead> Reads,
         Dictionary<int, (int Name, int Initializer)[]> Literals, Dictionary<int, bool> Bindings)
@@ -19,7 +19,9 @@ internal sealed partial class MlirPlainClasses
         {
             var fields = Reads.Values.Distinct().ToDictionary(read => read.Name,
                 read => absent.Contains(read.CallbackParameter) ? new Field(read.Name, 0, "i1") :
-                    new Field(read.Name, 0, "!tsnet.clr_delegate", CallbackSignature: callbacks[read.CallbackParameter].Targets[0]));
+                    new Field(read.Name, 0, "!tsnet.clr_delegate",
+                        CallbackSignature: callbacks[read.CallbackParameter].Targets[0])
+                        { CallbackSignatureType = read.SignatureType });
             var layout = fields.Values.ToArray();
             classes.LocalInstances.Add(Parameter, layout);
             foreach (var (binding, module) in Bindings)
@@ -89,7 +91,9 @@ internal sealed partial class MlirPlainClasses
                     !sourceParameters.TryGetValue(read, out int callback)) return null;
                 if (fields.TryGetValue(member.name, out int expected) && expected != callback) return null;
                 fields.TryAdd(member.name, callback);
-                reads.Add(read, new(member.name, callback));
+                int signatureType = parameter.type == 0 ? 0 : CompilerFunctions.field(parameter.type, member.name, c);
+                signatureType = signatureType == 0 ? 0 : get_field(signatureType, c).callbackSignature;
+                reads.Add(read, new(member.name, callback, signatureType));
             }
             if (fields.Count == 0) return null;
             var inputs = actuals.ToHashSet();
@@ -139,7 +143,12 @@ internal sealed partial class MlirPlainClasses
 
     static int CallbackOwner(int id, Compiler c, MlirCapturePlan captures)
     {
-        while (id != 0 && get_node(id, c).kind != NodeKind.Function) id = captures.Parents.at(id);
-        return id;
+        while (id != 0)
+        {
+            if (id < 0 || id > c.node_store.count()) return 0;
+            if (get_node(id, c).kind == NodeKind.Function) return id;
+            id = captures.Parents.at(id);
+        }
+        return 0;
     }
 }
