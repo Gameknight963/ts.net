@@ -109,8 +109,26 @@ struct FoldUint32BitwiseReads final : PassWrapper<FoldUint32BitwiseReads, Operat
 
         for (auto &candidate : matched) {
             OpBuilder builder(candidate.read);
-            Value integer = builder.create<func::CallOp>(candidate.read.getLoc(), candidate.bits,
-                candidate.read.getOperands()).getResult(0);
+            func::FuncOp bits = candidate.bits;
+            Value key = candidate.read.getOperand(1);
+            if (candidate.read.getCallee() == "__tsnet_read_numeric_array") {
+                auto packed = key.getDefiningOp<tsnet::NumberPackOp>();
+                IntegerAttr defined;
+                if (packed && matchPattern(packed->getOperand(1), m_Constant(&defined)) &&
+                    defined.getValue().isOne()) {
+                    auto promoted = packed->getOperand(0).getDefiningOp<arith::SIToFPOp>();
+                    if (promoted && promoted.getIn().getType().isSignlessInteger(32)) {
+                        auto at = module.lookupSymbol<func::FuncOp>("__tsnet_read_numeric_bits_at");
+                        if (at && at.isPrivate() && at.isExternal() &&
+                            at.getFunctionType() == FunctionType::get(context, {numericArray, i32}, {i32})) {
+                            bits = at;
+                            key = promoted.getIn();
+                        }
+                    }
+                }
+            }
+            Value integer = builder.create<func::CallOp>(candidate.read.getLoc(), bits,
+                ValueRange{candidate.read.getOperand(0), key}).getResult(0);
             for (auto convert : candidate.conversions) {
                 convert.getResult(0).replaceAllUsesWith(integer);
                 convert.erase();

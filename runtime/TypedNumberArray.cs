@@ -274,6 +274,20 @@ public sealed class TypedNumberArray
         Js.ToInt32(Read(array, key).GetValueOrDefault());
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static int ReadBitsAt(TypedNumberArray array, int key)
+    {
+        if (key < 0)
+            return Js.ToInt32(array.numericProperties != null &&
+                array.numericProperties.TryGetValue(key, out double? property) ? property.GetValueOrDefault() : 0);
+        uint index = (uint)key;
+        double value = array.elements.Get(index);
+        long bits = BitConverter.DoubleToInt64Bits(value);
+        if (bits == NumberArrayMissing.MissingBits && index < array.filledLength)
+            return Js.ToInt32(array.filledValue.GetValueOrDefault());
+        return unchecked((ulong)(bits - NumberArrayMissing.MissingBits)) <= 2 ? 0 : Js.ToInt32(value);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void Write(TypedNumberArray array, double? key, double? value)
     {
         if (key is not double number)

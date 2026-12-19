@@ -210,6 +210,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         }
         module.AppendLine($"  func.func private @__tsnet_read_numeric_array({NumericArrayStorage}, !tsnet.number) -> !tsnet.number");
         module.AppendLine($"  func.func private @__tsnet_read_numeric_bits({NumericArrayStorage}, !tsnet.number) -> i32");
+        module.AppendLine($"  func.func private @__tsnet_read_numeric_bits_at({NumericArrayStorage}, i32) -> i32");
         module.AppendLine($"  func.func private @__tsnet_write_numeric_array({NumericArrayStorage}, !tsnet.number, !tsnet.number)");
         module.AppendLine($"  func.func private @__tsnet_probe_dense_numeric_write({NumericArrayStorage}, i32) -> memref<?xf64>");
         module.AppendLine($"  func.func private @__tsnet_fill_numeric_array({NumericArrayStorage}, !tsnet.number) -> {NumericArrayStorage}");
@@ -697,6 +698,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             ["__tsnet_numeric_array_length"] = new("Tsnet.Runtime", "", "TypedNumberArray", "Length"),
             ["__tsnet_read_numeric_array"] = new("Tsnet.Runtime", "", "TypedNumberArray", "Read"),
             ["__tsnet_read_numeric_bits"] = new("Tsnet.Runtime", "", "TypedNumberArray", "ReadBits"),
+            ["__tsnet_read_numeric_bits_at"] = new("Tsnet.Runtime", "", "TypedNumberArray", "ReadBitsAt"),
             ["__tsnet_write_numeric_array"] = new("Tsnet.Runtime", "", "TypedNumberArray", "Write"),
             ["__tsnet_probe_dense_numeric_write"] = new("Tsnet.Runtime", "", "TypedNumberArray", "TryGetDenseWriteBuffer"),
             ["__tsnet_fill_numeric_array"] = new("Tsnet.Runtime", "", "TypedNumberArray", "Fill"),

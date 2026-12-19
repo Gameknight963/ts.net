@@ -117,7 +117,8 @@ public sealed class MlirSession : IDisposable
             RuntimeBinding("__tsnet_read_uint32_bits_at", "MlirReadUint32BitsAt");
         bool numericBitwiseReads = RuntimeBinding("__tsnet_int32", "ToInt32") &&
             RuntimeBinding("__tsnet_read_numeric_array", "Read", "TypedNumberArray") &&
-            RuntimeBinding("__tsnet_read_numeric_bits", "ReadBits", "TypedNumberArray");
+            RuntimeBinding("__tsnet_read_numeric_bits", "ReadBits", "TypedNumberArray") &&
+            RuntimeBinding("__tsnet_read_numeric_bits_at", "ReadBitsAt", "TypedNumberArray");
         string bitwiseReadPass = bitwiseReads || numericBitwiseReads
             ? $",tsnet-fold-uint32-bitwise-reads{{trusted-bindings={Flag(bitwiseReads)} trusted-numeric-bindings={Flag(numericBitwiseReads)}}},"
             : ",";
