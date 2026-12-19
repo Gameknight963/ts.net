@@ -1473,17 +1473,18 @@ internal sealed partial class MlirCapturePlan
                         BindingPrecedes(declaration, id, incoming, c)))
                     call = binding.Source.left;
             }
-            int method = 0;
-            if (N(call) is { kind: NodeKind.Call } invocation)
+            if (N(call) is { kind: NodeKind.Call, type: not 0 } invocation &&
+                get_type(invocation.type, c).kind == TypeKind.RegExp)
             {
-                if (!PlainClasses.Calls.TryGetValue(call, out method) &&
-                    N(invocation.left) is { kind: NodeKind.Name } callee &&
-                    directCallsByFunction.TryGetValue(callee.symbol, out var sites) && sites.Contains(call))
-                    method = callee.symbol;
+                bool closed = PlainClasses.Calls.ContainsKey(call);
+                if (!closed && N(invocation.left) is { kind: NodeKind.Name } callee)
+                    closed = ModuleArrows.TryGetValue(callee.symbol, out var arrow) && arrow.Calls.Contains(call) ||
+                        RootFunctions.TryGetValue(callee.symbol, out var root) &&
+                        ClosedCalls(root, out var sites) && sites.Contains(call);
+                // This proposes field storage. requiredValues and regexFlow must
+                // still prove the entire call and every return before publication.
+                if (closed) return RegExpStorage;
             }
-            if (method != 0 && get_symbol(method, c).function is int function and not 0 &&
-                ReturnedValues(function, out var results) && results.Length != 0 && results.All(Constructor))
-                return RegExpStorage;
             if (leaf.kind == NodeKind.FunctionValue) return null;
             return leaf.type != 0 &&
                 get_type(leaf.type, c).kind is TypeKind.Any or TypeKind.Unknown or TypeKind.Shape or TypeKind.RegExp

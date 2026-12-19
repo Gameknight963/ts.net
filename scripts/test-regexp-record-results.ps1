@@ -52,19 +52,41 @@ try {
         throw 'Local RegExp result differed from Node'
     }
 
-    $mixed = 'mlir-typed-regexp-record-results-mixed'
-    & tsc.cmd "tests/$mixed.ts" --strict --target ES2022 --module commonjs --outDir $directory
-    if ($LASTEXITCODE) { throw 'Mixed reference compilation failed' }
-    $ErrorActionPreference = 'Continue'
-    try {
-        Compile $mixed 'mixed-strict' $true 2> "$directory/mixed-rejection.txt" | Out-Null
-        $rejected = $LASTEXITCODE
+    $forwarded = 'mlir-typed-regexp-forwarded-record'
+    & tsc.cmd "tests/$forwarded.ts" --strict --target ES2022 --module commonjs --outDir $directory
+    if ($LASTEXITCODE) { throw 'Forwarded TypeScript reference compilation failed' }
+    if ((Compile $forwarded 'forwarded-strict' $true) -ne 0 -or
+        (Compile $forwarded 'forwarded-default' $false) -ne 0) {
+        throw 'A forwarded RegExp result was rejected'
     }
-    finally { $ErrorActionPreference = 'Stop' }
-    if ($rejected -eq 0) { throw 'A mixed string or RegExp result used the proven RegExp path' }
-    if ((Compile $mixed 'mixed-default' $false) -ne 0) { throw 'Mixed compatibility compilation failed' }
-    $expected = ((& node "$directory/$mixed.js") -join "`n").Trim()
-    if ((Run 'mixed-default') -cne $expected) { throw 'Mixed compatibility result differed from Node' }
+    $forwardedMlir = [IO.File]::ReadAllText("$directory/forwarded-strict.mlir")
+    if ($forwardedMlir -cne [IO.File]::ReadAllText("$directory/forwarded-default.mlir") -or
+        $forwardedMlir -notmatch 'tsnet\.clr_record_write.*!tsnet\.regexp') {
+        throw 'The forwarded RegExp field did not use the same typed code'
+    }
+    $expected = ((& node "$directory/$forwarded.js") -join "`n").Trim()
+    if ((Run 'forwarded-strict') -cne $expected -or (Run 'forwarded-default') -cne $expected) {
+        throw 'Forwarded RegExp result differed from Node'
+    }
+
+    foreach ($fallback in @('mlir-typed-regexp-record-results-mixed', 'mlir-typed-regexp-false-result')) {
+        & tsc.cmd "tests/$fallback.ts" --strict --target ES2022 --module commonjs --outDir $directory
+        if ($LASTEXITCODE) { throw "Fallback reference compilation failed: $fallback" }
+        $ErrorActionPreference = 'Continue'
+        try {
+            Compile $fallback "$fallback-strict" $true 2> "$directory/$fallback-rejection.txt" | Out-Null
+            $rejected = $LASTEXITCODE
+        }
+        finally { $ErrorActionPreference = 'Stop' }
+        if ($rejected -eq 0) { throw "An unproved RegExp result used the typed path: $fallback" }
+        if ((Compile $fallback "$fallback-default" $false) -ne 0) {
+            throw "Compatibility compilation failed: $fallback"
+        }
+        $expected = ((& node "$directory/$fallback.js") -join "`n").Trim()
+        if ((Run "$fallback-default") -cne $expected) {
+            throw "Compatibility result differed from Node: $fallback"
+        }
+    }
     Write-Output 'RegExp record results passed'
 }
 finally {
