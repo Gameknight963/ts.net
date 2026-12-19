@@ -2463,7 +2463,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     EnterScope(0, parent: Undefined());
                     entryRoot = Environment();
                     foreach (var global in owner.captures.RootFunctions.Values)
-                        Store(global.symbol, CreateFunction(global, get_symbol(global.symbol, C).function, Environment()), initialize: true);
+                        if (!owner.captures.ElidedRootCallbackValues.Contains(global.symbol))
+                            Store(global.symbol, CreateFunction(global, get_symbol(global.symbol, C).function, Environment()), initialize: true);
                 }
                 foreach (int symbol in owner.captures.StaticBindings.Keys.Concat(owner.captures.StaticCallbacks)
                     .Concat(owner.captures.StaticWeakMapLists)
@@ -3320,6 +3321,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 case NodeKind.Boolean: return Boolean(owner.Op(n) == "true");
                 case NodeKind.Name:
                 {
+                    if (owner.captures.NamedRecordCallbacks.TryGetValue(id, out var callback))
+                        return CreateTypedCallback(callback);
                     var value = Read(n);
                     if (owner.captures.PlainClasses.ListAttachmentFields.ContainsKey(n.symbol))
                         return UpcastAttachedList(n.symbol, value);

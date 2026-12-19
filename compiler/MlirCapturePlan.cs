@@ -23,6 +23,8 @@ internal sealed partial class MlirCapturePlan
     internal readonly Dictionary<int, int> ScopeCellCounts = [];
     internal Vector<int> Parents { get; private init; }
     internal bool Enabled => Captured.Count != 0;
+    internal readonly Dictionary<int, Node> NamedRecordCallbacks = [];
+    internal readonly HashSet<int> ElidedRootCallbackValues = [];
 
     void LayoutCells()
     {

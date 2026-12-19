@@ -1401,15 +1401,22 @@ internal sealed partial class MlirPlainClasses
                 return missingDeclaredField != 0 && get_field(missingDeclaredField, c) is { optional: true, callbackSignature: not 0 }
                     ? new(name, initializer, missingField) : null;
             }
-            if (N(initializer).kind != NodeKind.FunctionValue) return null;
-            var target = MlirPlainClasses.InlineCallback(initializer, c, names, functionValues, incoming);
+            bool named = N(initializer) is { kind: NodeKind.Name, symbol: not 0 } reference &&
+                captures.RootFunctions.TryGetValue(reference.symbol, out _);
+            var target = named ? captures.RootFunctions[N(initializer).symbol]
+                : MlirPlainClasses.InlineCallback(initializer, c, names, functionValues, incoming);
             if (target.symbol == 0 || target.type == 0 ||
-                target.right != 0 || target.third != 0 || target.fourth != 0 || target.internal_continuation ||
+                target.right != 0 || target.third != 0 && (!named ||
+                    !is_text(get_token(N(target.third).token, c).text, "function prototype", c)) ||
+                target.fourth != 0 || target.internal_continuation ||
+                named && (incoming[initializer] != 1 || captures.WrittenFunctions.Contains(target.symbol) ||
+                    functionValues.Contains(target.symbol)) ||
                 captures.TypedClosures.ContainsKey(target.symbol) ||
                 captures.LoopClosureSnapshots.ContainsKey(target.symbol) ||
                 captures.VisitorStateCallbacks.Contains(target.symbol)) return null;
             int function = get_symbol(target.symbol, c).function;
-            if (function != N(initializer).left) return null;
+            if (named ? function == 0 || N(function).symbol != target.symbol : function != N(initializer).left)
+                return null;
             var returnKind = get_type(target.type, c).kind;
             int property = captures.Parents.at(initializer);
             int literal = property == 0 ? 0 : captures.Parents.at(property);
@@ -4565,6 +4572,35 @@ internal sealed partial class MlirPlainClasses
             captures.TypedCallbackTargets.Add(callback.CallbackSignature.symbol);
             if ((get_type(callback.CallbackSignatureType, c).flags & 1) != 0)
                 captures.VoidCallbackTargets.Add(callback.CallbackSignature.symbol);
+        }
+
+        foreach (var group in RecordLiterals.Values.SelectMany(fields => fields)
+            .Where(field => field.Initializer != 0 && field.CallbackSignature.symbol != 0 &&
+                N(field.Initializer).kind == NodeKind.Name)
+            .GroupBy(field => field.CallbackSignature.symbol))
+        {
+            int symbol = group.Key;
+            var initializers = group.Select(field => field.Initializer).ToHashSet();
+            if (!captures.RootFunctions.ContainsKey(symbol) || captures.WrittenFunctions.Contains(symbol) ||
+                !names[symbol].All(read => initializers.Contains(read) || DirectRootCall(read))) continue;
+            foreach (var field in group)
+            {
+                if (captures.NamedRecordCallbacks.TryGetValue(field.Initializer, out var previous))
+                {
+                    if (previous.symbol != field.CallbackSignature.symbol)
+                        throw new MlirTypedRejectionException("Dynamic code is disabled. A named callback has conflicting record layouts.");
+                }
+                else captures.NamedRecordCallbacks.Add(field.Initializer, field.CallbackSignature);
+            }
+            captures.Captured.Remove(symbol);
+            captures.ElidedRootCallbackValues.Add(symbol);
+        }
+
+        bool DirectRootCall(int read)
+        {
+            int parent = captures.Parents.at(read);
+            return incoming[read] == 1 && parent != 0 && incoming[parent] == 1 &&
+                N(parent) is { kind: NodeKind.Call, right: 0, third: 0, fourth: 0 } call && call.left == read;
         }
 
         void RegisterTupleRecordInputs()
