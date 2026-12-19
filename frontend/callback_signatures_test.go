@@ -18,6 +18,7 @@ interface Visitor {
   rest: (...values: number[]) => number;
   withThis: (this: Context, value: number) => void;
 }
+interface OtherVisitor { onValue?: (value: number) => void }
 `, func(b *irBuilder, file *ast.SourceFile) {
 		b.textIDs = map[string]int{}
 		b.typeIDs = map[*checker.Type]int{}
@@ -41,6 +42,13 @@ interface Visitor {
 		}
 		if fields["onValue"].optional == 0 {
 			t.Error("onValue lost its optional field marker")
+		}
+		otherID := b.typ(b.c.GetDeclaredTypeOfSymbol(file.Locals["OtherVisitor"]))
+		for field := b.types[otherID-1].fields; field != 0; field = b.fields[field-1].next {
+			entry := b.fields[field-1]
+			if b.texts[entry.name-1] == "onValue" && entry.callbackSignature != fields["onValue"].callbackSignature {
+				t.Error("equivalent callback fields received different signature IDs")
+			}
 		}
 		for _, name := range []string{"generic", "overloaded", "rest", "withThis"} {
 			if fields[name].callbackSignature != 0 {

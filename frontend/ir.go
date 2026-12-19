@@ -69,7 +69,7 @@ type irBuilder struct {
 	textIDs               map[string]int
 	types                 []irType
 	typeIDs               map[*checker.Type]int
-	callbackTypeIDs       map[*checker.Type]int
+	callbackSignatures    map[string]int
 	primitives            map[int]int
 	contextualShapes      map[string]int
 	fields                []irField
@@ -343,9 +343,6 @@ func (b *irBuilder) callbackSignature(t *checker.Type) int {
 	if len(signature.TypeParameters()) != 0 || signature.ThisParameter() != nil || signature.HasRestParameter() {
 		return 0
 	}
-	if id := b.callbackTypeIDs[t]; id != 0 {
-		return id
-	}
 	parameters := signature.Parameters()
 	if len(parameters) > 16 {
 		return 0
@@ -370,6 +367,16 @@ func (b *irBuilder) callbackSignature(t *checker.Type) int {
 	if !voidResult && (resultType == 0 || b.types[resultType-1].kind > 2) {
 		return 0
 	}
+	keyParts := make([]string, 0, len(types)+2)
+	keyParts = append(keyParts, strconv.Itoa(boolInt(voidResult)))
+	for _, typeID := range types {
+		keyParts = append(keyParts, strconv.Itoa(typeID))
+	}
+	keyParts = append(keyParts, strconv.Itoa(resultType))
+	key := strings.Join(keyParts, ":")
+	if id := b.callbackSignatures[key]; id != 0 {
+		return id
+	}
 	b.types = append(b.types, irType{kind: 10, element: resultType, flags: boolInt(voidResult)})
 	id := len(b.types)
 	last := 0
@@ -383,10 +390,10 @@ func (b *irBuilder) callbackSignature(t *checker.Type) int {
 		}
 		last = field
 	}
-	if b.callbackTypeIDs == nil {
-		b.callbackTypeIDs = map[*checker.Type]int{}
+	if b.callbackSignatures == nil {
+		b.callbackSignatures = map[string]int{}
 	}
-	b.callbackTypeIDs[t] = id
+	b.callbackSignatures[key] = id
 	return id
 }
 
