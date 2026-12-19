@@ -2862,9 +2862,6 @@ internal sealed partial class MlirPlainClasses
             var checkedArrays = new Dictionary<int, ArrayField>();
             if (helperParameters.Keys.Any(payloadBindings.ContainsKey)) return;
             var memberInvocations = calls.Keys.Concat(getterReads.Keys).Concat(constructorHelperCalls);
-            foreach (var (name, callback) in callbackFields)
-            {
-                if (callback.Store == 0 || callback.Optional && !presentCallbackFields.Contains(name)) continue;
             if (nominal)
                 foreach (var ((_, name), link) in linked.Fields.Where(entry =>
                     entry.Key.Class == nominalSymbol && (entry.Value.Field.Initializer == 0 ||

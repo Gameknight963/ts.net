@@ -19,6 +19,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
     readonly Dictionary<int, Node> functions = [];
     readonly HashSet<int> adapters = [];
     readonly HashSet<int> compatibilityBooleanParameters = [];
+    readonly HashSet<int> voidBodies = [];
     readonly MlirCapturePlan captures = MlirCapturePlan.Create(compiler, typedModuleStorage: noDynamic, classVariants: classVariants);
     readonly HashSet<int> numericCells = [];
     readonly Dictionary<int, PrivateClassArrayPlan> packedArrays = [];
@@ -56,6 +57,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         PlanConstantCaptures();
         PlanLoopConstReads();
         PlanNumberFieldMethods();
+        PlanPrivateMethodCalls();
         PlanDirectClassConstruction();
         PlanIntegerLoops();
         PlanClrListCapacities();
@@ -1167,6 +1169,14 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             for (int i = 0; i < arguments.Length; i++)
                 if (arguments[i].Addition is {} addition) arguments[i] = Convert(arguments[i], "!tsnet.value", addition.Source);
             Operation($"func.call @{helper}({string.Join(", ", arguments.Select(v => v.Name))}) : ({string.Join(", ", arguments.Select(v => v.Type))}) -> ()");
+        }
+        Value CallFunctionBody(Node target, Value[] arguments, bool discardResult = false)
+        {
+            string name = owner.FunctionName(target);
+            if (!owner.voidBodies.Contains(target.symbol))
+                return Call(name, owner.AbiType(target), arguments);
+            Effect(name, arguments);
+            return discardResult ? new("", "void") : Undefined();
         }
         readonly record struct Reference(Value Receiver, Value Key, bool Numeric, bool Private = false);
         Reference PropertyReference(Node node, Value? capturedReceiver = null, bool deferLengthCheck = false)
@@ -3910,11 +3920,12 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                             return InvokeResult(callable, null, n.children, n);
                         }
                         if (TryCollectionForEach(id, target, n, out var collected)) return collected;
+                        if (TryDirectPrivateCall(n, target, discardResult, out var privateResult)) return privateResult;
                         if (il_collection_set_call(id, C)) return CollectionNumberPair(PropertyReference(target), n);
                         return RuntimeMethodCall(PropertyReference(target), n.children, n);
                     }
                     return TryForwardedCall(n, callee, () => EmitDirectCall(n, callee), out var forwarded)
-                        ? forwarded : EmitDirectCall(n, callee);
+                        ? forwarded : EmitDirectCall(n, callee, discardResult);
                 }
                 case NodeKind.Property:
                     if (owner.captures.AbsentOptionReads.Contains(id)) return Undefined();
@@ -3975,7 +3986,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 default: throw Error(n, "Unsupported expression " + n.kind);
             }
         }
-        Value EmitDirectCall(Node n, Node callee, Value? closure = null)
+        Value EmitDirectCall(Node n, Node callee, bool discardResult = false, Value? closure = null)
         {
             var parameters = owner.SourceParameters(callee).ToArray();
             var inputIds = new List<int>();
@@ -4026,8 +4037,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 Effect(owner.FunctionName(callee), arguments.ToArray());
                 return new("", "void", Missing: voidFunction);
             }
-            string resultType = owner.AbiType(callee);
-            var result = Unpack(Call(owner.FunctionName(callee), resultType, arguments.ToArray()));
+            var result = Unpack(CallFunctionBody(callee, arguments.ToArray(), discardResult));
             if (result.Type != "!tsnet.value") return result;
             // Type parameters use the general ABI. Concrete numeric and
             // boolean instantiations use the ordinary checked boundary.
@@ -4099,6 +4109,15 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 return StringFallbackArgument(id);
             var value = id == 0 ? Undefined() : Expression(id);
             return owner.captures.StringOrRegExpParameters.Contains(parameter.symbol) ? PackStringOrRegExp(value, N(id)) : value;
+        }
+        Value CheckedArgument(Value argument, Node parameter)
+        {
+            string type = owner.ParameterType(parameter);
+            // An erased caller can pass null or another value that the
+            // optional string ABI cannot carry through to the body.
+            if (!owner.NoDynamic && type == "!tsnet.optional_string")
+                throw new MlirStringRepresentationException("Callable string parameters need general value storage");
+            return type == "!tsnet.value" ? argument : Call("__tsnet_checked_" + ScalarTag(type), type, argument);
         }
         void Statement(int id)
         {

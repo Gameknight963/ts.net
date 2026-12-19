@@ -125,7 +125,7 @@ internal sealed partial class MlirPlainClasses
 
     sealed class RecordBinding(MlirLexicalBinding lexical = null, int result = 0, RecordList list = null,
         OptionalRecordParameter optional = null, bool allReturnsPresent = false, bool hasDefault = false,
-        bool recursiveListElements = false, bool nestedRecord = false)
+        bool recursiveListElements = false, bool nestedRecord = false, int recordType = 0)
     {
         internal readonly MlirLexicalBinding Lexical = lexical;
         internal readonly int Result = result;
@@ -135,6 +135,7 @@ internal sealed partial class MlirPlainClasses
         internal readonly bool HasDefault = hasDefault;
         internal readonly bool RecursiveListElements = recursiveListElements;
         internal readonly bool NestedRecord = nestedRecord;
+        internal readonly int RecordType = recordType;
         internal readonly List<RecordBinding> Connected = [];
         internal readonly List<RecordBinding> ValueInputs = [];
         internal readonly Dictionary<int, Field[]> Literals = list?.Records ?? [];
