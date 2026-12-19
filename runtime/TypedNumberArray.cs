@@ -270,6 +270,10 @@ public sealed class TypedNumberArray
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static int ReadBits(TypedNumberArray array, double? key) =>
+        Js.ToInt32(Read(array, key).GetValueOrDefault());
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void Write(TypedNumberArray array, double? key, double? value)
     {
         if (key is not double number)

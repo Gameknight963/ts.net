@@ -29,17 +29,20 @@ struct FoldUint32BitwiseReads final : PassWrapper<FoldUint32BitwiseReads, Operat
     FoldUint32BitwiseReads(const FoldUint32BitwiseReads &other) : PassWrapper(other) {}
     Option<bool> trustedBindings{*this, "trusted-bindings",
         llvm::cl::desc("Use the built-in Uint32Array read and ToInt32 semantics"), llvm::cl::init(false)};
+    Option<bool> trustedNumericBindings{*this, "trusted-numeric-bindings",
+        llvm::cl::desc("Use the built-in number array read and ToInt32 semantics"), llvm::cl::init(false)};
     StringRef getArgument() const override { return "tsnet-fold-uint32-bitwise-reads"; }
     StringRef getDescription() const override {
-        return "Keep Uint32Array reads as integer bits when only bitwise results are observed";
+        return "Keep typed array reads as integer bits when only bitwise results are observed";
     }
 
     void runOnOperation() override {
-        if (!trustedBindings) return;
+        if (!trustedBindings && !trustedNumericBindings) return;
         auto module = getOperation();
         auto *context = &getContext();
         auto array = tsnet::Uint32ArrayType::get(context);
         auto number = tsnet::NumberType::get(context);
+        auto numericArray = tsnet::NumericArrayType::get(context);
         auto f64 = Float64Type::get(context);
         auto i32 = IntegerType::get(context, 32);
         auto toInt32 = FunctionType::get(context, {f64}, {i32});
@@ -47,22 +50,26 @@ struct FoldUint32BitwiseReads final : PassWrapper<FoldUint32BitwiseReads, Operat
         struct ReadKind {
             StringRef name;
             StringRef bitsName;
+            Type array;
             Type key;
         };
-        ReadKind kinds[] = {
-            {"__tsnet_read_uint32_array", "__tsnet_read_uint32_bits", f64},
-            {"__tsnet_read_uint32_array_at", "__tsnet_read_uint32_bits_at", i32},
-        };
+        SmallVector<ReadKind> kinds;
+        if (trustedBindings) {
+            kinds.push_back({"__tsnet_read_uint32_array", "__tsnet_read_uint32_bits", array, f64});
+            kinds.push_back({"__tsnet_read_uint32_array_at", "__tsnet_read_uint32_bits_at", array, i32});
+        }
+        if (trustedNumericBindings)
+            kinds.push_back({"__tsnet_read_numeric_array", "__tsnet_read_numeric_bits", numericArray, number});
         SmallVector<BitwiseRead> matched;
         module.walk([&](func::CallOp read) {
             if (read.getNumResults() != 1 || read.getNumOperands() != 2) return;
             func::FuncOp bits;
             for (auto kind : kinds) {
                 if (!intrinsic(read, kind.name,
-                    FunctionType::get(context, {array, kind.key}, {number}))) continue;
+                    FunctionType::get(context, {kind.array, kind.key}, {number}))) continue;
                 auto target = module.lookupSymbol<func::FuncOp>(kind.bitsName);
                 if (target && target.isPrivate() && target.isExternal() &&
-                    target.getFunctionType() == FunctionType::get(context, {array, kind.key}, {i32}))
+                    target.getFunctionType() == FunctionType::get(context, {kind.array, kind.key}, {i32}))
                     bits = target;
                 break;
             }

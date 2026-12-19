@@ -91,9 +91,9 @@ public sealed class MlirSession : IDisposable
             MlirAssemblyEmitter.Emit(module, assemblyName, bindings, entryFunction, useRuntimeEntry, noDynamic,
                 optimizeStops: pipeline == TypedDefaultPipeline);
 
-        bool RuntimeBinding(string symbol, string method) =>
+        bool RuntimeBinding(string symbol, string method, string type = "Js") =>
             bindings != null && bindings.TryGetValue(symbol, out var binding) &&
-            binding == new MlirExternalBinding("Tsnet.Runtime", "", "Js", method);
+            binding == new MlirExternalBinding("Tsnet.Runtime", "", type, method);
         // A caller of the managed bridge can bind the same external symbol to
         // different code. The built-in pipelines may only combine these calls
         // when the assembly will use the corresponding runtime methods.
@@ -115,7 +115,12 @@ public sealed class MlirSession : IDisposable
             RuntimeBinding("__tsnet_read_uint32_array_at", "MlirReadUint32ArrayAt") &&
             RuntimeBinding("__tsnet_read_uint32_bits", "MlirReadUint32Bits") &&
             RuntimeBinding("__tsnet_read_uint32_bits_at", "MlirReadUint32BitsAt");
-        string bitwiseReadPass = bitwiseReads ? ",tsnet-fold-uint32-bitwise-reads{trusted-bindings=true}," : ",";
+        bool numericBitwiseReads = RuntimeBinding("__tsnet_int32", "ToInt32") &&
+            RuntimeBinding("__tsnet_read_numeric_array", "Read", "TypedNumberArray") &&
+            RuntimeBinding("__tsnet_read_numeric_bits", "ReadBits", "TypedNumberArray");
+        string bitwiseReadPass = bitwiseReads || numericBitwiseReads
+            ? $",tsnet-fold-uint32-bitwise-reads{{trusted-bindings={Flag(bitwiseReads)} trusted-numeric-bindings={Flag(numericBitwiseReads)}}},"
+            : ",";
         static string Flag(bool enabled) => enabled ? "true" : "false";
         MlirModuleSnapshot OptimizeForBindings(string passes) => OptimizeSnapshot(source,
             passes.Replace(",tsnet-string-scans,", scanPass, StringComparison.Ordinal)
