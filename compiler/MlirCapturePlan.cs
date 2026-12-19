@@ -516,6 +516,7 @@ internal sealed partial class MlirCapturePlan
                 throw new MlirTypedRejectionException("Dynamic code is disabled. A nested predicate needs a closed typed string callback.");
             result.PlainClasses.FinishRecordPredicateCaptures(c, result);
             result.PlanBoundedStringArrayReads(c);
+            result.PlanDefinedStringAccumulators(c);
             result.TrimLocalArrowCaptures(c);
             result.PlanScheduledCallbackState(c);
             result.ValidateRequiredLocalRecordCalls();

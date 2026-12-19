@@ -335,6 +335,47 @@ internal sealed partial class MlirCapturePlan
     internal readonly HashSet<int> BoundedStringArrayReads = [];
     internal readonly HashSet<int> DefinedStringReadLocals = [];
 
+    void PlanDefinedStringAccumulators(Compiler c)
+    {
+        Node N(int id) => id == 0 ? default : get_node(id, c);
+        var incoming = MlirPlainClasses.RecordIncomingEdges(c);
+        var names = Enumerable.Range(1, c.node_store.count())
+            .Where(id => N(id).kind == NodeKind.Name).ToLookup(id => N(id).symbol);
+        if (names.SelectMany(group => group).Any(id => is_text(N(id).name, "eval", c))) return;
+        var declarations = Declarations.Values.ToLookup(binding => binding.Storage.symbol);
+        foreach (var (id, binding) in Declarations)
+        {
+            var local = binding.Source;
+            int symbol = local.symbol;
+            if (binding.Scope <= 0 || binding.IsParameter || binding.IsVar ||
+                local is not { kind: NodeKind.Variable, constant: false, left: not 0, right: 0,
+                    third: 0, fourth: 0, children: 0, type: not 0 } ||
+                N(local.left) is not { kind: NodeKind.String, left: 0, right: 0, third: 0,
+                    fourth: 0, children: 0 } ||
+                get_type(local.type, c).kind != TypeKind.String || incoming[id] != 1 ||
+                incoming[local.left] != 1 || declarations[symbol].Count() != 1 ||
+                Captured.Contains(symbol) || BindingAlreadyTyped(symbol) ||
+                StringOrByteViewLocals.Contains(symbol) ||
+                ClosedScalarLocals.TryGetValue(symbol, out string storage) && storage != "!tsnet.string")
+                continue;
+            int owner = scalar_owner(id, Parents, c);
+            if (owner == 0 || !names[symbol].Any() || !names[symbol].All(AllowedUse)) continue;
+            DefinedStringReadLocals.Add(symbol);
+
+            bool AllowedUse(int read)
+            {
+                if (incoming[read] != 1 || scalar_owner(read, Parents, c) != owner ||
+                    !BindingPrecedes(id, read, incoming, c)) return false;
+                int parent = Parents.at(read);
+                var use = N(parent);
+                if (use.kind == NodeKind.Assign && use.left == read)
+                    return incoming[parent] == 1 && is_text(get_token(use.token, c).text, "+=", c) &&
+                        use.right != 0 && get_type(N(use.right).type, c).kind == TypeKind.String;
+                return MlirPlainClasses.ReadOnlyUse(read, c, Parents);
+            }
+        }
+    }
+
     void PlanBoundedStringArrayReads(Compiler c)
     {
         if (!TypedArrayBindings.ContainsValue(StringArrayStorage)) return;
