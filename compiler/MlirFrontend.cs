@@ -4417,6 +4417,13 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                             var bound = Instruction($"arith.fptosi {length.Name} : f64 to i32", "i32");
                             EmitIntegerLoop(n, induction.Symbol, bound, check, body, increment, done, before);
                             emitted = true;
+                        } else if (owner.stringLengthIntegerLoops.Contains(id) && initialized.Contains(limit.symbol)) {
+                            // A const snapshot of a typed string length is already
+                            // an integer, even if the string binding later changes.
+                            var length = NumericValue(Expression(induction.Limit), limit);
+                            var bound = Instruction($"arith.fptosi {length.Name} : f64 to i32", "i32");
+                            EmitIntegerLoop(n, induction.Symbol, bound, check, body, increment, done, before);
+                            emitted = true;
                         } else if (initialized.Contains(limit.symbol)) {
                             EmitGuardedIntegerLoop(id, n, induction.Symbol, induction.Limit, done, increment, before);
                         }

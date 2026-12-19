@@ -5,6 +5,7 @@ namespace Tsnet.Compiler;
 internal sealed partial class MlirFrontend
 {
     readonly Dictionary<int, (int Symbol, int Limit)> integerLoops = [];
+    readonly HashSet<int> stringLengthIntegerLoops = [];
 
     void PlanIntegerLoops()
     {
@@ -19,9 +20,10 @@ internal sealed partial class MlirFrontend
             var condition = get_node(node.right, compiler);
             if (condition.kind != NodeKind.Binary || condition.right == 0) continue;
             var upper = get_node(condition.right, compiler);
+            bool stringLengthBound = FixedStringLengthSnapshot(upper);
             if (upper.kind == NodeKind.Number) {
                 if (!il_int_result(condition.right, compiler) || number(get_token(upper.token, compiler).text, compiler) < 0) continue;
-            } else if (!FixedArrayLength(upper)) {
+            } else if (!FixedArrayLength(upper) && !stringLengthBound) {
                 if (upper.kind != NodeKind.Name || !captures.Bindings.TryGetValue(upper.symbol, out var limit) ||
                     !limit.Storage.constant || limit.IsVar || limit.IsParameter || captures.Captured.Contains(upper.symbol) ||
                     StorageType(limit.Storage) != "f64") continue;
@@ -46,6 +48,7 @@ internal sealed partial class MlirFrontend
                 continue;
             }
             integerLoops.Add(id, (symbol, condition.right));
+            if (stringLengthBound) stringLengthIntegerLoops.Add(id);
             if (upper.kind == NodeKind.Property) {
                 int receiver = get_node(upper.left, compiler).symbol;
                 if (captures.Bindings[receiver].IsParameter) arrayParameters.Add(receiver);
@@ -99,6 +102,23 @@ internal sealed partial class MlirFrontend
             if (invalid.Contains(candidate.Symbol) ||
                 limit.kind == NodeKind.Property && reassignedArrays.Contains(get_node(limit.left, compiler).symbol))
                 integerLoops.Remove(id);
+        }
+
+        bool FixedStringLengthSnapshot(Node upper)
+        {
+            if (!NoDynamic || upper is not { kind: NodeKind.Name, symbol: not 0 } ||
+                !captures.Bindings.TryGetValue(upper.symbol, out var bound) ||
+                bound.IsVar || bound.IsParameter || !bound.Source.constant ||
+                captures.Captured.Contains(upper.symbol) || captures.LocalArrowCells.ContainsKey(upper.symbol) ||
+                captures.Declarations.Values.Count(binding => binding.Storage.symbol == upper.symbol) != 1 ||
+                StorageType(bound.Storage) != "f64" || bound.Source.left == 0)
+                return false;
+            var length = get_node(bound.Source.left, compiler);
+            if (length is not { kind: NodeKind.Property, left: not 0, right: 0, third: 0, fourth: 0, children: 0 } ||
+                !is_text(length.name, text_length, compiler)) return false;
+            var receiver = get_node(length.left, compiler);
+            return receiver.type != 0 && get_type(receiver.type, compiler).kind == TypeKind.String &&
+                StorageType(receiver) == "!tsnet.string";
         }
 
         bool FixedArrayLength(Node upper)
