@@ -34,6 +34,7 @@ internal sealed partial class MlirPlainClasses
     internal readonly HashSet<int> RecordListSearches = [];
     internal readonly HashSet<int> RecordListIterations = [];
     internal readonly Dictionary<int, Field> RecursiveFieldDeletes = [];
+    internal readonly HashSet<int> AbsentOptionalCallbackCalls = [];
 
     static int OptionalRecordScalarMember(Node chain, Compiler c, int[] incoming) =>
         chain is { kind: NodeKind.OptionalChain, constant: false, children: not 0, right: 0, third: 0, fourth: 0 } &&
@@ -2526,6 +2527,7 @@ internal sealed partial class MlirPlainClasses
         ConnectSourceListWrites();
         ResolveNestedFieldLayouts();
         var linkedUses = new Dictionary<RecordBinding, LinkedRecordUses>();
+        var pendingAbsentCallbackCalls = new Dictionary<RecordBinding, int[]>();
         bool? exposesObjectPrototype = null;
         foreach (var component in LayoutOrder())
         {
@@ -2812,6 +2814,50 @@ internal sealed partial class MlirPlainClasses
                 })
                 .Where(type => type != 0 && get_type(type, c).kind == TypeKind.Shape)
                 .Distinct().ToArray();
+            var absentCallbackCalls = new List<int>();
+            if (literals.Length != 0 && declaredRecordTypes.Length != 0 && sourceInputs.Length == 0 &&
+                copies == null && assignments.Length == 0 &&
+                component.All(binding => binding.Deletes.Count == 0 && binding.ComputedAssignments.Count == 0 &&
+                    !binding.HasOtherValueInput && !binding.HasUntrackedMissingInput && !binding.HasNullInput &&
+                    !binding.HasMissingInput && !binding.MayReceiveMissingRecord) &&
+                literals.All(literal => !PrototypeCreations.ContainsKey(literal.Key) && N(literal.Key) is
+                    { kind: NodeKind.Object, left: 0, right: 0, third: 0, fourth: 0, constant: false }) &&
+                !(exposesObjectPrototype ??= MlirCapturePlan.MayExposeObjectPrototype(c)))
+            {
+                foreach (var group in reads.GroupBy(read => RecordReadName(N(read), c)))
+                {
+                    int name = group.Key;
+                    if (name == 0 || optionalFields.ContainsKey(name) ||
+                        InheritedObjectProperty(name, c) ||
+                        literals.Any(literal => literal.Value.Any(field => field.Name == name)) ||
+                        declaredRecordTypes.Any(type =>
+                        {
+                            int member = field(type, name, c);
+                            return member == 0 || !get_field(member, c).optional ||
+                                get_field(member, c).callbackSignature == 0;
+                        })) continue;
+                    var calls = new List<int>();
+                    foreach (int read in group)
+                    {
+                        int call = captures.Parents.at(read);
+                        if (incoming[call] != 1 || N(call) is not
+                            { kind: NodeKind.OptionalChain, left: var callee, children: not 0,
+                                constant: false, right: 0, third: 0, fourth: 0 } chain ||
+                            callee != read || N(chain.children) is not
+                            { kind: NodeKind.ChainCall, constant: true, next: 0 } ||
+                            !IsDiscardedExpression(call, c, captures, incoming))
+                        {
+                            calls.Clear();
+                            break;
+                        }
+                        calls.Add(call);
+                    }
+                    if (calls.Count != group.Count())
+                        continue;
+                    optionalFields.Add(name, new(name, 0, "i1"));
+                    absentCallbackCalls.AddRange(calls);
+                }
+            }
             // Different TypeScript views can share a CLR class when their declared
             // fields have the same storage, including edges back to the same tree.
             bool SharedRecursiveShape(int left, int right, HashSet<(int, int)> compared)
@@ -3178,6 +3224,8 @@ internal sealed partial class MlirPlainClasses
                         ? fieldsFromSource.Select(source => layout.First(field => field.Name == source.Name)).ToArray()
                         : fieldsFromSource);
             layouts.Add(root, layout);
+            if (absentCallbackCalls.Count != 0)
+                pendingAbsentCallbackCalls.Add(root, absentCallbackCalls.ToArray());
             if (links != null) linkedUses.Add(root, links);
             if (droppedFields)
                 foreach (var (id, literalFields) in literals) projectedLiterals.Add(id, literalFields);
@@ -3443,6 +3491,9 @@ internal sealed partial class MlirPlainClasses
                     changed |= layouts.Remove(root);
         }
         while (changed);
+
+        foreach (var (root, calls) in pendingAbsentCallbackCalls)
+            if (layouts.ContainsKey(root)) AbsentOptionalCallbackCalls.UnionWith(calls);
 
         var linkedComparisonOperands = new Dictionary<int, Field[]>();
         foreach (var (root, links) in linkedUses)

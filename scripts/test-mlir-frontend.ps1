@@ -636,6 +636,7 @@ try {
         'mlir-primitive-tree-object-producer',
         'mlir-typed-callback-optional-behavior',
         'mlir-typed-callback-missing-lazy',
+        'mlir-typed-callback-mixed-origins',
         'mlir-typed-finally','mlir-typed-finally-replaces-return',
         'mlir-typed-class-list-arguments','mlir-typed-class-list-arguments-other-source',
         'mlir-typed-class-list-record-producers',
@@ -793,7 +794,7 @@ try {
                 'mlir-recursive-deleted-parent-own-keys',
                 'mlir-primitive-tree-object-producer',
                 'mlir-typed-callback-optional-behavior',
-                'mlir-typed-callback-missing-lazy',
+                'mlir-typed-callback-mixed-origins',
                 'mlir-typed-recursive-queue-wrong-result',
                 'mlir-typed-finally-replaces-return',
                 'mlir-typed-guarded-mutable-records-missing',
@@ -878,6 +879,19 @@ try {
         }
         dotnet compiler/bin/Release/net10.0/tsnetc.dll @options --emit-mlir "$directory/selected.mlir" $source "$directory/App.dll"
         if($LASTEXITCODE){throw "Typed or compatibility compilation failed: $fixture"}
+        if($fixture -eq 'mlir-typed-callback-missing-lazy'){
+            $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
+            $method=[regex]::Match($typedOutput,'(?ms)^  func.func (?:private )?@invoke_f\d+\(.*?^  \}').Value
+            if(!$method.Contains('!tsnet.clr_record<') -or
+                !$method.Contains('"tsnet.clr_record_read"(') -or
+                $method -match 'call @argument_f\d+|call @__tsnet_call|call @__tsnet_index_get'){
+                throw 'Expected the closed missing callback to skip its argument in typed code'
+            }
+            dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
+            if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
+                throw 'Default and no-dynamic compilation emitted different missing-callback code'
+            }
+        }
         if($fixture -eq 'mlir-typed-record-predicate-scalar-captures'){
             $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
             dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"

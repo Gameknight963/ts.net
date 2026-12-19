@@ -3208,6 +3208,11 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     return InvokeResult(target, receiver, n.children, n);
                 }
                 case NodeKind.OptionalChain:
+                    if (owner.captures.PlainClasses.AbsentOptionalCallbackCalls.Contains(id))
+                    {
+                        Expression(n.left);
+                        return Undefined();
+                    }
                     if (owner.captures.PlainClasses.RecordListAtReads.TryGetValue(id, out var optionalListAt))
                         return ReadRecordListAt(n, optionalListAt);
                     if (owner.captures.PlainClasses.OptionalRecordScalarReads.TryGetValue(id, out var optionalField))
