@@ -69,3 +69,14 @@ function sumChangingFrame(count: number): number {
     return total;
 }
 console.log(sumChangingFrame(0), sumChangingFrame(3), sumChangingFrame(3));
+
+function adjust(value: number, by: number): number {
+    if (value > 10) return value + by;
+    return value - by;
+}
+function echo(value: number): number { return value; }
+const empty: number[] = [];
+const callAdjust: any = adjust;
+console.log(adjust(13, 2), adjust(7, 2), Object.is(adjust(-0, 0), -0));
+console.log(echo(empty[0]), adjust(empty[0], 2), adjust(13, empty[0]), adjust(NaN, 2));
+console.log(callAdjust(13), callAdjust());

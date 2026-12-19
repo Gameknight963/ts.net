@@ -37,6 +37,7 @@ public static class NumberResultFunctions
     internal static void Check()
     {
         CheckIntegerWorkers();
+        CheckDoubleWorkers();
         const string source = """
             module {
               func.func private @record(!tsnet.value,!tsnet.value,!tsnet.number) -> !tsnet.number
@@ -162,6 +163,62 @@ public static class NumberResultFunctions
             }
         }
         Console.WriteLine("PASS typed numeric callback results, cached adapters, nullable values and exact general fallbacks");
+    }
+
+    static void CheckDoubleWorkers()
+    {
+        const string source = """
+            module {
+              func.func @adjust(%environment: !tsnet.value, %number: !tsnet.number) -> !tsnet.number {
+                %value = "tsnet.number_payload"(%number) : (!tsnet.number) -> f64
+                %present = "tsnet.number_defined"(%number) : (!tsnet.number) -> i1
+                %ten = arith.constant 10.0 : f64
+                %above = arith.cmpf ogt, %value, %ten : f64
+                %subtract = arith.andi %above, %present : i1
+                cf.cond_br %subtract, ^change, ^keep
+              ^change:
+                %two = arith.constant 2.0 : f64
+                %difference = arith.subf %value, %two : f64
+                %true = arith.constant true
+                %result = "tsnet.number_pack"(%difference, %true) : (f64, i1) -> !tsnet.number
+                return %result : !tsnet.number
+              ^keep:
+                return %number : !tsnet.number
+              }
+              func.func @present(%environment: !tsnet.value, %value: f64) -> !tsnet.number {
+                %true = arith.constant true
+                %number = "tsnet.number_pack"(%value, %true) : (f64, i1) -> !tsnet.number
+                %result = func.call @adjust(%environment, %number) : (!tsnet.value, !tsnet.number) -> !tsnet.number
+                return %result : !tsnet.number
+              }
+              func.func @maybe(%environment: !tsnet.value, %value: !tsnet.number) -> !tsnet.number {
+                %result = func.call @adjust(%environment, %value) : (!tsnet.value, !tsnet.number) -> !tsnet.number
+                return %result : !tsnet.number
+              }
+            }
+            """;
+        using var session = new MlirSession();
+        const string pipeline = "builtin.module(tsnet-integer-results,canonicalize)";
+        string specialized = session.Optimize(source, pipeline);
+        Require(specialized.Contains("func.func private @adjust_f64(%arg0: f64) -> f64") &&
+            specialized.Contains("call @adjust_f64(") && specialized.Contains("call @adjust(") &&
+            session.Optimize(specialized, pipeline) == specialized, "Present number calls lost their specialized or nullable entry");
+
+        var context = new AssemblyLoadContext("double workers", isCollectible: true);
+        try {
+            var program = context.LoadFromStream(new MemoryStream(session.CompileAssembly(source, "DoubleWorkers", pipeline: pipeline)))
+                .GetType("Program", true)!;
+            var present = program.GetMethod("present")!.CreateDelegate<Func<object, double, double?>>();
+            var maybe = program.GetMethod("maybe")!.CreateDelegate<Func<object, double?, double?>>();
+            object environment = new();
+            Require(present(environment, 13) == 11 && present(environment, 7) == 7 &&
+                present(environment, double.PositiveInfinity) == double.PositiveInfinity &&
+                double.IsNaN(present(environment, double.NaN)!.Value) &&
+                BitConverter.DoubleToInt64Bits(present(environment, -0d)!.Value) == long.MinValue &&
+                maybe(environment, null) is null && maybe(environment, 13) == 11,
+                "Double worker changed a result or lost undefined");
+        } finally { context.Unload(); }
+        Console.WriteLine("PASS ordinary double calls and nullable number fallbacks");
     }
 
     static void CheckIntegerWorkers()
