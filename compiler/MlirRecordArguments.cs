@@ -1401,6 +1401,21 @@ internal sealed partial class MlirPlainClasses
                 return missingDeclaredField != 0 && get_field(missingDeclaredField, c) is { optional: true, callbackSignature: not 0 }
                     ? new(name, initializer, missingField) : null;
             }
+            int property = captures.Parents.at(initializer);
+            int literal = property == 0 ? 0 : captures.Parents.at(property);
+            int declaredField = literal != 0 && N(literal) is { kind: NodeKind.Object, type: not 0 } objectLiteral
+                ? CompilerFunctions.field(objectLiteral.type, name, c) : 0;
+            int signatureType = declaredField == 0 ? 0 : get_field(declaredField, c).callbackSignature;
+            var target = CallbackTarget(initializer, signatureType);
+            if (target.symbol == 0) return null;
+            if (signatureType != 0) provisionalCallbackTargets.Add(target.symbol);
+            return new(name, initializer, "!tsnet.clr_delegate", CallbackSignature: target)
+                { CallbackSignatureType = signatureType };
+        }
+
+        Node CallbackTarget(int initializer, int signatureType)
+        {
+            if (initializer == 0) return default;
             bool named = N(initializer) is { kind: NodeKind.Name, symbol: not 0 } reference &&
                 captures.RootFunctions.TryGetValue(reference.symbol, out _);
             var target = named ? captures.RootFunctions[N(initializer).symbol]
@@ -1413,38 +1428,33 @@ internal sealed partial class MlirPlainClasses
                     functionValues.Contains(target.symbol)) ||
                 captures.TypedClosures.ContainsKey(target.symbol) ||
                 captures.LoopClosureSnapshots.ContainsKey(target.symbol) ||
-                captures.VisitorStateCallbacks.Contains(target.symbol)) return null;
+                captures.VisitorStateCallbacks.Contains(target.symbol)) return default;
             int function = get_symbol(target.symbol, c).function;
             if (named ? function == 0 || N(function).symbol != target.symbol : function != N(initializer).left)
-                return null;
+                return default;
             var returnKind = get_type(target.type, c).kind;
-            int property = captures.Parents.at(initializer);
-            int literal = property == 0 ? 0 : captures.Parents.at(property);
-            int declaredField = literal != 0 && N(literal) is { kind: NodeKind.Object, type: not 0 } objectLiteral
-                ? CompilerFunctions.field(objectLiteral.type, name, c) : 0;
-            int signatureType = declaredField == 0 ? 0 : get_field(declaredField, c).callbackSignature;
             if (signatureType != 0)
             {
                 var signature = get_type(signatureType, c);
-                if (signature.kind != TypeKind.CallbackSignature) return null;
+                if (signature.kind != TypeKind.CallbackSignature) return default;
                 var declaredReturn = (signature.flags & 1) != 0 ? TypeKind.Void : get_type(signature.element, c).kind;
                 bool hasValueReturn = MlirPlainClasses.ValueReturningFunctions(c, captures).Contains(function);
                 if (declaredReturn == TypeKind.Void
                     ? returnKind is not (TypeKind.Void or TypeKind.Any) || hasValueReturn
-                    : returnKind != declaredReturn) return null;
+                    : returnKind != declaredReturn) return default;
                 var targetParameters = MlirPlainClasses.CallbackNodes(c, target.children).ToArray();
                 int declaredParameter = signature.fields;
                 for (int index = 0; index < targetParameters.Length; index++)
                 {
                     if (declaredParameter == 0 || N(targetParameters[index]).type == 0 ||
                         get_type(N(targetParameters[index]).type, c).kind != get_type(get_field(declaredParameter, c).type, c).kind)
-                        return null;
+                        return default;
                     declaredParameter = get_field(declaredParameter, c).next;
                 }
-                if (declaredParameter != 0) return null;
+                if (declaredParameter != 0) return default;
             }
             else if (returnKind != TypeKind.Void &&
-                (returnKind != TypeKind.Any || MlirPlainClasses.ValueReturningFunctions(c, captures).Contains(function))) return null;
+                (returnKind != TypeKind.Any || MlirPlainClasses.ValueReturningFunctions(c, captures).Contains(function))) return default;
             // The callback layout is provisional. The later closure pass must
             // prove every outer capture and call site before this delegate field
             // can be emitted; rejecting captures here would hide the callback
@@ -1454,14 +1464,9 @@ internal sealed partial class MlirPlainClasses
                 var formal = N(parameter);
                 if (formal.constant || formal.third != 0 || !OrdinaryForwardingParameter(formal) ||
                     formal.type == 0 || get_type(formal.type, c).kind is TypeKind.Any or TypeKind.Unknown or TypeKind.Void)
-                    return null;
+                    return default;
             }
-            if (signatureType != 0)
-            {
-                provisionalCallbackTargets.Add(target.symbol);
-            }
-            return new(name, initializer, "!tsnet.clr_delegate", CallbackSignature: target)
-                { CallbackSignatureType = signatureType };
+            return target;
         }
 
         string RecordListFieldStorage(int id, RecordBinding ownerBinding)
@@ -2347,6 +2352,9 @@ internal sealed partial class MlirPlainClasses
             if (!fields.TryGetValue(N(write.left).name, out var field)) return false;
             if (NumericRecordFieldUpdate(write))
                 return field.Storage is "f64" or "!tsnet.number";
+            if (field.Storage == "!tsnet.clr_delegate")
+                return field.CallbackSignatureType != 0 && N(write.right).kind == NodeKind.FunctionValue &&
+                    CallbackTarget(write.right, field.CallbackSignatureType).symbol != 0;
             if (field.Storage is "!tsnet.string" or "!tsnet.optional_string" &&
                 captures.RegExpReplacementsNeedingStringFields.ContainsKey(write.right)) return true;
             var value = N(write.right);
@@ -4200,7 +4208,6 @@ internal sealed partial class MlirPlainClasses
                             !IsDiscardedExpression(call, c, captures, incoming) ||
                         Nodes(arguments).Any(argument => N(argument).kind == NodeKind.Spread) ||
                         Nodes(arguments).Count() != Nodes(target.children).Count() ||
-                        binding.Assignments.Any(id => N(N(id).left).name == field.Name) ||
                         binding.Deletes.Any(id => RecordReadName(N(N(id).left), c) == field.Name) ||
                         binding.Literals.Values.Any(fields => !fields.Any(value => value.Name == field.Name &&
                             (field.CallbackSignatureType != 0
@@ -4238,6 +4245,15 @@ internal sealed partial class MlirPlainClasses
                 var write = N(id);
                 var field = layout.First(field => field.Name == N(write.left).name);
                 Writes.Add(id, field);
+                if (field.Storage == "!tsnet.clr_delegate")
+                {
+                    var replacement = CallbackTarget(write.right, field.CallbackSignatureType);
+                    if (replacement.symbol == 0)
+                        throw new MlirTypedRejectionException("Dynamic code is disabled. A callback field needs a compatible delegate.");
+                    captures.TypedCallbackTargets.Add(replacement.symbol);
+                    if ((get_type(field.CallbackSignatureType, c).flags & 1) != 0)
+                        captures.VoidCallbackTargets.Add(replacement.symbol);
+                }
                 if (field.Storage == primitiveField) RequirePrimitiveRecordParameter(write.right);
                 if (field.Storage == primitiveField && PrimitiveVisitorFieldWrite(write))
                     PrimitiveRecordInputs.Add(write.right);
