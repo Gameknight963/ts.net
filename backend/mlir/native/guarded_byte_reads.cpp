@@ -62,16 +62,17 @@ bool scalar(Operation &op, Imports &imports) {
                tsnet::NumberPackOp, tsnet::NumberDefinedOp, tsnet::NumberPayloadOp>(op);
 }
 
-void versionReads(Block &block, func::CallOp first, func::CallOp last, Imports &imports,
-                  const ByteWindow *window = nullptr) {
+void versionReads(Block &block, func::CallOp first, Operation *end, Imports &imports,
+                  const ByteWindow *window = nullptr, bool keepNullableReads = false, Value buffer = {}) {
     Block *ordinary = block.splitBlock(first->getIterator());
-    Block *join = ordinary->splitBlock(std::next(last->getIterator()));
+    Block *join = ordinary->splitBlock(std::next(end->getIterator()));
     OpBuilder builder(first.getContext());
     Block *fast = builder.createBlock(ordinary);
     Location location = first.getLoc();
     builder.setInsertionPointToEnd(&block);
     Value receiver = first.getOperand(0);
-    Value buffer = builder.create<func::CallOp>(location, imports.probe, ValueRange{receiver}).getResult(0);
+    if (!buffer)
+        buffer = builder.create<func::CallOp>(location, imports.probe, ValueRange{receiver}).getResult(0);
     Value valid, position;
     auto integer = [&](int32_t number) {
         return builder.create<arith::ConstantIntOp>(location, number, 32).getResult();
@@ -111,6 +112,10 @@ void versionReads(Block &block, func::CallOp first, func::CallOp last, Imports &
     }
 
     tsnet::joinGuardedBlock(ordinary, fast, join, mapping, builder, location);
+    // A fixed view still supports individual reads when the entire window
+    // is out of bounds. Reuse the original probe for that path.
+    if (keepNullableReads)
+        versionReads(*ordinary, first, end, imports, nullptr, false, buffer);
 }
 
 bool windowOffset(Value value, const ByteWindow &window, int32_t &offset) {
@@ -141,8 +146,8 @@ bool windowOffset(Value value, const ByteWindow &window, int32_t &offset) {
     return true;
 }
 
-bool findCapturedReads(Block &block, Imports &imports) {
-    if (!imports.frame || !imports.frameNumber || !imports.windowPosition || !imports.readAt) return false;
+bool findByteWindow(Block &block, Imports &imports) {
+    if (!imports.windowPosition || !imports.readAt) return false;
     if (auto *predecessor = block.getSinglePredecessor()) {
         auto branch = dyn_cast<cf::CondBranchOp>(predecessor->getTerminator());
         auto condition = branch ? branch.getCondition().getDefiningOp<arith::CmpIOp>() : arith::CmpIOp{};
@@ -152,18 +157,19 @@ bool findCapturedReads(Block &block, Imports &imports) {
     for (Operation &op : block) {
         auto first = dyn_cast<func::CallOp>(op);
         if (!first || first.getCallee() != imports.index.getSymName()) continue;
-        auto receiver = first.getOperand(0).getDefiningOp<func::CallOp>();
         auto pack = first.getOperand(1).getDefiningOp<tsnet::NumberPackOp>();
-        if (!receiver || receiver.getCallee() != imports.frame.getSymName() || !pack ||
-            !matchPattern(receiver.getOperand(1), m_Constant()) || !matchPattern(receiver.getOperand(2), m_Constant()))
-            continue;
+        if (!pack) continue;
+        auto receiver = first.getOperand(0).getDefiningOp<func::CallOp>();
+        bool frameRead = receiver && imports.frame && receiver.getCallee() == imports.frame.getSymName() &&
+            matchPattern(receiver.getOperand(1), m_Constant()) && matchPattern(receiver.getOperand(2), m_Constant());
+        if (!frameRead && !definedIndex(first, imports)) continue;
         ByteWindow window{pack->getOperand(0), pack->getOperand(1)};
         window.reads.emplace_back(&op, 0);
-        func::CallOp last = first;
+        Operation *last = first.getOperation(), *end = last;
         unsigned remaining = 32;
         for (auto *next = op.getNextNode(); next && remaining-- != 0; next = next->getNextNode()) {
             auto call = dyn_cast<func::CallOp>(next);
-            if (call && call.getCallee() == imports.frame.getSymName() &&
+            if (frameRead && call && call.getCallee() == imports.frame.getSymName() &&
                 llvm::equal(call.getOperands(), receiver.getOperands())) {
                 window.receiverLoads.push_back(next);
             } else if (call && call.getCallee() == imports.index.getSymName()) {
@@ -178,11 +184,22 @@ bool findCapturedReads(Block &block, Imports &imports) {
                 window.first = std::min(window.first, offset);
                 window.last = std::max(window.last, offset);
                 window.reads.emplace_back(next, offset);
-                last = call;
-            } else if (!(call && call.getCallee() == imports.frameNumber.getSymName()) && !scalar(*next, imports)) break;
+                last = end = next;
+            } else if (scalar(*next, imports)) {
+                if (next->getPrevNode() == end) end = next;
+            } else if (!(frameRead && call && imports.frameNumber &&
+                         call.getCallee() == imports.frameNumber.getSymName())) break;
         }
-        if (last != first && llvm::any_of(window.receiverLoads, [&](Operation *load) { return load->isBeforeInBlock(last); })) {
-            versionReads(block, first, last, imports, &window);
+        if (last != first.getOperation()) {
+            bool sameReceiver = llvm::none_of(window.receiverLoads,
+                [&](Operation *load) { return load->isBeforeInBlock(last); });
+            bool keepNullableReads = sameReceiver && llvm::all_of(window.reads, [&](auto read) {
+                return bool(definedIndex(cast<func::CallOp>(read.first), imports));
+            });
+            if (sameReceiver && !keepNullableReads) continue;
+            // Join after scalar users of the last read so the fast path
+            // can consume its known-present byte before the paths merge.
+            versionReads(block, first, sameReceiver ? end : last, imports, &window, keepNullableReads);
             return true;
         }
     }
@@ -309,7 +326,7 @@ struct GuardedByteReads final : PassWrapper<GuardedByteReads, OperationPass<Modu
             llvm::SmallVector<Block *> blocks;
             for (Block &block : function.getBody()) blocks.push_back(&block);
             for (Block *block : blocks)
-                if (!findCapturedReads(*block, imports)) findReads(*block, imports);
+                if (!findByteWindow(*block, imports)) findReads(*block, imports);
         }
     }
 };

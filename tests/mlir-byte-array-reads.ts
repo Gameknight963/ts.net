@@ -47,3 +47,12 @@ const integerProxy = new Proxy(bytes, {
     get(_target, key) { console.log("signed index", String(key)); return 29; }
 });
 console.log(readSignedIndex(integerProxy, -1));
+
+const observedKeys: string[] = [];
+const windowProxy = new Proxy(bytes, {
+    get(_target, key) {
+        observedKeys.push(String(key));
+        return Number(key) + 1;
+    }
+});
+console.log(read(windowProxy, 0), observedKeys.join(","));
