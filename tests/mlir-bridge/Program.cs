@@ -158,7 +158,9 @@ if (args.Length == 3 && args[0] == "--check-defined-loop")
 if (args.Length is 3 or 4 && args[0] == "--optimize")
 {
     using var optimizer = new MlirSession();
-    File.WriteAllText(args[2], optimizer.Optimize(File.ReadAllText(args[1]), args.Length == 4 ? args[3] : MlirSession.DefaultPipeline));
+    string pipeline = args.Length == 3 ? MlirSession.DefaultPipeline :
+        args[3] == "typed" ? MlirSession.TypedDefaultPipeline : args[3];
+    File.WriteAllText(args[2], optimizer.Optimize(File.ReadAllText(args[1]), pipeline));
     return;
 }
 

@@ -322,6 +322,13 @@ public static partial class Js
             (long)position + first >= 0 && (long)position + last < bytes.Length ? position : -1;
     }
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static int MlirTypedByteWindowPosition(byte[] bytes, double index, int first, int last)
+    {
+        int position = unchecked((int)index);
+        return bytes != null && position >= 0 && index == position &&
+            (long)position + first >= 0 && (long)position + last < bytes.Length ? position : -1;
+    }
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static int MlirReadByteAt(byte[] bytes, int index) => bytes[index];
 
     public static int Float64BufferLength(byte[] bytes) => bytes.Length / 8;

@@ -239,8 +239,11 @@ void emitIntegerRead(func::CallOp read, func::FuncOp direct,
 
 struct ProveByteIndices final : PassWrapper<ProveByteIndices, OperationPass<ModuleOp>> {
     MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(ProveByteIndices)
+    ProveByteIndices() = default;
+    ProveByteIndices(const ProveByteIndices &other) : PassWrapper(other) {}
     StringRef getArgument() const override { return "tsnet-prove-byte-indices"; }
     StringRef getDescription() const override { return "Prove when a typed byte read is in bounds"; }
+    Option<bool> markOnly{*this, "mark-only", llvm::cl::desc("Mark reads for the adjacent-read guard without lowering them"), llvm::cl::init(false)};
 
     void runOnOperation() override {
         auto module = getOperation();
@@ -275,9 +278,15 @@ struct ProveByteIndices final : PassWrapper<ProveByteIndices, OperationPass<Modu
                     result == i32 && isIntrinsic(read, "__tsnet_uint8_read_int_index", 2));
                 if (supported && inBounds(read, dominance, slots)) reads.push_back(read);
             });
-            llvm::DenseMap<std::pair<Block *, Value>, Value> convertedIndices;
-            for (auto read : reads) emitIntegerRead(read, direct, convertedIndices);
+            if (markOnly)
+                for (auto read : reads) read->setAttr("tsnet.skip_byte_window_guard", UnitAttr::get(&getContext()));
+            else {
+                llvm::DenseMap<std::pair<Block *, Value>, Value> convertedIndices;
+                for (auto read : reads) emitIntegerRead(read, direct, convertedIndices);
+            }
         }
+
+        if (markOnly) return;
 
         llvm::SmallVector<tsnet::NumberDefinedOp> proven;
         module.walk([&](tsnet::NumberDefinedOp present) {

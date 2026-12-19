@@ -19,6 +19,7 @@ using namespace mlir;
 struct Imports {
     func::FuncOp index, toInt32, probe, hasBuffer, readByte;
     func::FuncOp frame, frameNumber, windowPosition, readAt;
+    func::FuncOp typedInt, typedWindow, typedReadAt;
 
     static func::FuncOp find(SymbolTable &symbols, StringRef name, TypeRange arguments, Type result) {
         auto function = symbols.lookup<func::FuncOp>(name);
@@ -55,7 +56,8 @@ Value indexBase(Value index) {
 }
 
 bool scalar(Operation &op, Imports &imports) {
-    if (auto call = dyn_cast<func::CallOp>(op)) return call.getCallee() == imports.toInt32.getSymName();
+    if (auto call = dyn_cast<func::CallOp>(op))
+        return imports.toInt32 && call.getCallee() == imports.toInt32.getSymName();
     return isa<arith::ConstantOp, arith::SelectOp, arith::AddFOp, arith::SubFOp, arith::MulFOp,
                arith::AddIOp, arith::SubIOp, arith::CmpIOp, arith::CmpFOp, arith::SIToFPOp,
                arith::AndIOp, arith::OrIOp, arith::XOrIOp, arith::ShLIOp, arith::ShRSIOp, arith::ShRUIOp,
@@ -144,6 +146,79 @@ bool windowOffset(Value value, const ByteWindow &window, int32_t &offset) {
         delta != std::trunc(delta)) return false;
     offset = static_cast<int32_t>(delta);
     return true;
+}
+
+void versionTypedReads(Block &block, func::CallOp first, func::CallOp last,
+                       const ByteWindow &window, Imports &imports) {
+    Block *ordinary = block.splitBlock(first->getIterator());
+    Block *join = ordinary->splitBlock(std::next(last->getIterator()));
+    OpBuilder builder(first.getContext());
+    Block *fast = builder.createBlock(ordinary);
+    Location location = first.getLoc();
+    auto integer = [&](int32_t number) {
+        return builder.create<arith::ConstantIntOp>(location, number, 32).getResult();
+    };
+    builder.setInsertionPointToEnd(&block);
+    Value receiver = first.getOperand(0);
+    Value position = builder.create<func::CallOp>(location, imports.typedWindow,
+        ValueRange{receiver, window.index, integer(window.first), integer(window.last)}).getResult(0);
+    Value valid = builder.create<arith::CmpIOp>(location, arith::CmpIPredicate::sge,
+        position, integer(0));
+    builder.create<cf::CondBranchOp>(location, valid, fast, ValueRange{}, ordinary, ValueRange{});
+
+    builder.setInsertionPointToEnd(fast);
+    IRMapping mapping;
+    for (Operation &op : *ordinary) {
+        auto read = llvm::find_if(window.reads, [&](auto item) { return item.first == &op; });
+        if (read == window.reads.end()) {
+            builder.clone(op, mapping);
+            continue;
+        }
+        Value index = position;
+        if (read->second != 0)
+            index = builder.create<arith::AddIOp>(op.getLoc(), position, integer(read->second));
+        Value byte = builder.create<func::CallOp>(op.getLoc(), imports.typedReadAt,
+            ValueRange{receiver, index}).getResult(0);
+        mapping.map(op.getResult(0), byte);
+    }
+    tsnet::joinGuardedBlock(ordinary, fast, join, mapping, builder, location);
+}
+
+bool findTypedByteWindow(Block &block, Imports &imports) {
+    if (!imports.typedInt || !imports.typedWindow || !imports.typedReadAt) return false;
+    if (auto *predecessor = block.getSinglePredecessor()) {
+        auto branch = dyn_cast<cf::CondBranchOp>(predecessor->getTerminator());
+        auto comparison = branch ? branch.getCondition().getDefiningOp<arith::CmpIOp>() : arith::CmpIOp{};
+        auto guard = comparison ? comparison.getLhs().getDefiningOp<func::CallOp>() : func::CallOp{};
+        if (guard && guard.getCallee() == imports.typedWindow.getSymName()) return false;
+    }
+    for (Operation &op : block) {
+        auto first = dyn_cast<func::CallOp>(op);
+        if (!first || first.getCallee() != imports.typedInt.getSymName() ||
+            first->hasAttr("tsnet.skip_byte_window_guard")) continue;
+        ByteWindow window{first.getOperand(1), {}};
+        window.reads.emplace_back(&op, 0);
+        func::CallOp last = first;
+        unsigned remaining = 32;
+        for (auto *next = op.getNextNode(); next && remaining-- != 0; next = next->getNextNode()) {
+            auto call = dyn_cast<func::CallOp>(next);
+            if (call && call.getCallee() == imports.typedInt.getSymName()) {
+                int32_t offset;
+                if (call->hasAttr("tsnet.skip_byte_window_guard") ||
+                    call.getOperand(0) != first.getOperand(0) ||
+                    !windowOffset(call.getOperand(1), window, offset)) break;
+                window.first = std::min(window.first, offset);
+                window.last = std::max(window.last, offset);
+                window.reads.emplace_back(next, offset);
+                last = call;
+            } else if (!scalar(*next, imports)) break;
+        }
+        if (last != first) {
+            versionTypedReads(block, first, last, window, imports);
+            return true;
+        }
+    }
+    return false;
 }
 
 bool findByteWindow(Block &block, Imports &imports) {
@@ -319,8 +394,18 @@ struct GuardedByteReads final : PassWrapper<GuardedByteReads, OperationPass<Modu
             Imports::find(symbols, "__tsnet_frame_read_slot", {value, i32, i32}, value),
             Imports::find(symbols, "__tsnet_frame_read_number_slot", {value, i32, i32}, number),
             Imports::find(symbols, "__tsnet_byte_window_position", {bytes, f64, i1, i32, i32}, i32),
-            Imports::find(symbols, "__tsnet_read_byte_at", {bytes, i32}, i32)
+            Imports::find(symbols, "__tsnet_read_byte_at", {bytes, i32}, i32),
+            Imports::find(symbols, "__tsnet_uint8_read_int", {tsnet::Uint8ArrayType::get(context), f64}, i32),
+            Imports::find(symbols, "__tsnet_typed_byte_window_position",
+                {tsnet::Uint8ArrayType::get(context), f64, i32, i32}, i32),
+            Imports::find(symbols, "__tsnet_read_typed_byte_at", {tsnet::Uint8ArrayType::get(context), i32}, i32)
         };
+        for (auto function : getOperation().getOps<func::FuncOp>()) {
+            llvm::SmallVector<Block *> blocks;
+            for (Block &block : function.getBody()) blocks.push_back(&block);
+            for (Block *block : blocks) findTypedByteWindow(*block, imports);
+        }
+        getOperation().walk([](func::CallOp call) { call->removeAttr("tsnet.skip_byte_window_guard"); });
         if (!imports.index || !imports.toInt32 || !imports.probe || !imports.hasBuffer || !imports.readByte) return;
         for (auto function : getOperation().getOps<func::FuncOp>()) {
             llvm::SmallVector<Block *> blocks;

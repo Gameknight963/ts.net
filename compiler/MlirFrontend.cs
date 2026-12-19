@@ -380,6 +380,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             module.AppendLine("  func.func private @__tsnet_uint8_read_int_index(!tsnet.uint8_array, i64) -> i32");
         }
         module.AppendLine("  func.func private @__tsnet_byte_window_position(memref<?xi8>, f64, i1, i32, i32) -> i32");
+        module.AppendLine("  func.func private @__tsnet_typed_byte_window_position(!tsnet.uint8_array, f64, i32, i32) -> i32");
         module.AppendLine("  func.func private @__tsnet_read_byte_at(memref<?xi8>, i32) -> i32");
         module.AppendLine("  func.func private @__tsnet_read_typed_byte_at(!tsnet.uint8_array, i32) -> i32");
         module.AppendLine("  func.func private @__tsnet_probe_int32_write_buffer(!tsnet.value, i32) -> memref<?xi8>");
@@ -852,6 +853,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             ["__tsnet_has_byte_read_buffer"] = new("Tsnet.Runtime", "", "Js", "MlirHasByteReadBuffer"),
             ["__tsnet_read_byte_number"] = new("Tsnet.Runtime", "", "Js", "MlirReadByteNumber"),
             ["__tsnet_byte_window_position"] = new("Tsnet.Runtime", "", "Js", "MlirByteWindowPosition"),
+            ["__tsnet_typed_byte_window_position"] = new("Tsnet.Runtime", "", "Js", "MlirTypedByteWindowPosition"),
             ["__tsnet_read_byte_at"] = new("Tsnet.Runtime", "", "Js", "MlirReadByteAt"),
             ["__tsnet_read_typed_byte_at"] = new("Tsnet.Runtime", "", "Js", "MlirReadByteAt"),
             ["__tsnet_probe_int32_write_buffer"] = new("Tsnet.Runtime", "", "Js", "MlirProbeInt32WriteBuffer"),
