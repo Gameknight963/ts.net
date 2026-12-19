@@ -38,7 +38,16 @@ internal sealed partial class MlirCapturePlan
 
     void PlanLocalArrayParameters(Compiler c)
     {
-        PublishArrayParameters(FindLocalArrayParameters(c, LocalArrowFunctions.Values.Select(arrow => arrow.Sites)));
+        var ids = Enumerable.Range(1, c.node_store.count());
+        var names = ids.Where(id => get_node(id, c).kind == NodeKind.Name)
+            .ToLookup(id => get_node(id, c).symbol);
+        var functionValues = ids.Where(id => get_node(id, c).kind == NodeKind.FunctionValue)
+            .ToLookup(id => get_node(id, c).symbol);
+        var incoming = MlirPlainClasses.RecordIncomingEdges(c);
+        var sites = MlirPlainClasses.FindRootCallSites(c, this, names, functionValues, incoming)
+            .Concat(LocalArrowFunctions.Values.Select(arrow => arrow.Sites))
+            .DistinctBy(group => group.Function.symbol);
+        PublishArrayParameters(FindLocalArrayParameters(c, sites, names: names, incoming: incoming));
         if (RequiredLocalStringArrays.Any(symbol => TypedArrayBindings.GetValueOrDefault(symbol) != StringArrayStorage))
             throw new MlirTypedRejectionException("Dynamic code is disabled. A returned record needs a proven string array parameter.");
     }
