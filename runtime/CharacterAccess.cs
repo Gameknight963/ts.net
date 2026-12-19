@@ -79,6 +79,10 @@ public static partial class Js
         return index < 0 ? double.NaN : text[index];
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static double MlirReadCharCodeAtInt(string text, int index) =>
+        (uint)index < (uint)text.Length ? text[index] : double.NaN;
+
     public static double MlirScanCodeUnit(string text, double start, double needle)
     {
         int length = text.Length;

@@ -21,6 +21,7 @@ internal sealed partial class MlirFrontend
           func.func private @__tsnet_substr_text(!tsnet.string, !tsnet.number, !tsnet.number) -> !tsnet.string
           func.func private @__tsnet_require_nullable_string(!tsnet.optional_string) -> !tsnet.string
           func.func private @__tsnet_read_char_code_at(!tsnet.string, f64) -> f64
+          func.func private @__tsnet_read_char_code_at_int(!tsnet.string, i32) -> f64
           func.func private @__tsnet_scan_code_unit(!tsnet.string, f64, f64) -> f64
           func.func private @__tsnet_scan_any_code_unit(!tsnet.string, f64, f64, f64, f64) -> f64
           func.func private @__tsnet_read_char(!tsnet.string, !tsnet.number) -> !tsnet.string
@@ -60,6 +61,7 @@ internal sealed partial class MlirFrontend
         bindings.Add("__tsnet_substr_text", new("Tsnet.Runtime", "", "Js", "MlirSubstrText"));
         bindings.Add("__tsnet_require_nullable_string", new("Tsnet.Runtime", "", "Js", "MlirRequireNullableString"));
         bindings.Add("__tsnet_read_char_code_at", new("Tsnet.Runtime", "", "Js", "MlirReadCharCodeAt"));
+        bindings.Add("__tsnet_read_char_code_at_int", new("Tsnet.Runtime", "", "Js", "MlirReadCharCodeAtInt"));
         bindings.Add("__tsnet_scan_code_unit", new("Tsnet.Runtime", "", "Js", "MlirScanCodeUnit"));
         bindings.Add("__tsnet_scan_any_code_unit", new("Tsnet.Runtime", "", "Js", "MlirScanAnyCodeUnit"));
         bindings.Add("__tsnet_read_char", new("Tsnet.Runtime", "", "Js", "MlirReadChar"));
@@ -332,7 +334,9 @@ internal sealed partial class MlirFrontend
                 "substr" => Call("__tsnet_substr_text", "!tsnet.string", receiver, arguments[0], arguments[1]),
                 "charAt" => Call("__tsnet_read_char", "!tsnet.string", receiver, arguments[0]),
                 "codePointAt" => Unpack(Call("__tsnet_read_code_point", "!tsnet.number", receiver, arguments[0])),
-                _ => Call("__tsnet_read_char_code_at", "f64", receiver, arguments[0])
+                _ => arguments[0].Defined == null && arguments[0].Int32Source != null
+                    ? Call("__tsnet_read_char_code_at_int", "f64", receiver, new(arguments[0].Int32Source, "i32"))
+                    : Call("__tsnet_read_char_code_at", "f64", receiver, arguments[0])
             };
             return true;
         }

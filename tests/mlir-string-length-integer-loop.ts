@@ -38,4 +38,14 @@ function recordLength(record: { length: number }): number {
     return total;
 }
 
+function characterPositions(text: string, position: number): number {
+    return text.charCodeAt(position);
+}
+
+function integerPosition(text: string, position: number): number {
+    return text.charCodeAt(position | 0);
+}
+
 console.log(sumCodes(""), sumCodes("A😀B"), snapshotLength("abcd"), mutableLength("abcd"), recordLength({ length: 4 }));
+console.log(characterPositions("abc", 1.5), characterPositions("abc", -1), characterPositions("abc", 20));
+console.log(integerPosition("abc", 1.5), integerPosition("abc", -1), integerPosition("abc", 20), integerPosition("abc", 4294967295));

@@ -36,8 +36,13 @@ try {
     $snapshot = [regex]::Match($typed, '(?s)func.func @snapshotLength[^\n]*\{(.*?)\n  \}').Groups[1].Value
     $fallback = [regex]::Match($typed, '(?s)func.func @mutableLength[^\n]*\{(.*?)\n  \}').Groups[1].Value
     $record = [regex]::Match($typed, '(?s)func.func @recordLength[^\n]*\{(.*?)\n  \}').Groups[1].Value
+    $positions = [regex]::Match($typed, '(?s)func.func @characterPositions[^\n]*\{(.*?)\n  \}').Groups[1].Value
+    $integerPositions = [regex]::Match($typed, '(?s)func.func @integerPosition[^\n]*\{(.*?)\n  \}').Groups[1].Value
     if ($fast -notmatch 'arith.addi .* : i32' -or $snapshot -notmatch 'arith.addi .* : i32' -or
-        $fallback -notmatch 'arith.addf .* : f64' -or $record -notmatch 'arith.addf .* : f64') {
+        $fallback -notmatch 'arith.addf .* : f64' -or $record -notmatch 'arith.addf .* : f64' -or
+        $fast -notmatch 'func.call @__tsnet_read_char_code_at_int' -or
+        $integerPositions -notmatch 'func.call @__tsnet_read_char_code_at_int' -or
+        $positions -notmatch 'func.call @__tsnet_read_char_code_at\(') {
         throw 'String length loops or mutable fallback used the wrong counter representation.'
     }
     'String length integer loops preserve Node behavior and paired typed code generation.'
