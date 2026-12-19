@@ -176,6 +176,7 @@ internal sealed partial class MlirPlainClasses
     readonly record struct MappedListOverride(int Name, int Initializer);
     sealed record MappedListHolder(RecordBinding Owner, RecordBinding Source, int Spread, int Field, int Value,
         MappedListOverride[] Overrides);
+    sealed record RecordSpread(RecordBinding Owner, RecordBinding Source, int SourceExpression);
 
     internal static int SoleReturn(Node function, Compiler c)
     {
@@ -463,6 +464,7 @@ internal sealed partial class MlirPlainClasses
         var fieldPredicates = new Dictionary<int, RecordPredicate>();
         var mappedListFields = new Dictionary<int, RecordBinding>();
         var mappedListHolders = new Dictionary<int, MappedListHolder>();
+        var recordSpreads = new Dictionary<int, RecordSpread>();
         var indexedSpreadInputs = new Dictionary<RecordBinding, List<RecordBinding>>();
         var untrackedSpreadInputs = new HashSet<RecordBinding>();
         var recursiveSearches = new HashSet<int>();
@@ -973,7 +975,7 @@ internal sealed partial class MlirPlainClasses
                     if (otherInput) untrackedSpreadInputs.Add(binding);
                 }
             }
-            else if (AddMappedListHolder(binding, id)) return;
+            else if (AddRecordSpread(binding, id) || AddMappedListHolder(binding, id)) return;
             else if (captures.RecordCopyCalls.TryGetValue(id, out var copy))
             {
                 var fields = new Dictionary<int, Field>();
@@ -1138,6 +1140,27 @@ internal sealed partial class MlirPlainClasses
             }
             else
                 binding.Unsupported = true;
+        }
+
+        bool AddRecordSpread(RecordBinding owner, int id)
+        {
+            var literal = N(id);
+            if (literal is not { kind: NodeKind.Object, constant: false, left: 0, right: 0, third: 0,
+                    fourth: 0, children: not 0 } ||
+                N(literal.children) is not { kind: NodeKind.Spread, left: not 0, right: 0,
+                    third: 0, fourth: 0, children: 0 } spread ||
+                !is_text(get_token(spread.token, c).text, "...", c) ||
+                incoming[literal.children] != 1 || incoming[spread.left] != 1 ||
+                N(spread.left) is not { kind: NodeKind.Name } read ||
+                Origin(spread.left) is not { Lexical: { Scope: > 0 } } source ||
+                source == owner || declarations[read.symbol].Count() != 1) return false;
+            // Mapped list holders have their own proof and retain their existing path.
+            for (int property = spread.next; property != 0; property = N(property).next)
+                if (N(property) is { kind: NodeKind.Property, left: not 0 } member &&
+                    mappedListFields.ContainsKey(member.left)) return false;
+            if (!consumed.Add(spread.left)) return false;
+            recordSpreads.Add(id, new(owner, source, spread.left));
+            return true;
         }
 
         bool AddMappedListHolder(RecordBinding owner, int id)
@@ -2578,29 +2601,36 @@ internal sealed partial class MlirPlainClasses
         var copiedInputs = copySources.Where(entry => entry.Value != null).ToLookup(entry => entry.Value, entry => entry.Key);
         var tupleOverlays = captures.RecordCopyCalls.Values.Where(copy => copy.TupleOverrides)
             .Select(copy => copy.TupleInput).ToHashSet();
+        var spreadInputs = recordSpreads.Values.Select(spread => spread.SourceExpression).ToHashSet();
         var baseInputs = captures.RecordCopyCalls.Values.Where(copy => copy.BaseInput != 0)
-            .Select(copy => copy.BaseInput).ToHashSet();
+            .Select(copy => copy.BaseInput).Concat(spreadInputs).ToHashSet();
         var copySourceFields = new Dictionary<int, (Field[] Fields, bool ExactOwnKeys)>();
         var ownKeyFlagNames = new Dictionary<string, int>();
         var provenBaseFields = new Dictionary<int, (Field[] Fields, bool ExactOwnKeys)>();
+        var orderedSpreadInputs = new HashSet<int>();
         var sharedBaseInputs = new HashSet<int>();
         if (baseInputs.Count != 0)
         {
             var uncheckedInputs = callbackRecords.Values.SelectMany(records => records)
                 .Concat(borrowedConstructorLayouts.Keys).ToHashSet();
             foreach (int input in baseInputs)
-                if (copySources.TryGetValue(input, out var binding) && binding != null && ProveBaseFields(binding) is {} proof)
+                if ((copySources.GetValueOrDefault(input) ?? Origin(input)) is {} binding &&
+                    ProveBaseFields(binding, out bool stableOrder) is {} proof)
                 {
                     provenBaseFields.Add(input, proof);
+                    if (stableOrder) orderedSpreadInputs.Add(input);
                     if (proof.Fields.Length == 0) copySourceFields.Add(input, proof);
                 }
 
-            (Field[] Fields, bool ExactOwnKeys)? ProveBaseFields(RecordBinding root)
+            (Field[] Fields, bool ExactOwnKeys)? ProveBaseFields(RecordBinding root, out bool stableOrder)
             {
+                stableOrder = false;
                 var active = new HashSet<RecordBinding>();
                 var visited = new HashSet<RecordBinding>();
                 var rows = new List<Field[]>();
                 if (!Collect(root, 64) || rows.Count == 0) return null;
+                var firstNames = rows[0].Select(field => field.Name).ToArray();
+                stableOrder = rows.All(row => row.Select(field => field.Name).SequenceEqual(firstNames));
                 var fields = new List<Field>();
                 bool exact = true;
                 foreach (var group in rows.SelectMany(row => row).GroupBy(field => field.Name))
@@ -2653,6 +2683,44 @@ internal sealed partial class MlirPlainClasses
         var mapLayouts = fieldMaps.Keys.Select(call => recursiveUses[call].Elements).ToHashSet();
         ConnectSourceListWrites();
         ResolveNestedFieldLayouts();
+        foreach (var (literal, spread) in recordSpreads)
+        {
+            if (!provenBaseFields.TryGetValue(spread.SourceExpression, out var proof) ||
+                !proof.ExactOwnKeys || !orderedSpreadInputs.Contains(spread.SourceExpression) ||
+                proof.Fields.Any(field => NumericOwnKey(field.Name)))
+            {
+                spread.Owner.Unsupported = true;
+                continue;
+            }
+            var initializers = new Dictionary<int, LiteralInitializer[]>();
+            var fields = LiteralFields(literal, c,
+                leafStorage: value => LiteralFieldStorage(value, spread.Owner),
+                recordReference: (source, _) => source == spread.SourceExpression ? proof.Fields : null,
+                initializers: initializers,
+                packedPrimitive: value => captures.IsPackedPrimitive(value, c));
+            if (fields == null || !initializers.TryGetValue(literal, out var steps) ||
+                fields.Any(field => !CopyScalar(field.Storage) || field.MethodSymbol != 0 ||
+                    field.Optional || field.OwnKeyFlag != 0))
+            {
+                spread.Owner.Unsupported = true;
+                continue;
+            }
+            spread.Owner.Literals.Add(literal, fields);
+            RecordInitializers.Add(literal, steps);
+        }
+        bool NumericOwnKey(int name)
+        {
+            int length = text_size(name, c);
+            if (length == 0 || length > 10 || length > 1 && text_byte(name, 0, c) == '0') return false;
+            ulong value = 0;
+            for (int offset = 0; offset < length; offset++)
+            {
+                int digit = text_byte(name, offset, c) - '0';
+                if (digit is < 0 or > 9) return false;
+                value = value * 10 + (uint)digit;
+            }
+            return value < uint.MaxValue;
+        }
         var linkedUses = new Dictionary<RecordBinding, LinkedRecordUses>();
         var pendingAbsentCallbackCalls = new Dictionary<RecordBinding, int[]>();
         var pendingNullableCallbackCalls = new Dictionary<RecordBinding, int[]>();
@@ -3735,6 +3803,29 @@ internal sealed partial class MlirPlainClasses
         if (copySources.Any(entry => !copySourceFields.ContainsKey(entry.Key) ||
             entry.Value == null || !HasLayout(entry.Value)))
             throw new MlirTypedRejectionException("Dynamic code is disabled. A copied tuple record needs a proven plain layout.");
+
+        foreach (var (literal, spread) in recordSpreads)
+        {
+            if (!HasLayout(spread.Owner)) continue;
+            if (!HasLayout(spread.Source))
+                throw new MlirTypedRejectionException("Dynamic code is disabled. An object spread needs a proven record source.");
+            var source = layouts[valid[spread.Source]];
+            var destination = layouts[valid[spread.Owner]];
+            var proven = provenBaseFields[spread.SourceExpression].Fields;
+            if (source.Length != proven.Length || source.Any(field =>
+                    !CopyScalar(field.Storage) || field.Optional || field.OwnKeyFlag != 0 ||
+                    !proven.Any(candidate => candidate.Name == field.Name &&
+                        CopyStorageFits(field.Storage, candidate.Storage))) ||
+                source.Any(field => destination.All(target => target.Name != field.Name ||
+                    !CopyStorageFits(field.Storage, target.Storage))))
+                throw new MlirTypedRejectionException("Dynamic code is disabled. An object spread needs exact data fields.");
+            RecordInitializers[literal] = RecordInitializers[literal].Select(step =>
+                step.SpreadSource == 0 ? step : step with
+                {
+                    SpreadFields = step.SpreadFields.Select(field => source.Single(actual => actual.Name == field.Name)).ToArray(),
+                    FieldsToCopy = step.FieldsToCopy?.Select(field => source.Single(actual => actual.Name == field.Name)).ToArray()
+                }).ToArray();
+        }
 
         foreach (var (id, (source, owner)) in sourceListWrites)
         {
