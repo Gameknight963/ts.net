@@ -235,11 +235,30 @@ public static partial class Js
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static int MlirReadUint32Bits(uint[] values, double key)
+    {
+        int index = unchecked((int)key);
+        return index == key ? MlirReadUint32BitsAt(values, index) : 0;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static int MlirReadUint32BitsAt(uint[] values, int index) =>
+        (uint)index < (uint)values.Length ? unchecked((int)values[index]) : 0;
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void MlirWriteUint32Array(uint[] values, double key, double value)
     {
         int index = unchecked((int)key);
         if ((uint)index < (uint)values.Length && index == key)
             values[index] = unchecked((uint)ToInt32(value));
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static void MlirWriteUint32Bits(uint[] values, double key, int value)
+    {
+        int index = unchecked((int)key);
+        if ((uint)index < (uint)values.Length && index == key)
+            values[index] = unchecked((uint)value);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

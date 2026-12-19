@@ -2020,6 +2020,9 @@ internal sealed partial class MlirFrontend
     {
         DeclareByteViewHelpers();
         DeclareByteRecordHelpers();
+        module.AppendLine($"  func.func private @__tsnet_read_uint32_bits({MlirCapturePlan.Uint32ArrayStorage}, f64) -> i32");
+        module.AppendLine($"  func.func private @__tsnet_read_uint32_bits_at({MlirCapturePlan.Uint32ArrayStorage}, i32) -> i32");
+        module.AppendLine($"  func.func private @__tsnet_write_uint32_bits({MlirCapturePlan.Uint32ArrayStorage}, f64, i32)");
         if (captures.ByteJoinReceivers.Count != 0)
         {
             module.AppendLine($"  func.func private @__tsnet_check_byte_join_receiver({RawByteArray})");
@@ -2090,6 +2093,9 @@ internal sealed partial class MlirFrontend
     {
         BindByteViewHelpers(bindings);
         BindByteRecordHelpers(bindings);
+        bindings.Add("__tsnet_read_uint32_bits", new("Tsnet.Runtime", "", "Js", "MlirReadUint32Bits"));
+        bindings.Add("__tsnet_read_uint32_bits_at", new("Tsnet.Runtime", "", "Js", "MlirReadUint32BitsAt"));
+        bindings.Add("__tsnet_write_uint32_bits", new("Tsnet.Runtime", "", "Js", "MlirWriteUint32Bits"));
         bindings.Add("__tsnet_check_byte_join_receiver", new("Tsnet.Runtime", "", "Js", "MlirCheckByteJoinReceiver"));
         bindings.Add("__tsnet_join_byte_array", new("Tsnet.Runtime", "", "Js", "MlirJoinByteArray"));
         bindings.Add("__tsnet_join_byte_view", new("Tsnet.Runtime", "", "Js", "MlirJoinByteView"));

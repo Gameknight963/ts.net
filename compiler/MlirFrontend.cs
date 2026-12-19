@@ -1749,7 +1749,9 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             }
             else
             {
-                var old = PropertyRead(reference, target);
+                var old = reference.Numeric && reference.Receiver.Type == Uint32ArrayStorage &&
+                    op is ("&=" or "|=" or "^=" or "<<=" or ">>=" or ">>>=")
+                    ? ReadUint32Bits(reference, target) : PropertyRead(reference, target);
                 if (node.kind == NodeKind.Update)
                 {
                     if (old.Type == "f64")

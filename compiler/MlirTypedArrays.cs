@@ -883,21 +883,38 @@ internal sealed partial class MlirFrontend
                 : Call($"__tsnet_{family}_array_length", "f64", reference.Receiver);
         }
 
+        Value ReadUint32Bits(Reference reference, Node node)
+        {
+            var key = reference.Key;
+            var bits = key.Defined == null && key.Int32Source != null
+                ? Call("__tsnet_read_uint32_bits_at", "i32", reference.Receiver, new(key.Int32Source, "i32"))
+                : Call("__tsnet_read_uint32_bits", "i32", reference.Receiver, NumericValue(key, node));
+            return FromInt32(bits, false);
+        }
+
         bool TryReadBitwiseArrayOperand(Node node, out Value result)
         {
             result = default;
             if (node is not { kind: NodeKind.Index, left: not 0, right: not 0, third: 0, fourth: 0, children: 0 })
                 return false;
             string storage = owner.NoDynamic ? owner.captures.OwnedArrayValueStorage(node.left, C) : null;
+            if (storage == null && owner.NoDynamic && N(node.left) is { kind: NodeKind.Name } array &&
+                owner.captures.TypedArrayBindings.GetValueOrDefault(array.symbol) == Uint32ArrayStorage)
+                storage = Uint32ArrayStorage;
             if (storage != ByteViewStorage && IsTypedByteRead(node, bitwise: true))
             {
                 result = ReadTypedByte(node, integer: true);
                 return true;
             }
-            if (storage is not (ByteViewStorage or MlirCapturePlan.Int32ArrayStorage or MlirCapturePlan.Uint16ArrayStorage))
+            if (storage is not (ByteViewStorage or MlirCapturePlan.Int32ArrayStorage or MlirCapturePlan.Uint16ArrayStorage or Uint32ArrayStorage))
                 return false;
 
             var reference = TypedArrayReference(Expect(Expression(node.left), storage, node), node);
+            if (storage == Uint32ArrayStorage)
+            {
+                result = ReadUint32Bits(reference, node);
+                return true;
+            }
             string family = storage == ByteViewStorage ? "byte_view" : IntegerArrayFamily(storage);
             var key = reference.Key;
             var value = key.Defined == null && key.Int32Source != null
@@ -929,6 +946,12 @@ internal sealed partial class MlirFrontend
             if (reference.Receiver.Type == StringArrayStorage)
             {
                 Effect("__tsnet_write_string_array", reference.Receiver, Pack(reference.Key), Pack(StringArrayElement(value, node)));
+                return;
+            }
+            if (reference.Receiver.Type == Uint32ArrayStorage && reference.Key.Defined == null &&
+                value.Defined == null && value.Int32Source != null)
+            {
+                Effect("__tsnet_write_uint32_bits", reference.Receiver, reference.Key, new(value.Int32Source, "i32"));
                 return;
             }
             if (CanWriteIntegerBits(reference) && value.Defined == null && value.Int32Source != null)
