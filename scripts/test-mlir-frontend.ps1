@@ -631,6 +631,7 @@ try {
         'mlir-typed-recursive-queue','mlir-typed-recursive-queue-wrong-result',
         'mlir-recursive-self-list-push','mlir-recursive-self-list-missing-comparison',
         'mlir-recursive-self-list-null-comparison',
+        'mlir-recursive-compatible-shape-views','mlir-recursive-different-shape-views',
         'mlir-typed-finally','mlir-typed-finally-replaces-return',
         'mlir-typed-class-list-arguments','mlir-typed-class-list-arguments-other-source',
         'mlir-typed-class-list-record-producers',
@@ -784,6 +785,7 @@ try {
                 'mlir-typed-queued-empty-lists-unrelated',
                 'mlir-typed-queued-list-fill-missing',
                 'mlir-typed-recursive-returned-lists-different-rows','mlir-recursive-self-list-null-comparison',
+                'mlir-recursive-different-shape-views',
                 'mlir-typed-recursive-queue-wrong-result',
                 'mlir-typed-finally-replaces-return',
                 'mlir-typed-guarded-mutable-records-missing',
@@ -1534,6 +1536,19 @@ try {
             dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
             if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
                 throw 'Default and no-dynamic compilation emitted different recursive comparison code'
+            }
+        }
+        if($fixture -eq 'mlir-recursive-compatible-shape-views'){
+            $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
+            $method=[regex]::Match($typedOutput,'(?ms)^  func.func @makeTree_f\d+\(.*?^  \}').Value
+            if(!$method -or $method -notmatch '"tsnet.clr_record_new"\(' -or
+                $method -notmatch '"tsnet.clr_list_append"\(' -or
+                $typedOutput -match 'call @__tsnet_object_fields\('){
+                throw 'Expected both recursive TypeScript views to use one CLR record layout'
+            }
+            dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
+            if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
+                throw 'Default and no-dynamic compilation emitted different recursive view code'
             }
         }
         if($fixture -eq 'mlir-typed-recursive-returned-lists'){

@@ -2800,11 +2800,62 @@ internal sealed partial class MlirPlainClasses
             foreach (int name in primitiveFields) optionalFields.Add(name, new(name, 0, primitiveField));
             bool conflictingScalars = false;
             HashSet<int> optionalLiteralFields = null;
-            if (component.Any(binding => binding.List is { DifferentLiteralRows: true }))
+            bool hasDifferentLiteralRows = component.Any(binding => binding.List is { DifferentLiteralRows: true });
+            bool typedNestedRowsDiffer = component.Any(binding => binding.RecursiveListElements) && literals.Length > 1 &&
+                literals.Skip(1).Any(literal => !SameFieldLayout(literals[0].Value, literal.Value));
+            var declaredRecordTypes = component.SelectMany(binding => new[]
+                {
+                    binding.RecordType,
+                    binding.Lexical?.Storage.type ?? 0,
+                    binding.Result == 0 ? 0 : N(get_symbol(binding.Result, c).function).type
+                })
+                .Where(type => type != 0 && get_type(type, c).kind == TypeKind.Shape)
+                .Distinct().ToArray();
+            // Different TypeScript views can share a CLR class when their declared
+            // fields have the same storage, including edges back to the same tree.
+            bool SharedRecursiveShape(int left, int right, HashSet<(int, int)> compared)
             {
-                if (storedInTuple || selfFields.Count != 0 || sourceInputs.Length != 0 || copies != null ||
-                    literals.Any(literal => literal.Value.Any(field => selfListFields.Contains(field.Name) &&
-                        (field.Storage != SelfListField || !returnedSelfListInitializers.Contains(field.Initializer)))) ||
+                if (left == right) return true;
+                var first = get_type(left, c);
+                var second = get_type(right, c);
+                if (first.kind != second.kind || first.defined != second.defined ||
+                    first.name != second.name || first.flags != second.flags) return false;
+                if (first.kind == TypeKind.Array)
+                    return first.element != 0 && second.element != 0 &&
+                        SharedRecursiveShape(first.element, second.element, compared);
+                if (first.kind != TypeKind.Shape)
+                    return first.kind is TypeKind.Number or TypeKind.Boolean or TypeKind.String;
+                if (!compared.Add((left, right))) return true;
+                var members = new Dictionary<int, (int Type, bool Optional)>();
+                for (int id = first.fields; id != 0; id = get_field(id, c).next)
+                {
+                    var member = get_field(id, c);
+                    if (!members.TryAdd(member.name, (member.type, member.optional))) return false;
+                }
+                for (int id = second.fields; id != 0; id = get_field(id, c).next)
+                {
+                    var member = get_field(id, c);
+                    if (!members.Remove(member.name, out var prior) || prior.Optional != member.optional ||
+                        (get_type(member.type, c).kind is TypeKind.Any or TypeKind.Unknown
+                            ? !declaredRecordTypes.Contains(left) || !declaredRecordTypes.Contains(right) ||
+                              !(selfFields.Contains(member.name) || selfListFields.Contains(member.name)) ||
+                              get_type(prior.Type, c).kind != get_type(member.type, c).kind
+                            : !SharedRecursiveShape(prior.Type, member.type, compared))) return false;
+                }
+                return members.Count == 0;
+            }
+            bool compatibleDeclaredShapes = declaredRecordTypes.Length != 0 &&
+                declaredRecordTypes.Skip(1).All(type =>
+                    SharedRecursiveShape(declaredRecordTypes[0], type, []));
+            bool typedRecursiveRows = recursive && compatibleDeclaredShapes &&
+                literals.All(literal => N(literal.Key).kind == NodeKind.Object &&
+                    literal.Value.All(field =>
+                        !selfFields.Contains(field.Name) || field.Storage is SelfRecordField or missingField) &&
+                    literal.Value.All(field =>
+                        !selfListFields.Contains(field.Name) || field.Storage is SelfListField or missingField));
+            if (hasDifferentLiteralRows || typedNestedRowsDiffer)
+            {
+                if (storedInTuple || recursive && !typedRecursiveRows || sourceInputs.Length != 0 || copies != null ||
                     component.Any(binding => binding.Deletes.Count != 0 || binding.ComputedAssignments.Count != 0) ||
                     (exposesObjectPrototype ??= MlirCapturePlan.MayExposeObjectPrototype(c)) ||
                     literals.Any(literal => PrototypeCreations.ContainsKey(literal.Key) ||
@@ -2813,7 +2864,8 @@ internal sealed partial class MlirPlainClasses
                 // The nested-list check above already verified and installed the child slots.
                 var rowFields = OptionalLiteralListFields(literals.Select(literal =>
                     literal.Value.Where(field => children?.ContainsKey(field.Name) != true &&
-                        !selfListFields.Contains(field.Name) && field.Storage != primitiveField).ToArray()).ToArray(), c);
+                        !selfFields.Contains(field.Name) && !selfListFields.Contains(field.Name) &&
+                        field.Storage != primitiveField).ToArray()).ToArray(), c);
                 if (rowFields == null || rowFields.Keys.Any(optionalFields.ContainsKey)) continue;
                 foreach (var (name, field) in rowFields) optionalFields.Add(name, field);
                 optionalLiteralFields = [..rowFields.Keys];
