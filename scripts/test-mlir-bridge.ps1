@@ -35,7 +35,7 @@ try {
         Join-Path $build 'libtsnet_mlir.so'
     }
     if(-not (Test-Path -LiteralPath $native)){throw "Native library not found: $native"}
-    dotnet build tests/mlir-bridge -c Release --nologo -v quiet -p:UseSharedCompilation=false "-p:TsnetMlirNativeLibrary=$native"
+    dotnet build tests/mlir-bridge -c Release --nologo -v quiet -m:1 -p:UseSharedCompilation=false "-p:TsnetMlirNativeLibrary=$native"
     if($LASTEXITCODE){throw 'Managed MLIR bridge build failed'}
     dotnet tests/mlir-bridge/bin/Release/net10.0/MlirBridge.Tests.dll tests/mlir-bridge/fixtures artifacts/mlir-native/output
     if($LASTEXITCODE){throw 'MLIR bridge checks failed'}
