@@ -27,6 +27,7 @@ public static partial class Js
         bool backwards = kind is ArrayCallbackKind.ReduceRight or ArrayCallbackKind.FindLast or ArrayCallbackKind.FindLastIndex;
         bool initialized = args.Length > 1;
         object accumulator = FunctionArgument(args, 1), receiver = reduce ? Undefined : FunctionArgument(args, 1);
+        var unary = reduce ? null : callback as MlirValue1Callable;
         bool numericElements = !array.Kind.StartsWith("Big", StringComparison.Ordinal);
         if (reduce && length > 0 && numericElements && callback.SupportsArrayNumber() && callback.SupportsNumberResult() &&
             (!initialized || accumulator is double || IsUndefined(accumulator)))
@@ -55,9 +56,11 @@ public static partial class Js
             }
             object value = array.Read(index);
             if (reduce && !initialized) { accumulator = value; initialized = true; continue; }
-            object result = callback.InvokeWithReceiver(receiver, reduce
-                ? new object[] { accumulator, value, (double)index, array }
-                : new object[] { value, (double)index, array });
+            object result = unary != null
+                ? unary.InvokeReceiverArgument1(receiver, value)
+                : callback.InvokeWithReceiver(receiver, reduce
+                    ? new object[] { accumulator, value, (double)index, array }
+                    : new object[] { value, (double)index, array });
             if (reduce) accumulator = result;
             else if (kind == ArrayCallbackKind.Every && !Truthy(result)) return BoxBoolean(false);
             else if (kind == ArrayCallbackKind.Some && Truthy(result)) return BoxBoolean(true);

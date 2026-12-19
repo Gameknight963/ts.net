@@ -71,7 +71,7 @@ public static partial class Js
     readonly struct OrdinaryArrayValueMode : IArrayValueMode { public static bool Direct => false; public static bool Number => false; }
     readonly struct SingleArrayValueMode : IArrayValueMode { public static bool Direct => true; public static bool Number => false; }
     readonly struct NumberArrayValueMode : IArrayValueMode { public static bool Direct => true; public static bool Number => true; }
-    readonly struct MapReceiverArrayValueMode : IArrayValueMode
+    readonly struct ReceiverArrayValueMode : IArrayValueMode
     {
         public static bool Direct => false;
         public static bool Number => false;
@@ -83,9 +83,10 @@ public static partial class Js
         public override object InvokeWithReceiver(object receiver, object[] arguments)
         {
             var callback = FunctionArgument(arguments, 0) as JsFunction;
-            // This adapter only consumes the value, but still needs map's thisArg.
-            if (TKind.Value == ArrayCallbackKind.Map && callback is MlirValue1Callable)
-                return Invoke<MapReceiverArrayValueMode>(receiver, arguments);
+            // The adapter takes the element and preserves thisArg. It is
+            // available only when the function cannot observe the other arguments.
+            if (callback is MlirValue1Callable)
+                return Invoke<ReceiverArrayValueMode>(receiver, arguments);
             if (callback != null && callback.SupportsArrayValue() && !callback.SupportsArrayNumber() && !callback.SupportsArrayNumberSource())
                 return callback.SupportsArrayValueNumber() ? Invoke<NumberArrayValueMode>(receiver, arguments)
                     : Invoke<SingleArrayValueMode>(receiver, arguments);

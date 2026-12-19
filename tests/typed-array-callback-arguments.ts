@@ -38,6 +38,15 @@ console.log('snapshot', mutable.find((value, index) => { mutable[index] = 99; re
 console.log('mutated', mutable.join(','));
 function receiver(this: { limit: number }, value: number): boolean { return value > this.limit; }
 console.log('receiver', input.some(receiver, { limit: 2 }));
+const unaryReceiver: { values: string[] } = { values: [] };
+const unaryBuffer = new ArrayBuffer(2);
+const unaryInput = new Uint8Array(unaryBuffer);
+unaryInput.set([7, 9]);
+unaryInput.forEach(function(this: typeof unaryReceiver, value: unknown): void {
+    this.values.push(String(value));
+    if (value === 7) unaryBuffer.transfer();
+}, unaryReceiver);
+console.log('unary receiver and detach', unaryReceiver.values.join(','));
 function argumentsCount(value: number): boolean { return arguments.length === 3 && value > 1; }
 console.log('arguments', input.findIndex(argumentsCount));
 function reductionArguments(sum: number, value: number): number { return sum + value + arguments.length; }

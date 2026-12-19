@@ -44,3 +44,27 @@ capturedDefault = 11;
 console.log('changed default', defaultSource.map(defaultClosure).join(','), defaultClosure.length);
 console.log('optional parameter', defaultSource.map((value?: number) => value === undefined ? -1 : value).join(','));
 try { defaultSource.map((value = (() => { throw new Error('default'); })()) => value); } catch (error) { console.log('default throws', (error as Error).message); }
+
+const sparse: (string | undefined)[] = ['start', , 'end'];
+const observed: { values: string[] } = { values: [] };
+function record(this: typeof observed, value: string | undefined): boolean {
+    this.values.push(String(value));
+    if (value === 'start') sparse[2] = 'changed';
+    return value === undefined;
+}
+sparse.forEach(record, observed);
+console.log('unary forEach', observed.values.join(','));
+observed.values.length = 0;
+console.log('unary findIndex', sparse.findIndex(record, observed), observed.values.join(','));
+observed.values.length = 0;
+console.log('unary filter', sparse.filter(record, observed).length, observed.values.join(','));
+const wrapped = new Proxy(record, {
+    apply(target, receiver, args) {
+        console.log('callback proxy', args.length, args[1], args[2] === sparse);
+        return Reflect.apply(target, receiver, args);
+    }
+});
+sparse.forEach(wrapped, observed);
+sparse.forEach(function(value: string | undefined): void {
+    console.log('forEach arguments', arguments.length, arguments[0] === value, arguments[2] === sparse);
+});
