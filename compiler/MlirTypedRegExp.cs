@@ -1463,6 +1463,27 @@ internal sealed partial class MlirCapturePlan
             if (Constructor(id) || RegExpConstructionOrigin(id, c, declarations, PlainClasses.Reads,
                     PlainClasses.RecordLiterals, PlainClasses.RecordInitializers) != 0)
                 return RegExpStorage;
+            int call = id;
+            if (leaf.kind == NodeKind.Name && declarations[leaf.symbol].Count() == 1)
+            {
+                var (declaration, binding) = declarations[leaf.symbol].Single();
+                if (binding is { IsVar: false, IsParameter: false, Source: { kind: NodeKind.Variable,
+                        constant: true, left: not 0, right: 0, third: 0, fourth: 0 } } &&
+                    (binding.Scope == 0 ? ModuleBindingPrecedes(declaration, id, incoming, c) :
+                        BindingPrecedes(declaration, id, incoming, c)))
+                    call = binding.Source.left;
+            }
+            int method = 0;
+            if (N(call) is { kind: NodeKind.Call } invocation)
+            {
+                if (!PlainClasses.Calls.TryGetValue(call, out method) &&
+                    N(invocation.left) is { kind: NodeKind.Name } callee &&
+                    directCallsByFunction.TryGetValue(callee.symbol, out var sites) && sites.Contains(call))
+                    method = callee.symbol;
+            }
+            if (method != 0 && get_symbol(method, c).function is int function and not 0 &&
+                ReturnedValues(function, out var results) && results.Length != 0 && results.All(Constructor))
+                return RegExpStorage;
             if (leaf.kind == NodeKind.FunctionValue) return null;
             return leaf.type != 0 &&
                 get_type(leaf.type, c).kind is TypeKind.Any or TypeKind.Unknown or TypeKind.Shape or TypeKind.RegExp
