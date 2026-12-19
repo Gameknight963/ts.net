@@ -241,10 +241,10 @@ internal sealed partial class MlirCapturePlan
                 if (Owner(outerId) == function) continue;
                 // Module bindings keep their own storage and initialization checks.
                 if (outer.Scope == 0 && Owner(outerId) == 0) continue;
-                bool mutable = outer.IsParameter
-                    ? names[symbol].Any(read => N(Parent(read)) is { kind: NodeKind.Assign or NodeKind.Update } assignment &&
-                        assignment.left == read)
-                    : !outer.Source.constant;
+                // A let binding can hold a stable reference. Mutating the object or
+                // list does not rebind it, so direct helpers may share that reference.
+                bool mutable = names[symbol].Any(read =>
+                    !MlirPlainClasses.ReadOnlyUse(read, c, Parents, stopAtOuterProperty: true));
                 if (Owner(outerId) != owner || outer.IsVar || outer.Storage.type == 0 ||
                     (outer.IsParameter ? !OrdinaryForwardingParameter(outer.Source) :
                         outer.Source is not { kind: NodeKind.Variable, left: not 0,
@@ -423,6 +423,7 @@ internal sealed partial class MlirCapturePlan
             Bindings.TryGetValue(symbol, out var receiver) && receiver.IsParameter &&
             !PlainClasses.Constructors.Contains(get_node(receiver.Scope, c).symbol);
         bool UsesDirectValue(int symbol) => HasReceiver(symbol) || LocalRecordCaptures.Contains(symbol) ||
+            Bindings.TryGetValue(symbol, out var list) && HasRecordList(list.Storage) ||
             OmittedParameters.Contains(symbol) || EmptyOptionParameters.Contains(symbol) ||
             LocalCallbackCaptures.Contains(symbol) || HasScalarArray(symbol) ||
             capturedScalarArrayParameters.Contains(symbol);
@@ -443,11 +444,17 @@ internal sealed partial class MlirCapturePlan
             (!PlainClasses.NullableRecordBindings.Contains(node.symbol) ||
                 localArrowCellCandidates.ContainsKey(node.symbol) ||
                 Bindings.TryGetValue(node.symbol, out var binding) && binding.IsParameter);
+        bool HasRecordList(Node node) => PlainClasses.Lists.ContainsKey(node.symbol) &&
+            !PlainClasses.SparseRecordLists.Contains(node.symbol) &&
+            !PlainClasses.CompletionListBindings.Contains(node.symbol) &&
+            Bindings.TryGetValue(node.symbol, out var listBinding) &&
+            (listBinding.IsParameter || !PlainClasses.FixedRecordArrays.ContainsKey(listBinding.Source.left)) &&
+            localArrowReaders.ContainsKey(node.symbol);
         var eligible = localArrowCandidates.Values.Where(arrow =>
             !PlainClasses.ErasedFunctions.Contains(arrow.Sites.Function.symbol) &&
             (!LocalArrowFunctions.TryGetValue(arrow.Sites.Function.symbol, out var selected) || ReferenceEquals(selected, arrow)) &&
             arrow.Captures.All(node => get_type(node.type, c).kind is TypeKind.Number or TypeKind.Boolean or TypeKind.String ||
-                HasIntegerArray(node) || HasRecord(node) || HasReceiver(node.symbol) || OmittedParameters.Contains(node.symbol) ||
+                HasIntegerArray(node) || HasRecord(node) || HasRecordList(node) || HasReceiver(node.symbol) || OmittedParameters.Contains(node.symbol) ||
                 EmptyOptionParameters.Contains(node.symbol) ||
                 LocalCallbackCaptures.Contains(node.symbol) || HasScalarArray(node.symbol) ||
                 capturedScalarArrayParameters.Contains(node.symbol)) &&

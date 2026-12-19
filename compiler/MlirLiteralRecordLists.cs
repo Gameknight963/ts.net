@@ -356,15 +356,23 @@ internal sealed partial class MlirPlainClasses
     {
         Node N(int id) => get_node(id, c);
         var declarations = captures.Declarations.ToLookup(entry => entry.Value.Storage.symbol);
+        var ids = Enumerable.Range(1, c.node_store.count());
+        var names = ids.Where(id => N(id).kind == NodeKind.Name).ToLookup(id => N(id).symbol);
         bool ConstantBinding(MlirLexicalBinding binding) =>
             binding.Source.kind == NodeKind.Variable && binding.Source.constant && binding.Source.fourth == 0 &&
             !binding.IsVar && !binding.IsParameter && declarations[binding.Storage.symbol].Count() == 1;
+        bool StableListBinding(MlirLexicalBinding binding) =>
+            ConstantBinding(binding) ||
+            binding.Source is { kind: NodeKind.Variable, left: not 0, fourth: 0 } &&
+            !binding.IsVar && !binding.IsParameter && declarations[binding.Storage.symbol].Count() == 1 &&
+            names[binding.Storage.symbol].All(read =>
+                ReadOnlyUse(read, c, captures.Parents, stopAtOuterProperty: true));
         bool LocalConstant(MlirLexicalBinding binding) => ConstantBinding(binding) &&
             binding.Scope > 0 && !captures.Captured.Contains(binding.Storage.symbol);
-        bool CapturedList(MlirLexicalBinding binding) => ConstantBinding(binding) && binding.Scope > 0 &&
+        bool CapturedList(MlirLexicalBinding binding) => StableListBinding(binding) && binding.Scope > 0 &&
             captures.CapturedOnlyByLocalArrows(binding.Storage.symbol);
         var module = MlirCapturePlan.ModuleVariableDeclarations(c.statements, c).ToHashSet();
-        var candidates = captures.Declarations.Where(entry => ConstantBinding(entry.Value) &&
+        var candidates = captures.Declarations.Where(entry => StableListBinding(entry.Value) &&
             (entry.Value.Scope > 0 || module.Contains(entry.Key))).Where(entry =>
         {
             var binding = entry.Value;
@@ -415,8 +423,6 @@ internal sealed partial class MlirPlainClasses
             classChildListArguments.Count == 0) return;
 
         int Parent(int id) => captures.Parents.at(id);
-        var ids = Enumerable.Range(1, c.node_store.count());
-        var names = ids.Where(id => N(id).kind == NodeKind.Name).ToLookup(id => N(id).symbol);
         if (names.SelectMany(group => group).Any(id => is_text(N(id).name, "eval", c))) return;
         var incoming = RecordIncomingEdges(c);
         DenseStringArrayProof density = null;
