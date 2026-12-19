@@ -470,14 +470,26 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         module.AppendLine("  func.func private @__tsnet_number_text(%value: f64) -> !tsnet.string");
         module.AppendLine("  func.func private @__tsnet_parse_number(%value: !tsnet.optional_string) -> f64");
         module.AppendLine("  func.func private @__tsnet_boolean_text(%value: i1) -> !tsnet.string");
+        var valueReturning = MlirPlainClasses.ValueReturningFunctions(compiler, captures);
         foreach (var f in functions.Values)
+        {
+            if (f.right == 0 && !f.internal_continuation && AbiType(f) == "!tsnet.value" &&
+                !captures.InlinedPrivateArrowFunctions.Contains(f.symbol) &&
+                !captures.LoopClosureSnapshots.ContainsKey(f.symbol) && !captures.TypedClosures.ContainsKey(f.symbol) &&
+                !valueReturning.Contains(get_symbol(f.symbol, compiler).function) &&
+                (!captures.TypedCallbackTargets.Contains(f.symbol) || captures.VoidCallbackTargets.Contains(f.symbol)))
+                voidBodies.Add(f.symbol);
+        }
+        foreach (var f in functions.Values)
+        {
             if (captures.InlinedPrivateArrowFunctions.Contains(f.symbol)) continue;
-            else if (captures.TypedClosures.TryGetValue(f.symbol, out var typedClosure))
+            if (captures.TypedClosures.TryGetValue(f.symbol, out var typedClosure))
                 new Body(this, f).EmitTypedClosure(typedClosure);
             else if (captures.NumberPromiseHandlers.Contains(f.symbol) && captures.LoopClosureSnapshots.TryGetValue(f.symbol, out var promiseSnapshot))
                 new Body(this, f).EmitTypedClosure(new(promiseSnapshot.Expression, promiseSnapshot.CounterRead, promiseSnapshot.Parameter));
             else if (!captures.LoopClosureSnapshots.TryGetValue(f.symbol, out var snapshot)) new Body(this, f).Emit();
             else if (snapshot.Parameter != 0) new Body(this, f).EmitNumericCapture(snapshot);
+        }
         new Body(this, null).Emit();
         foreach (var (symbol, visitor) in collectionVisitors) {
             new Body(this, null).EmitCollectionVisitor(symbol, visitor, false);
@@ -2084,7 +2096,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 args.Add(value);
             }
             string resultType = owner.AbiType(fn);
-            var result = Instruction($"func.call @{owner.FunctionName(fn)}({string.Join(", ", args.Select(v => v.Name))}) : ({string.Join(", ", args.Select(v => v.Type))}) -> {resultType}", resultType);
+            var result = CallFunctionBody(fn, args.ToArray());
             if (resultType != "!tsnet.value")
                 result = BoxAdapterResult(result);
             Line($"return {result.Name} : !tsnet.value");
@@ -2107,7 +2119,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 arguments.Add(owner.ReceiverParameter(fn, parameter) ? new("%receiver", "!tsnet.value")
                     : index++ == 0 ? new("%first", firstType) : new("%second", "!tsnet.number"));
             string resultType = owner.AbiType(fn);
-            var result = Instruction($"func.call @{owner.FunctionName(fn)}({string.Join(", ", arguments.Select(v => v.Name))}) : ({string.Join(", ", arguments.Select(v => v.Type))}) -> {resultType}", resultType);
+            var result = CallFunctionBody(fn, arguments.ToArray());
             if (!numberResult && resultType != "!tsnet.value")
                 result = BoxAdapterResult(result);
             Line($"return {result.Name} : {result.Type}");
@@ -2288,7 +2300,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         .Concat(RegExpCaptureParameters(f))
                         .Concat(owner.IgnoredCallbackParameters(f).Select((p, index) => $"%ignored{index}: {owner.ParameterType(p)}"))))
                     .Append(')');
-                if (!IsVoidTypedBody) owner.module.Append(" -> ").Append(owner.AbiType(f));
+                if (!IsVoidTypedBody && !owner.voidBodies.Contains(f.symbol)) owner.module.Append(" -> ").Append(owner.AbiType(f));
                 owner.module.AppendLine(" {");
             }
             else
@@ -2411,7 +2423,14 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 }
                 if (!terminated)
                 {
-                    EmitReturn(MissingReturn(fn), fn);
+                    EmitReturn(fn);
+                }
+                if (owner.voidBodies.Contains(fn.symbol))
+                {
+                    Mark(returnLabel);
+                    Line("return");
+                    owner.module.AppendLine("  }");
+                    return;
                 }
                 // Merge scalar payloads and flags before packing the ABI.
                 // Inlining can then expose those separate values to stock
@@ -2605,9 +2624,14 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             if (Paired(value.Type)) Line($"memref.store {Defined(value).Name}, %d{symbol}[%zero_index] : memref<1xi1>");
             ResetRegExpCaptureOverrides(symbol);
         }
-        void EmitReturn(Value value, Node fn)
+        void EmitReturn(Node fn, Value? returned = null)
         {
-            value = Convert(value, owner.StorageType(fn), fn);
+            if (protectedScope == null && owner.voidBodies.Contains(fn.symbol))
+            {
+                EmitVoidReturn();
+                return;
+            }
+            var value = Convert(returned ?? MissingReturn(fn), owner.StorageType(fn), fn);
             if (owner.captures.DirectStringMapFunctions.Contains(fn.symbol) && (value.Defined != null || value.Missing))
                 throw RejectTyped(fn, "The mapped string may be undefined");
             if (protectedScope != null)
@@ -2702,7 +2726,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 // Rethrow never returns; keep the MLIR CFG explicitly terminated.
                 Operation($"\"tsnet.throw\"({completion.Payload.Name}) : (!tsnet.value) -> ()"); terminated = true;
             });
-            if (scope.Returns) Dispatch(1, () => EmitReturn(completion.Payload, function.Value));
+            if (scope.Returns) Dispatch(1, () => EmitReturn(function.Value, completion.Payload));
             foreach (var exit in scope.Exits)
                 Dispatch(exit.Key, () => AbruptJump(exit.Value.Target, exit.Value.Continue, node));
         }
@@ -3013,7 +3037,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             !owner.captures.PrimitiveMissingComparisons.Contains(id) &&
             !owner.captures.RegExpNullComparisons.ContainsKey(id) && !owner.captures.RegExpMissingCaptures.ContainsKey(id) &&
             !owner.captures.RegExpUndefinedComparisons.ContainsKey(id);
-        Value Expression(int id) => EagerBinary(N(id), id) ? BinaryExpression(id) : ExpressionCore(id);
+        Value Expression(int id, bool discardResult = false) =>
+            EagerBinary(N(id), id) ? BinaryExpression(id) : ExpressionCore(id, discardResult);
         Value BinaryExpression(int root)
         {
             var pending = new Stack<(Node Node, Value? Left, int MissingLiteral)>();
@@ -3414,7 +3439,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     if (owner.captures.PlainClasses.NullishOptionCoalesces.TryGetValue(id, out int nullishBase))
                     {
                         DiscardExpression(nullishBase);
-                        return Expression(n.right);
+                        return Expression(n.right, discardResult: discardResult);
                     }
                     if (owner.captures.AbsentOptionReads.Contains(n.left)) return Expression(n.right);
                     if (owner.captures.OwnedArrayFallbacks.Contains(id)) return OwnedArrayFallback(n);
@@ -3744,7 +3769,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     if (owner.captures.PlainClasses.StaticMethodCalls.TryGetValue(id, out var staticMethod))
                     {
                         Line($"\"tsnet.static_check\"() {{slot = \"{staticMethod.ClassSymbol}\"}} : () -> ()");
-                        return EmitDirectCall(n, owner.functions[staticMethod.MethodSymbol]);
+                        return EmitDirectCall(n, owner.functions[staticMethod.MethodSymbol], discardResult);
                     }
                     if (owner.captures.PlainClasses.Calls.TryGetValue(id, out int typedMethod))
                     {
@@ -3771,7 +3796,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                             Effect(owner.FunctionName(targetMethod), arguments.ToArray());
                             return new("", "void", Missing: true);
                         }
-                        return Unpack(Call(owner.FunctionName(targetMethod), owner.AbiType(targetMethod), arguments.ToArray()));
+                        return Unpack(CallFunctionBody(targetMethod, arguments.ToArray(), discardResult));
                     }
                     if (collectionMethodCalls.TryGetValue(id, out var collectionMethod))
                         return CollectionMethodCall(n, collectionMethod.Kind, collectionMethod.Receiver);
@@ -3935,13 +3960,13 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         var receiver = Expression(n.left);
                         RequireClassReadReceiver(n.left, receiver, n.name);
                         Value[] arguments = target.fourth == 0 ? [] : [receiver];
-                        return Unpack(Call(owner.FunctionName(target), owner.AbiType(target), arguments));
+                        return Unpack(CallFunctionBody(target, arguments));
                     }
                     if (owner.captures.PlainClasses.StaticGetterReads.TryGetValue(id, out var getter))
                     {
                         Line($"\"tsnet.static_check\"() {{slot = \"{getter.ClassSymbol}\"}} : () -> ()");
                         var target = owner.functions[getter.GetterSymbol];
-                        return Unpack(Call(owner.FunctionName(target), owner.AbiType(target)));
+                        return Unpack(CallFunctionBody(target, []));
                     }
                     if (owner.captures.ErrorFieldReads.TryGetValue(id, out var errorField)) return ReadClrField(Expression(n.left), errorField);
                     if (owner.captures.ErrorValues.Contains(n.left) && owner.Text(n.name) == "message" && n.fourth == 0)
@@ -4264,11 +4289,11 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         EmitVoidReturn();
                         break;
                     }
-                    EmitReturn(owner.StorageType(function.Value) == PrimitiveValueStorage
+                    EmitReturn(function.Value, owner.StorageType(function.Value) == PrimitiveValueStorage
                         ? PrimitiveReturn(n.left, function.Value) :
                         n.left != 0 && !owner.captures.PlainClasses.UndefinedRecordListReturns.Contains(id) ? Expression(n.left) :
                         owner.captures.PlainClasses.BareRowReturns.Contains(id)
-                            ? MissingRecord(owner.StorageType(function.Value)) : MissingReturn(function.Value), function.Value);
+                            ? MissingRecord(owner.StorageType(function.Value)) : null);
                     break;
                 case NodeKind.Throw:
                 {
@@ -4277,7 +4302,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     Operation($"\"tsnet.throw\"({thrown.Name}) : ({thrown.Type}) -> ()"); terminated = true; break;
                 }
                 case NodeKind.Try:
-                    if (!TryTypedProtectedRegion(n, IsVoidTypedBody)) TryStatement(n);
+                    if (!TryTypedProtectedRegion(n, IsVoidTypedBody || function is {} tryFunction && owner.voidBodies.Contains(tryFunction.symbol)))
+                        TryStatement(n);
                     break;
                 case NodeKind.AsyncBindingScope: break;
                 case NodeKind.Debugger: Effect("__tsnet_debugger"); break;

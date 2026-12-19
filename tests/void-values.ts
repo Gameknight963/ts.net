@@ -49,6 +49,19 @@ const resultFromMethod: any = runner.run();
 console.log(resultFromMethod.value);
 console.log(exported(), moduleResult, typeof moduleResult);
 
+function bareOrFallThrough(stop: boolean): void {
+    try {
+        if (stop) return;
+        console.log("fall through");
+    } finally {
+        console.log("finally");
+    }
+}
+bareOrFallThrough(false);
+console.log(bareOrFallThrough(true));
+const indirect: (stop: boolean) => void = bareOrFallThrough;
+console.log(indirect(false));
+
 function procedureLoop(count: number, seed: number): number {
     const cell = { value: seed };
     for (let i = 0; i < count; i++) incrementCell(cell);

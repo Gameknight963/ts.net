@@ -43,7 +43,7 @@ internal sealed partial class MlirFrontend
                 for (int i = 0; i < inputs.Length; i++)
                     inputs[i] = saved.TryGetValue(i, out var value) ? value : Expression(proof.Arguments[i]);
                 for (int i = 0; i < inputs.Length; i++) inputs[i] = DirectArgument(inputs[i], N(proof.Parameters[i]), call);
-                var returned = Call(owner.FunctionName(closure), resultType,
+                var returned = CallFunctionBody(closure,
                     [known.Environment, .. proof.Forwarded.Select(index => inputs[index])]);
                 return resultType == "!tsnet.number" ? Unpack(returned) : returned;
             }
