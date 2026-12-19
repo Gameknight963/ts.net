@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading;
 
 public abstract partial class TsObject
 {
@@ -70,26 +71,25 @@ public static partial class Js
     const RegexOptions PlainRegExpOptions = RegexOptions.ECMAScript | RegexOptions.CultureInvariant | RegexOptions.Compiled;
     internal static TsObject RegExpPrototype => (TsObject)RuntimeNamespaces.RegExp.Get("prototype");
     static readonly Dictionary<(string Pattern, RegexOptions Options, bool DotAll),
-        (Regex Engine, string[] Names, TypedRegExp SharedLiteral)> regexEngines = new();
+        (Regex Engine, string[] Names)> regexEngines = new();
+    static readonly object sharedPlainLiteralsGate = new();
+    static Dictionary<string, TypedRegExp> sharedPlainLiterals = new(StringComparer.Ordinal);
 
     internal static TypedRegExp SharedPlainRegExp(string pattern)
     {
-        var key = (pattern, PlainRegExpOptions, false);
-        lock (regexEngines)
-        {
-            if (regexEngines.TryGetValue(key, out var cached) && cached.SharedLiteral != null)
-                return cached.SharedLiteral;
-        }
+        if (Volatile.Read(ref sharedPlainLiterals).TryGetValue(pattern, out var cached)) return cached;
 
         var engine = RegExpEngine(pattern, PlainRegExpOptions, false, false, out var names);
         var literal = TypedRegExp.FromPlainEngine(pattern, engine, names);
-        lock (regexEngines)
+        lock (sharedPlainLiteralsGate)
         {
-            if (regexEngines.TryGetValue(key, out var cached) && ReferenceEquals(cached.Engine, engine))
-            {
-                if (cached.SharedLiteral != null) return cached.SharedLiteral;
-                regexEngines[key] = (engine, names, literal);
-            }
+            var current = sharedPlainLiterals;
+            if (current.TryGetValue(pattern, out cached)) return cached;
+            var next = current.Count >= 64
+                ? new Dictionary<string, TypedRegExp>(StringComparer.Ordinal)
+                : new Dictionary<string, TypedRegExp>(current, StringComparer.Ordinal);
+            next.Add(pattern, literal);
+            Volatile.Write(ref sharedPlainLiterals, next);
         }
         return literal;
     }
@@ -248,7 +248,7 @@ public static partial class Js
             if (pattern != originalCapturePattern) RegisterRegExpCaptureTestEngine(result, originalCapturePattern, options);
             if (!unicode) {
                 if (regexEngines.Count >= 64) regexEngines.Clear();
-                regexEngines.Add(key, (result, namedGroups, null));
+                regexEngines.Add(key, (result, namedGroups));
             }
             return result;
         }
