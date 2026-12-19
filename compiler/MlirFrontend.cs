@@ -190,7 +190,9 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         module.AppendLine($"  func.func private @__tsnet_new_uint32_array(i32) -> {Uint32ArrayStorage}");
         module.AppendLine($"  func.func private @__tsnet_uint32_array_length({Uint32ArrayStorage}) -> f64");
         module.AppendLine($"  func.func private @__tsnet_read_uint32_array({Uint32ArrayStorage}, f64) -> !tsnet.number");
+        module.AppendLine($"  func.func private @__tsnet_read_uint32_array_at({Uint32ArrayStorage}, i32) -> !tsnet.number");
         module.AppendLine($"  func.func private @__tsnet_write_uint32_array({Uint32ArrayStorage}, f64, f64)");
+        module.AppendLine($"  func.func private @__tsnet_write_uint32_array_at({Uint32ArrayStorage}, i32, f64)");
         DeclareOwnedArrayHelpers();
         DeclareTextDecoderHelpers();
         DeclareCodeUnitHelpers();
@@ -685,7 +687,9 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             ["__tsnet_new_uint32_array"] = new("Tsnet.Runtime", "", "Js", "MlirNewUint32Array"),
             ["__tsnet_uint32_array_length"] = new("Tsnet.Runtime", "", "Js", "MlirUint32ArrayLength"),
             ["__tsnet_read_uint32_array"] = new("Tsnet.Runtime", "", "Js", "MlirReadUint32Array"),
+            ["__tsnet_read_uint32_array_at"] = new("Tsnet.Runtime", "", "Js", "MlirReadUint32ArrayAt"),
             ["__tsnet_write_uint32_array"] = new("Tsnet.Runtime", "", "Js", "MlirWriteUint32Array"),
+            ["__tsnet_write_uint32_array_at"] = new("Tsnet.Runtime", "", "Js", "MlirWriteUint32ArrayAt"),
             ["__tsnet_new_numeric_array"] = new("Tsnet.Runtime", "", "TypedNumberArray", "Create"),
             ["__tsnet_missing_numeric_array"] = new("Tsnet.Runtime", "", "TypedNumberArray", "Missing"),
             ["__tsnet_numeric_array_is_missing"] = new("Tsnet.Runtime", "", "TypedNumberArray", "IsMissing"),
