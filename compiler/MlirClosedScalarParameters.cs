@@ -31,7 +31,8 @@ internal sealed partial class MlirCapturePlan
         var forwardedClassInputs = new Dictionary<int, int[]>();
         var parameterOwners = new Dictionary<int, int>();
         var callSites = MlirPlainClasses.FindRootCallSites(c, this, names, functions, incoming)
-            .Concat(PlainClasses.ClosedClassCallSites(c, this, names, incoming));
+            .Concat(PlainClasses.ClosedClassCallSites(c, this, names, incoming))
+            .Concat(PlainClasses.ClosedClosureCallSites(c, this, names, incoming));
         foreach (var (function, calls, arguments) in callSites)
         {
             if (arguments.Length == 0) continue;
@@ -206,6 +207,35 @@ internal sealed partial class MlirFrontend
 {
     sealed partial class Body
     {
+        bool? KnownClosedScalarTypeof(int id)
+        {
+            var comparison = N(id);
+            if (comparison.kind != NodeKind.Binary || owner.Op(comparison) is not ("===" or "!=="))
+                return null;
+            int typeOfId = N(comparison.left).kind == NodeKind.TypeOf ? comparison.left : comparison.right;
+            int literalId = typeOfId == comparison.left ? comparison.right : comparison.left;
+            var typeOf = N(typeOfId);
+            var literal = N(literalId);
+            if (typeOf.kind != NodeKind.TypeOf || literal.kind != NodeKind.String ||
+                N(typeOf.left) is not { kind: NodeKind.Name } name)
+                return null;
+            var declarations = owner.captures.Declarations.Values
+                .Where(binding => binding.Storage.symbol == name.symbol).Take(2).ToArray();
+            if (declarations is not [var parameter] || !parameter.IsParameter || parameter.Source.constant ||
+                owner.captures.OmittedParameters.Contains(name.symbol)) return null;
+            string storage = owner.captures.ClosedScalarParameters.GetValueOrDefault(name.symbol);
+            string type = storage switch
+            {
+                "!tsnet.string" => "string",
+                "f64" => "number",
+                "i1" => "boolean",
+                _ => null,
+            };
+            if (type == null) return null;
+            bool equal = is_text(get_token(literal.token, C).text, type, C);
+            return owner.Op(comparison) == "===" ? equal : !equal;
+        }
+
         bool? OmittedOptionCondition(int id, int budget = 64)
         {
             if (budget == 0 || owner.captures.OmittedParameters.Count == 0 && owner.captures.AbsentOptionReads.Count == 0)

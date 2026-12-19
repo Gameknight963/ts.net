@@ -21,6 +21,16 @@ internal sealed partial class MlirPlainClasses
     internal readonly Dictionary<int, int> SiblingClosureCalls = [];
     internal readonly Dictionary<int, ClosureMethodChoice> ConditionalClosureCalls = [];
 
+    internal IEnumerable<RootCallSites> ClosedClosureCallSites(Compiler c, MlirCapturePlan captures,
+        ILookup<int, int> names, int[] incoming)
+    {
+        var conditional = ConditionalClosureCalls.Values.SelectMany(choice =>
+            new[] { choice.WhenTrue.symbol, choice.WhenFalse.symbol }).ToHashSet();
+        var calls = Calls.Where(call => ClosureMethods.ContainsKey(call.Value) && !conditional.Contains(call.Value))
+            .Concat(SiblingClosureCalls.Where(call => !conditional.Contains(call.Value)));
+        return ClosedClassCallSites(c, captures, names, incoming, calls, _ => false);
+    }
+
     internal void SelectClosureObjects(Compiler c, MlirCapturePlan captures)
     {
         Node N(int id) => get_node(id, c);

@@ -1995,6 +1995,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         }
         Value Condition(int id)
         {
+            if (KnownClosedScalarTypeof(id) is bool scalarType) return Boolean(scalarType);
             if (OmittedOptionCondition(id) is bool known) return Boolean(known);
             var node = N(id);
             if (owner.captures.GuardedRecordArrayTests.Contains(id) || owner.captures.PlainClasses.RecordArrayTruthReads.Contains(id))
@@ -3606,6 +3607,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 }
                 case NodeKind.Conditional:
                     if (owner.captures.AbsentCallbackChoices.Contains(id)) return Arm(n.third);
+                    if (KnownClosedScalarTypeof(n.left) is bool scalarType)
+                        return Arm(scalarType ? n.right : n.third);
                     if (OmittedOptionCondition(n.left) is bool presentOption)
                         return Arm(presentOption ? n.right : n.third);
                     return Merge(Condition(n.left), () => Arm(n.right), () => Arm(n.third), n);
@@ -4370,7 +4373,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 {
                     if (owner.captures.OmittedStackCaptureGuards.Contains(id)) break;
                     var known = owner.captures.KnownBranches.TryGetValue(id, out bool live)
-                        ? live : OmittedOptionCondition(n.left);
+                        ? live : KnownClosedScalarTypeof(n.left) ?? OmittedOptionCondition(n.left);
                     if (known is bool taken)
                     {
                         if (owner.captures.PlainClasses.NullishOptionConditions.TryGetValue(id, out int nullishBase))
