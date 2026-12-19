@@ -28,6 +28,7 @@ void registerGuardedLoopStores();
 void registerGuardedByteReads();
 void registerProveByteIndices();
 void registerNarrowCharacterIndices();
+void registerFoldUint32BitwiseReads();
 void registerForwardByteCopies();
 void registerBytePrefixes();
 void registerRegExpMatchViews();
@@ -71,6 +72,7 @@ tsnet_mlir_session *tsnet_mlir_create(void) {
             registerGuardedByteReads();
             registerProveByteIndices();
             registerNarrowCharacterIndices();
+            registerFoldUint32BitwiseReads();
             registerForwardByteCopies();
             registerBytePrefixes();
             registerRegExpMatchViews();

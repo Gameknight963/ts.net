@@ -14,7 +14,7 @@ public sealed class MlirSession : IDisposable
     // including the canonicalizer run internally by the inliner.
     // Byte-read guards use the original unpack/pack structure to prove key and presence.
     const string InlinePass = "inline{default-pipeline=\"canonicalize{top-down=false}\"}";
-    const string AfterInlining = ",sroa,mem2reg,sccp,canonicalize{top-down=false},cse,tsnet-guard-loop-reads,tsnet-guard-loop-stores,tsnet-forward-byte-copies,tsnet-byte-prefixes,tsnet-prove-byte-indices{mark-only=true},tsnet-guard-byte-reads,tsnet-regexp-match-views,tsnet-integer-results,tsnet-const-capture-arguments,tsnet-increment-number-indices,tsnet-scalar-spreads,tsnet-scalar-records,sccp,tsnet-remove-scalar-repacks,tsnet-move-number-indices,canonicalize{top-down=false},cse,tsnet-prove-byte-indices,tsnet-narrow-character-indices,tsnet-narrow-integer-carries,tsnet-string-scans,canonicalize{top-down=false},tsnet-reuse-static-reads,symbol-dce";
+    const string AfterInlining = ",sroa,mem2reg,sccp,canonicalize{top-down=false},cse,tsnet-guard-loop-reads,tsnet-guard-loop-stores,tsnet-forward-byte-copies,tsnet-byte-prefixes,tsnet-prove-byte-indices{mark-only=true},tsnet-guard-byte-reads,tsnet-regexp-match-views,tsnet-integer-results,tsnet-const-capture-arguments,tsnet-increment-number-indices,tsnet-scalar-spreads,tsnet-scalar-records,sccp,tsnet-remove-scalar-repacks,tsnet-move-number-indices,canonicalize{top-down=false},cse,tsnet-prove-byte-indices,tsnet-narrow-character-indices,tsnet-fold-uint32-bitwise-reads,tsnet-narrow-integer-carries,tsnet-string-scans,canonicalize{top-down=false},tsnet-reuse-static-reads,symbol-dce";
     const string TypedCleanup = ",tsnet-drop-unused-string-proofs)";
     public const string DefaultPipeline = "builtin.module(" + InlinePass + AfterInlining + ")";
     public const string TypedDefaultPipeline = "builtin.module(tsnet-inline-typed" + AfterInlining + TypedCleanup;
@@ -110,9 +110,16 @@ public sealed class MlirSession : IDisposable
             $",tsnet-string-scans{{allow-scans={Flag(stringScans)} allow-optional-read={Flag(optionalCharRead)} allow-scalar-read={Flag(scalarCharRead)} allow-any={Flag(scanAny)} fold-guards={Flag(stringGuards)} fold-trim-equality={Flag(trimmedEquality)}}},";
         string integerCarries = RuntimeBinding("__tsnet_int32", "ToInt32")
             ? ",tsnet-narrow-integer-carries{coerce-seeds=true}," : ",";
+        bool bitwiseReads = RuntimeBinding("__tsnet_int32", "ToInt32") &&
+            RuntimeBinding("__tsnet_read_uint32_array", "MlirReadUint32Array") &&
+            RuntimeBinding("__tsnet_read_uint32_array_at", "MlirReadUint32ArrayAt") &&
+            RuntimeBinding("__tsnet_read_uint32_bits", "MlirReadUint32Bits") &&
+            RuntimeBinding("__tsnet_read_uint32_bits_at", "MlirReadUint32BitsAt");
+        string bitwiseReadPass = bitwiseReads ? ",tsnet-fold-uint32-bitwise-reads{trusted-bindings=true}," : ",";
         static string Flag(bool enabled) => enabled ? "true" : "false";
         MlirModuleSnapshot OptimizeForBindings(string passes) => OptimizeSnapshot(source,
             passes.Replace(",tsnet-string-scans,", scanPass, StringComparison.Ordinal)
+                .Replace(",tsnet-fold-uint32-bitwise-reads,", bitwiseReadPass, StringComparison.Ordinal)
                 .Replace(",tsnet-narrow-integer-carries,", integerCarries, StringComparison.Ordinal), allowUnregisteredDialects);
 
         if (pipeline != TypedDefaultPipeline) return Emit(OptimizeForBindings(pipeline));
