@@ -12,7 +12,7 @@ internal sealed partial class MlirCapturePlan
     readonly Dictionary<int, int> readOnlyStringArguments = [];
     readonly Dictionary<int, (MlirPlainClasses.RootCallSites Sites, HashSet<int> Forwarded)> readOnlyStringParameters = [];
     sealed record LocalArrayParameter(string Storage, TypeKind Element, HashSet<int> Literals,
-        HashSet<int> Forwarded, bool HasDefault);
+        HashSet<int> Forwarded, bool HasDefault, HashSet<int> Aliases = null);
 
     static bool SupportsLocalDefault(int id, Node parameter, Compiler c) =>
         MlirPlainClasses.ScalarLiteralDefault(parameter, c) ||
@@ -47,7 +47,8 @@ internal sealed partial class MlirCapturePlan
     {
         foreach (var (symbol, plan) in plans)
         {
-            TypedArrayBindings.Add(symbol, plan.Storage);
+            AddTypedArrayBinding(symbol, plan.Storage);
+            foreach (int alias in plan.Aliases ?? []) AddTypedArrayBinding(alias, plan.Storage);
             if (Captured.Contains(symbol))
             {
                 if (scheduledArrayCaptureCandidates.Contains(symbol)) pendingScheduledArrayParameters.Add(symbol);
@@ -55,6 +56,17 @@ internal sealed partial class MlirCapturePlan
             }
             (plan.Element == TypeKind.Number ? NumericArrayLiterals : StringArrayLiterals).UnionWith(plan.Literals);
             if (plan.HasDefault) LocalArrayDefaults.Add(symbol);
+        }
+
+        void AddTypedArrayBinding(int symbol, string storage)
+        {
+            if (TypedArrayBindings.TryGetValue(symbol, out string existing))
+            {
+                if (existing != storage)
+                    throw new MlirTypedRejectionException("Dynamic code is disabled. A captured array alias has incompatible typed storage.");
+                return;
+            }
+            TypedArrayBindings.Add(symbol, storage);
         }
     }
 
@@ -77,7 +89,7 @@ internal sealed partial class MlirCapturePlan
         var sites = MlirPlainClasses.FindRootCallSites(c, this, names, functions, incoming)
             .Concat(localArrowCandidates.Values.Select(arrow => arrow.Sites))
             .DistinctBy(group => group.Function.symbol);
-        var plans = FindLocalArrayParameters(c, sites, allowCaptured: true)
+        var plans = FindLocalArrayParameters(c, sites, allowCaptured: true, allowNumericAliases: true)
             .Where(plan => Captured.Contains(plan.Key))
             .ToDictionary(plan => plan.Key, plan => plan.Value);
         PublishArrayParameters(plans);
@@ -161,7 +173,8 @@ internal sealed partial class MlirCapturePlan
 
     Dictionary<int, LocalArrayParameter> FindLocalArrayParameters(Compiler c,
         IEnumerable<MlirPlainClasses.RootCallSites> functions, bool inferStrings = false,
-        bool allowCaptured = false, ILookup<int, int> names = null, int[] incoming = null)
+        bool allowCaptured = false, ILookup<int, int> names = null, int[] incoming = null,
+        bool allowNumericAliases = false)
     {
         var candidates = functions.SelectMany(sites =>
             MlirPlainClasses.CallbackNodes(c, sites.Function.children)
@@ -181,17 +194,54 @@ internal sealed partial class MlirCapturePlan
             bool unsupportedCapture = Captured.Contains(symbol) && (!allowCaptured ||
                 !(CapturedOnlyByLocalArrows(symbol) || scheduledArrayCaptureCandidates.Contains(symbol)) ||
                 !OrdinaryForwardingParameter(parameter));
-            if (unsupportedCapture || TypedArrayBindings.ContainsKey(symbol) ||
+            var aliases = new HashSet<int>();
+            bool alreadyTyped = TypedArrayBindings.TryGetValue(symbol, out string existingStorage);
+            if (unsupportedCapture || alreadyTyped && (!allowNumericAliases || existingStorage != storage) ||
                 PlainClasses.LocalInstances.ContainsKey(symbol) || PlainClasses.Lists.ContainsKey(symbol) ||
                 LocalArrowCells.ContainsKey(symbol) ||
                 !names[symbol].All(read => incoming[read] == 1 &&
-                    MlirPlainClasses.ReadOnlyUse(read, c, Parents, stopAtOuterProperty: true))) continue;
+                    (allowNumericAliases && element == TypeKind.Number && CaptureAlias(read) ||
+                        MlirPlainClasses.ReadOnlyUse(read, c, Parents, stopAtOuterProperty: true)))) continue;
             var literals = new HashSet<int>();
             var forwarded = new HashSet<int>();
             bool hasDefault = parameter.left != 0;
             if (hasDefault && (!SupportsLocalDefault(id, parameter, c) || !IncludeLiteral(parameter.left)) ||
                 !arguments.All(site => IncludeArgument(site[position]))) continue;
-            plans.Add(symbol, new(storage, element, literals, forwarded, hasDefault));
+            plans.Add(symbol, new(storage, element, literals, forwarded, hasDefault, aliases));
+
+            bool CaptureAlias(int reference)
+            {
+                int declaration = Parents.at(reference);
+                if (N(declaration) is not { kind: NodeKind.Variable, constant: true, left: var initializer,
+                        right: 0, third: 0, fourth: 0, children: 0 } || initializer != reference ||
+                    incoming[declaration] != 1 || Parents.at(reference) != declaration ||
+                    !Declarations.TryGetValue(declaration, out var binding) || binding.IsVar || binding.IsParameter ||
+                    binding.Source.symbol == symbol || Captured.Contains(binding.Storage.symbol) ||
+                    Owner(declaration) != Owner(id) || N(binding.Source.left) is not { kind: NodeKind.Name } source ||
+                    source.symbol != symbol || get_type(binding.Storage.type, c) is not
+                        { kind: TypeKind.Array, element: not 0 } array ||
+                    get_type(array.element, c).kind != TypeKind.Number || !aliases.Add(binding.Storage.symbol))
+                    return false;
+                return names[binding.Storage.symbol].All(AliasUse);
+            }
+
+            bool AliasUse(int reference)
+            {
+                int memberId = Parents.at(reference);
+                if (incoming[reference] != 1 || memberId == 0 || incoming[memberId] != 1 ||
+                    N(memberId) is not { kind: NodeKind.Property, left: var receiver, right: 0, third: 0,
+                        fourth: 0, children: 0 } member || receiver != reference) return false;
+                if (is_text(member.name, "length", c) &&
+                    MlirPlainClasses.ReadOnlyUse(memberId, c, Parents)) return true;
+                if (!is_text(member.name, "push", c)) return false;
+                int callId = Parents.at(memberId);
+                if (callId == 0 || Parents.at(memberId) != callId || incoming[callId] != 1 || N(callId) is not
+                    { kind: NodeKind.Call, left: var callee, right: 0, third: 0, fourth: 0 } call || callee != memberId ||
+                    call.children == 0 || incoming[call.children] != 1 || Parents.at(call.children) != callId ||
+                    N(call.children) is not { kind: not NodeKind.Spread, next: 0 } argument || argument.type == 0 ||
+                    get_type(argument.type, c).kind != TypeKind.Number) return false;
+                return true;
+            }
 
             bool IncludeArgument(int actual)
             {
@@ -228,6 +278,11 @@ internal sealed partial class MlirCapturePlan
         return plans;
 
         Node N(int id) => get_node(id, c);
+        int Owner(int id)
+        {
+            while (id != 0 && N(id).kind != NodeKind.Function) id = Parents.at(id);
+            return id;
+        }
         TypeKind Element(int id)
         {
             var element = LocalArrayElement(id, c);

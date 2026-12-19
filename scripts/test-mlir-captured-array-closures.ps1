@@ -36,15 +36,21 @@ try {
         $mlir = [IO.File]::ReadAllText((Join-Path $directory 'typed.mlir'))
         $lengthReader = [regex]::Match($mlir, '(?ms)^  func.func (?:private )?@count_f\d+\(.*?^  \}').Value
         $indexReader = [regex]::Match($mlir, '(?ms)^  func.func (?:private )?@read_f\d+\(.*?^  \}').Value
+        $allLengthReaders = [regex]::Matches($mlir, '(?ms)^  func.func (?:private )?@count_f\d+\(.*?^  \}')
+        $badLengthReader = $allLengthReaders | Where-Object {
+            !$_.Value.Contains('!tsnet.numeric_array') -or $_.Value.Contains('__tsnet_frame_') -or
+                $_.Value.Contains('tsnet.make_function')
+        }
         if (!$lengthReader.Contains('!tsnet.numeric_array') -or !$indexReader.Contains('!tsnet.numeric_array') -or
             $mlir -notmatch 'func\.call @count_f\d+' -or $mlir -notmatch 'func\.call @read_f\d+' -or
             $lengthReader.Contains('__tsnet_frame_') -or $indexReader.Contains('__tsnet_frame_') -or
-            $lengthReader.Contains('tsnet.make_function') -or $indexReader.Contains('tsnet.make_function')) {
+            $allLengthReaders.Count -ne 3 -or $badLengthReader) {
             throw 'Expected direct closure calls with typed numeric-array captures and no lexical frames.'
         }
 
         foreach ($case in @(
-            @{ Name = 'mlir-captured-array-closures-alias'; Error = 'Converting !tsnet.numeric_array to a general value requires the compatibility path' },
+            @{ Name = 'mlir-captured-array-closures-alias-escape'; Error = 'Converting !tsnet.numeric_array to a general value requires the compatibility path' },
+            @{ Name = 'mlir-captured-array-closures-rebind'; Error = 'runtime lexical frame' },
             @{ Name = 'mlir-captured-array-closures-escape'; Error = 'runtime lexical frame' }
         )) {
             $name = $case.Name
@@ -73,6 +79,6 @@ try {
                 throw "$name compatibility output differs from Node. Expected [$fallbackExpected], actual [$fallbackActual]."
             }
         }
-        Write-Output "PASS captured array closures: typed and default match Node [$expected]; mutation and escaping captures keep compatibility behavior"
+        Write-Output "PASS captured array closures: typed and default match Node [$expected]; escaped arrays and closures keep compatibility behavior"
     } finally { Remove-Item -LiteralPath $directory -Recurse -Force }
 } finally { Pop-Location }
