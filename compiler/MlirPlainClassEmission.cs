@@ -276,6 +276,19 @@ internal sealed partial class MlirFrontend
             return Merge(present, () => ReadClrField(receiver, field), () => MissingScalarRecordProperty(field, node), node);
         }
 
+        Value ReadOptionalRecordListLength(Node node, MlirPlainClasses.Field field)
+        {
+            var receiver = Expression(node.left);
+            var present = Not(RecordsEqual(receiver, MissingRecord(receiver.Type)));
+            return Merge(present, () =>
+            {
+                var list = ReadClrField(receiver, field);
+                var listPresent = Not(RecordsEqual(list, MissingRecord(list.Type)));
+                return Merge(listPresent, () => ClrListCount(list),
+                    () => OptionalNumberOperand(0, node), node);
+            }, () => OptionalNumberOperand(0, node), node);
+        }
+
         Value MissingScalarRecordProperty(MlirPlainClasses.Field field, Node node) =>
             field.Storage switch
             {

@@ -17,6 +17,7 @@ internal sealed partial class MlirPlainClasses
     internal readonly HashSet<int> RecordComparisons = [];
     internal readonly HashSet<int> RecordScalarShortCircuits = [];
     internal readonly Dictionary<int, Field> OptionalRecordScalarReads = [];
+    internal readonly Dictionary<int, Field> OptionalRecordListLengthReads = [];
     internal readonly Dictionary<int, Field[]> GuardedRecordChoices = [];
     internal readonly HashSet<int> OptionalRecordParameters = [];
     internal readonly HashSet<int> DefaultRecordParameters = [];
@@ -42,6 +43,24 @@ internal sealed partial class MlirPlainClasses
         incoming[chain.children] == 1 &&
         get_node(chain.children, c) is { kind: NodeKind.ChainProperty, constant: true, name: not 0,
             left: 0, right: 0, third: 0, children: 0, next: 0 } step ? step.name : 0;
+
+    static int OptionalRecordListLengthMember(Node chain, Compiler c, int[] incoming)
+    {
+        if (chain is not { kind: NodeKind.OptionalChain, constant: false, children: not 0,
+                right: 0, third: 0, fourth: 0 } || incoming[chain.children] != 1)
+            return 0;
+        var first = get_node(chain.children, c);
+        if (first is not { kind: NodeKind.ChainProperty, constant: true, name: not 0,
+                left: 0, right: 0, third: 0, children: 0, next: not 0 } ||
+            first.fourth != 0 && get_node(first.fourth, c).kind != NodeKind.Undefined ||
+            incoming[first.next] != 1)
+            return 0;
+        var second = get_node(first.next, c);
+        return second is { kind: NodeKind.ChainProperty, constant: true,
+                left: 0, right: 0, third: 0, children: 0, next: 0 } &&
+            (second.fourth == 0 || get_node(second.fourth, c).kind == NodeKind.Undefined) &&
+            is_text(second.name, "length", c) ? first.name : 0;
+    }
 
     static bool OwnRecordScalar(Field field) => field is
         { Optional: false, OwnKeyFlag: 0, Nested: null, ArraySlot: 0, MethodSymbol: 0, StoredClosure: 0,
@@ -142,6 +161,7 @@ internal sealed partial class MlirPlainClasses
         internal readonly Dictionary<int, Field[]> Literals = list?.Records ?? [];
         internal readonly List<int> Reads = [];
         internal readonly List<int> OptionalScalarReads = [];
+        internal readonly List<int> OptionalListLengthReads = [];
         internal readonly List<int> ReceiverAssertions = [];
         internal readonly List<int> Assignments = [];
         internal readonly Dictionary<int, int[]> ComputedAssignments = [];
@@ -2172,6 +2192,12 @@ internal sealed partial class MlirPlainClasses
                 binding.OptionalScalarReads.Add(id);
                 return;
             }
+            if (access.left == reference && incoming[id] == 1 &&
+                OptionalRecordListLengthMember(access, c, incoming) != 0)
+            {
+                binding.OptionalListLengthReads.Add(id);
+                return;
+            }
             if (binding.Lexical != null && access.kind == NodeKind.Array && tupleInputs.Contains(reference))
             {
                 binding.StoredInTuple = true;
@@ -2783,6 +2809,7 @@ internal sealed partial class MlirPlainClasses
             var literals = component.SelectMany(binding => binding.Literals).ToArray();
             var reads = component.SelectMany(binding => binding.Reads).ToArray();
             var optionalScalarReads = component.SelectMany(binding => binding.OptionalScalarReads).ToArray();
+            var optionalListLengthReads = component.SelectMany(binding => binding.OptionalListLengthReads).ToArray();
             var assignments = component.SelectMany(binding => binding.Assignments).ToArray();
             if (assignments.Any(id => NumericRecordFieldUpdate(N(id))) &&
                 literals.Any(literal => PrototypeCreations.ContainsKey(literal.Key) ||
@@ -2855,7 +2882,7 @@ internal sealed partial class MlirPlainClasses
                 // may read it through the same fields after proving presence.
                 if (storedInTuple || component.Count != 1 || assignments.Length != 0 || root.Literals.Count != 0 ||
                     root.Patterns.Count != 0 || root.Optional.Rebindings.Count != 0 ||
-                    root.Comparisons.Count != 0 || optionalScalarReads.Length != 0 ||
+                    root.Comparisons.Count != 0 || optionalScalarReads.Length != 0 || optionalListLengthReads.Length != 0 ||
                     reads.Any(read => !CanReadBorrowedField(read, borrowed.Layout))) continue;
                 layouts.Add(root, borrowed.Layout);
                 valid.Add(root, root);
@@ -2966,6 +2993,7 @@ internal sealed partial class MlirPlainClasses
             {
                 var observed = reads.Select(id => RecordReadName(N(id), c))
                     .Concat(optionalScalarReads.Select(id => N(N(id).children).name))
+                    .Concat(optionalListLengthReads.Select(id => N(N(id).children).name))
                     .Concat(assignments.Select(id => N(N(id).left).name))
                     .Concat(component.SelectMany(binding => binding.Deletes).Select(id => RecordReadName(N(N(id).left), c)))
                     .ToHashSet();
@@ -3263,6 +3291,9 @@ internal sealed partial class MlirPlainClasses
             var fields = layout.ToDictionary(field => field.Name);
             if (optionalScalarReads.Length != 0 && (sourceInputs.Length != 0 ||
                 optionalScalarReads.Any(id => !OwnRecordScalar(fields.GetValueOrDefault(N(N(id).children).name))))) continue;
+            if (optionalListLengthReads.Length != 0 && (sourceInputs.Length != 0 ||
+                optionalListLengthReads.Any(id => !fields.TryGetValue(N(N(id).children).name, out var field) ||
+                    field.Storage != SelfListField && (field.Storage != NestedListField || field.RowLayout == null)))) continue;
             if (component.Any(binding => binding.Deletes.Any(id => !CanDeleteField(id, binding))))
                 continue;
 
@@ -4002,6 +4033,8 @@ internal sealed partial class MlirPlainClasses
             RecordAssertions.UnionWith(binding.ReceiverAssertions);
             foreach (int read in binding.OptionalScalarReads)
                 OptionalRecordScalarReads.Add(read, layout.First(field => field.Name == N(N(read).children).name));
+            foreach (int read in binding.OptionalListLengthReads)
+                OptionalRecordListLengthReads.Add(read, layout.First(field => field.Name == N(N(read).children).name));
             foreach (int read in binding.Reads)
             {
                 var field = layout.First(field => field.Name == RecordReadName(N(read), c));

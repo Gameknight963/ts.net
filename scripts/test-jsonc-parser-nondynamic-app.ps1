@@ -34,6 +34,7 @@ $cases = @(
     @{ Name = 'literal-path'; Source = 'tsnet-api-screen-literal-path.ts' },
     @{ Name = 'recursive-tree'; Root = 'repo'; Source = 'tests/jsonc-parser-recursive-tree.ts' },
     @{ Name = 'parse-and-format'; Root = 'repo'; Source = 'tests/jsonc-parser-parse-and-format.ts' },
+    @{ Name = 'parse-and-format-nested-read'; Root = 'repo'; Source = 'tests/jsonc-parser-parse-and-format-nested-read.ts' },
     @{ Name = 'strip-comments'; Source = 'tsnet-strip-comments.ts' },
     @{ Name = 'strip-comments-omitted'; Source = 'tsnet-strip-comments-omitted.ts' }
 )
@@ -90,7 +91,7 @@ try {
 
     foreach ($case in @(
         @{ Name = 'modify-number'; Root = $appRoot; Source = 'tsnet-api-screen-modify-number.ts' },
-        @{ Name = 'parse-and-format-nested-read'; Root = $repoRoot; Source = 'tests/jsonc-parser-parse-and-format-nested-read.ts' }
+        @{ Name = 'nonoptional-list-length'; Root = $repoRoot; Source = 'tests/jsonc-parser-nonoptional-list-length.ts' }
     )) {
         $compatSource = Join-Path $case.Root $case.Source
         $compatConfig = [IO.Path]::ChangeExtension($compatSource, '.tsconfig.json')
