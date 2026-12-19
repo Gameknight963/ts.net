@@ -359,6 +359,12 @@ internal sealed partial class MlirCapturePlan
                 element == TypeKind.Any && initializer is { kind: NodeKind.Array, children: 0 } &&
                 Incoming()[expression] == 1)
             {
+                if (InferEmptyNumericArray(declarationId, declaration.symbol))
+                {
+                    NumericArrayLiterals.Add(expression);
+                    Record(declaration.symbol, NumericArrayStorage);
+                    continue;
+                }
                 if (InferEmptyStringArray(declarationId, declaration.symbol))
                 {
                     StringArrayLiterals.Add(expression);
@@ -689,6 +695,50 @@ internal sealed partial class MlirCapturePlan
                 }
             }
             return hasStringPush;
+        }
+
+        bool InferEmptyNumericArray(int declaration, int symbol)
+        {
+            if (HasEval()) return false;
+            var incoming = Incoming();
+            bool hasNumericWrite = false;
+            foreach (int read in Names()[symbol])
+            {
+                int parent = Parents.at(read);
+                var use = N(parent);
+                if (incoming[read] != 1 || incoming[parent] != 1 || use.left != read ||
+                    ReturnOwner(read) != ReturnOwner(declaration) ||
+                    !BindingPrecedes(declaration, read, incoming, compiler)) return false;
+                if (use is { kind: NodeKind.Property, name: not 0, right: 0, third: 0, fourth: 0, children: 0 } &&
+                    is_text(use.name, "length", compiler) &&
+                    MlirPlainClasses.ReadOnlyUse(parent, compiler, Parents)) continue;
+                if (use is not { kind: NodeKind.Index, right: not 0, third: 0, fourth: 0, children: 0 } ||
+                    N(use.right).type == 0 || get_type(N(use.right).type, compiler).kind != TypeKind.Number)
+                    return false;
+                int outer = Parents.at(parent);
+                var operation = N(outer);
+                if (outer != 0 && operation.left == parent && operation.kind == NodeKind.Assign)
+                {
+                    if (incoming[outer] != 1 || operation.right == 0 ||
+                        N(operation.right).type == 0 ||
+                        get_type(N(operation.right).type, compiler).kind != TypeKind.Number ||
+                        !NumericArrayAssignment(operation)) return false;
+                    hasNumericWrite = true;
+                }
+                else if (!MlirPlainClasses.ReadOnlyUse(parent, compiler, Parents)) return false;
+            }
+            return hasNumericWrite;
+        }
+
+        bool NumericArrayAssignment(Node assignment)
+        {
+            int op = get_token(assignment.token, compiler).text;
+            return is_text(op, "=", compiler) || is_text(op, "-=", compiler) ||
+                is_text(op, "*=", compiler) || is_text(op, "/=", compiler) ||
+                is_text(op, "%=", compiler) || is_text(op, "**=", compiler) ||
+                is_text(op, "&=", compiler) || is_text(op, "|=", compiler) ||
+                is_text(op, "^=", compiler) || is_text(op, "<<=", compiler) ||
+                is_text(op, ">>=", compiler) || is_text(op, ">>>=", compiler);
         }
 
         bool IsStringElement(Node value) =>
