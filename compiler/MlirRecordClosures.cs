@@ -452,11 +452,20 @@ internal sealed partial class MlirCapturePlan
     void PlanReturnedCallbackWrappers(Compiler c)
     {
         Node N(int id) => get_node(id, c);
-        if (!Declarations.Values.Any(binding => binding.IsParameter && Captured.Contains(binding.Storage.symbol) &&
-            get_type(binding.Storage.type, c).kind == TypeKind.Any)) return;
+        bool hasTypedRecordCallbacks = PlainClasses.RecordLiterals.Values.Any(fields =>
+            fields.Any(field => field.CallbackSignature.symbol != 0));
+        if (!hasTypedRecordCallbacks && !Declarations.Values.Any(binding => binding.IsParameter && Captured.Contains(binding.Storage.symbol) &&
+            get_type(binding.Storage.type, c).kind is TypeKind.Any or TypeKind.Unknown or TypeKind.Shape or
+                TypeKind.RecordUnion or TypeKind.Array) && PlainClasses.RequiredPrimitiveRecordParameters.Count == 0) return;
         var ids = Enumerable.Range(1, c.node_store.count());
         var names = ids.Where(id => N(id).kind == NodeKind.Name).ToLookup(id => N(id).symbol);
-        if (names.SelectMany(group => group).Any(id => is_text(N(id).name, "eval", c))) return;
+        if (names.SelectMany(group => group).Any(id => is_text(N(id).name, "eval", c)))
+        {
+            if (PlainClasses.RequiredPrimitiveRecordParameters.Count != 0)
+                throw new MlirTypedRejectionException(
+                    "Dynamic code is disabled. A primitive record field needs a closed typed callback producer.");
+            return;
+        }
         ILookup<int, int> referencesByFunction = null;
         var values = ids.Where(id => N(id).kind == NodeKind.FunctionValue).ToLookup(id => N(id).symbol);
         var declarations = Declarations.ToLookup(entry => entry.Value.Storage.symbol);
@@ -478,7 +487,8 @@ internal sealed partial class MlirCapturePlan
         var fallbacks = FindRecordClosures(c, roots, names, values, declarations, module, incoming,
             absentClosures: absentClosures).Values.Where(closure => closure.StoredValues.Length == 0 && closure.Calls.Length != 0)
             .ToArray();
-        if (closures.Length == 0 && fallbacks.Length == 0) return;
+        if (closures.Length == 0 && fallbacks.Length == 0 && !hasTypedRecordCallbacks &&
+            PlainClasses.RequiredPrimitiveRecordParameters.Count == 0) return;
         var sitesByFactory = roots.ToDictionary(sites => sites.Function.symbol);
         var suppliers = new Dictionary<int, SnapshotSupplier>();
         foreach (var closure in closures)
@@ -561,12 +571,19 @@ internal sealed partial class MlirCapturePlan
             .Select(closure => get_symbol(closure.Function.symbol, c).function).ToHashSet();
         var adopted = new Dictionary<int, (OuterCapture Capture, HashSet<int> Readers)>();
         var erasedOwners = new HashSet<int>();
+        var provenPrimitiveCallbackParameters = new HashSet<int>();
         PlanWrappers();
         var recordRoots = MlirPlainClasses.FindRootCallSites(c, this, names, values, incoming,
                 canOmit: MlirPlainClasses.OrdinaryDefaultParameter, supportsDefault: MlirPlainClasses.OrdinaryDefaultParameter)
             .Concat(localSites).DistinctBy(sites => sites.Function.symbol);
         foreach (var record in PlainClasses.FindCallbackFieldRecords(c, this, roots, recordRoots, names, incoming, parameters))
             PlanWrappers(record);
+        foreach (var (parameter, target) in PlainClasses.RequiredPrimitiveRecordParameters)
+            if (!provenPrimitiveCallbackParameters.Contains(parameter) ||
+                ClosedScalarParameters.GetValueOrDefault(parameter) != PrimitiveValueStorage ||
+                !TypedCallbackTargets.Contains(target))
+                throw new MlirTypedRejectionException(
+                    "Dynamic code is disabled. A primitive record field needs a closed typed callback producer.");
         foreach (int inspector in requestedInspectors)
             if (ClosedScalarParameters.ContainsKey(inspector) || BindingAlreadyTyped(inspector) ||
                 primitiveHelperFormals.TryGetValue(inspector, out int helper) && !LocalArrowFunctions.ContainsKey(helper) ||
@@ -1345,6 +1362,7 @@ internal sealed partial class MlirCapturePlan
                     foreach (var (parameter, uses) in group.PrimitiveParameters)
                     {
                         SelectPrimitiveParameter(parameter, uses);
+                        provenPrimitiveCallbackParameters.Add(parameter);
                         if (uses.Inspectors != null) requestedInspectors.UnionWith(uses.Inspectors);
                     }
                 if (group.SupplierParameters == null) continue;

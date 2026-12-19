@@ -27,6 +27,7 @@ internal sealed partial class MlirPlainClasses
     internal readonly HashSet<int> ImplicitUndefinedRecordResults = [];
     internal readonly HashSet<int> RecordStringLocals = [];
     internal readonly HashSet<int> PrimitiveRecordInputs = [];
+    internal readonly Dictionary<int, int> RequiredPrimitiveRecordParameters = [];
     internal readonly Dictionary<int, HashSet<int>> ProvisionalVisitorRecordCaptures = [];
     internal readonly HashSet<int> RecursiveListFields = [];
     internal readonly HashSet<int> RecordListArrayTests = [];
@@ -2838,7 +2839,8 @@ internal sealed partial class MlirPlainClasses
                     if (!members.Remove(member.name, out var prior) || prior.Optional != member.optional ||
                         (get_type(member.type, c).kind is TypeKind.Any or TypeKind.Unknown
                             ? !declaredRecordTypes.Contains(left) || !declaredRecordTypes.Contains(right) ||
-                              !(selfFields.Contains(member.name) || selfListFields.Contains(member.name)) ||
+                              !(selfFields.Contains(member.name) || selfListFields.Contains(member.name) ||
+                                primitiveFields.Contains(member.name)) ||
                               get_type(prior.Type, c).kind != get_type(member.type, c).kind
                             : !SharedRecursiveShape(prior.Type, member.type, compared))) return false;
                 }
@@ -2866,7 +2868,7 @@ internal sealed partial class MlirPlainClasses
                 var rowFields = OptionalLiteralListFields(literals.Select(literal =>
                     literal.Value.Where(field => children?.ContainsKey(field.Name) != true &&
                         !selfFields.Contains(field.Name) && !selfListFields.Contains(field.Name) &&
-                        field.Storage != primitiveField).ToArray()).ToArray(), c);
+                        !primitiveFields.Contains(field.Name)).ToArray()).ToArray(), c);
                 if (rowFields == null || rowFields.Keys.Any(optionalFields.ContainsKey)) continue;
                 foreach (var (name, field) in rowFields) optionalFields.Add(name, field);
                 optionalLiteralFields = [..rowFields.Keys];
@@ -3725,6 +3727,7 @@ internal sealed partial class MlirPlainClasses
                 var write = N(id);
                 var field = layout.First(field => field.Name == N(write.left).name);
                 Writes.Add(id, field);
+                if (field.Storage == primitiveField) RequirePrimitiveRecordParameter(write.right);
                 if (field.Storage == primitiveField && PrimitiveVisitorFieldWrite(write))
                     PrimitiveRecordInputs.Add(write.right);
             }
@@ -3760,6 +3763,7 @@ internal sealed partial class MlirPlainClasses
                     if (field.Storage == NestedRecordField)
                         return target with { Initializer = field.Initializer };
                     string storage = target.Storage;
+                    if (storage == primitiveField) RequirePrimitiveRecordParameter(field.Initializer);
                     if (field.Storage == primitiveField && !captures.IsPackedPrimitive(field.Initializer, c))
                         PrimitiveRecordInputs.Add(field.Initializer);
                     if (storage == primitiveField) return field with { Storage = storage };
@@ -3815,6 +3819,20 @@ internal sealed partial class MlirPlainClasses
                 Nodes(sites.Function.children).Select(N).Any(parameter =>
                     bindings.TryGetValue(parameter.symbol, out var binding) && HasLayout(binding)))
                 captures.RequireLocalRecordCalls(sites);
+
+        void RequirePrimitiveRecordParameter(int value)
+        {
+            if (value == 0 || N(value) is not { kind: NodeKind.Name, type: not 0 } input ||
+                get_type(input.type, c).kind is not (TypeKind.Any or TypeKind.Unknown) ||
+                declarations[input.symbol].Count() != 1) return;
+            var (declaration, binding) = declarations[input.symbol].Single();
+            if (!binding.IsParameter) return;
+            int owner = ReturnOwner(declaration);
+            if (owner == 0 || !RequiredPrimitiveRecordParameters.TryAdd(input.symbol, N(owner).symbol) &&
+                RequiredPrimitiveRecordParameters[input.symbol] != N(owner).symbol)
+                throw new MlirTypedRejectionException(
+                    "Dynamic code is disabled. A primitive record field has an ambiguous callback producer.");
+        }
 
         foreach (var (literal, binding) in recursiveLiterals)
             if (HasLayout(binding) && (!nestedListOwners.TryGetValue(literal, out var owner) || HasLayout(owner)))
