@@ -18,8 +18,8 @@ import (
 )
 
 // Versioned, pointer-free typed IR. Display strings are never used as types.
-type irType struct{ kind, name, fields, element int }
-type irField struct{ name, typ, next, optional, arrayFamily int }
+type irType struct{ kind, name, fields, element, flags int }
+type irField struct{ name, typ, next, optional, arrayFamily, callbackSignature int }
 type irToken struct{ text, line, column, file int }
 type irNode struct{ kind, token, name, typ, left, right, third, fourth, children, next, symbol, constant, receiverTypeHint, arrayParameterHint int }
 type irSymbol struct{ name, typ, function int }
@@ -69,6 +69,7 @@ type irBuilder struct {
 	textIDs               map[string]int
 	types                 []irType
 	typeIDs               map[*checker.Type]int
+	callbackTypeIDs       map[*checker.Type]int
 	primitives            map[int]int
 	contextualShapes      map[string]int
 	fields                []irField
@@ -297,7 +298,9 @@ func (b *irBuilder) typ(t *checker.Type) int {
 			optional = 1
 			arrayFamily = ownedArrayParameterHint(checkedType)
 		}
-		b.fields = append(b.fields, irField{name: name, typ: typ, optional: optional, arrayFamily: arrayFamily})
+		callbackSignature := b.callbackSignature(checkedType)
+		b.fields = append(b.fields, irField{name: name, typ: typ, optional: optional, arrayFamily: arrayFamily,
+			callbackSignature: callbackSignature})
 		fid := len(b.fields)
 		if last == 0 {
 			b.types[id-1].fields = fid
@@ -307,6 +310,91 @@ func (b *irBuilder) typ(t *checker.Type) int {
 		last = fid
 	}
 	return id
+}
+
+// callbackSignature exports the small, fixed-arity delegate signatures that
+// the typed backend can represent. Unsupported TypeScript call signatures
+// remain erased to Any and use the existing compatibility path.
+func (b *irBuilder) callbackSignature(t *checker.Type) int {
+	if t == nil {
+		return 0
+	}
+	if t.Flags()&checker.TypeFlagsUnion != 0 {
+		var callable *checker.Type
+		for _, part := range t.Types() {
+			if part.Flags()&checker.TypeFlagsUndefined != 0 {
+				continue
+			}
+			if callable != nil {
+				return 0
+			}
+			callable = part
+		}
+		t = callable
+	}
+	if t == nil || len(b.c.GetConstructSignatures(t)) != 0 {
+		return 0
+	}
+	signatures := b.c.GetSignaturesOfType(t, checker.SignatureKindCall)
+	if len(signatures) != 1 {
+		return 0
+	}
+	signature := signatures[0]
+	if len(signature.TypeParameters()) != 0 || signature.ThisParameter() != nil || signature.HasRestParameter() {
+		return 0
+	}
+	if id := b.callbackTypeIDs[t]; id != 0 {
+		return id
+	}
+	parameters := signature.Parameters()
+	if len(parameters) > 16 {
+		return 0
+	}
+	types := make([]int, len(parameters))
+	for index, parameter := range parameters {
+		if parameter.Flags&ast.SymbolFlagsOptional != 0 {
+			return 0
+		}
+		if declaration := parameter.ValueDeclaration; declaration != nil && declaration.Kind == ast.KindParameter && declaration.Initializer() != nil {
+			return 0
+		}
+		typeID := b.typ(b.c.GetTypeOfSymbol(parameter))
+		if typeID == 0 || b.types[typeID-1].kind > 2 {
+			return 0
+		}
+		types[index] = typeID
+	}
+	result := b.c.GetReturnTypeOfSignature(signature)
+	voidResult := result.Flags()&checker.TypeFlagsVoid != 0
+	resultType := b.typ(result)
+	if !voidResult && (resultType == 0 || b.types[resultType-1].kind > 2) {
+		return 0
+	}
+	b.types = append(b.types, irType{kind: 10, element: resultType, flags: boolInt(voidResult)})
+	id := len(b.types)
+	last := 0
+	for index, parameter := range parameters {
+		b.fields = append(b.fields, irField{name: b.text(ast.SymbolName(parameter)), typ: types[index]})
+		field := len(b.fields)
+		if last == 0 {
+			b.types[id-1].fields = field
+		} else {
+			b.fields[last-1].next = field
+		}
+		last = field
+	}
+	if b.callbackTypeIDs == nil {
+		b.callbackTypeIDs = map[*checker.Type]int{}
+	}
+	b.callbackTypeIDs[t] = id
+	return id
+}
+
+func boolInt(value bool) int {
+	if value {
+		return 1
+	}
+	return 0
 }
 func (b *irBuilder) symbol(n *ast.Node) int {
 	s := b.c.GetSymbolAtLocation(n)
@@ -1680,7 +1768,7 @@ func exportIR(s *session) (result []byte, err error) {
 	b.normalizeDynamicBindings()
 	var data bytes.Buffer
 	put := func(v int) { _ = binary.Write(&data, binary.LittleEndian, int32(v)) }
-	put(0x41524954)
+	put(0x41524955)
 	put(len(b.texts))
 	for _, text := range b.texts {
 		put(len(text))
@@ -1692,6 +1780,7 @@ func exportIR(s *session) (result []byte, err error) {
 		put(t.name)
 		put(t.fields)
 		put(t.element)
+		put(t.flags)
 	}
 	put(len(b.fields))
 	for _, f := range b.fields {
@@ -1699,6 +1788,7 @@ func exportIR(s *session) (result []byte, err error) {
 		put(f.typ)
 		put(f.next)
 		put(f.optional | f.arrayFamily<<1)
+		put(f.callbackSignature)
 	}
 	put(len(b.tokens))
 	for _, t := range b.tokens {

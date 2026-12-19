@@ -40,14 +40,17 @@ internal static partial class CompilerFunctions
     internal static void import_frontend(TextBytes path, Compiler c, bool experimentalDecorators = false, string project = null)
     {
         IrReader r = IrReader.create(NativeFrontend.Read(path.Decode(), experimentalDecorators, project));
-        if (r.integer() != 0x41524954) { print("tsnetc: unsupported frontend IR version"); exit(1); }
+        if (r.integer() != 0x41524955) { print("tsnetc: unsupported frontend IR version"); exit(1); }
         int count = r.id();
         for (int i = 0; i < count; i++) { r.text(c); }
         count = r.id(); c.next_type = (int)count; c.types = count == 0 ? 0 : 1;
         for (int i = 1; i <= count; i++)
         {
-            int kind = r.integer(); int name = r.id(); int fields = r.id(); int element = r.id();
-            Type record = new Type { kind = (TypeKind)kind, name = name, id = (int)i - 1, fields = fields, element = element, defined = true, next = i == count ? 0 : i + 1 };
+            int kind = r.integer(); int name = r.id(); int fields = r.id(); int element = r.id(); int flags = r.integer();
+            if (kind == (int)TypeKind.CallbackSignature && (flags & ~1) != 0)
+                throw new CompilationException("invalid frontend callback signature flags");
+            Type record = new Type { kind = (TypeKind)kind, name = name, id = (int)i - 1, fields = fields,
+                element = element, flags = flags, defined = true, next = i == count ? 0 : i + 1 };
             c.type_store.add(record);
         }
         count = r.id();
@@ -55,13 +58,17 @@ internal static partial class CompilerFunctions
         {
             int name = r.id(); int type = r.id(); int next = r.id();
             int flags = r.integer();
+            int callbackSignature = r.id();
             bool optional = (flags & 1) != 0;
             int family = flags >> 1;
             if (family > (int)OwnedArrayFamily.Int32 || family != 0 && !optional)
                 throw new CompilationException("invalid frontend record field flags");
+            if (callbackSignature != 0 &&
+                (callbackSignature > c.type_store.count() || get_type(callbackSignature, c).kind != TypeKind.CallbackSignature))
+                throw new CompilationException("invalid frontend callback signature reference");
             c.HasOptionalArrayFields |= family != 0;
             Field record = new Field { name = name, type = type, next = next, optional = optional,
-                arrayFamily = (OwnedArrayFamily)family };
+                arrayFamily = (OwnedArrayFamily)family, callbackSignature = callbackSignature };
             c.field_store.add(record);
         }
         count = r.id();
