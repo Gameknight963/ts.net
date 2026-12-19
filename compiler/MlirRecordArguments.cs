@@ -2235,6 +2235,7 @@ internal sealed partial class MlirPlainClasses
                 is_text(op, "<<", c) || is_text(op, ">>", c) || is_text(op, ">>>", c) ? logical : 0;
         }
 
+        var directRecursiveListReads = recursiveUses.Values.Select(use => use.Field).ToHashSet();
         bool CollectLinkedUses(int[] reads, Dictionary<int, Field> fields, List<int> linkedReads, List<int> linkedWrites,
             LinkedRecordUses uses)
         {
@@ -2243,7 +2244,8 @@ internal sealed partial class MlirPlainClasses
             while (pending.TryDequeue(out var entry))
             {
                 var (id, field, receiverLayout) = entry;
-                if (recursiveListReceiverLinks.Contains(id)) continue;
+                if (recursiveListReceiverLinks.Contains(id) || field.Storage == SelfListField &&
+                    directRecursiveListReads.Contains(id)) continue;
                 if (field.Storage is not (SelfRecordField or NestedRecordField))
                 {
                     if (linkedReceivers.Contains(id)) return false;
