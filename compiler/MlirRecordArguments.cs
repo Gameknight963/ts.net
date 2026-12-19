@@ -2856,10 +2856,11 @@ internal sealed partial class MlirPlainClasses
             if (hasDifferentLiteralRows || typedNestedRowsDiffer)
             {
                 if (storedInTuple || recursive && !typedRecursiveRows || sourceInputs.Length != 0 || copies != null ||
-                    component.Any(binding => binding.Deletes.Count != 0 || binding.ComputedAssignments.Count != 0) ||
+                    component.Any(binding => binding.ComputedAssignments.Count != 0) ||
                     (exposesObjectPrototype ??= MlirCapturePlan.MayExposeObjectPrototype(c)) ||
                     literals.Any(literal => PrototypeCreations.ContainsKey(literal.Key) ||
-                        N(literal.Key) is not { kind: NodeKind.Object, left: 0, right: 0, third: 0, fourth: 0, constant: false }))
+                        N(literal.Key) is not { kind: NodeKind.Object, left: 0, third: 0, fourth: 0, constant: false } ||
+                        N(literal.Key).right != 0 && !HasLiteralDeletionHint(N(literal.Key), c)))
                     continue;
                 // The nested-list check above already verified and installed the child slots.
                 var rowFields = OptionalLiteralListFields(literals.Select(literal =>
