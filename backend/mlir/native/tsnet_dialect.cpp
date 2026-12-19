@@ -368,7 +368,7 @@ mlir::Type Dialect::parseType(mlir::DialectAsmParser &parser) const {
         mlir::Type element;
         if (mlir::failed(parser.parseLess()) || mlir::failed(parser.parseType(element)) ||
             mlir::failed(parser.parseGreater())) return {};
-        if (!mlir::isa<ClrClassType, ClrRecordType, ClrRecordListType, ClrListType, StringArrayType>(element)) {
+        if (!mlir::isa<ClrClassType, ClrRecordType, ClrRecordListType, ClrListType, StringArrayType, OptionalStringType>(element)) {
             parser.emitError(parser.getNameLoc(), "CLR list requires a supported reference element type");
             return {};
         }
@@ -812,7 +812,7 @@ mlir::LogicalResult ClrListReadOp::verify() {
     auto missing = op->getAttrOfType<mlir::BoolAttr>("null_on_missing");
     if (!op->getAttrs().empty() &&
         (op->getAttrs().size() != 1 || !missing || !missing.getValue() ||
-            !mlir::isa<ClrRecordType, ClrRecordListType, ClrListType, StringArrayType>(element)))
+            !mlir::isa<ClrRecordType, ClrRecordListType, ClrListType, StringArrayType, OptionalStringType>(element)))
         return emitOpError("null_on_missing requires a supported reference element");
     return mlir::success();
 }

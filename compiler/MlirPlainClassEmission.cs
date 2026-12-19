@@ -484,6 +484,7 @@ internal sealed partial class MlirFrontend
                 }
                 var value = field.Storage switch
                 {
+                    MlirPlainClasses.DenseStringListStorage => CreateDenseStringList(field.Initializer),
                     PrimitiveValueStorage => PrimitiveArgument(field.Initializer),
                     { } storage when storage.StartsWith("!tsnet.clr_class<", StringComparison.Ordinal) &&
                         (N(field.Initializer).kind == NodeKind.Null || MlirCapturePlan.IsExplicitUndefined(field.Initializer, C)) =>
@@ -494,6 +495,12 @@ internal sealed partial class MlirFrontend
                 if (field.Storage == "!tsnet.string") value = value with { Defined = null };
                 WriteClrField(instance, field, value, node);
             }
+        }
+
+        Value CreateDenseStringList(int initializer)
+        {
+            int array = N(initializer).kind == NodeKind.Assert ? N(initializer).left : initializer;
+            return CreateClrList(array, N(array), MlirPlainClasses.DenseStringListStorage);
         }
 
         Value MissingRecord(string type) =>
@@ -763,6 +770,16 @@ internal sealed partial class MlirFrontend
             RequireRecordListReceiver(target.left, list, () => Literal(target.name));
             // Argument expressions can read the list before push modifies it.
             foreach (var argument in EvaluateArguments(node.children)) AppendClrList(list, argument);
+            return ClrListCount(list);
+        }
+
+        Value PushDenseStringList(Node node)
+        {
+            var target = N(node.left);
+            var list = Expression(target.left);
+            RequireRecordListReceiver(target.left, list, () => Literal(target.name));
+            for (int argument = node.children; argument != 0; argument = N(argument).next)
+                AppendClrList(list, Pack(StringArrayElement(argument)));
             return ClrListCount(list);
         }
 

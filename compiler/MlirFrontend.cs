@@ -3433,6 +3433,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     if (owner.captures.StringArrayLiterals.Contains(id)) return StringArrayLiteral(n);
                     return ArgumentArray(n.children, get_type(n.type, C).kind == TypeKind.Array ? get_type(n.type, C).element : 0);
                 case NodeKind.Index:
+                    if (owner.captures.PlainClasses.DenseStringListIndices.Contains(id))
+                        return Unpack(ReadClrList(n, "!tsnet.optional_string", nullOnMissing: true));
                     if (owner.RecordListPatterns?.TryGetValue(id, out int position) == true)
                         return ReadRecordListPattern(id, n, position);
                     if (owner.captures.FixedViewArrayReads.TryGetValue(id, out var viewRead))
@@ -3755,6 +3757,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     if (owner.captures.NumberPromiseDiscardedThens.Contains(id)) return DiscardTypedPromiseThen(n);
                     if (owner.captures.NumberPromiseThens.Contains(id) || owner.captures.NumberArrayPromiseThens.Contains(id))
                         return ThenTypedPromise(n);
+                    if (owner.captures.PlainClasses.DenseStringListPushes.Contains(id))
+                        return PushDenseStringList(n);
                     if (owner.captures.PlainClasses.ListPushes.Contains(id) ||
                         owner.captures.StringRowListPushes.Contains(id) ||
                         owner.captures.NumberPromiseListPushes.Contains(id))
@@ -4008,6 +4012,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     if (owner.captures.FixedViewArrayLengths.TryGetValue(id, out var fixedViews))
                         return FixedViewArrayLength(n, fixedViews.Count);
                     if (owner.captures.PlainClasses.ListLengths.Contains(id)) return RecordCollectionLength(n);
+                    if (owner.captures.PlainClasses.DenseStringListLengths.Contains(id))
+                        return ClrListCount(Expression(n.left));
                     if (owner.captures.StringRowListLengths.Contains(id)) return ClrListCount(Expression(n.left));
                     if (owner.captures.NumberPromiseListLengths.Contains(id))
                         return ClrListCount(Expression(n.left));

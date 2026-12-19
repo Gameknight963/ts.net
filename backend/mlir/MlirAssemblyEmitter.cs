@@ -2126,7 +2126,7 @@ internal static partial class MlirAssemblyEmitter
                             {
                                 var missing = Take("null_on_missing");
                                 if (missing.Kind != "integer" || missing.Width != 1 || Bits(missing) != 1 ||
-                                    Result().Kind is not (Kind.ClrRecord or Kind.ClrRecordList or Kind.ClrList or Kind.StringArray))
+                                    Result().Kind is not (Kind.ClrRecord or Kind.ClrRecordList or Kind.ClrList or Kind.StringArray or Kind.OptionalString))
                                     throw Unsupported("Invalid nullable CLR list read");
                                 int absent = f.NextLabel++, done = f.NextLabel++;
                                 Load(op.Operands[1]);

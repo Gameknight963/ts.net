@@ -4,6 +4,10 @@ namespace Tsnet.Compiler;
 
 internal sealed partial class MlirPlainClasses
 {
+    internal const string DenseStringListStorage = "!tsnet.clr_list<!tsnet.optional_string>";
+    internal readonly HashSet<int> DenseStringListPushes = [];
+    internal readonly HashSet<int> DenseStringListLengths = [];
+    internal readonly HashSet<int> DenseStringListIndices = [];
     internal readonly HashSet<int> DenseStringArrayFieldReads = [];
 
     // A typed string array can still contain holes or present undefined values.

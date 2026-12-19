@@ -3476,7 +3476,100 @@ internal sealed partial class MlirPlainClasses
                     copiedFields.Add(argument, sharedBaseInputs.Contains(argument)
                         ? fieldsFromSource.Select(source => layout.First(field => field.Name == source.Name)).ToArray()
                         : fieldsFromSource);
+            layout = SelectDenseStringListFields(layout);
             layouts.Add(root, layout);
+            Field[] SelectDenseStringListFields(Field[] fields)
+            {
+                if (sourceInputs.Length != 0 || copies != null ||
+                    !fields.Any(field => field.Storage == MlirCapturePlan.StringArrayStorage) ||
+                    literals.Length == 0 || component.Any(binding => binding.HasDeletionHint ||
+                        binding.ComputedAssignments.Count != 0 || binding.ComputedReads.Count != 0 ||
+                        copiedInputs[binding].Any()) ||
+                    literals.Any(literal => PrototypeCreations.ContainsKey(literal.Key) ||
+                        captures.RecordCopyCalls.ContainsKey(literal.Key))) return fields;
+                var replacements = new Dictionary<int, Field>();
+                foreach (var field in fields.Where(field => field.Storage == MlirCapturePlan.StringArrayStorage &&
+                    !field.Optional && field.OwnKeyFlag == 0 && field.ArraySlot == 0 && field.MethodSymbol == 0))
+                {
+                    var literalFields = literals.Select(literal => literal.Value.Where(item => item.Name == field.Name).ToArray())
+                        .ToArray();
+                    if (literalFields.Any(items => items.Length != 1)) continue;
+                    var initializers = literalFields.Select(items => items[0]).ToArray();
+                    if (initializers.Any(item => !FreshEmptyStringArray(item.Initializer)) ||
+                        component.Any(binding => binding.Assignments.Any(id => N(N(id).left).name == field.Name) ||
+                            binding.Deletes.Any(id => RecordReadName(N(N(id).left), c) == field.Name)) ||
+                        fieldPredicates.Values.Concat(predicateCandidates.Values)
+                            .Concat(literalLists.SelectMany(list => list.Predicates?.Values ?? Enumerable.Empty<RecordPredicate>()))
+                            .Any(PredicateUsesField)) continue;
+
+                    // Predicate plans may receive this record through a structural type
+                    // before their source binding is connected to this layout.
+                    bool PredicateUsesField(RecordPredicate predicate) =>
+                        predicate.Children.Any(child =>
+                            RecordReadName(N(child.Source), c) == field.Name ||
+                            child.Records != null && PredicateUsesField(child.Records));
+
+                    bool FreshEmptyStringArray(int initializer)
+                    {
+                        int array = initializer == 0 ? 0 : StringArrayFieldLiteral(initializer);
+                        return array != 0 && N(array).children == 0;
+                    }
+
+                    var pushes = new List<int>();
+                    var lengths = new List<int>();
+                    var indices = new List<int>();
+                    var fieldReads = component.SelectMany(binding => binding.Reads)
+                        .Where(read => RecordReadName(N(read), c) == field.Name).ToArray();
+                    if (fieldReads.Length == 0) continue;
+                    bool validUses = true;
+                    foreach (int read in fieldReads)
+                    {
+                        int useId = captures.Parents.at(read);
+                        if (incoming[read] != 1 || useId == 0 || incoming[useId] != 1 || N(useId).left != read)
+                        {
+                            validUses = false;
+                            break;
+                        }
+                        var use = N(useId);
+                        if (use is { kind: NodeKind.Property, right: 0, third: 0, fourth: 0, children: 0 } &&
+                            is_text(use.name, "length", c) && ReadOnlyUse(useId, c, captures.Parents))
+                        {
+                            lengths.Add(useId);
+                            continue;
+                        }
+                        if (use is { kind: NodeKind.Property, right: 0, third: 0, fourth: 0, children: 0 } &&
+                            is_text(use.name, "push", c))
+                        {
+                            int callId = captures.Parents.at(useId);
+                            if (callId != 0 && incoming[callId] == 1 &&
+                                N(callId) is { kind: NodeKind.Call, left: var callee, right: 0, third: 0, fourth: 0 } call &&
+                                callee == useId && Nodes(call.children).All(argument =>
+                                    N(argument).kind != NodeKind.Spread && N(argument).type != 0 &&
+                                    get_type(N(argument).type, c).kind == TypeKind.String))
+                            {
+                                pushes.Add(callId);
+                                continue;
+                            }
+                        }
+                        if (use is { kind: NodeKind.Index, right: not 0, third: 0, fourth: 0, children: 0 } &&
+                            N(use.right).type != 0 && get_type(N(use.right).type, c).kind == TypeKind.Number &&
+                            ReadOnlyUse(useId, c, captures.Parents))
+                        {
+                            indices.Add(useId);
+                            continue;
+                        }
+                        validUses = false;
+                        break;
+                    }
+                    if (!validUses) continue;
+                    replacements.Add(field.Name, field with { Storage = DenseStringListStorage });
+                    DenseStringListPushes.UnionWith(pushes);
+                    DenseStringListLengths.UnionWith(lengths);
+                    DenseStringListIndices.UnionWith(indices);
+                }
+                return replacements.Count == 0 ? fields :
+                    fields.Select(field => replacements.GetValueOrDefault(field.Name, field)).ToArray();
+            }
             if (absentCallbackCalls.Count != 0)
                 pendingAbsentCallbackCalls.Add(root, absentCallbackCalls.ToArray());
             if (nullableCallbackCalls.Count != 0)
@@ -4118,6 +4211,8 @@ internal sealed partial class MlirPlainClasses
                 {
                     if (field.Storage == emptyObjectInitializer) return null;
                     var target = layout.First(item => item.Name == field.Name);
+                    if (target.Storage == DenseStringListStorage)
+                        return target with { Initializer = field.Initializer };
                     if (target.Storage == MlirCapturePlan.StringArrayStorage && field.Initializer != 0)
                     {
                         if (N(field.Initializer) is { kind: NodeKind.Name } input &&
