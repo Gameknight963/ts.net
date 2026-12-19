@@ -604,9 +604,8 @@ internal sealed partial class MlirPlainClasses
                         })) continue;
                     }
                     var actuals = site.Arguments.Select(arguments => arguments[ordinal]).ToArray();
-                    bool classMethod = site.Calls.Any(ClassMethodCalls.Contains);
                     if (actuals.Length != 0 && actuals.All(argument => argument != 0 &&
-                        OrdinaryArray(argument, empty: classMethod || visitorCapture)))
+                        OrdinaryArray(argument, empty: visitorCapture)))
                         SelectList(binding, visitorCapture, suppliedArguments: actuals);
                 }
             }
@@ -1076,7 +1075,10 @@ internal sealed partial class MlirPlainClasses
                     is_text(member.name, "length", c) && ReadOnly(id))
                     lengths.Add(id);
                 else if (suppliedArguments != null && !(visitorCapture && suppliedEmpty &&
-                    member.kind == NodeKind.Property && is_text(member.name, "push", c))) return;
+                    member.kind == NodeKind.Property && is_text(member.name, "push", c)) &&
+                    !(member.kind == NodeKind.Property &&
+                      (is_text(member.name, "filter", c) || is_text(member.name, "some", c) ||
+                       is_text(member.name, "every", c)))) return;
                 else if (member.kind == NodeKind.Property && is_text(member.name, "at", c))
                 {
                     int call = Parent(id);
