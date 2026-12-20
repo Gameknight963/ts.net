@@ -28,3 +28,10 @@ function direct(index: number): number {
 
 console.log(search(0), search(2), search(3), search(6));
 console.log(direct(2), direct(1));
+
+function readUnchecked(value: Match | undefined): number {
+    try { return value!.value; }
+    catch { return -100; }
+}
+
+console.log(readUnchecked({ value: 9 }), readUnchecked(undefined));

@@ -161,10 +161,14 @@ public static partial class Js
     {
         if (!present) throw MakeThrown(new JsCaughtError("TypeError", $"Cannot set properties of undefined (setting '{name}')"));
     }
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public static void RequirePropertyReceiver(bool present, string name)
     {
-        if (!present) throw MakeThrown(new JsCaughtError("TypeError", $"Cannot read properties of undefined (reading '{name}')"));
+        if (!present) ThrowPropertyReceiver(name);
     }
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    static void ThrowPropertyReceiver(string name) =>
+        throw MakeThrown(new JsCaughtError("TypeError", $"Cannot read properties of undefined (reading '{name}')"));
     public static object CaughtValue(Exception error)
     {
         if (error is JsThrownException thrown) return thrown.Value;
