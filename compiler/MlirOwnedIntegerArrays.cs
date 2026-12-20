@@ -369,6 +369,49 @@ internal sealed partial class MlirCapturePlan
                 }
                 return true;
             }
+            bool InertClassDefinition(int callId)
+            {
+                var call = N(callId);
+                if (call is not { kind: NodeKind.Call, left: not 0, children: 0, right: 0, third: 0, fourth: 0 } ||
+                    !is_text(get_token(call.token, c).text, "class definition", c) ||
+                    N(call.left) is not { kind: NodeKind.FunctionValue, left: not 0 } value ||
+                    N(value.left) is not { kind: NodeKind.Function, children: 0, left: not 0, right: 0, third: 0 } factory ||
+                    N(factory.left) is not { kind: NodeKind.Block, children: not 0 } body)
+                    return false;
+
+                var binding = N(body.children);
+                if (binding is not { kind: NodeKind.Variable, symbol: not 0, left: not 0, right: 0, third: 0,
+                    fourth: 0, next: not 0 } ||
+                    N(binding.left) is not { kind: NodeKind.ClassValue, left: not 0, third: 0, fourth: not 0 } klass ||
+                    N(klass.fourth) is not { kind: NodeKind.Undefined, left: 0, right: 0, third: 0, fourth: 0, children: 0 } marker ||
+                    !is_text(get_token(marker.token, c).text, "instance", c) ||
+                    N(binding.next) is not { kind: NodeKind.ClassStatic, left: not 0, right: not 0, third: 0,
+                        fourth: 0, children: 0, next: not 0 } statics ||
+                    N(statics.left) is not { kind: NodeKind.Name } staticTarget || staticTarget.symbol != binding.symbol ||
+                    N(statics.next) is not { kind: NodeKind.Return, left: not 0, next: 0 } returned ||
+                    N(returned.left) is not { kind: NodeKind.Name } result || result.symbol != binding.symbol)
+                    return false;
+
+                bool DeferredFunction(int reference, bool empty)
+                {
+                    if (reference == 0 || N(reference) is not { kind: NodeKind.FunctionValue, left: not 0 } literal ||
+                        N(literal.left) is not { kind: NodeKind.Function, left: not 0 } function ||
+                        N(function.left) is not { kind: NodeKind.Block } block)
+                        return false;
+                    return !empty || block.children == 0;
+                }
+                if (!DeferredFunction(klass.left, false) ||
+                    klass.right != 0 && !DeferredFunction(klass.right, false) ||
+                    !DeferredFunction(statics.right, true)) return false;
+                for (int memberId = klass.children; memberId != 0; memberId = N(memberId).next)
+                {
+                    var member = N(memberId);
+                    if (member.kind != NodeKind.Property || member.name == 0 || member.right != 0 ||
+                        member.third != 0 || member.fourth != 0 || member.children != 0 ||
+                        !DeferredFunction(member.left, false)) return false;
+                }
+                return true;
+            }
             bool interveningEffect = capturedByFunction && ids.Any(id =>
             {
                 var node = N(id);
@@ -380,6 +423,7 @@ internal sealed partial class MlirCapturePlan
                 int order = moduleOrder[statement];
                 if (order <= declarationOrder || order >= decodeOrder) return false;
                 if (node.kind == NodeKind.Call && SafeLocalInitializer(id)) return false;
+                if (node.kind == NodeKind.Call && InertClassDefinition(id)) return false;
                 if (node.kind == NodeKind.Construct && SafeModuleConstructor(id)) return false;
                 return true;
             });
