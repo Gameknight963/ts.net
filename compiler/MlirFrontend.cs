@@ -188,6 +188,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             module.AppendLine("  func.func private @__tsnet_require_field_receiver(i1, !tsnet.string)");
         module.AppendLine("  func.func private @__tsnet_require_property_receiver(i1, !tsnet.string)");
         module.AppendLine($"  func.func private @__tsnet_new_uint32_array(i32) -> {Uint32ArrayStorage}");
+        module.AppendLine($"  func.func private @__tsnet_new_uint32_array_number(f64) -> {Uint32ArrayStorage}");
         module.AppendLine($"  func.func private @__tsnet_uint32_array_length({Uint32ArrayStorage}) -> f64");
         module.AppendLine($"  func.func private @__tsnet_read_uint32_array({Uint32ArrayStorage}, f64) -> !tsnet.number");
         module.AppendLine($"  func.func private @__tsnet_read_uint32_array_at({Uint32ArrayStorage}, i32) -> !tsnet.number");
@@ -689,6 +690,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             ["__tsnet_log_value"] = new("Tsnet.Runtime", "", "Js", "ConsoleLogValue"),
             ["__tsnet_check_initialized"] = new("Tsnet.Runtime", "", "Js", "CheckInitialized"),
             ["__tsnet_new_uint32_array"] = new("Tsnet.Runtime", "", "Js", "MlirNewUint32Array"),
+            ["__tsnet_new_uint32_array_number"] = new("Tsnet.Runtime", "", "Js", "MlirNewUint32ArrayNumber"),
             ["__tsnet_uint32_array_length"] = new("Tsnet.Runtime", "", "Js", "MlirUint32ArrayLength"),
             ["__tsnet_read_uint32_array"] = new("Tsnet.Runtime", "", "Js", "MlirReadUint32Array"),
             ["__tsnet_read_uint32_array_at"] = new("Tsnet.Runtime", "", "Js", "MlirReadUint32ArrayAt"),
@@ -3462,6 +3464,9 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     if (IsStringArrayConstruction(id, n)) return StringArrayConstructor(n);
                     if (owner.captures.Uint32Constructions.TryGetValue(id, out int length))
                         return Call("__tsnet_new_uint32_array", Uint32ArrayStorage, Integer(length));
+                    if (owner.captures.ComputedUint32Constructions.Contains(id))
+                        return Call("__tsnet_new_uint32_array_number", Uint32ArrayStorage,
+                            NumericValue(Convert(Expression(n.children), "f64", n), n));
                     if (owner.captures.OwnedIntegerConstructions.TryGetValue(id, out string arrayStorage))
                         return ConstructOwnedIntegerArray(n, arrayStorage);
                     var target = Convert(Expression(n.left), "!tsnet.value", n);

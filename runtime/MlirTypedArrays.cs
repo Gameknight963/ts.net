@@ -6,6 +6,7 @@ using System.Text;
 public static partial class Js
 {
     public static uint[] MlirNewUint32Array(int length) => new uint[length];
+    public static uint[] MlirNewUint32ArrayNumber(double length) => new uint[OwnedTypedArrayLength(length, sizeof(uint))];
     public static double MlirUint32ArrayLength(uint[] values) => values.Length;
     public static double MlirUint8ArrayLength(byte[] values) => values.Length;
     public static double MlirUint16ArrayLength(ushort[] values) => values.Length;

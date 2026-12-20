@@ -9,6 +9,7 @@ internal sealed partial class MlirCapturePlan
     internal const string StringArrayStorage = "!tsnet.string_array";
     internal readonly Dictionary<int, string> TypedArrayBindings = [];
     internal readonly Dictionary<int, int> Uint32Constructions = [];
+    internal readonly HashSet<int> ComputedUint32Constructions = [];
     internal readonly HashSet<int> NumericArrayConstructions = [];
     internal readonly HashSet<int> NumericArrayLiterals = [];
     internal readonly HashSet<int> ByteArrayToNumbers = [];
@@ -430,9 +431,21 @@ internal sealed partial class MlirCapturePlan
             if (initializer.children != 0)
             {
                 var size = get_node(initializer.children, compiler);
-                if (size.kind != NodeKind.Number || size.next != 0) continue;
+                if (size.next != 0 || size.kind == NodeKind.Spread) continue;
+                if (size.kind != NodeKind.Number)
+                {
+                    if (get_type(size.type, compiler).kind != TypeKind.Number) continue;
+                    ComputedUint32Constructions.Add(declaration.left);
+                    Record(declaration.symbol, Uint32ArrayStorage);
+                    continue;
+                }
                 double value = number(get_token(size.token, compiler).text, compiler);
-                if (!double.IsFinite(value) || value < 0 || value > int.MaxValue || Math.Truncate(value) != value) continue;
+                if (!double.IsFinite(value) || value < 0 || value > int.MaxValue || Math.Truncate(value) != value)
+                {
+                    ComputedUint32Constructions.Add(declaration.left);
+                    Record(declaration.symbol, Uint32ArrayStorage);
+                    continue;
+                }
                 length = (int)value;
             }
             Uint32Constructions.TryAdd(declaration.left, length);
