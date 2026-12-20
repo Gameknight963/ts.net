@@ -99,6 +99,7 @@ internal struct Field
     public bool optional;
     public OwnedArrayFamily arrayFamily;
     public int callbackSignature;
+    public bool mayBeCallable;
 }
 
 internal struct Node

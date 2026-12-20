@@ -81,6 +81,8 @@ internal sealed partial class MlirCapturePlan
                     incoming[store.left] != 1 || incoming[store.right] != 1 ||
                     incoming[value.left] != 1 || incoming[value.right] != 1)
                     continue;
+                int member = CompilerFunctions.field(N(klass.fourth).type, field.name, c);
+                if (member == 0 || !get_field(member, c).mayBeCallable) continue;
                 ConstructorCallbackFallbacks.Add(store.right,
                     new(declarationId, value.left, expression.left, field.name));
                 OmittedLogicalArms.Add(value.right);

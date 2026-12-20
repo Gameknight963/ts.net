@@ -68,9 +68,12 @@ internal static partial class CompilerFunctions
             if (callbackSignature != 0 &&
                 (callbackSignature > c.type_store.count() || get_type(callbackSignature, c).kind != TypeKind.CallbackSignature))
                 throw new CompilationException("invalid frontend callback signature reference");
+            int mayBeCallable = r.id();
+            if (mayBeCallable > 1 || callbackSignature != 0 && mayBeCallable == 0)
+                throw new CompilationException("invalid frontend callable field flag");
             c.HasOptionalArrayFields |= family != 0;
             Field record = new Field { name = name, type = type, next = next, optional = optional,
-                arrayFamily = (OwnedArrayFamily)family, callbackSignature = callbackSignature };
+                arrayFamily = (OwnedArrayFamily)family, callbackSignature = callbackSignature, mayBeCallable = mayBeCallable != 0 };
             c.field_store.add(record);
         }
         count = r.id();

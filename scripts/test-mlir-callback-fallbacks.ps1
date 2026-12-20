@@ -3,6 +3,7 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $scratch = Join-Path ([IO.Path]::GetTempPath()) ('tsnet-callback-fallbacks-' + [guid]::NewGuid().ToString('N'))
 [IO.Directory]::CreateDirectory($scratch) | Out-Null
+[IO.File]::WriteAllText((Join-Path $scratch 'package.json'), '{"type":"commonjs"}')
 Push-Location $root
 try {
     if (-not $SkipBuild) {
@@ -14,7 +15,8 @@ try {
     $compiler = Join-Path $root 'compiler/bin/Release/net10.0/tsnetc.dll'
     $config = Join-Path $root 'compiler/bin/Release/net10.0/tsnetc.runtimeconfig.json'
     Copy-Item runtime/bin/Release/net10.0/Tsnet.Runtime.dll $scratch
-    $positive = @('mlir-closed-callback-fallback', 'mlir-side-effect-callback-fallback')
+    $positive = @('mlir-closed-callback-fallback', 'mlir-side-effect-callback-fallback',
+        'mlir-typed-shared-constructor-options')
     $negative = @('mlir-null-callback-fallback', 'mlir-reassigned-callback-fallback')
     foreach ($name in $positive + $negative) {
         $source = "tests/$name.ts"

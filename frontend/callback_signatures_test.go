@@ -11,6 +11,7 @@ func TestShapeFieldsExportSimpleCallbackSignatures(t *testing.T) {
 	withReflectionProgram(t, `
 interface Context { value: number }
 interface Visitor {
+  value: number;
   onValue?: (value: number) => void;
   read: () => number;
   generic: <T>(value: T) => T;
@@ -31,6 +32,14 @@ interface OtherVisitor { onValue?: (value: number) => void }
 		for field := shape.fields; field != 0; field = b.fields[field-1].next {
 			entry := b.fields[field-1]
 			fields[b.texts[entry.name-1]] = entry
+		}
+		for _, name := range []string{"onValue", "read", "generic", "overloaded", "rest", "withThis"} {
+			if fields[name].mayBeCallable == 0 {
+				t.Errorf("%s lost callable type information", name)
+			}
+		}
+		if fields["value"].mayBeCallable != 0 {
+			t.Error("non-callable field marked callable")
 		}
 		for _, name := range []string{"onValue", "read"} {
 			if fields[name].callbackSignature == 0 {

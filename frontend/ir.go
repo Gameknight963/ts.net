@@ -19,8 +19,10 @@ import (
 
 // Versioned, pointer-free typed IR. Display strings are never used as types.
 type irType struct{ kind, name, fields, element, flags int }
+
 const irNullableStringFlag = 2
-type irField struct{ name, typ, next, optional, arrayFamily, callbackSignature int }
+
+type irField struct{ name, typ, next, optional, arrayFamily, callbackSignature, mayBeCallable int }
 type irToken struct{ text, line, column, file int }
 type irNode struct{ kind, token, name, typ, left, right, third, fourth, children, next, symbol, constant, receiverTypeHint, arrayParameterHint int }
 type irSymbol struct{ name, typ, function int }
@@ -322,8 +324,9 @@ func (b *irBuilder) typ(t *checker.Type) int {
 			arrayFamily = ownedArrayParameterHint(checkedType)
 		}
 		callbackSignature := b.callbackSignature(checkedType)
+		mayBeCallable := boolInt(b.typeMayBeCallable(checkedType, map[*checker.Type]bool{}))
 		b.fields = append(b.fields, irField{name: name, typ: typ, optional: optional, arrayFamily: arrayFamily,
-			callbackSignature: callbackSignature})
+			callbackSignature: callbackSignature, mayBeCallable: mayBeCallable})
 		fid := len(b.fields)
 		if last == 0 {
 			b.types[id-1].fields = fid
@@ -333,6 +336,25 @@ func (b *irBuilder) typ(t *checker.Type) int {
 		last = fid
 	}
 	return id
+}
+
+func (b *irBuilder) typeMayBeCallable(t *checker.Type, seen map[*checker.Type]bool) bool {
+	if t == nil || seen[t] {
+		return false
+	}
+	seen[t] = true
+	if t.Flags()&(checker.TypeFlagsAny|checker.TypeFlagsUnknown|checker.TypeFlagsTypeParameter) != 0 ||
+		len(b.c.GetSignaturesOfType(t, checker.SignatureKindCall)) != 0 {
+		return true
+	}
+	if t.Flags()&(checker.TypeFlagsUnion|checker.TypeFlagsIntersection) != 0 {
+		for _, part := range t.Types() {
+			if b.typeMayBeCallable(part, seen) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // callbackSignature exports the small, fixed-arity delegate signatures that
@@ -1820,6 +1842,7 @@ func exportIR(s *session) (result []byte, err error) {
 		put(f.next)
 		put(f.optional | f.arrayFamily<<1)
 		put(f.callbackSignature)
+		put(f.mayBeCallable)
 	}
 	put(len(b.tokens))
 	for _, t := range b.tokens {
