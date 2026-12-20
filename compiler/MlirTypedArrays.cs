@@ -1019,6 +1019,11 @@ internal sealed partial class MlirFrontend
         bool TryTypedArrayMethodCall(Node call, out Value result)
         {
             result = default;
+            if (owner.captures.StringArrayForEachCalls.TryGetValue(call.children, out var forEach))
+            {
+                result = EmitStringArrayForEach(forEach);
+                return true;
+            }
             if (owner.captures.StringMaps.TryGetValue(call.children, out var mapping))
             {
                 result = EmitStringMap(mapping, owner.captures.RawStringArrayMaps.Contains(call.children));
