@@ -61,13 +61,14 @@ public static partial class Js
         return cached.Source == source && cached.Plan.Exact ? cached.Plan.Required : null;
     }
 
-    static string TryLiteralReplace(string input, JsRegExp regex, string template)
+    static string TryLiteralReplace(string input, JsRegExp regex, string template) =>
+        regex.Flags == "g" ? TryLiteralReplace(input, regex.Pattern, regex.Engine, template) : null;
+
+    internal static string TryLiteralReplace(string input, string source, Regex engine, string template)
     {
-        if (template is null || template.Contains('$') || regex.Flags != "g" ||
-            regex.Engine.MatchTimeout != Regex.InfiniteMatchTimeout)
+        if (template is null || template.Contains('$') || engine.MatchTimeout != Regex.InfiniteMatchTimeout ||
+            (engine.Options & RegexOptions.IgnoreCase) != 0)
             return null;
-        Regex engine = regex.Engine;
-        string source = regex.Pattern;
         var cached = literalReplacePlans.TryGetValue(engine, out var entry) ? entry : CacheLiteralReplacePlan(engine, source);
         if (cached.Source != source) return null;
         var plan = cached.Plan;

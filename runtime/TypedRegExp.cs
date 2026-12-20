@@ -8,6 +8,7 @@ public sealed class TypedRegExp
     readonly Regex engine;
     readonly Lazy<Regex> asciiEngine;
     readonly string pattern;
+    readonly string flags;
     readonly string[] names;
     readonly int[] namedIndices;
     readonly int[][] duplicateIndices;
@@ -19,6 +20,7 @@ public sealed class TypedRegExp
     TypedRegExp(string pattern, string flags, Regex engine, string[] names, Lazy<Regex> asciiEngine)
     {
         this.pattern = pattern;
+        this.flags = flags;
         this.engine = engine;
         this.asciiEngine = asciiEngine;
         this.names = names;
@@ -120,6 +122,9 @@ public sealed class TypedRegExp
     public static string Replace(string text, TypedRegExp regex, string replacement)
     {
         if (regex.global) regex.lastIndex = 0;
+        if (regex.flags == "g" && !regex.foldInput &&
+            Js.TryLiteralReplace(text, regex.pattern, regex.engine, replacement) is string replaced)
+            return replaced;
         string input = regex.foldInput ? Js.FoldRegExpInput(text) : text;
         var scan = new Js.RegExpReplacementMatches(regex.engine, text, input, regex.lastIndex ?? double.NaN,
             regex.global, regex.sticky, regex.unicode);
