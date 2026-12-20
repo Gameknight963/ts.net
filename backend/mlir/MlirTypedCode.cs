@@ -189,6 +189,7 @@ internal static partial class MlirAssemblyEmitter
                 "Split" or "SplitWithWholeCapture" => Signature(Kind.StringArray, Kind.String, Kind.RegExp, Kind.Number),
                 "SplitFirstMatch" => Signature(Kind.RegExpMatch, Kind.String, Kind.RegExp),
                 "Replace" => Signature(Kind.String, Kind.String, Kind.RegExp, Kind.String),
+                "ReplaceGlobalLiteral" => Signature(Kind.String, Kind.String, Kind.String, Kind.String),
                 "ReplaceWithCallback" => function.Output == new Storage(Kind.String) &&
                     function.Inputs.SequenceEqual([
                         new Storage(Kind.String), new Storage(Kind.RegExp),

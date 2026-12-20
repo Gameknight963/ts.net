@@ -707,6 +707,7 @@ func (b *irBuilder) lower(n *ast.Node) int {
 		row.left = callee
 		row.children = pattern
 		row.typ = b.typ(b.c.GetAnyType())
+		row.constant |= 32 // Source regex literal, distinct from new RegExp(...).
 	case ast.KindStringLiteral, ast.KindNoSubstitutionTemplateLiteral:
 		id = b.node(1, n, n.Text())
 	case ast.KindTaggedTemplateExpression:

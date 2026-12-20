@@ -38,6 +38,12 @@ try {
     if ([IO.File]::ReadAllText($typedIr) -cne [IO.File]::ReadAllText($defaultIr)) {
         throw 'Modes emitted different code'
     }
+    $ir = [IO.File]::ReadAllText($typedIr)
+    if ($ir -notmatch 'func.call @__tsnet_replace_global_literal' -or
+        $ir -notmatch 'func.call @__tsnet_regexp_create' -or
+        $ir -notmatch 'func.call @__tsnet_replace_regexp') {
+        throw 'Literal reuse or fresh constructor fallback was not emitted'
+    }
     Write-Output 'Literal and fallback replacements match Node with identical typed MLIR'
 } finally {
     $tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd([IO.Path]::DirectorySeparatorChar) +

@@ -38,7 +38,10 @@ internal sealed partial class MlirFrontend
           func.func private @__tsnet_json_stringify_string(!tsnet.optional_string) -> !tsnet.optional_string
         """);
         if (captures.RegExpConstructions.Count != 0)
-            module.AppendLine("  func.func private @__tsnet_replace_regexp(!tsnet.string, !tsnet.regexp, !tsnet.string) -> !tsnet.string");
+            module.AppendLine("""
+              func.func private @__tsnet_replace_regexp(!tsnet.string, !tsnet.regexp, !tsnet.string) -> !tsnet.string
+              func.func private @__tsnet_replace_global_literal(!tsnet.string, !tsnet.string, !tsnet.string) -> !tsnet.string
+            """);
         if (captures.ReplacementCallbacks.Count != 0)
             module.AppendLine("""
               func.func private @__tsnet_replace_regexp_callback(!tsnet.string, !tsnet.regexp, !tsnet.clr_delegate<(!tsnet.optional_string) -> !tsnet.optional_string>) -> !tsnet.string
@@ -79,6 +82,7 @@ internal sealed partial class MlirFrontend
         bindings.Add("__tsnet_replace_text", new("Tsnet.Runtime", "", "Js", "MlirReplaceText"));
         bindings.Add("__tsnet_json_stringify_string", new("Tsnet.Runtime", "", "Js", "MlirJsonStringifyString"));
         bindings.Add("__tsnet_replace_regexp", new("Tsnet.Runtime", "", "TypedRegExp", "Replace"));
+        bindings.Add("__tsnet_replace_global_literal", new("Tsnet.Runtime", "", "TypedRegExp", "ReplaceGlobalLiteral"));
         bindings.Add("__tsnet_replace_regexp_callback", new("Tsnet.Runtime", "", "TypedRegExp", "ReplaceWithCallback"));
         bindings.Add("__tsnet_replace_regexp_offset", new("Tsnet.Runtime", "", "TypedRegExp", "ReplaceWithOffset"));
         bindings.Add("__tsnet_replace_regexp_input", new("Tsnet.Runtime", "", "TypedRegExp", "ReplaceWithOffsetAndInput"));
@@ -264,6 +268,24 @@ internal sealed partial class MlirFrontend
                     Effect("__tsnet_require_property_receiver", Defined(receiver), Literal(target.name));
                 int search = call.children;
                 int template = search == 0 ? 0 : N(search).next;
+                // A direct literal has no observable regex identity or lastIndex.
+                // Keep constructors, aliased literals, callbacks and extra arguments
+                // on the ordinary path.
+                var literal = N(search);
+                int pattern = literal.children;
+                int flags = pattern == 0 ? 0 : N(pattern).next;
+                bool directGlobalLiteral = literal is { kind: NodeKind.Construct, regexp_literal: true } &&
+                    owner.captures.RegExpConstructions.Contains(search) &&
+                    pattern != 0 && N(pattern).kind == NodeKind.String &&
+                    flags != 0 && N(flags) is { kind: NodeKind.String, next: 0 } flagText &&
+                    owner.Op(flagText) == "g" &&
+                    template != 0 && N(template) is { kind: NodeKind.String, next: 0 };
+                if (directGlobalLiteral)
+                {
+                    result = Call("__tsnet_replace_global_literal", "!tsnet.string", receiver,
+                        StringOperandOr(pattern, ""), StringOperandOr(template, ""));
+                    return true;
+                }
                 var needle = StringOperandOr(search, "undefined", allowRegExpSearch: true);
                 bool hasCallback = owner.captures.ReplacementCallbacks.TryGetValue(template, out var callback);
                 Value replacement;

@@ -1,10 +1,25 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.Concurrent;
 using System.Text;
 using System.Text.RegularExpressions;
 
 public sealed class TypedRegExp
 {
+    static readonly ConcurrentDictionary<string, Regex> globalLiteralEngines = new(StringComparer.Ordinal);
+
+    // The compiler uses this only when the regex is a direct, unobservable literal
+    // operand and the replacement is a string literal. Other patterns retain a
+    // fresh regex object so lastIndex and replacement semantics stay local.
+    public static string ReplaceGlobalLiteral(string text, string pattern, string replacement)
+    {
+        var engine = globalLiteralEngines.GetOrAdd(pattern, static source =>
+            Js.CompileRegExpPattern(source, "g").Engine);
+        if (Js.TryLiteralReplace(text, pattern, engine, replacement) is string result)
+            return result;
+        return Replace(text, Create(pattern, "g"), replacement);
+    }
+
     readonly Regex engine;
     readonly Lazy<Regex> asciiEngine;
     readonly string pattern;

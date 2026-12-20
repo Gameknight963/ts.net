@@ -14,3 +14,8 @@ console.log("aba".replace(/a/g, "$&x"));
 console.log("aba".replace(/a/i, "x"));
 console.log("aba".replace(/a/gu, "x"));
 console.log("aba".replace(/(a)/g, "$1x"));
+
+const constructed = new RegExp("a", "g");
+constructed.lastIndex = 4;
+console.log("aba".replace(constructed, "x"), constructed.lastIndex);
+console.log("aba".replace(new RegExp("a", "g"), "x"));

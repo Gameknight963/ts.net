@@ -118,6 +118,7 @@ internal struct Node
     public bool object_keys_proof;
     public bool array_is_array_proof;
     public bool array_is_array_pending;
+    public bool regexp_literal;
     public int receiver_type_hint;
 }
 
