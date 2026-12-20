@@ -36,6 +36,9 @@ internal sealed partial class MlirPlainClasses
         {
             var value = N(id);
             if (captures.PlainClasses.DenseStringArrayFieldReads.Contains(id)) return true;
+            if (value.kind == NodeKind.Name &&
+                captures.OptionalStringArrayDenseInputs.TryGetValue(value.symbol, out var inputs))
+                return inputs.All(IsFreshDenseValue);
             return value.kind == NodeKind.Name ? ClosedLocal(id, returning: false, otherReads) : IsFreshDenseValue(id);
         }
 

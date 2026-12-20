@@ -27,7 +27,7 @@ internal sealed partial class MlirCapturePlan
         {
             var call = N(id);
             int source = MethodReceiver(call, "forEach", c);
-            if (source == 0 || !IsTypedStringArrayExpression(source, c, requirePresent: true) ||
+            if (source == 0 || !IsTypedStringArrayForEachSource(source, c) ||
                 incoming[id] != 1 || incoming[source] != 1 ||
                 call is not { kind: NodeKind.Call, children: not 0, right: 0, third: 0, fourth: 0 } ||
                 N(call.children) is not { kind: NodeKind.FunctionValue, left: not 0, next: 0,
@@ -97,7 +97,8 @@ internal sealed partial class MlirFrontend
     {
         Value EmitStringArrayForEach(MlirCapturePlan.StringArrayForEach plan)
         {
-            var source = Expect(Expression(plan.Source), MlirCapturePlan.StringArrayStorage, N(plan.Source));
+            var source = CheckStringRow(Expect(Expression(plan.Source), MlirCapturePlan.StringArrayStorage,
+                N(plan.Source)), plan.Source, "forEach");
             var length = Call("__tsnet_string_array_iteration_length", "i32", source);
             string check = Label(), body = Label(), done = Label();
             var index = new Value("%v" + nextValue++, "i32");

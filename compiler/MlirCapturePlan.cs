@@ -318,6 +318,7 @@ internal sealed partial class MlirCapturePlan
             result.PlanCapturedStringForEach(c);
             if (result.TypedArrayBindings.Count != beforeForEachArrays) result.PlanTypedArrays(c);
             result.PlanStringArrayForEach(c);
+            result.ValidateOptionalStringArrayForEach(c);
             result.PlanTextDecoders(c);
             result.PlanTextEncoders(c);
             result.PlanClosedDates(c);

@@ -1,3 +1,4 @@
+using Tsnet.Mlir;
 using static Tsnet.Compiler.CompilerFunctions;
 
 namespace Tsnet.Compiler;
@@ -19,12 +20,36 @@ internal sealed partial class MlirCapturePlan
     internal readonly HashSet<int> StringArrayLiterals = [];
     internal readonly HashSet<int> StringArrayFallbacks = [];
     internal readonly HashSet<int> OptionalStringArrayLocals = [];
+    internal readonly Dictionary<int, int[]> OptionalStringArrayDenseInputs = [];
+    internal readonly HashSet<int> OptionalStringArrayForEachCalls = [];
     internal readonly HashSet<int> ProjectedRegExpSplits = [];
     internal readonly HashSet<int> ProjectedRegExpSplitBindings = [];
     readonly HashSet<int> stringArrayCalls = [];
     readonly HashSet<int> stringArrayConditionals = [];
 
     internal bool IsTypedStringArrayCall(int id) => stringArrayCalls.Contains(id);
+
+    internal bool IsTypedStringArrayForEachSource(int id, Compiler c)
+    {
+        if (IsTypedStringArrayExpression(id, c, requirePresent: true)) return true;
+        var node = get_node(id, c);
+        return node.kind == NodeKind.Name && OptionalStringArrayLocals.Contains(node.symbol) &&
+            TypedArrayBindings.GetValueOrDefault(node.symbol) == StringArrayStorage;
+    }
+
+    void ValidateOptionalStringArrayForEach(Compiler c)
+    {
+        foreach (int callId in OptionalStringArrayForEachCalls)
+        {
+            var call = get_node(callId, c);
+            int source = MethodReceiver(call, "forEach", c);
+            if (source == 0 || get_node(source, c) is not { kind: NodeKind.Name } read ||
+                !OptionalStringArrayLocals.Contains(read.symbol)) continue;
+            if (!StringArrayForEachCalls.ContainsKey(call.children))
+                throw new MlirTypedRejectionException(
+                    "Dynamic code is disabled. An optional string array needs a direct forEach callback.");
+        }
+    }
 
     internal static bool HasStringArrayElements(Node node, Compiler c)
     {
@@ -557,6 +582,7 @@ internal sealed partial class MlirCapturePlan
                 TypedArrayBindings.Add(symbol, StringArrayStorage);
                 OptionalStringArrayLocals.Add(symbol);
                 NullableStringRowBindings.Add(symbol);
+                OptionalStringArrayDenseInputs.Add(symbol, writes);
                 optionalLocals.RemoveAt(i);
                 changed = true;
             }
@@ -584,6 +610,7 @@ internal sealed partial class MlirCapturePlan
         int[] OptionalLocalWrites(int symbol, int declaration)
         {
             var writes = new List<int>();
+            var forEachCalls = new List<int>();
             foreach (int read in names[symbol])
             {
                 if (!BindingPrecedes(declaration, read, incoming, compiler)) return null;
@@ -598,12 +625,21 @@ internal sealed partial class MlirCapturePlan
                     writes.Add(node.right);
                     continue;
                 }
+                int callId = Parents.at(parent);
+                if (node.kind == NodeKind.Property && node.right == 0 &&
+                    incoming[read] == 1 && incoming[parent] == 1 && callId != 0 &&
+                    incoming[callId] == 1 && MethodReceiver(N(callId), "forEach", compiler) == read)
+                {
+                    forEachCalls.Add(callId);
+                    continue;
+                }
                 if (!MlirPlainClasses.ReadOnlyUse(parent, compiler, Parents)) return null;
                 if (node.kind == NodeKind.Property && node.right == 0 && is_text(node.name, "length", compiler)) continue;
                 if (node.kind == NodeKind.Index && node.right != 0 && N(node.right).type != 0 &&
                     get_type(N(node.right).type, compiler).kind == TypeKind.Number) continue;
                 return null;
             }
+            OptionalStringArrayForEachCalls.UnionWith(forEachCalls);
             return writes.ToArray();
         }
 

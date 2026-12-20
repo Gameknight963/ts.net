@@ -27,7 +27,7 @@ internal sealed partial class MlirCapturePlan
         {
             var call = N(callId);
             int source = MethodReceiver(call, "forEach", c);
-            if (source == 0 || !IsTypedStringArrayExpression(source, c, requirePresent: true) ||
+            if (source == 0 || !IsTypedStringArrayForEachSource(source, c) ||
                 call is not { kind: NodeKind.Call, children: not 0, right: 0, third: 0, fourth: 0 } ||
                 N(call.children) is not { kind: NodeKind.FunctionValue, left: not 0, next: 0,
                     right: 0, third: 0, fourth: 0, children: 0, constant: false } value ||
