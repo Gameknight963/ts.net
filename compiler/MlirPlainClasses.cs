@@ -1368,6 +1368,7 @@ internal sealed partial class MlirPlainClasses
             var staticGetters = new Dictionary<int, int>();
             var gettersRequiringErasure = new HashSet<int>();
             var staticMethods = new Dictionary<int, int>();
+            var unsupportedStaticParameters = new HashSet<int>();
             var staticMethodsNeedingTypes = new HashSet<int>();
             var gettersNeedingTypes = new HashSet<int>();
             var methodReceivers = new Dictionary<int, int>();
@@ -1409,7 +1410,8 @@ internal sealed partial class MlirPlainClasses
                     if (property.third == 0)
                     {
                         var parameters = List(fn.children).ToArray();
-                        if (baseDefinition != null || !parameters.All(StaticParameter)) return;
+                        if (baseDefinition != null) return;
+                        if (!parameters.All(StaticParameter)) unsupportedStaticParameters.Add(functionId);
                         if (!scalar)
                         {
                             if (resultKind is not (TypeKind.Array or TypeKind.Any or TypeKind.Unknown)) return;
@@ -1644,6 +1646,7 @@ internal sealed partial class MlirPlainClasses
                 .Concat(staticGetters.Values.Select(getter => get_symbol(getter, c).function))
                 .Where(method => !referencedStatics.Contains(N(method).symbol) && !names.Contains(N(method).symbol) &&
                     !HasNestedFunctions(method)).ToHashSet();
+            if (!unsupportedStaticParameters.IsSubsetOf(unusedStatics)) return;
             if (!gettersRequiringErasure.IsSubsetOf(unusedStatics)) return;
             foreach (var (classSite, useId) in constructorSites)
             {
