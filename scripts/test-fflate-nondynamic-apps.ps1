@@ -6,6 +6,8 @@ $compiler = Join-Path $repoRoot 'compiler/bin/Release/net10.0/tsnetc.dll'
 if (-not $SkipBuild) {
     & dotnet build (Join-Path $repoRoot 'compiler') -c Release --no-restore --nologo -v quiet
     if ($LASTEXITCODE -ne 0) { throw 'The compiler build failed.' }
+    & dotnet build (Join-Path $repoRoot 'runtime') -c Release --no-restore --nologo -v quiet
+    if ($LASTEXITCODE -ne 0) { throw 'The runtime build failed.' }
 }
 if (-not (Test-Path -LiteralPath $compiler)) { throw "Compiler assembly not found: $compiler" }
 
@@ -35,7 +37,7 @@ $cases = @(
 $tempRoot = Join-Path ([IO.Path]::GetTempPath()) ('tsnet-fflate-nondynamic-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $tempRoot | Out-Null
 try {
-    Copy-Item -LiteralPath (Join-Path (Split-Path -Parent $compiler) 'Tsnet.Runtime.dll') -Destination $tempRoot
+    Copy-Item -LiteralPath (Join-Path $repoRoot 'runtime/bin/Release/net10.0/Tsnet.Runtime.dll') -Destination $tempRoot
     $runtimeConfig = Join-Path $tempRoot 'runtimeconfig.json'
     [IO.File]::WriteAllText($runtimeConfig, '{"runtimeOptions":{"tfm":"net10.0","framework":{"name":"Microsoft.NETCore.App","version":"10.0.0"}}}')
 
