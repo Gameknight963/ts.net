@@ -724,13 +724,17 @@ internal sealed partial class MlirPlainClasses
         return false;
     }
 
-    internal static HashSet<int> ValueReturningFunctions(Compiler c, MlirCapturePlan captures) =>
-        Enumerable.Range(1, c.node_store.count())
-            .Where(id => get_node(id, c) is { kind: NodeKind.Return, left: not 0 })
+    internal static HashSet<int> ValueReturningFunctions(Compiler c, MlirCapturePlan captures)
+    {
+        int[] incoming = captures.KnownBranches.Count == 0 ? null : RecordIncomingEdges(c);
+        return Enumerable.Range(1, c.node_store.count())
+            .Where(id => get_node(id, c) is { kind: NodeKind.Return, left: not 0 } &&
+                (incoming == null || !captures.InDeadBranch(id, c, incoming)))
             .Select(id =>
             {
                 int owner = captures.Parents.at(id);
                 while (owner != 0 && get_node(owner, c).kind != NodeKind.Function) owner = captures.Parents.at(owner);
                 return owner;
             }).ToHashSet();
+    }
 }
