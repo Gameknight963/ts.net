@@ -655,6 +655,39 @@ internal sealed partial class MlirPlainClasses
             if (beforeRegExp && returningFactory == 0 && klass.third == 0 && !hasEval)
                 ProposeUnusedStaticGetters(nominalSymbol, definition);
             bool nominal = linked.Classes.Contains(nominalSymbol);
+            // A generic declaration has T in its field and constructor types.
+            // A closed set of constructions can instead provide one concrete
+            // instance layout without changing the runtime class identity.
+            int closedScalarInstanceType = ClosedScalarInstanceType();
+            int ClosedScalarInstanceType()
+            {
+                if (returningFactory != 0 || classSites.Count != 1 || nominal || hasEval ||
+                    klass.fourth == 0 || N(klass.fourth).type == 0) return 0;
+                var declared = get_type(N(klass.fourth).type, c);
+                if (declared.kind != TypeKind.Shape || declared.name == 0) return 0;
+                int witness = 0;
+                foreach (int reference in names[nominalSymbol])
+                {
+                    int useId = Parent(reference);
+                    if (useId == 0 || N(useId) is not { kind: NodeKind.Construct, left: var target, type: not 0 } use ||
+                        target != reference) return 0;
+                    var constructed = get_type(use.type, c);
+                    if (constructed.kind != TypeKind.Shape || constructed.name != declared.name ||
+                        witness != 0 && witness != use.type) return 0;
+                    witness = use.type;
+                }
+                if (witness == 0 || witness == N(klass.fourth).type) return 0;
+                for (int member = declared.fields; member != 0; member = get_field(member, c).next)
+                {
+                    var field = get_field(member, c);
+                    if (get_type(field.type, c).kind != TypeKind.Any) continue;
+                    int replacement = CompilerFunctions.field(witness, field.name, c);
+                    if (replacement == 0) continue;
+                    if (get_type(get_field(replacement, c).type, c).kind is
+                        TypeKind.Number or TypeKind.Boolean or TypeKind.String) return witness;
+                }
+                return 0;
+            }
             var classOptions = linkedOptions[nominalSymbol];
             int baseDeclaration = 0;
             ClassDefinition baseDefinition = null;
@@ -914,6 +947,7 @@ internal sealed partial class MlirPlainClasses
             int constructorId = 0, argumentCount = 0, requiredArgumentCount = 0, constructorBody = 0, constructorReceiver = 0;
             CallbackRouting? routing = null;
             var assignments = new List<Assignment>();
+            var closedScalarParameters = new Dictionary<int, TypeKind>();
             var linkedConstructorWrites = new HashSet<int>();
             if (klass.right != 0)
             {
@@ -946,9 +980,14 @@ internal sealed partial class MlirPlainClasses
                 {
                     var param = N(parameter);
                     int linkedClass = LinkedClassParameters.GetValueOrDefault(param.symbol);
+                    TypeKind? closedCopy = get_type(param.type, c).kind == TypeKind.Any
+                        ? ClosedCopyKind(param.symbol) : null;
                     string storage = linkedClass != 0 ? LinkedClassStorage(linkedClass) :
                         c.ArrayParameterHints.TryGetValue(parameter, out var arrayFamily)
-                        ? MlirCapturePlan.OwnedArrayStorage(arrayFamily) : get_type(param.type, c).kind switch
+                        ? MlirCapturePlan.OwnedArrayStorage(arrayFamily) : closedCopy is {} copyKind
+                        ? copyKind switch { TypeKind.Number => "!tsnet.number", TypeKind.Boolean => "!tsnet.optional_boolean",
+                            TypeKind.String => "!tsnet.optional_string", _ => null }
+                        : get_type(param.type, c).kind switch
                     {
                         TypeKind.Number => "!tsnet.number", TypeKind.Boolean => "!tsnet.optional_boolean",
                         TypeKind.String => "!tsnet.optional_string",
@@ -964,12 +1003,32 @@ internal sealed partial class MlirPlainClasses
                         storage == null || !parameters.TryAdd(param.symbol, (argumentCount++, storage, param.constant)))
                         return;
                     if (storage == "!tsnet.clr_record") recordParameters.Add(param.symbol);
+                    if (closedCopy is {} inferred && linkedClass == 0 && !c.ArrayParameterHints.ContainsKey(parameter))
+                        closedScalarParameters[argumentCount - 1] = inferred;
                     if (param.constant) hasOptionalParameters = true;
                     else requiredArgumentCount = argumentCount;
+                }
+                TypeKind? ClosedCopyKind(int symbol)
+                {
+                    if (closedScalarInstanceType == 0 || names[symbol].Count() != 1 ||
+                        captures.Captured.Contains(symbol)) return null;
+                    int reference = names[symbol].Single();
+                    int useId = Parent(reference);
+                    if (useId == 0 || N(useId) is not { kind: NodeKind.Assign, left: not 0 } assignment ||
+                        !HasOp(assignment, "=") || assignment.right != reference ||
+                        N(assignment.left) is not { kind: NodeKind.Property, left: not 0 } target ||
+                        N(target.left) is not { kind: NodeKind.ResolveThis, constant: false } receiver ||
+                        !IsName(receiver.left, thisSymbol)) return null;
+                    int member = CompilerFunctions.field(closedScalarInstanceType, target.name, c);
+                    if (member == 0) return null;
+                    TypeKind kind = get_type(get_field(member, c).type, c).kind;
+                    return kind is TypeKind.Number or TypeKind.Boolean or TypeKind.String ? kind : null;
                 }
                 var copies = new List<(int Field, int Argument, string Storage, int Store, int Parameter, bool Optional)>();
                 bool onlyCopies = true;
                 foreach (int statement in constructorStatements) onlyCopies &= FindCopy(statement);
+                if (closedScalarParameters.Count != 0 &&
+                    (arrayFields.Count != 0 || recordParameters.Count != 0 || hasOptionalParameters || !onlyCopies)) return;
                 if (arrayFields.Count == 0 && recordParameters.Count == 0 && !hasOptionalParameters && onlyCopies)
                 {
                     foreach (var (name, argument, parameterStorage, _, _, _) in copies)
@@ -1005,7 +1064,8 @@ internal sealed partial class MlirPlainClasses
                         string storage = field.Storage;
                         if (uninitializedFields.Remove(name))
                         {
-                            int member = CompilerFunctions.field(N(klass.fourth).type, name, c);
+                            int member = CompilerFunctions.field(closedScalarInstanceType != 0
+                                ? closedScalarInstanceType : N(klass.fourth).type, name, c);
                             if (member == 0) return;
                             storage = get_type(get_field(member, c).type, c).kind switch
                             {
@@ -1508,6 +1568,10 @@ internal sealed partial class MlirPlainClasses
                 int suppliedArguments = List(use.children).Count();
                 if (suppliedArguments < requiredArgumentCount || suppliedArguments > argumentCount ||
                     List(use.children).Any(arg => N(arg).kind == NodeKind.Spread)) return;
+                var supplied = List(use.children).ToArray();
+                if (closedScalarParameters.Any(parameter => parameter.Key >= supplied.Length ||
+                    N(supplied[parameter.Key]).type == 0 ||
+                    get_type(N(supplied[parameter.Key]).type, c).kind != parameter.Value)) return;
                 if (routing.HasValue && suppliedArguments != 0)
                 {
                     int first = use.children;

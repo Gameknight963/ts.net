@@ -3952,6 +3952,8 @@ try {
             }
         } finally { $ErrorActionPreference=$previous }
     }
+    & "$PSScriptRoot/test-mlir-closed-generic-classes.ps1" -SkipBuild
+    if($LASTEXITCODE){throw 'Closed generic class checks failed'}
     & "$PSScriptRoot/test-mlir-modules.ps1" -SkipBuild
     & "$PSScriptRoot/test-mlir-decorators.ps1" -SkipBuild
     & "$PSScriptRoot/test-mlir-builtins.ps1" -SkipBuild
