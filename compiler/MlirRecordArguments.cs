@@ -4400,6 +4400,13 @@ internal sealed partial class MlirPlainClasses
                     }
                     RecordInitializers.Add(literal, steps.ToArray());
                 }
+                else if (recordSpreads.TryGetValue(literal, out var spread))
+                {
+                    if (!RecordInitializers.ContainsKey(literal) ||
+                        !SameFieldLayout(layout, layouts[valid[spread.Owner]]))
+                        throw new MlirTypedRejectionException("Dynamic code is disabled. An object spread needs a consistent record layout.");
+                    AddRecordLiteral(literal, layout);
+                }
                 else if (sourceOrder.Length == layout.Length && layout.All(field => field.OwnKeyFlag == 0))
                     AddRecordLiteral(literal, sourceOrder);
                 else
