@@ -90,14 +90,18 @@ internal sealed partial class MlirFrontend
 {
     sealed partial class Body
     {
-        Value EmitStringMap(MlirCapturePlan.StringMap mapping)
+        Value EmitStringMap(MlirCapturePlan.StringMap mapping, bool rawResult)
         {
             string storage = mapping.StringInput ? StringArrayStorage : NumericArrayStorage;
-            var source = Expect(Expression(mapping.Source), storage, N(mapping.Source));
+            var source = Expression(mapping.Source);
+            bool rawSource = mapping.StringInput && source.Type == MlirCapturePlan.RawStringArrayStorage;
+            if (!rawSource) source = Expect(source, storage, N(mapping.Source));
             string indexType = mapping.StringInput ? "i32" : "f64";
-            var length = Call(mapping.StringInput ? "__tsnet_string_array_iteration_length" : "__tsnet_numeric_array_length",
+            var length = rawSource ? RawStringArraySize(source) : Call(
+                mapping.StringInput ? "__tsnet_string_array_iteration_length" : "__tsnet_numeric_array_length",
                 indexType, source);
-            var result = NewStringArray(mapping.StringInput ? FromInt32(length, unsigned: true) : length);
+            var result = rawResult ? NewRawStringArray(length) :
+                NewStringArray(mapping.StringInput ? FromInt32(length, unsigned: true) : length);
             string check = Label(), body = Label(), done = Label();
             var index = new Value("%v" + nextValue++, indexType);
             var zero = mapping.StringInput ? Integer(0) : Constant(0);
@@ -128,19 +132,19 @@ internal sealed partial class MlirFrontend
                 foreach (var parameter in owner.Parameters(callback))
                 {
                     var argument = parameter.symbol == mapping.Value
-                        ? Unpack(Call("__tsnet_read_string_array_iteration", "!tsnet.optional_string", source, key))
+                        ? ReadSourceString()
                         : FromInt32(index, unsigned: true);
                     arguments.Add(DirectArgument(argument, parameter, callback));
                 }
                 var item = Unpack(Call(owner.FunctionName(callback), owner.AbiType(callback), arguments.ToArray()));
-                Effect("__tsnet_write_string_array_iteration", result, key, item);
+                WriteResultString(item);
             }
 
             void EmitInlineItem()
             {
                 if (mapping.Value != 0)
                     packedValues.Add(mapping.Value, mapping.StringInput
-                        ? Unpack(Call("__tsnet_read_string_array_iteration", "!tsnet.optional_string", source, key)) with { Defined = null }
+                        ? ReadSourceString() with { Defined = null }
                         : Unpack(Call("__tsnet_read_numeric_array", "!tsnet.number", source, key)));
                 if (mapping.Index != 0)
                     packedValues.Add(mapping.Index, mapping.StringInput ? FromInt32(index, unsigned: true) : index);
@@ -152,7 +156,7 @@ internal sealed partial class MlirFrontend
                     var item = StringOperand(mapping.Expression);
                     if (mapping.StringInput && item.Defined != null)
                         throw RejectTyped(N(mapping.Expression), "The mapped string may be undefined");
-                    if (mapping.StringInput) Effect("__tsnet_write_string_array_iteration", result, key, item);
+                    if (mapping.StringInput) WriteResultString(item);
                     else Effect("__tsnet_write_string_array", result, key, Pack(item));
                 }
                 finally
@@ -162,6 +166,22 @@ internal sealed partial class MlirFrontend
                     if (mapping.SourceReads != null)
                         foreach (int read in mapping.SourceReads) packedReads.Remove(read);
                 }
+            }
+
+            Value ReadSourceString() => rawSource
+                ? LoadFixedArrayItem(source, key, "!tsnet.string")
+                : Unpack(Call("__tsnet_read_string_array_iteration", "!tsnet.optional_string", source, key));
+
+            void WriteResultString(Value item)
+            {
+                if (rawResult)
+                {
+                    if (item.Defined != null)
+                        throw RejectTyped(N(mapping.Expression), "The mapped string may be undefined");
+                    var offset = Instruction($"arith.index_cast {key.Name} : i32 to index", "index");
+                    Line($"memref.store {item.Name}, {result.Name}[{offset.Name}] : {result.Type}");
+                }
+                else Effect("__tsnet_write_string_array_iteration", result, key, item);
             }
         }
     }

@@ -559,6 +559,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         if (captures.ProjectedCallbackBindings.Contains(node.symbol)) return "i1";
         if (captures.TypedCallbackBindings.TryGetValue(node.symbol, out var callback)) return CallbackType(callback);
         if (captures.FixedViewArrayBindings.TryGetValue(node.symbol, out var viewArray)) return viewArray.Storage;
+        if (captures.RawStringArrayBindings.Contains(node.symbol)) return MlirCapturePlan.RawStringArrayStorage;
         if (captures.StringOrByteViewLocals.Contains(node.symbol)) return StringOrByteViewStorage;
         if (captures.TypedArrayBindings.TryGetValue(node.symbol, out var arrayType)) return arrayType;
         if (captures.NumericCollectionBindings.TryGetValue(node.symbol, out string collection)) return collection;
@@ -2342,6 +2343,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     owner.captures.NumberStringIterationBindings.Contains(slot.Key) ||
                     owner.captures.PrimitiveLocals.Contains(slot.Key) || owner.captures.PrimitiveIndexLocals.Contains(slot.Key)) continue;
                 if (owner.captures.FixedViewArrayBindings.ContainsKey(slot.Key) ||
+                    owner.captures.RawStringArrayBindings.Contains(slot.Key) ||
                     owner.captures.VisitorStateFields.ContainsKey(slot.Key)) continue;
                 if (owner.captures.LocalArrowArrayReferences.Contains(slot.Key))
                 {
@@ -2549,6 +2551,11 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 Ready(node);
                 return fixedViewValues[node.symbol];
             }
+            if (owner.captures.RawStringArrayBindings.Contains(node.symbol))
+            {
+                Ready(node);
+                return rawStringValues[node.symbol];
+            }
             if (stableCaptureValues.TryGetValue(node.symbol, out var stable)) return ProducerResult(stable, Binding(node.symbol));
             if (function is { } fn && owner.constantCaptures.TryGetValue(fn.symbol, out var constants) &&
                 constants.TryGetValue(node.symbol, out int literal)) return Expression(literal);
@@ -2594,6 +2601,12 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             {
                 if (!initialize) throw Error(binding, "Cannot reassign a fixed view array");
                 fixedViewValues[symbol] = value;
+                return value;
+            }
+            if (owner.captures.RawStringArrayBindings.Contains(symbol))
+            {
+                if (!initialize) throw Error(binding, "Cannot reassign a raw string array");
+                rawStringValues[symbol] = value;
                 return value;
             }
             if (ClosureMethod is { } closure && closure.State.TryGetValue(symbol, out var field))
@@ -3444,6 +3457,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         return Call("__tsnet_spread_string_array", StringArrayStorage, Pack(StringOperand(spreadText)));
                     if (owner.captures.FixedViewArrayLiterals.TryGetValue(id, out var viewArray))
                         return CreateFixedArray(n, viewArray.Storage);
+                    if (owner.captures.RawStringArrayLiterals.Contains(id)) return RawStringArrayLiteral(n);
                     if (owner.captures.StringRowListLiterals.Contains(id))
                         return CreateClrList(id, n, MlirCapturePlan.StringRowListStorage);
                     if (owner.captures.RegExpArrayLiterals.Contains(id)) return RegExpArrayLiteral(n);
@@ -3464,6 +3478,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         return ReadRecordListPattern(id, n, position);
                     if (owner.captures.FixedViewArrayReads.TryGetValue(id, out var viewRead))
                         return ReadFixedViewArray(n, viewRead.Element);
+                    if (owner.captures.RawStringArrayReads.Contains(id)) return RawStringArrayRead(n);
                     if (owner.captures.PlainClasses.Reads.TryGetValue(id, out var recordField))
                         return ReadRecordProperty(id, n, recordField);
                     if (owner.captures.StringRowReads.Contains(id)) return ReadClrList(n, StringArrayStorage, nullOnMissing: true);
@@ -4038,6 +4053,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     }
                     if (owner.captures.FixedViewArrayLengths.TryGetValue(id, out var fixedViews))
                         return FixedViewArrayLength(n, fixedViews.Count);
+                    if (owner.captures.RawStringArrayLengths.Contains(id))
+                        return RawStringArrayLength(n);
                     if (owner.captures.PlainClasses.ListLengths.Contains(id)) return RecordCollectionLength(n);
                     if (owner.captures.PlainClasses.DenseStringListLengths.Contains(id))
                         return ClrListCount(Expression(n.left));

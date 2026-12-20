@@ -164,6 +164,7 @@ internal sealed partial class MlirPlainClasses
             if (captures.StringArrayLiterals.Contains(id))
                 return Arguments(value.children).All(argument => N(argument).kind == NodeKind.String);
             if (!OrdinaryCall(value)) return false;
+            if (captures.StringMaps.ContainsKey(value.children)) return true;
             var target = N(value.left);
             if (captures.IsTypedStringArrayCall(id) && target.kind == NodeKind.Name &&
                 captures.RootFunctions.TryGetValue(target.symbol, out var function))
@@ -228,6 +229,7 @@ internal sealed partial class MlirPlainClasses
                 if (!OrdinaryCall(call) || call.left != parent) return false;
                 var arguments = Arguments(call.children).ToArray();
                 if (arguments.Any(id => N(id).kind == NodeKind.Spread)) return false;
+                if (is_text(use.name, "map", c) && captures.StringMaps.ContainsKey(call.children)) continue;
                 if (is_text(use.name, "push", c))
                 {
                     if (arguments.All(DefinedString)) continue;

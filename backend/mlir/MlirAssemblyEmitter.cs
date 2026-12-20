@@ -1469,8 +1469,12 @@ internal static partial class MlirAssemblyEmitter
                             Load(op.Operands[0]); Ins(op.Name == "arith.extsi" ? 0x6a : 0x6e); break;
                         case "arith.index_cast":
                             Arity(1, 1);
-                            Expect(op.Operands[0], new(Kind.Int32)); Expect(op.Results[0].Id, new(Kind.Index));
-                            Load(op.Operands[0]); Ins(0x6a); break;
+                            if (f.Values[op.Operands[0]].Type.Kind == Kind.Int32 && Result().Kind == Kind.Index)
+                            { Load(op.Operands[0]); Ins(0x6a); }
+                            else if (f.Values[op.Operands[0]].Type.Kind == Kind.Index && Result().Kind == Kind.Int32)
+                            { Load(op.Operands[0]); Ins(0x69); }
+                            else throw Unsupported("Only i32 and index casts are supported");
+                            break;
                         case "arith.select":
                         {
                             Arity(3, 1); Expect(op.Operands[0], new(Kind.Boolean));

@@ -1016,7 +1016,7 @@ internal sealed partial class MlirFrontend
             result = default;
             if (owner.captures.StringMaps.TryGetValue(call.children, out var mapping))
             {
-                result = EmitStringMap(mapping);
+                result = EmitStringMap(mapping, owner.captures.RawStringArrayMaps.Contains(call.children));
                 return true;
             }
             var target = N(call.left);

@@ -3956,6 +3956,8 @@ try {
     if($LASTEXITCODE){throw 'Closed generic class checks failed'}
     & "$PSScriptRoot/test-mlir-class-array-fields.ps1" -SkipBuild
     if($LASTEXITCODE){throw 'Class array field checks failed'}
+    & "$PSScriptRoot/test-mlir-raw-string-arrays.ps1" -SkipBuild
+    if($LASTEXITCODE){throw 'Raw string array checks failed'}
     & "$PSScriptRoot/test-mlir-modules.ps1" -SkipBuild
     & "$PSScriptRoot/test-mlir-decorators.ps1" -SkipBuild
     & "$PSScriptRoot/test-mlir-builtins.ps1" -SkipBuild
