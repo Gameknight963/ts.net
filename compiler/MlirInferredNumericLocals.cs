@@ -39,7 +39,7 @@ internal sealed partial class MlirCapturePlan
                 if (use.left == id && PlainAssignment(use, c))
                 {
                     int budget = 16;
-                    if (!scalar_numeric_expression(use.right, _ => false, c, ref budget)) return false;
+                    if (!NumericSeed(use.right, ref budget)) return false;
                     int statement = Parent(parent);
                     if (N(statement) is { kind: NodeKind.Expression } expression && expression.left == parent)
                     {
@@ -55,6 +55,21 @@ internal sealed partial class MlirCapturePlan
                     !MlirPlainClasses.ReadOnlyUse(id, c, Parents)) return false;
                 reads.Add(id);
                 return true;
+            }
+
+            bool NumericSeed(int expression, ref int budget)
+            {
+                if (scalar_numeric_expression(expression, _ => false, c, ref budget)) return true;
+                var binary = N(expression);
+                if (binary is not { kind: NodeKind.Binary, left: not 0, right: not 0, type: not 0,
+                        third: 0, fourth: 0, children: 0 } ||
+                    get_type(binary.type, c).kind != TypeKind.Number ||
+                    N(binary.left).type == 0 || N(binary.right).type == 0 ||
+                    get_type(N(binary.left).type, c).kind != TypeKind.Number ||
+                    get_type(N(binary.right).type, c).kind != TypeKind.Number) return false;
+                int op = get_token(binary.token, c).text;
+                return is_text(op, ">>", c) || is_text(op, ">>>", c) || is_text(op, "<<", c) ||
+                    is_text(op, "&", c) || is_text(op, "|", c) || is_text(op, "^", c);
             }
 
             bool AfterSeed(int seed, int read)
@@ -74,8 +89,9 @@ internal sealed partial class MlirCapturePlan
         bool UninitializedLocal(MlirLexicalBinding binding)
         {
             var node = binding.Source;
-            return !binding.IsVar && !binding.IsParameter && binding.Scope > 0 && !Captured.Contains(node.symbol) &&
-                node is { kind: NodeKind.Variable, constant: false, type: not 0, right: 0, third: 0, fourth: 0, children: 0 } &&
+            return !binding.IsParameter && binding.Scope > 0 && !Captured.Contains(node.symbol) &&
+                node is { kind: NodeKind.Variable, constant: false, type: not 0, right: 0, third: 0, children: 0 } &&
+                (node.fourth == 0 || binding.IsVar) &&
                 get_type(node.type, c).kind == TypeKind.Any &&
                 (node.left == 0 || N(node.left) is { kind: NodeKind.Undefined, left: 0 });
         }
