@@ -19,17 +19,14 @@ internal sealed partial class MlirCapturePlan
         var inlineFunctions = ClosedInlineFunctions(c, names, values, incoming);
         var candidateBodies = candidates.Values.ToHashSet();
         var uses = new List<(int Caller, int Body)>();
-        var deadReferences = new HashSet<int>();
         foreach (int id in nodes)
         {
             if (!candidates.TryGetValue(N(id).symbol, out int body) || id == body) continue;
-            if (deadClassUse(id)) deadReferences.Add(body);
-            else uses.Add((EnclosingBundleFunction(owner(id)), body));
+            if (!deadClassUse(id)) uses.Add((EnclosingBundleFunction(owner(id)), body));
         }
 
         var callees = uses.ToLookup(use => use.Caller, use => use.Body);
-        var dead = Reachable(deadReferences);
-        dead.ExceptWith(Reachable([0]));
+        var dead = candidateBodies.Except(Reachable([0])).ToHashSet();
         return dead.Concat(inlineFunctions.Where(function => dead.Contains(EnclosingBundleFunction(function)))).ToHashSet();
 
         int EnclosingBundleFunction(int function)

@@ -207,8 +207,9 @@ internal sealed partial class MlirCapturePlan
                 foreach (int statement in classOmissions.NullishConditions.Keys)
                     if (!result.KnownBranches.TryAdd(statement, false) && result.KnownBranches[statement])
                         throw new MlirTypedRejectionException("Dynamic code is disabled. Branch proofs disagree.");
-                deadClassUse = result.PlanDeadClassUses(c, classOmissions);
             }
+            deadClassUse = result.PlanDeadClassUses(c, classOmissions ??
+                new ClassOmissionReplay(new Dictionary<int, int>(), new Dictionary<int, int>(), []));
             result.PlanClosedShapeGuards(c);
             if (result.KnownBranches.Count != 0)
                 result.earlyBranches = new(result.KnownBranches);
