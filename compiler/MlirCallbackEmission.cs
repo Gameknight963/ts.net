@@ -117,9 +117,12 @@ internal sealed partial class MlirFrontend
             return callback;
         }
 
-        Value InvokeTypedCallback(Node call, Node target, bool direct, bool compared, Value? callbackOverride = null)
+        Value InvokeTypedCallback(Node call, Node target, bool direct, bool compared,
+            Value? callbackOverride = null, int callId = 0)
         {
-            var callback = callbackOverride ?? (direct && owner.captures.ElidedScheduledCallbackCallees.Contains(call.left)
+            Node fixedTarget = default;
+            bool fixedCall = callId != 0 && owner.captures.PlainClasses.FixedCallbackCalls.TryGetValue(callId, out fixedTarget);
+            var callback = fixedCall ? default : callbackOverride ?? (direct && owner.captures.ElidedScheduledCallbackCallees.Contains(call.left)
                 ? default : Expression(call.left));
             var parameters = owner.Parameters(target).ToArray();
             var inputs = new Value[parameters.Length];
@@ -137,9 +140,9 @@ internal sealed partial class MlirFrontend
                 inputs[i] = DirectArgument(inputs[i], parameters[i], call);
             }
             bool returnsVoid = owner.captures.VoidCallbackTargets.Contains(target.symbol);
-            if (direct)
+            if (direct || fixedCall)
             {
-                string function = owner.FunctionName(target);
+                string function = owner.FunctionName(fixedCall ? fixedTarget : target);
                 if (!returnsVoid) return Unpack(Call(function, result, inputs));
                 Effect(function, inputs);
                 return VoidResult();

@@ -119,6 +119,7 @@ internal sealed partial class MlirPlainClasses
     internal readonly Dictionary<int, int> InstanceGetterReads = [];
     internal readonly Dictionary<int, int[]> FixedFunctionFieldReferences = [];
     internal readonly Dictionary<int, Node[]> ArrayCallbackCalls = [];
+    internal readonly Dictionary<int, Node> FixedCallbackCalls = [];
     internal readonly Dictionary<int, ArrayField> ArrayFields = [];
     internal readonly Dictionary<int, (int ClassSymbol, int GetterSymbol)> StaticGetterReads = [];
     internal readonly Dictionary<int, (int ClassSymbol, int MethodSymbol)> StaticMethodCalls = [];
@@ -761,6 +762,8 @@ internal sealed partial class MlirPlainClasses
             var callbackTargets = new HashSet<int>();
             var voidCallbackTargets = new HashSet<int>();
             var callbackCalls = new Dictionary<int, Node>();
+            var fixedCallbackCalls = new Dictionary<int, Node>();
+            var fixedCallbackFields = new Dictionary<int, Node>();
             var arrayCallbackFields = new Dictionary<int, Node[]>();
             var arrayCallbackCalls = new Dictionary<int, Node[]>();
             var unusedMethods = new HashSet<int>();
@@ -1763,6 +1766,14 @@ internal sealed partial class MlirPlainClasses
                         if (!missingCallbackValues.TryAdd(absent, signature)) return;
                     fields[field] = fields[field] with { CallbackSignature = signature };
                     if (callback.Parameter != 0) callbackParameters.Add(callback.Parameter, signature);
+                    if (!callback.Optional && !nominal && baseDefinition == null && klass.third == 0 &&
+                        fieldTargets.All(target => target.symbol == signature.symbol) &&
+                        !captures.TypedClosures.ContainsKey(signature.symbol) &&
+                        !captures.PlainClasses.ClosureMethods.ContainsKey(signature.symbol) &&
+                        !captures.CallbackReceiverBindings.ContainsKey(signature.symbol) &&
+                        !captures.VisitorStateCallbacks.Contains(signature.symbol) &&
+                        !captures.LoopClosureSnapshots.ContainsKey(signature.symbol))
+                        fixedCallbackFields.Add(field, signature);
                     if (parameterKinds.Any(kind => kind.Family != 0))
                         arrayCallbackFields.Add(field, fieldTargets.ToArray());
                 }
@@ -2302,6 +2313,8 @@ internal sealed partial class MlirPlainClasses
                         callbackCalls.TryAdd(writeId, signature) && reads.TryAdd(propertyId, field);
                     if (valid && arrayCallbackFields.TryGetValue(field.Name, out var targets))
                         arrayCallbackCalls.Add(writeId, targets);
+                    if (valid && fixedCallbackFields.TryGetValue(field.Name, out var fixedTarget))
+                        fixedCallbackCalls.Add(writeId, fixedTarget);
                     if (valid && callback.Optional && !presentCallbackFields.Contains(field.Name))
                         optionalCallbackInvocations.Add(writeId, (field.Name, CallbackReceiver(receiver)));
                     return valid;
@@ -3875,6 +3888,7 @@ internal sealed partial class MlirPlainClasses
             captures.TypedCallbackTargets.UnionWith(callbackTargets);
             captures.VoidCallbackTargets.UnionWith(voidCallbackTargets);
             foreach (var (callbackCall, signature) in callbackCalls) captures.TypedCallbackCalls.Add(callbackCall, signature);
+            foreach (var (callbackCall, target) in fixedCallbackCalls) FixedCallbackCalls.Add(callbackCall, target);
             foreach (var (parameter, signature) in callbackParameters) captures.TypedCallbackBindings.Add(parameter, signature);
             foreach (var (value, signature) in missingCallbackValues)
                 captures.ProjectedCallbackOptionValues.Add(value, (signature, default));
