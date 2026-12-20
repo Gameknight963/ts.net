@@ -1097,7 +1097,8 @@ internal sealed partial class MlirPlainClasses
                     foreach (var (name, argument, storage, store, parameter, optional) in copies)
                     {
                         if (storage != "!tsnet.clr_delegate") continue;
-                        if (!names[parameter].Where(read => routing?.Names.Contains(read) != true).SequenceEqual([N(store).right]) ||
+                        if (!names[parameter].Where(read => routing?.Names.Contains(read) != true &&
+                            !captures.InDeadBranch(read, c, incoming)).SequenceEqual([N(store).right]) ||
                             captures.Captured.Contains(parameter) || captures.TypedCallbackBindings.ContainsKey(parameter) ||
                             !uninitializedFields.Remove(name) || !callbackFields.TryAdd(name, (argument, store, parameter, optional)))
                             return;
@@ -1122,7 +1123,8 @@ internal sealed partial class MlirPlainClasses
                                     { kind: TypeKind.Array, element: not 0 } declaredArray &&
                                     ConstructorFieldWrites(name).ToArray() is [int arrayWrite] &&
                                     constructorStatements.Length != 0 &&
-                                    Parent(arrayWrite) == constructorStatements[0] &&
+                                    Parent(arrayWrite) == constructorStatements.FirstOrDefault(statement =>
+                                        !captures.ConstructorGuardStatements.Contains(statement)) &&
                                     N(arrayWrite).right is int arrayLiteral and not 0 &&
                                     N(arrayLiteral) is { kind: NodeKind.Array, left: 0, right: 0,
                                         third: 0, fourth: 0, children: 0, constant: false } &&
@@ -1497,7 +1499,9 @@ internal sealed partial class MlirPlainClasses
             if (staticGetters.Count != 0 || staticMethods.Count != 0)
             {
                 // These methods are entered only after the outer class slot is initialized.
-                innerConstructorReferences = names[inner.symbol].Where(read => read != staticRead && read != resultRead).ToArray();
+                innerConstructorReferences = names[inner.symbol].Where(read => read != staticRead && read != resultRead &&
+                    !captures.ConstructorGuardReads.Contains(read) &&
+                    !captures.InDeadBranch(read, c, incoming)).ToArray();
                 if (innerConstructorReferences.Any(read =>
                     N(Parent(read)) is not { kind: NodeKind.Construct } invocation || invocation.left != read ||
                     !staticMethods.ContainsValue(CallbackOwner(read, c, captures)))) return;
@@ -2773,6 +2777,7 @@ internal sealed partial class MlirPlainClasses
                 if (receiver == 0) continue;
                 foreach (int reference in names[receiver])
                 {
+                    if (captures.ConstructorGuardReceivers.Contains(reference)) continue;
                     if (SkipOptionUse(reference)) continue;
                     int resolve = Parent(reference);
                     if (baseDefinition != null && !baseMethodSymbols.Contains(method) && resolve != 0 &&
@@ -3735,7 +3740,8 @@ internal sealed partial class MlirPlainClasses
                 if (arguments.Length != 0) ClassFactoryArguments.Add(classSite, arguments);
                 captures.Captured.Remove(symbol);
             }
-            if (innerConstructorReferences.Length != 0) captures.Captured.Remove(inner.symbol);
+            if (innerConstructorReferences.Length != 0 || names[inner.symbol].Any(captures.ConstructorGuardReads.Contains))
+                captures.Captured.Remove(inner.symbol);
             if (baseDefinition != null)
             {
                 int baseSymbol = N(baseDeclaration).symbol;

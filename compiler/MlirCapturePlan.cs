@@ -188,6 +188,7 @@ internal sealed partial class MlirCapturePlan
         if (typedModuleStorage)
         {
             result.PlanLiteralBranches(c);
+            result.PlanConstructorGuards(c);
             if (getterBranches != null)
                 foreach (var (statement, branch) in getterBranches)
                 {
@@ -223,7 +224,7 @@ internal sealed partial class MlirCapturePlan
         for (int id = 1; id <= c.node_store.count(); id++)
         {
             var node = get_node(id, c);
-            if (!result.InUnreferencedLocalFunction(id, c) && node.kind == NodeKind.Name && node.symbol != 0 && !result.IsOmittedStackCaptureRead(id) && !omittedGuardReads.Contains(id) &&
+            if (!result.InUnreferencedLocalFunction(id, c) && node.kind == NodeKind.Name && node.symbol != 0 && !result.IsOmittedStackCaptureRead(id) && !omittedGuardReads.Contains(id) && !result.ConstructorGuardReads.Contains(id) &&
                 deadClassUse?.Invoke(id) != true &&
                 (branchIncoming == null || !result.InDeadBranch(id, c, branchIncoming)))
                 referencedSymbols.Add(node.symbol);
@@ -247,7 +248,7 @@ internal sealed partial class MlirCapturePlan
         {
             var node = get_node(id, c);
             if (result.InUnreferencedLocalFunction(id, c) || node.kind != NodeKind.Name || node.symbol == 0 || result.IsInlinedPrivateArrowRead(id) ||
-                snapshotReads.Contains(id) || omittedGuardReads.Contains(id) ||
+                snapshotReads.Contains(id) || omittedGuardReads.Contains(id) || result.ConstructorGuardReads.Contains(id) ||
                 result.IsOmittedStackCaptureRead(id) || deadClassUse?.Invoke(id) == true ||
                 branchIncoming != null && result.InDeadBranch(id, c, branchIncoming)) continue;
             int parentId = parents.at(id); var parent = parentId == 0 ? default : get_node(parentId, c);
@@ -562,6 +563,7 @@ internal sealed partial class MlirCapturePlan
             if (result.PlainClasses.PendingScheduledRecordLists.Count != 0)
                 throw new MlirTypedRejectionException("Dynamic code is disabled. A record list capture requires a runtime lexical frame.");
         }
+        if (typedModuleStorage) result.ValidateConstructorGuards();
         if (!result.Enabled) return result;
         // All declaration objects are created once per entry run. Even a direct
         // call must become an ordinary lookup if its binding can be replaced.
