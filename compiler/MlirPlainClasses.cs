@@ -229,8 +229,29 @@ internal sealed partial class MlirPlainClasses
         return id =>
         {
             int budget = 64;
-            return scalar_numeric_expression(id, CounterRead, c, ref budget);
+            return DefinitelyNumber(id, ref budget);
         };
+
+        bool DefinitelyNumber(int id, ref int budget)
+        {
+            if (id == 0 || budget <= 0) return false;
+            var value = N(id);
+            if (value.type == 0 || get_type(value.type, c).kind != TypeKind.Number) return false;
+            if (value is { kind: NodeKind.Unary, left: not 0, right: 0, third: 0, fourth: 0, children: 0 } &&
+                is_text(get_token(value.token, c).text, text_plus, c))
+            {
+                budget--;
+                // Unary plus always yields a number or throws, even when its
+                // operand is a missing value or requires numeric coercion.
+                return true;
+            }
+            if (value is { kind: NodeKind.Conditional, right: not 0, third: not 0, fourth: 0, children: 0 })
+            {
+                budget--;
+                return DefinitelyNumber(value.right, ref budget) && DefinitelyNumber(value.third, ref budget);
+            }
+            return scalar_numeric_expression(id, CounterRead, c, ref budget);
+        }
 
         bool CounterRead(int id)
         {
