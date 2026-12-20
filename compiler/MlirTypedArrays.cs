@@ -684,7 +684,9 @@ internal sealed partial class MlirCapturePlan
                     continue;
                 int callId = Parents.at(parent);
                 var call = N(callId);
-                if (incoming[callId] != 1 || call.left != parent || MethodReceiver(call, "push", compiler) != read) return false;
+                if (incoming[callId] != 1 || call.left != parent) return false;
+                if (MethodReceiver(call, "join", compiler) == read) continue;
+                if (MethodReceiver(call, "push", compiler) != read) return false;
                 for (int argument = call.children; argument != 0; argument = N(argument).next)
                 {
                     var value = N(argument);
