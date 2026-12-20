@@ -24,6 +24,7 @@ add_library(tsnet_mlir SHARED bridge.cpp snapshot.cpp tsnet_dialect.cpp guarded_
 target_sources(tsnet_mlir PRIVATE string_scans.cpp)
 target_sources(tsnet_mlir PRIVATE narrow_character_indices.cpp)
 target_sources(tsnet_mlir PRIVATE fold_uint32_bitwise_reads.cpp)
+target_sources(tsnet_mlir PRIVATE narrow_integer_quotients.cpp)
 target_compile_features(tsnet_mlir PRIVATE cxx_std_17)
 target_include_directories(tsnet_mlir SYSTEM PRIVATE ${MLIR_INCLUDE_DIRS} ${LLVM_INCLUDE_DIRS})
 target_link_libraries(tsnet_mlir PRIVATE ${bridge_libs})

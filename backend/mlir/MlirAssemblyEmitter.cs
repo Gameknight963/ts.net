@@ -1445,6 +1445,10 @@ internal static partial class MlirAssemblyEmitter
                             Expect(op.Results[0].Id, new(Kind.Double));
                             foreach (int operand in op.Operands) { Expect(operand, new(Kind.Double)); Load(operand); }
                             Ins(op.Name switch { "arith.addf" => 0x58, "arith.subf" => 0x59, "arith.mulf" => 0x5a, _ => 0x5b }); break;
+                        case "arith.divsi": case "arith.divui":
+                            Arity(2, 1); Expect(op.Results[0].Id, new(Kind.Int32));
+                            foreach (int operand in op.Operands) { Expect(operand, new(Kind.Int32)); Load(operand); }
+                            Ins(op.Name == "arith.divsi" ? 0x5b : 0x5c); break;
                         case "arith.negf":
                             Arity(1, 1); Flag("fastmath");
                             Expect(op.Operands[0], new(Kind.Double)); Expect(op.Results[0].Id, new(Kind.Double));

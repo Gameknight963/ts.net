@@ -257,6 +257,7 @@ sealed class AssemblyPlan
                 case 0x59:
                 case 0x5a:
                 case 0x5b:
+                case 0x5c:
                 case 0x5d:
                 case 0x5e:
                 case 0x5f:
