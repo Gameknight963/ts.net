@@ -307,6 +307,7 @@ internal sealed partial class MlirCapturePlan
             result.PlanModuleFunctionAliases(c);
             result.PlanWeakMapKeyArguments(c);
             result.PlanOptionProperties(c);
+            result.PlanProvisionalGlobalRegExpMatches(c);
             result.PlanTypedArrays(c);
             int knownMaps = result.StringMaps.Count;
             result.PlanStringArrayCallbacks(c, mapping: true);
@@ -475,6 +476,7 @@ internal sealed partial class MlirCapturePlan
             }
             result.PlanStringOrByteViewAliases(c);
             result.ValidateRecordCopies(c);
+            result.ValidateGlobalRegExpMatches();
             if (result.PlainClasses.PayloadConstructorArguments.Count != 0)
                 throw new MlirTypedRejectionException("Dynamic code is disabled. A shared constructor options object needs a proven read-only use.");
             if (result.PlainClasses.ConstructorRecordParameters.Any(symbol => !result.PlainClasses.LocalInstances.ContainsKey(symbol)))

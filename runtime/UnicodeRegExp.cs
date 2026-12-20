@@ -96,7 +96,7 @@ public static partial class Js
     }
     static readonly string UnicodeRegExpDot = RegExpCodePointAtom(InvertRegExpRanges([new(10, 10), new(13, 13), new(0x2028, 0x2029)]));
     static readonly string UnicodeRegExpDotAll = RegExpCodePointAtom([new(0, 0x10ffff)]);
-    static int RegExpAdvanceIndex(string text, int index, bool unicode) =>
+    internal static int RegExpAdvanceIndex(string text, int index, bool unicode) =>
         index + (unicode && index < text.Length - 1 && char.IsHighSurrogate(text[index]) && char.IsLowSurrogate(text[index + 1]) ? 2 : 1);
     static int RegExpStartIndex(string text, int index, bool unicode) =>
         unicode && index > 0 && index < text.Length && char.IsLowSurrogate(text[index]) && char.IsHighSurrogate(text[index - 1]) ? index - 1 : index;

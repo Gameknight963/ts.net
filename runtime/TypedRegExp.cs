@@ -131,6 +131,24 @@ public sealed class TypedRegExp
         return match == null ? default : new TypedRegExpMatch(text, match);
     }
 
+    public static TypedStringArray GlobalMatch(TypedRegExp regex, string text)
+    {
+        if (!regex.global) throw new InvalidOperationException("Expected a global regular expression");
+        regex.lastIndex = 0;
+        string input = regex.foldInput ? Js.FoldRegExpInput(text) : text;
+        List<string> matches = null;
+        int position = 0;
+        while (position <= text.Length)
+        {
+            Match match = regex.engine.Match(input, position);
+            if (!match.Success || regex.sticky && match.Index != position) break;
+            (matches ??= []).Add(Js.RegExpCaptureText(text, match));
+            position = match.Length != 0 ? match.Index + match.Length :
+                Js.RegExpAdvanceIndex(text, match.Index, regex.unicode);
+        }
+        return matches == null ? null : TypedStringArray.FromDense(matches.ToArray());
+    }
+
     public static double Search(TypedRegExp regex, string text) =>
         Js.RegExpSearchIndex(regex.engine, regex.foldInput ? Js.FoldRegExpInput(text) : text, regex.sticky);
 

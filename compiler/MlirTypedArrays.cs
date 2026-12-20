@@ -14,6 +14,7 @@ internal sealed partial class MlirCapturePlan
     internal readonly HashSet<int> ByteArrayToNumbers = [];
     internal readonly HashSet<int> StringArrayConstructions = [];
     internal readonly HashSet<int> StringArrayLiterals = [];
+    internal readonly HashSet<int> StringArrayFallbacks = [];
     internal readonly HashSet<int> OptionalStringArrayLocals = [];
     internal readonly HashSet<int> ProjectedRegExpSplits = [];
     internal readonly HashSet<int> ProjectedRegExpSplitBindings = [];
@@ -44,6 +45,8 @@ internal sealed partial class MlirCapturePlan
                 TypedStringSpread(node, c) != 0 ||
                 OwnedArrayAssertions.Contains(id) && StringArrayLiterals.Contains(node.left) ||
                 stringArrayCalls.Contains(id) || ByteRecordKeyCalls.Contains(id) || stringArrayConditionals.Contains(id) ||
+                StringArrayFallbacks.Contains(id) ||
+                !requirePresent && ProvisionalGlobalRegExpMatches.ContainsKey(id) ||
                 node.kind == NodeKind.Call && StringMaps.ContainsKey(node.children) ||
                 PlainClasses.Reads.GetValueOrDefault(id)?.Storage == StringArrayStorage ||
                 !requirePresent && StringRowReads.Contains(id) ||
@@ -379,7 +382,7 @@ internal sealed partial class MlirCapturePlan
                 Record(declaration.symbol, storage);
                 continue;
             }
-            if ((strings || inferStrings) && initializer.kind is NodeKind.Call or NodeKind.Conditional)
+            if ((strings || inferStrings) && initializer.kind is NodeKind.Call or NodeKind.Conditional or NodeKind.Binary)
                 pendingInitializers.Add((declaration.symbol, expression, strings));
             // The owned-array pass proves the source before the emitter accepts this call.
             if (numeric && ArrayFromSource(initializer, compiler) != 0)
@@ -605,12 +608,24 @@ internal sealed partial class MlirCapturePlan
             var work = new Stack<int>(roots);
             var literals = new List<int>();
             var conditionals = new List<int>();
+            var fallbacks = new List<int>();
             while (work.TryPop(out int id))
             {
                 if (IsTypedStringArrayExpression(id, compiler, requirePresent: true)) continue;
                 var node = N(id);
                 if (incoming[id] != 1) return false;
                 if (self != 0 && node.kind == NodeKind.Name && node.symbol == self) continue;
+                if (node is { kind: NodeKind.Binary, left: not 0, right: not 0,
+                        third: 0, fourth: 0, children: 0 } &&
+                    is_text(get_token(node.token, compiler).text, "||", compiler) &&
+                    ProvisionalGlobalRegExpMatches.ContainsKey(node.left) &&
+                    incoming[node.left] == 1 && incoming[node.right] == 1 &&
+                    N(node.right) is { kind: NodeKind.Array, children: 0 })
+                {
+                    literals.Add(node.right);
+                    fallbacks.Add(id);
+                    continue;
+                }
                 if (node is { kind: NodeKind.Conditional, left: not 0, right: not 0, third: not 0, fourth: 0, children: 0 })
                 {
                     conditionals.Add(id);
@@ -635,6 +650,7 @@ internal sealed partial class MlirCapturePlan
             }
             StringArrayLiterals.UnionWith(literals);
             stringArrayConditionals.UnionWith(conditionals);
+            StringArrayFallbacks.UnionWith(fallbacks);
             return true;
         }
 

@@ -1983,6 +1983,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 return Present(OwnedArrayPresent(value with { Defined = null }), value);
             if (value.Type == MlirCapturePlan.RegExpStorage) return RegExpPresent(value);
             if (value.Type == MlirCapturePlan.RegExpMatchStorage) return Call("__tsnet_match_present", "i1", value);
+            if (value.Type == StringArrayStorage)
+                return Not(Call("__tsnet_string_array_is_missing", "i1", value));
             if (value.Addition is {} addition)
                 return Merge(addition.IsString, () => Truthy(Concat(addition.Left, addition.Right, addition.Source), node), () => Boolean(false), node);
             if (value.Type == "!tsnet.value") return Instruction($"func.call @__tsnet_truthy({value.Name}) : (!tsnet.value) -> i1", "i1");
@@ -3794,6 +3796,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         return MatchVariantRegExp(n, variantCall.Plan, variantCall.Exec);
                     if (owner.captures.RegExpTests.Contains(id)) return MatchTypedRegExp(n, exec: false);
                     if (owner.captures.RegExpTruthMatches.Contains(id)) return MatchStringRegExp(n, exec: false);
+                    if (owner.captures.GlobalRegExpMatches.Contains(id)) return MatchGlobalStringRegExp(n);
                     if (owner.captures.StringRegExpMatches.Contains(id)) return MatchStringRegExp(n, exec: true);
                     if (owner.captures.StringRegExpSearches.Contains(id)) return SearchStringRegExp(n);
                     if (owner.captures.NumericCollectionVisits.TryGetValue(id, out var visitor))

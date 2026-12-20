@@ -227,6 +227,7 @@ internal sealed partial class MlirCapturePlan
         var truthMatches = new HashSet<int>();
         var execs = new HashSet<int>();
         var stringMatches = new HashSet<int>();
+        var globalMatches = new HashSet<int>();
         var stringSearches = new HashSet<int>();
         var writes = new HashSet<int>();
         var pending = new Queue<int>(origins);
@@ -435,7 +436,8 @@ internal sealed partial class MlirCapturePlan
                 if (TruthOnlyStringMatch(parent, id)) { truthMatches.Add(parent); continue; }
                 if (StringMatchCall(parent, id))
                 {
-                    stringMatches.Add(parent);
+                    if (ProvisionalGlobalRegExpMatches.ContainsKey(parent)) globalMatches.Add(parent);
+                    else stringMatches.Add(parent);
                     needsPresent.Add(id);
                     continue;
                 }
@@ -528,6 +530,7 @@ internal sealed partial class MlirCapturePlan
         foreach (var (call, plan) in variantCalls) VariantRegExpCalls.Add(call, plan);
         foreach (var (read, slots) in guardedSlots) GuardedRegExpReads.Add(read, (guardedReads[read], slots));
         StringRegExpMatches.UnionWith(stringMatches);
+        GlobalRegExpMatches.UnionWith(globalMatches);
         StringRegExpSearches.UnionWith(stringSearches);
         foreach (var (call, receiver) in replacementsNeedingStringFields)
             RegExpReplacementsNeedingStringFields.Add(call, receiver);
@@ -1889,7 +1892,8 @@ internal sealed partial class MlirCapturePlan
                     case NodeKind.Call:
                         int receiver = N(node.left).left;
                         if (variantCalls.ContainsKey(id)) receiver = VariantHolder(receiver);
-                        else if (!execs.Contains(id) && !tests.Contains(id) && !stringMatches.Contains(id)) return false;
+                        else if (!execs.Contains(id) && !tests.Contains(id) && !stringMatches.Contains(id) &&
+                            !globalMatches.Contains(id)) return false;
                         return Stable(receiver) && List(node.children).All(Stable);
                     default:
                         return false;

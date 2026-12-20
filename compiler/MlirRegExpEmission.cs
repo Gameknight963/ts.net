@@ -18,6 +18,7 @@ internal sealed partial class MlirFrontend
           func.func private @__tsnet_regexp_test(!tsnet.regexp, !tsnet.string) -> i1
           func.func private @__tsnet_regexp_test_unavailable() -> i1
           func.func private @__tsnet_regexp_exec(!tsnet.regexp, !tsnet.string) -> !tsnet.regexp_match
+          func.func private @__tsnet_regexp_global_match(!tsnet.regexp, !tsnet.string) -> !tsnet.string_array
           func.func private @__tsnet_regexp_search(!tsnet.regexp, !tsnet.string) -> f64
           func.func private @__tsnet_match_missing() -> !tsnet.regexp_match
           func.func private @__tsnet_match_present(!tsnet.regexp_match) -> i1
@@ -64,6 +65,7 @@ internal sealed partial class MlirFrontend
         bindings.Add("__tsnet_regexp_test", new("Tsnet.Runtime", "", "TypedRegExp", "Test"));
         bindings.Add("__tsnet_regexp_test_unavailable", new("Tsnet.Runtime", "", "TypedRegExp", "TestUnavailable"));
         bindings.Add("__tsnet_regexp_exec", new("Tsnet.Runtime", "", "TypedRegExp", "Exec"));
+        bindings.Add("__tsnet_regexp_global_match", new("Tsnet.Runtime", "", "TypedRegExp", "GlobalMatch"));
         bindings.Add("__tsnet_regexp_search", new("Tsnet.Runtime", "", "TypedRegExp", "Search"));
         bindings.Add("__tsnet_match_missing", new("Tsnet.Runtime", "", "TypedRegExpMatch", "Missing"));
         bindings.Add("__tsnet_match_present", new("Tsnet.Runtime", "", "TypedRegExpMatch", "Present"));
@@ -197,6 +199,12 @@ internal sealed partial class MlirFrontend
             var (regex, text) = StringRegExpOperands(node);
             return exec ? Call("__tsnet_regexp_exec", MlirCapturePlan.RegExpMatchStorage, regex, text)
                 : Call("__tsnet_regexp_test", "i1", regex, text);
+        }
+
+        Value MatchGlobalStringRegExp(Node node)
+        {
+            var (regex, text) = StringRegExpOperands(node);
+            return Call("__tsnet_regexp_global_match", MlirCapturePlan.StringArrayStorage, regex, text);
         }
 
         Value SearchStringRegExp(Node node)
