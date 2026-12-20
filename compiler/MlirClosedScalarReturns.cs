@@ -169,8 +169,11 @@ internal sealed partial class MlirCapturePlan
             {
                 var (sites, exits, parameters) = candidates[index];
                 int function = get_symbol(sites.Function.symbol, c).function;
-                string storage = ResultStorage(exits[0], parameters, function);
-                if (storage == null || !exits.All(exit => ResultStorage(exit, parameters, function) == storage)) continue;
+                var present = exits.Where(exit => !ExplicitUndefined(exit)).ToArray();
+                if (present.Length == 0) continue;
+                string storage = ResultStorage(present[0], parameters, function);
+                if (storage == null || !exits.All(exit => ExplicitUndefined(exit) ||
+                    ResultStorage(exit, parameters, function) == storage)) continue;
                 ClosedScalarReturns.Add(sites.Function.symbol, storage);
                 foreach (int call in sites.Calls) scalarCalls.Add(call, storage);
                 candidates.RemoveAt(index);
@@ -179,6 +182,9 @@ internal sealed partial class MlirCapturePlan
         } while (changed);
 
         return scalarCalls;
+
+        bool ExplicitUndefined(int id) => N(id) is
+            { kind: NodeKind.Undefined, left: 0, right: 0, third: 0, fourth: 0, children: 0 };
 
         string ResultStorage(int id, Dictionary<int, string> parameters, int function)
         {
