@@ -392,10 +392,23 @@ internal sealed partial class MlirCapturePlan
             int owner = Owner(id);
             if (owner == 0 || !names[local.symbol].Any() ||
                 !names[local.symbol].All(read => incoming[read] == 1 && Owner(read) == owner &&
-                    BindingPrecedes(id, read, incoming, c) &&
-                    MlirPlainClasses.ReadOnlyUse(read, c, Parents))) continue;
+                    BindingPrecedes(id, read, incoming, c) && ValidUse(read))) continue;
             ClosedScalarLocals.Add(local.symbol, storage);
             ClassArrayScalarLocals.Add(local.symbol);
+
+            bool ValidUse(int read)
+            {
+                int assignmentId = Parent(read);
+                var assignment = N(assignmentId);
+                if (assignment.kind != NodeKind.Assign || assignment.left != read)
+                    return MlirPlainClasses.ReadOnlyUse(read, c, Parents);
+                int statementId = Parent(assignmentId);
+                return MlirCapturePlan.PlainAssignment(assignment, c) &&
+                    incoming[assignmentId] == 1 && incoming[assignment.right] == 1 &&
+                    N(statementId) is { kind: NodeKind.Expression } statement &&
+                    incoming[statementId] == 1 && statement.left == assignmentId &&
+                    IndexedClassArrayStorage(assignment.right, c) == storage;
+            }
         }
     }
 
