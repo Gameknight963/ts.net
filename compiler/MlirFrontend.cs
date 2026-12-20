@@ -534,6 +534,14 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
     bool SupportedType(int type) => get_type(type, compiler).kind is TypeKind.Number or TypeKind.Boolean or TypeKind.String or TypeKind.Void or TypeKind.Any or TypeKind.Unknown or TypeKind.Array or TypeKind.Shape or TypeKind.RegExp or TypeKind.RecordUnion;
     string StorageType(Node node)
     {
+        if (node.kind == NodeKind.Function && captures.PlainClasses.StaticMethodValueMethods.ContainsKey(node.symbol))
+            return get_type(node.type, compiler).kind switch
+            {
+                TypeKind.Number => "f64",
+                TypeKind.Boolean => "i1",
+                TypeKind.String => generalStrings ? "!tsnet.value" : "!tsnet.string",
+                _ => "!tsnet.value"
+            };
         if (captures.EmptyOptionParameters.Contains(node.symbol)) return "i1";
         if (captures.PlainClasses.ListAttachmentFields.ContainsKey(node.symbol)) return MlirPlainClasses.AttachedListType(node.symbol);
         if (captures.PlainClasses.TupleMaps.TryGetValue(node.symbol, out var tupleMap)) return TupleMapType(tupleMap);
@@ -4068,6 +4076,15 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 }
                 case NodeKind.Property:
                     if (owner.captures.AbsentOptionReads.Contains(id)) return Undefined();
+                    if (owner.captures.PlainClasses.StaticMethodValueReads.TryGetValue(id, out var methodValue))
+                    {
+                        Line($"\"tsnet.static_check\"() {{slot = \"{methodValue.ClassSymbol}\"}} : () -> ()");
+                        string methodDelegateType = owner.StaticBindingType(methodValue.MethodSymbol);
+                        if (methodDelegateType == null)
+                            throw RejectTyped(n, "A static method value needs one closed delegate signature");
+                        var callback = Instruction($"\"tsnet.static_read\"() {{slot = \"{methodValue.MethodSymbol}\"}} : () -> {methodDelegateType}", methodDelegateType);
+                        return Unpack(callback);
+                    }
                     if (owner.captures.PlainClasses.InstanceGetterReads.TryGetValue(id, out int instanceGetter))
                     {
                         var target = owner.functions[instanceGetter];
@@ -4312,6 +4329,11 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     if (owner.captures.PlainClasses.ErasedConstructorDeclarations.Contains(id)) break;
                     if (owner.captures.TypedMicrotaskAliases.TryGetValue(n.symbol, out bool moduleMicrotaskAlias) &&
                         !moduleMicrotaskAlias) break;
+                    if (owner.captures.PlainClasses.StaticMethodValueAliases.ContainsKey(n.symbol))
+                    {
+                        Store(n.symbol, Expression(n.left), initialize: true);
+                        break;
+                    }
                     if (moduleMicrotaskAlias || owner.captures.ModuleArrows.ContainsKey(n.symbol) ||
                         owner.captures.ModuleFunctionAliases.ContainsKey(n.symbol) ||
                         owner.captures.OwnedArrayConstructorAliases.Contains(n.symbol))

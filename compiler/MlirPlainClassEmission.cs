@@ -332,6 +332,13 @@ internal sealed partial class MlirFrontend
                     Line($"\"tsnet.static_initialize\"({value.Name}) {{slot = \"{slot}\"}} : ({value.Type}) -> ()");
                 }
             }
+            foreach (var (methodSymbol, value) in owner.captures.PlainClasses.StaticMethodValueMethods)
+            {
+                if (value.ClassSymbol != classSymbol) continue;
+                var target = owner.functions[value.Method.symbol];
+                var callback = CreateTypedCallback(target);
+                Line($"\"tsnet.static_initialize\"({callback.Name}) {{slot = \"{methodSymbol}\"}} : ({callback.Type}) -> ()");
+            }
             Line($"\"tsnet.static_mark\"() {{slot = \"{classSymbol}\"}} : () -> ()");
 
             Value MissingArgument(Node source, string storage)

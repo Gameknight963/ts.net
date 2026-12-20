@@ -133,6 +133,9 @@ internal sealed partial class MlirPlainClasses
     internal readonly Dictionary<int, (int ClassSymbol, int MethodSymbol)> StaticMethodCalls = [];
     internal readonly HashSet<int> ConstructorCallbackFallbacks = [];
     internal readonly Dictionary<int, int> StaticMethodAliasClasses = [];
+    internal readonly Dictionary<int, (int ClassSymbol, int MethodSymbol)> StaticMethodValueReads = [];
+    internal readonly Dictionary<int, (int ClassSymbol, Node Method)> StaticMethodValueMethods = [];
+    internal readonly Dictionary<int, (int ClassSymbol, int MethodSymbol)> StaticMethodValueAliases = [];
     readonly Dictionary<int, int> staticMethodAliasCalls = [];
     internal bool HasClassCallSites => ClassMethodCalls.Count != 0 ||
         StaticMethodCalls.Count != 0 || staticMethodAliasCalls.Count != 0;
@@ -374,6 +377,28 @@ internal sealed partial class MlirPlainClasses
                 ? function : 0;
         }
         bool ReadOnly(int id) => ReadOnlyUse(id, c, captures.Parents);
+        bool StaticDelegateSignature(Node method, int signatureType)
+        {
+            if (method.type == 0 || signatureType == 0 ||
+                get_type(signatureType, c) is not { kind: TypeKind.CallbackSignature } signature)
+                return false;
+            var result = (signature.flags & 1) != 0 ? TypeKind.Void :
+                signature.element == 0 ? TypeKind.Unknown : get_type(signature.element, c).kind;
+            if (get_type(method.type, c).kind != result) return false;
+            var parameters = List(method.children).Select(N).ToArray();
+            int declared = signature.fields;
+            if (parameters.Length > 16) return false;
+            foreach (var parameter in parameters)
+            {
+                if (declared == 0 || parameter.constant || parameter.left != 0 || parameter.third != 0 ||
+                    parameter.type == 0 || !OrdinaryForwardingParameter(parameter) ||
+                    get_type(parameter.type, c).kind is not (TypeKind.Number or TypeKind.String or TypeKind.Boolean) ||
+                    get_type(get_field(declared, c).type, c).kind != get_type(parameter.type, c).kind)
+                    return false;
+                declared = get_field(declared, c).next;
+            }
+            return declared == 0;
+        }
         bool LocalConstant(int id)
         {
             if (!captures.Declarations.TryGetValue(id, out var binding) || binding.Scope <= 0 || binding.IsParameter ||
@@ -662,6 +687,45 @@ internal sealed partial class MlirPlainClasses
             if (ReadClassDefinition(call) is not {} definition) return;
             var (factoryId, fieldsId, staticsId, inner, klass, staticRead, resultRead, brands) = definition;
             int nominalSymbol = N(id).symbol;
+            int declaredInstanceType = N(klass.fourth).type;
+            var staticMethodValues = new Dictionary<int, (int ClassSymbol, Node Method)>();
+            Node StaticMethodValueTarget(int syntax)
+            {
+                var read = N(syntax);
+                if (read is not { kind: NodeKind.Property, name: not 0, left: not 0, right: 0,
+                        third: 0, fourth: 0, children: 0 } ||
+                    N(read.left) is not { kind: NodeKind.Name, symbol: not 0 } receiver ||
+                    receiver.symbol != inner.symbol) return default;
+                foreach (int memberId in List(klass.children))
+                {
+                    var member = N(memberId);
+                    if (member.kind != NodeKind.Property || !member.constant || member.name != read.name ||
+                        member.left == 0 || member.third != 0 || member.fourth != 0) continue;
+                    int function = SoleFunction(member.left);
+                    if (function != 0) return N(function);
+                }
+                return default;
+            }
+            int StaticMethodValueSignature(int syntax, Node method)
+            {
+                var use = N(syntax);
+                int consumer = Parent(syntax);
+                int signature = use.type != 0 && get_type(use.type, c).kind == TypeKind.CallbackSignature
+                    ? use.type
+                    : N(consumer) is { kind: NodeKind.Variable } valueBinding && valueBinding.type != 0 &&
+                        get_type(valueBinding.type, c).kind == TypeKind.CallbackSignature
+                        ? valueBinding.type : 0;
+                if (signature == 0 && N(consumer) is { kind: NodeKind.Assign, left: not 0, right: var source } assignment &&
+                    source == syntax && N(assignment.left) is { kind: NodeKind.Property, left: not 0 } destination &&
+                    N(destination.left) is { kind: NodeKind.ResolveThis, constant: false, left: not 0 } resolved &&
+                    CallbackOwner(consumer, c, captures) == SoleFunction(klass.right) &&
+                    N(N(SoleFunction(klass.right)).fourth).symbol == N(resolved.left).symbol)
+                {
+                    int member = CompilerFunctions.field(declaredInstanceType, destination.name, c);
+                    if (member != 0) signature = get_field(member, c).callbackSignature;
+                }
+                return StaticDelegateSignature(method, signature) ? signature : 0;
+            }
             if (beforeRegExp && returningFactory == 0 && klass.third == 0 && !hasEval)
                 ProposeUnusedStaticGetters(nominalSymbol, definition);
             bool nominal = linked.Classes.Contains(nominalSymbol);
@@ -762,6 +826,7 @@ internal sealed partial class MlirPlainClasses
             var arrayLengthParameters = new HashSet<int>();
             var constructorArrayStores = new HashSet<int>();
             var callbackFields = new Dictionary<int, (int Argument, int Store, int Parameter, bool Optional)>();
+            var staticCallbackFields = new Dictionary<int, (int Read, Node Method, int Signature)>();
             var presentCallbackFields = new HashSet<int>();
             var constructorRecordFields = new Dictionary<int, int>();
             // Zero denotes initialization at the field declaration.
@@ -1074,6 +1139,7 @@ internal sealed partial class MlirPlainClasses
                 var copies = new List<(int Field, int Argument, string Storage, int Store, int Parameter, bool Optional)>();
                 bool onlyCopies = true;
                 foreach (int statement in constructorStatements) onlyCopies &= FindCopy(statement);
+                if (staticCallbackFields.Count != 0 && !onlyCopies) return;
                 if (closedScalarParameters.Count != 0 &&
                     (arrayFields.Count != 0 || recordParameters.Count != 0 || hasOptionalParameters || !onlyCopies)) return;
                 if (arrayFields.Count == 0 && recordParameters.Count == 0 && !hasOptionalParameters && onlyCopies)
@@ -1201,8 +1267,50 @@ internal sealed partial class MlirPlainClasses
                     }
                     var right = N(copiedRead);
                     if (left.kind != NodeKind.Property || left.left == 0 || left.right != 0 || left.fourth != 0 ||
-                        !fields.ContainsKey(left.name) || right.kind != NodeKind.Name ||
-                        !parameters.TryGetValue(right.symbol, out var parameter)) return false;
+                        !fields.ContainsKey(left.name)) return false;
+                    var staticTarget = StaticMethodValueTarget(copiedRead);
+                    int staticSignature = CompilerFunctions.field(declaredInstanceType, left.name, c) is var staticMember &&
+                        staticMember != 0 ? get_field(staticMember, c).callbackSignature : 0;
+                    if (staticTarget.symbol != 0 && staticSignature != 0 &&
+                        StaticDelegateSignature(staticTarget, staticSignature) &&
+                        staticMethodValues.TryAdd(copiedRead, (nominalSymbol, staticTarget)) &&
+                        staticCallbackFields.TryAdd(left.name, (copiedRead, staticTarget, staticSignature)) &&
+                        callbackFields.TryAdd(left.name, (-1, expression.left, 0, false)) &&
+                        uninitializedFields.Contains(left.name) &&
+                        N(left.left) is { kind: NodeKind.ResolveThis, constant: false, left: not 0 } methodValueReceiver &&
+                        IsName(methodValueReceiver.left, thisSymbol))
+                    {
+                        fields[left.name] = fields[left.name] with
+                        {
+                            Initializer = copiedRead,
+                            Storage = "!tsnet.clr_delegate",
+                            CallbackSignature = staticTarget,
+                            CallbackSignatureType = staticSignature
+                        };
+                        uninitializedFields.Remove(left.name);
+                        return true;
+                    }
+                    if (staticMethodValues.TryGetValue(copiedRead, out var staticValue) &&
+                        staticValue.ClassSymbol == nominalSymbol &&
+                        N(left.left) is { kind: NodeKind.ResolveThis, constant: false, left: not 0 } staticReceiver &&
+                        IsName(staticReceiver.left, thisSymbol) &&
+                        CompilerFunctions.field(declaredInstanceType, left.name, c) is var declaredField && declaredField != 0 &&
+                        get_field(declaredField, c).callbackSignature is var signature &&
+                        StaticDelegateSignature(staticValue.Method, signature) &&
+                        uninitializedFields.Contains(left.name) &&
+                        staticCallbackFields.TryAdd(left.name, (copiedRead, staticValue.Method, signature)) &&
+                        callbackFields.TryAdd(left.name, (-1, expression.left, 0, false)))
+                    {
+                        fields[left.name] = fields[left.name] with
+                        {
+                            Initializer = copiedRead,
+                            Storage = "!tsnet.clr_delegate",
+                            CallbackSignature = staticValue.Method,
+                            CallbackSignatureType = signature
+                        };
+                        return true;
+                    }
+                    if (right.kind != NodeKind.Name || !parameters.TryGetValue(right.symbol, out var parameter)) return false;
                     if (fallback && (parameter.Storage != "!tsnet.clr_delegate" || parameter.Optional)) return false;
                     var resolve = N(left.left);
                     if (resolve.kind != NodeKind.ResolveThis || resolve.constant || !IsName(resolve.left, thisSymbol)) return false;
@@ -1517,8 +1625,14 @@ internal sealed partial class MlirPlainClasses
                     !captures.ConstructorGuardReads.Contains(read) &&
                     !captures.InDeadBranch(read, c, incoming)).ToArray();
                 if (innerConstructorReferences.Any(read =>
-                    N(Parent(read)) is not { kind: NodeKind.Construct } invocation || invocation.left != read ||
-                    !staticMethods.ContainsValue(CallbackOwner(read, c, captures)))) return;
+                {
+                    if (N(Parent(read)) is { kind: NodeKind.Construct } invocation && invocation.left == read &&
+                        staticMethods.ContainsValue(CallbackOwner(read, c, captures))) return false;
+                    int access = Parent(read);
+                    var method = StaticMethodValueTarget(access);
+                    int signature = method.symbol == 0 ? 0 : StaticMethodValueSignature(access, method);
+                    return signature == 0;
+                })) return;
             }
             if (constructorRecordFields.Count > 1 && !ShareRecordResetLayouts()) return;
 
@@ -1615,8 +1729,8 @@ internal sealed partial class MlirPlainClasses
             var methodComparisons = new Dictionary<int, PrototypeMethodComparison>();
             var staticCalls = new Dictionary<int, (int ClassSymbol, int MethodSymbol)>();
             var staticAliases = new Dictionary<int, (int ClassSymbol, Node Method)>();
+            var staticMethodValueAliases = new Dictionary<int, (int ClassSymbol, Node Method)>();
             var constructorSites = new List<(int ClassSite, int Use)>();
-            int declaredInstanceType = N(klass.fourth).type;
             if (declaredInstanceType == 0) return;
             foreach (int classSite in classSites.Keys)
             foreach (int reference in classSite == id
@@ -1646,6 +1760,26 @@ internal sealed partial class MlirPlainClasses
                             staticCalls.Add(consumer, (classSymbol, target.symbol));
                             continue;
                         }
+                        int signatureType = StaticMethodValueSignature(useId, target);
+                        if (returningFactory == 0 && captures.Declarations.TryGetValue(id, out var classBinding) &&
+                            classBinding.Scope == 0 && signatureType != 0 && ReadOnly(useId))
+                        {
+                            if (staticMethodValues.TryGetValue(useId, out var knownValue)
+                                ? knownValue.ClassSymbol != classSymbol || knownValue.Method.symbol != target.symbol
+                                : !staticMethodValues.TryAdd(useId, (classSymbol, target))) return;
+                            if (N(consumer) is { kind: NodeKind.Variable, constant: true, left: var initializer } valueAlias &&
+                                initializer == useId && captures.Declarations[consumer].Scope == 0 &&
+                                !captures.Declarations[consumer].IsVar &&
+                                StaticDelegateSignature(target, valueAlias.type) &&
+                                !captures.Captured.Contains(valueAlias.symbol) &&
+                                !captures.StaticBindings.ContainsKey(valueAlias.symbol) &&
+                                !captures.ModuleFunctionAliases.ContainsKey(valueAlias.symbol))
+                            {
+                                if (!names[valueAlias.symbol].All(read => ReadOnly(read)) ||
+                                    !staticMethodValueAliases.TryAdd(valueAlias.symbol, (classSymbol, target))) return;
+                            }
+                            continue;
+                        }
                         if (!Binding(consumer) || N(consumer) is not
                             { kind: NodeKind.Variable, constant: true, right: 0, third: 0, fourth: 0 } alias ||
                             alias.left != useId || captures.Declarations[consumer].IsVar ||
@@ -1664,7 +1798,9 @@ internal sealed partial class MlirPlainClasses
             // members cannot run, so their bodies need no typed layout.
             var referencedStatics = staticCalls.Values.Select(call => call.MethodSymbol)
                 .Concat(staticAliases.Values.Select(alias => alias.Method.symbol))
-                .Concat(staticReads.Values.Select(read => read.GetterSymbol)).ToHashSet();
+                .Concat(staticReads.Values.Select(read => read.GetterSymbol))
+                .Concat(staticMethodValues.Values.Select(value => value.Method.symbol))
+                .Concat(staticMethodValueAliases.Values.Select(value => value.Method.symbol)).ToHashSet();
             var unusedStatics = staticMethods.Values
                 .Concat(staticGetters.Values.Select(getter => get_symbol(getter, c).function))
                 .Where(method => !referencedStatics.Contains(N(method).symbol) && !names.Contains(N(method).symbol) &&
@@ -1741,6 +1877,18 @@ internal sealed partial class MlirPlainClasses
                 }
                 foreach (var (field, callback) in callbackFields)
                 {
+                    if (callback.Argument < 0)
+                    {
+                        if (!staticCallbackFields.TryGetValue(field, out var staticValue) ||
+                            staticValue.Method.symbol == 0 || staticValue.Signature == 0 ||
+                            fields[field].CallbackSignature.symbol != staticValue.Method.symbol ||
+                            fields[field].CallbackSignatureType != staticValue.Signature) return;
+                        callbackTargets.Add(staticValue.Method.symbol);
+                        if (get_type(staticValue.Method.type, c).kind == TypeKind.Void)
+                            voidCallbackTargets.Add(staticValue.Method.symbol);
+                        presentCallbackFields.Add(field);
+                        continue;
+                    }
                     Node signature = default;
                     (TypeKind Kind, OwnedArrayFamily Family)[] parameterKinds = null;
                     TypeKind? resultKind = null;
@@ -3829,6 +3977,28 @@ internal sealed partial class MlirPlainClasses
                 NullishOptionBranches.Add(guard.Statement);
             }
             foreach (var (callId, target) in staticCalls) StaticMethodCalls.Add(callId, target);
+            foreach (var (read, value) in staticMethodValues)
+            {
+                StaticMethodValueReads.Add(read, (value.ClassSymbol, value.Method.symbol));
+                if (!StaticMethodValueMethods.TryAdd(value.Method.symbol, value) &&
+                    StaticMethodValueMethods[value.Method.symbol].ClassSymbol != value.ClassSymbol)
+                    throw new MlirTypedRejectionException("Dynamic code is disabled. A static method value has multiple class owners.");
+                captures.TypedCallbackBindings.TryAdd(value.Method.symbol, value.Method);
+                captures.StaticCallbacks.Add(value.Method.symbol);
+                if (get_type(value.Method.type, c).kind == TypeKind.Void)
+                    captures.VoidCallbackTargets.Add(value.Method.symbol);
+            }
+            foreach (var (alias, value) in staticMethodValueAliases)
+            {
+                StaticMethodValueAliases.Add(alias, (value.ClassSymbol, value.Method.symbol));
+                StaticMethodAliasClasses.Add(alias, value.ClassSymbol);
+                captures.TypedCallbackBindings.Add(alias, value.Method);
+                captures.StaticCallbacks.Add(alias);
+                captures.ModuleFunctionAliases.Add(alias, value.Method);
+                captures.Captured.Remove(alias);
+                if (get_type(value.Method.type, c).kind == TypeKind.Void)
+                    captures.VoidCallbackTargets.Add(alias);
+            }
             foreach (var (symbol, alias) in staticAliases)
             {
                 StaticMethodAliasClasses.Add(symbol, alias.ClassSymbol);
