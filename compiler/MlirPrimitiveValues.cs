@@ -19,7 +19,7 @@ internal sealed partial class MlirCapturePlan
         if (PrimitiveReturnCalls.Contains(id) || PrimitiveStringNullFallbacks.Contains(id)) return true;
         var node = get_node(id, c);
         if (node.kind == NodeKind.Name)
-            return PrimitiveLocals.Contains(node.symbol) ||
+            return PrimitiveLocals.Contains(node.symbol) || MutableNullableStringLocals.Contains(node.symbol) ||
                 ClosedScalarParameters.GetValueOrDefault(node.symbol) == PrimitiveValueStorage;
         if (PlainClasses.Reads.GetValueOrDefault(id)?.Storage == PrimitiveValueStorage) return true;
         if (node is not { kind: NodeKind.Binary, left: not 0, right: not 0, third: 0, fourth: 0, children: 0 }) return false;
@@ -224,7 +224,7 @@ internal sealed partial class MlirPlainClasses
     }
 
     // A known outcome of the condition establishes a string on that path.
-    static bool? StringOutcome(int id, int symbol, Compiler c, int[] incoming, bool stringOrNull)
+    internal static bool? StringOutcome(int id, int symbol, Compiler c, int[] incoming, bool stringOrNull)
     {
         if (id == 0 || incoming[id] != 1) return null;
         var test = get_node(id, c);
@@ -239,8 +239,8 @@ internal sealed partial class MlirPlainClasses
             if (left == and || right == and) return and;
             return left == !and && right == !and ? !and : null;
         }
-        bool equal = is_text(op, "===", c);
-        if (!equal && !is_text(op, "!==", c)) return null;
+        bool equal = is_text(op, "===", c) || stringOrNull && is_text(op, "==", c);
+        if (!equal && !is_text(op, "!==", c) && !(stringOrNull && is_text(op, "!=", c))) return null;
         var first = get_node(test.left, c);
         var second = get_node(test.right, c);
         if (stringOrNull && (first.kind == NodeKind.Name && first.symbol == symbol && second.kind == NodeKind.Null ||
@@ -361,6 +361,7 @@ internal sealed partial class MlirFrontend
             captures.PrimitiveReturnCalls.Count == 0 &&
             captures.PrimitiveReads.Count == 0 &&
             captures.NumberStringArrayLiterals.Count == 0 && captures.PrimitiveLocals.Count == 0 &&
+            captures.MutableNullableStringLocals.Count == 0 &&
             captures.StringOrByteViewInitializers.Count == 0 &&
             !captures.PlainClasses.RecordLiterals.Values.Any(fields => fields.Any(field => field.Storage == PrimitiveValueStorage))) return;
         module.AppendLine("""
@@ -513,9 +514,12 @@ internal sealed partial class MlirFrontend
             bool literalOnLeft = MlirCapturePlan.IsMissingOwnedArrayValue(node.left, C);
             var literal = N(literalOnLeft ? node.left : node.right);
             var primitive = Expression(literalOnLeft ? node.right : node.left);
-            var equal = Call(literal.kind == NodeKind.Null ? "__tsnet_primitive_is_null" : "__tsnet_primitive_is_undefined",
-                "i1", primitive);
-            return owner.Op(node) == "!==" ? Not(equal) : equal;
+            string op = owner.Op(node);
+            var equal = op is "==" or "!="
+                ? Call("__tsnet_primitive_loose_equal", "i1", primitive, PrimitiveArgument(literalOnLeft ? node.left : node.right))
+                : Call(literal.kind == NodeKind.Null ? "__tsnet_primitive_is_null" : "__tsnet_primitive_is_undefined",
+                    "i1", primitive);
+            return op is "!==" or "!=" ? Not(equal) : equal;
         }
 
         Value CompareCoercedScalars(Value left, Value right)

@@ -584,6 +584,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 ? ListCompletionType(PlainClassType(fields, list: true)) : RecordCollectionType(node.symbol, fields);
         if (captures.ClosedScalarParameters.TryGetValue(node.symbol, out string closedScalar) ||
             captures.ClosedScalarLocals.TryGetValue(node.symbol, out closedScalar)) return closedScalar;
+        if (captures.MutableNullableStringLocals.Contains(node.symbol)) return PrimitiveValueStorage;
         if (captures.CallbackBooleanLocals.Contains(node.symbol)) return "i1";
         if (node.kind == NodeKind.Function && captures.ClosedScalarReturns.TryGetValue(node.symbol, out string closedReturn))
             return closedReturn;
@@ -2604,7 +2605,9 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 Line($"\"tsnet.{operation}\"({value.Name}) {{slot = \"{symbol}\"}} : ({recordType}) -> ()");
                 return value;
             }
-            string type = owner.StorageType(binding); value = Convert(value, type, binding);
+            string type = owner.StorageType(binding);
+            value = type == PrimitiveValueStorage && owner.captures.MutableNullableStringLocals.Contains(symbol)
+                ? PackPrimitive(value, binding) : Convert(value, type, binding);
             if (owner.captures.FixedViewArrayBindings.ContainsKey(symbol))
             {
                 if (!initialize) throw Error(binding, "Cannot reassign a fixed view array");
@@ -3684,7 +3687,9 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     string op = owner.Op(n);
                     if (n.kind == NodeKind.Assign && op == "=")
                     {
-                        var value = Expression(n.right); var stored = Store(target.symbol, value);
+                        var value = owner.captures.MutableNullableStringLocals.Contains(target.symbol) &&
+                            N(n.right).kind == NodeKind.Null ? PrimitiveArgument(n.right) : Expression(n.right);
+                        var stored = Store(target.symbol, value);
                         return value.Addition != null && stored.Type == "!tsnet.string" ? stored : value;
                     }
                     var previous = Read(target);
@@ -4320,7 +4325,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         type.kind == TypeKind.Array && type.element != 0 && get_type(type.element, C).kind == TypeKind.Number) {
                         using var initializerSource = AtSource(initializer);
                         value = ArgumentArray(initializer.children, type.element);
-                    } else value = Expression(n.left);
+                    } else value = owner.captures.MutableNullableStringLocals.Contains(n.symbol)
+                        ? PrimitiveArgument(n.left) : Expression(n.left);
                     if (owner.captures.PrimitiveLocals.Contains(n.symbol) || owner.captures.PrimitiveIndexLocals.Contains(n.symbol))
                         packedValues[n.symbol] = Expect(value, PrimitiveValueStorage, n);
                     else Store(n.symbol, value, initialize: true);

@@ -1013,7 +1013,7 @@ mlir::LogicalResult LocalOp::verify() {
          !mlir::isa<Uint8ArrayType, Uint16ArrayType, Int32ArrayType>(element)))
         return emitOpError("requires the default memory space or a typed array byref slot");
     if (!element.isF64() && !element.isSignlessInteger(1) &&
-        !mlir::isa<StringType, ValueType, Uint8ArrayType, ByteRecordType, ByteViewType, Uint16ViewType, TextDecoderType, ErrorType, Uint16ArrayType, Int32ArrayType, Uint32ArrayType, NumericArrayType, NumberStringArrayType, NumericMapType, NumericSetType, RegExpType, RegExpArrayType, RegExpMatchType, StringArrayType, ClrClassType, ClrRecordType, ClrRecordListType, ClrRecordMapType, ClrNumericRecordMapType, ClrOrderedRecordMapType,
+        !mlir::isa<StringType, ValueType, PrimitiveValueType, Uint8ArrayType, ByteRecordType, ByteViewType, Uint16ViewType, TextDecoderType, ErrorType, Uint16ArrayType, Int32ArrayType, Uint32ArrayType, NumericArrayType, NumberStringArrayType, NumericMapType, NumericSetType, RegExpType, RegExpArrayType, RegExpMatchType, StringArrayType, ClrClassType, ClrRecordType, ClrRecordListType, ClrRecordMapType, ClrNumericRecordMapType, ClrOrderedRecordMapType,
             StringOrByteViewType, ClrListType, ClrDelegateType, ClrNumberDelegateListType, ClrNumberUnaryDelegateType, ClrNumberPromiseType, ClrNumberResolverType,
             ClrNumberPromiseListType, ClrNumberArrayPromiseType, ClrStringArrayListType, RecordListResultType, ClrWeakMapType>(element))
         return emitOpError("requires a supported local element type");

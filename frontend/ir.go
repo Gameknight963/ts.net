@@ -19,6 +19,7 @@ import (
 
 // Versioned, pointer-free typed IR. Display strings are never used as types.
 type irType struct{ kind, name, fields, element, flags int }
+const irNullableStringFlag = 2
 type irField struct{ name, typ, next, optional, arrayFamily, callbackSignature int }
 type irToken struct{ text, line, column, file int }
 type irNode struct{ kind, token, name, typ, left, right, third, fourth, children, next, symbol, constant, receiverTypeHint, arrayParameterHint int }
@@ -187,6 +188,24 @@ func (b *irBuilder) typ(t *checker.Type) int {
 		return id
 	}
 	flags := t.Flags()
+	// Preserve this closed scalar union separately from any. Its storage is
+	// selected by the backend only after checking writes and escapes.
+	stringOrNull := false
+	if flags&checker.TypeFlagsUnion != 0 {
+		seenString, seenNull, onlyStringOrNull := false, false, true
+		for _, part := range t.Types() {
+			partFlags := part.Flags()
+			switch {
+			case partFlags&checker.TypeFlagsStringLike != 0:
+				seenString = true
+			case partFlags&checker.TypeFlagsNull != 0:
+				seenNull = true
+			default:
+				onlyStringOrNull = false
+			}
+		}
+		stringOrNull = seenString && seenNull && onlyStringOrNull
+	}
 	kind := 4
 	switch {
 	case recordUnionView:
@@ -233,13 +252,17 @@ func (b *irBuilder) typ(t *checker.Type) int {
 			kind = 2
 		}
 	}
-	if kind != 6 && kind != 7 {
+	if kind != 6 && kind != 7 && !stringOrNull {
 		if id := b.primitives[kind]; id != 0 {
 			b.typeIDs[t] = id
 			return id
 		}
 	}
-	b.types = append(b.types, irType{kind: kind})
+	typeFlags := 0
+	if stringOrNull && kind == 4 {
+		typeFlags = irNullableStringFlag
+	}
+	b.types = append(b.types, irType{kind: kind, flags: typeFlags})
 	id := len(b.types)
 	b.typeIDs[t] = id
 	if kind == 7 {
@@ -247,7 +270,7 @@ func (b *irBuilder) typ(t *checker.Type) int {
 		b.types[id-1].element = element
 		return id
 	}
-	if kind != 6 && kind != 9 {
+	if kind != 6 && kind != 9 && !stringOrNull {
 		b.primitives[kind] = id
 		return id
 	}
