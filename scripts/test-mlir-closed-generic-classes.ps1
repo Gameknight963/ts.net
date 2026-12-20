@@ -87,6 +87,32 @@ try {
             throw "Unsafe constructor array field was accepted: $name"
         }
     }
+    $name = 'mlir-typed-generic-array-locals'
+    $source = "tests/$name.ts"
+    $directory = Join-Path $scratch $name
+    [IO.Directory]::CreateDirectory($directory) | Out-Null
+    Copy-Item 'compiler/bin/Release/net10.0/Tsnet.Runtime.dll' $directory
+    tsc.cmd $source --strict --target ES2022 --module commonjs --outDir "$directory/node"
+    if ($LASTEXITCODE) { throw 'TypeScript check failed for generic array locals' }
+    $expected = (& node "$directory/node/$name.js") -join "`n"
+    if ($LASTEXITCODE) { throw 'Node failed for generic array locals' }
+    dotnet $compiler --emit-mlir "$directory/default.mlir" $source "$directory/default.dll"
+    if ($LASTEXITCODE) { throw 'Default generic array local compilation failed' }
+    $actual = (& dotnet exec --runtimeconfig $config "$directory/default.dll") -join "`n"
+    if ($LASTEXITCODE -or $actual -cne $expected) { throw 'Default generic array local output differs from Node' }
+    dotnet $compiler --no-dynamic --emit-mlir "$directory/typed.mlir" $source "$directory/typed.dll"
+    if ($LASTEXITCODE) { throw 'Typed generic array local compilation failed' }
+    $ir = [IO.File]::ReadAllText("$directory/typed.mlir")
+    if ($ir -cne [IO.File]::ReadAllText("$directory/default.mlir") -or
+        $ir -match 'func.call @__tsnet_box_nullable\(|func.call @__tsnet_resolve_this\(|func.call @__tsnet_create_class\(') {
+        throw 'Generic array locals did not use the same typed code in both modes'
+    }
+    $actual = (& dotnet exec --runtimeconfig $config "$directory/typed.dll") -join "`n"
+    if ($LASTEXITCODE -or $actual -cne $expected) { throw 'Typed generic array local output differs from Node' }
+    dotnet $compiler --no-dynamic --no-optimize $source "$directory/unoptimized.dll"
+    if ($LASTEXITCODE) { throw 'Unoptimized generic array local compilation failed' }
+    $actual = (& dotnet exec --runtimeconfig $config "$directory/unoptimized.dll") -join "`n"
+    if ($LASTEXITCODE -or $actual -cne $expected) { throw 'Unoptimized generic array local output differs from Node' }
     $global:LASTEXITCODE = 0
 } finally {
     $tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd([IO.Path]::DirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar

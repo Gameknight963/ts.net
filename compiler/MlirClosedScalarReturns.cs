@@ -23,7 +23,11 @@ internal sealed partial class MlirCapturePlan
         var returns = ids.Where(id => N(id).kind == NodeKind.Return).ToLookup(ReturnOwner);
         var incoming = MlirPlainClasses.RecordIncomingEdges(c);
         var scalarCalls = PlanClassScalarReturns(c, names, returns, incoming, earlyStringJoins);
-        if (!earlyStringJoins) PlanScalarLocals(c, names, incoming, scalarCalls);
+        if (!earlyStringJoins)
+        {
+            PlanScalarLocals(c, names, incoming, scalarCalls);
+            PlanClassArrayLocals(c, names, incoming);
+        }
         if (earlyStringJoins || !hasRootCandidates) return;
         var candidates = new List<(Node Function, int[] Calls, int[] Expressions)>();
         foreach (var (function, calls, _) in MlirPlainClasses.FindRootCallSites(c, this, names, values, incoming,
@@ -210,20 +214,7 @@ internal sealed partial class MlirCapturePlan
                     !PlainClasses.RecordChoiceReads.ContainsKey(id) &&
                     !PlainClasses.RecordVariantReads.ContainsKey(id) &&
                     !PlainClasses.ConstantFieldReads.ContainsKey(id) => RecordScalarStorage(field),
-                NodeKind.Index => IndexedArrayResultStorage(result),
-                _ => null
-            };
-        }
-
-        string IndexedArrayResultStorage(Node index)
-        {
-            if (index.left == 0 || index.right == 0 || N(index.left).kind != NodeKind.Property ||
-                N(index.right).type == 0 || get_type(N(index.right).type, c).kind != TypeKind.Number ||
-                !PlainClasses.Reads.TryGetValue(index.left, out var field)) return null;
-            return PayloadFieldStorage(field) switch
-            {
-                NumericArrayStorage => "f64",
-                StringArrayStorage => "!tsnet.string",
+                NodeKind.Index => IndexedClassArrayStorage(id, c),
                 _ => null
             };
         }
@@ -340,10 +331,62 @@ internal sealed partial class MlirCapturePlan
                 Captured.Contains(symbol) || LocalArrowCells.ContainsKey(symbol) || ClosedScalarLocals.ContainsKey(symbol) ||
                 BindingAlreadyTyped(symbol) || PlainClasses.Lists.ContainsKey(symbol) || RegExpBindings.Contains(symbol) ||
                 ErrorBindings.Contains(symbol) || StringOrByteViewLocals.Contains(symbol)) continue;
-            string storage = IsRegExpStringRead(local.left) ? "!tsnet.string" : scalarCalls.GetValueOrDefault(local.left);
+            string storage = IsRegExpStringRead(local.left) ? "!tsnet.string" :
+                IndexedClassArrayStorage(local.left, c) ?? scalarCalls.GetValueOrDefault(local.left);
             if (storage != null && names[symbol].All(read => incoming[read] == 1 && BindingPrecedes(id, read, incoming, c) &&
                 MlirPlainClasses.ReadOnlyUse(read, c, Parents)))
                 ClosedScalarLocals.Add(symbol, storage);
+        }
+    }
+
+    string IndexedClassArrayStorage(int id, Compiler c)
+    {
+        Node N(int syntax) => get_node(syntax, c);
+        var index = N(id);
+        if (index.kind != NodeKind.Index || index.left == 0 || index.right == 0 ||
+            N(index.left).kind != NodeKind.Property || N(index.right).type == 0 ||
+            get_type(N(index.right).type, c).kind != TypeKind.Number ||
+            !PlainClasses.Reads.TryGetValue(index.left, out var field)) return null;
+        return PayloadFieldStorage(field) switch
+        {
+            NumericArrayStorage => "f64",
+            StringArrayStorage => "!tsnet.string",
+            _ => null
+        };
+    }
+
+    void PlanClassArrayLocals(Compiler c, ILookup<int, int> names, int[] incoming)
+    {
+        Node N(int id) => id == 0 ? default : get_node(id, c);
+        int Parent(int id) => Parents.at(id);
+        var variables = Enumerable.Range(1, c.node_store.count())
+            .Where(id => N(id).kind == NodeKind.Variable).ToArray();
+        var declarations = variables.ToLookup(id => N(id).symbol);
+        if (names.SelectMany(group => group).Any(id => is_text(N(id).name, "eval", c))) return;
+
+        int Owner(int id)
+        {
+            while (id != 0 && N(id).kind != NodeKind.Function) id = Parent(id);
+            return id;
+        }
+
+        foreach (int id in variables)
+        {
+            var local = N(id);
+            if (local is not { constant: true, symbol: not 0, type: not 0, left: not 0,
+                right: 0, third: 0, fourth: 0, children: 0 } ||
+                get_type(local.type, c).kind is not (TypeKind.Any or TypeKind.Unknown) ||
+                declarations[local.symbol].Count() != 1 || incoming[id] != 1 ||
+                incoming[local.left] != 1 || Parent(local.left) != id ||
+                Captured.Contains(local.symbol) || LocalArrowCells.ContainsKey(local.symbol) ||
+                ClosedScalarLocals.ContainsKey(local.symbol) || BindingAlreadyTyped(local.symbol) ||
+                IndexedClassArrayStorage(local.left, c) is not {} storage) continue;
+            int owner = Owner(id);
+            if (owner == 0 || !names[local.symbol].Any() ||
+                !names[local.symbol].All(read => incoming[read] == 1 && Owner(read) == owner &&
+                    BindingPrecedes(id, read, incoming, c) &&
+                    MlirPlainClasses.ReadOnlyUse(read, c, Parents))) continue;
+            ClosedScalarLocals.Add(local.symbol, storage);
         }
     }
 
