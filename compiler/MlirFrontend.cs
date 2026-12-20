@@ -213,6 +213,12 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         module.AppendLine($"  func.func private @__tsnet_read_numeric_bits({NumericArrayStorage}, !tsnet.number) -> i32");
         module.AppendLine($"  func.func private @__tsnet_read_numeric_bits_at({NumericArrayStorage}, i32) -> i32");
         module.AppendLine($"  func.func private @__tsnet_write_numeric_array({NumericArrayStorage}, !tsnet.number, !tsnet.number)");
+        module.AppendLine($"  func.func private @__tsnet_new_bit_array() -> {MlirCapturePlan.BitArrayStorage}");
+        module.AppendLine($"  func.func private @__tsnet_bit_array_length({MlirCapturePlan.BitArrayStorage}) -> f64");
+        module.AppendLine($"  func.func private @__tsnet_read_bit_array({MlirCapturePlan.BitArrayStorage}, !tsnet.number) -> i32");
+        module.AppendLine($"  func.func private @__tsnet_read_bit_array_at({MlirCapturePlan.BitArrayStorage}, i32) -> i32");
+        module.AppendLine($"  func.func private @__tsnet_write_bit_array({MlirCapturePlan.BitArrayStorage}, !tsnet.number, i32)");
+        module.AppendLine($"  func.func private @__tsnet_write_bit_array_at({MlirCapturePlan.BitArrayStorage}, i32, i32)");
         module.AppendLine($"  func.func private @__tsnet_probe_dense_numeric_write({NumericArrayStorage}, i32) -> memref<?xf64>");
         module.AppendLine($"  func.func private @__tsnet_fill_numeric_array({NumericArrayStorage}, !tsnet.number) -> {NumericArrayStorage}");
         module.AppendLine($"  func.func private @__tsnet_push_numeric_array({NumericArrayStorage}, !tsnet.number) -> f64");
@@ -704,6 +710,12 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             ["__tsnet_read_numeric_bits"] = new("Tsnet.Runtime", "", "TypedNumberArray", "ReadBits"),
             ["__tsnet_read_numeric_bits_at"] = new("Tsnet.Runtime", "", "TypedNumberArray", "ReadBitsAt"),
             ["__tsnet_write_numeric_array"] = new("Tsnet.Runtime", "", "TypedNumberArray", "Write"),
+            ["__tsnet_new_bit_array"] = new("Tsnet.Runtime", "", "TypedBitArray", "Create"),
+            ["__tsnet_bit_array_length"] = new("Tsnet.Runtime", "", "TypedBitArray", "Length"),
+            ["__tsnet_read_bit_array"] = new("Tsnet.Runtime", "", "TypedBitArray", "ReadBits"),
+            ["__tsnet_read_bit_array_at"] = new("Tsnet.Runtime", "", "TypedBitArray", "ReadBitsAt"),
+            ["__tsnet_write_bit_array"] = new("Tsnet.Runtime", "", "TypedBitArray", "WriteBits"),
+            ["__tsnet_write_bit_array_at"] = new("Tsnet.Runtime", "", "TypedBitArray", "WriteBitsAt"),
             ["__tsnet_probe_dense_numeric_write"] = new("Tsnet.Runtime", "", "TypedNumberArray", "TryGetDenseWriteBuffer"),
             ["__tsnet_fill_numeric_array"] = new("Tsnet.Runtime", "", "TypedNumberArray", "Fill"),
             ["__tsnet_push_numeric_array"] = new("Tsnet.Runtime", "", "TypedNumberArray", "Push"),
@@ -1083,7 +1095,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
     }
 
     readonly record struct Value(string Name, string Type, string Defined = null, bool Missing = false,
-        StringOrNaN Addition = null, string Int32Source = null);
+        StringOrNaN Addition = null, string Int32Source = null, bool Int32Unsigned = false);
     // Primitive '+' with an optional string has exactly two result domains:
     // concatenation when a string operand is present, otherwise numeric NaN.
     // Capture operand SSA values once; each consumer chooses a projection.
@@ -3071,7 +3083,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             ? new(value.Int32Source, "i32")
             : Instruction($"func.call @__tsnet_int32({value.Name}) : (f64) -> i32", "i32");
         Value FromInt32(Value value, bool unsigned) =>
-            Instruction($"arith.{(unsigned ? "uitofp" : "sitofp")} {value.Name} : i32 to f64", "f64") with { Int32Source = value.Name };
+            Instruction($"arith.{(unsigned ? "uitofp" : "sitofp")} {value.Name} : i32 to f64", "f64") with
+            { Int32Source = value.Name, Int32Unsigned = unsigned };
         bool IsTypedByteRead(Node node, bool bitwise = false) =>
             node is { kind: NodeKind.Index, right: not 0, third: 0, fourth: 0, children: 0 } &&
             N(node.left) is { kind: NodeKind.Name } array &&
@@ -3494,6 +3507,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                             ? CreateFixedArray(n, FixedRecordArrayType(count, owner.PlainClassType(listFields)))
                             : CreateClrList(id, n, owner.PlainClassType(listFields, list: true));
                     if (owner.captures.NumericArrayLiterals.Contains(id)) return NumericArrayLiteral(n);
+                    if (owner.captures.BitArrayLiterals.Contains(id)) return Call("__tsnet_new_bit_array", MlirCapturePlan.BitArrayStorage);
                     if (owner.captures.StringArrayLiterals.Contains(id)) return StringArrayLiteral(n);
                     return ArgumentArray(n.children, get_type(n.type, C).kind == TypeKind.Array ? get_type(n.type, C).element : 0);
                 case NodeKind.Index:
@@ -4330,6 +4344,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         value = MissingRecord(owner.StorageType(n));
                     else if (owner.captures.NumberResolverBindings.Contains(n.symbol)) value = DeclarePromiseResolver();
                     else if (initializer.kind == NodeKind.Array && !owner.captures.NumericArrayLiterals.Contains(n.left) &&
+                        !owner.captures.BitArrayLiterals.Contains(n.left) &&
                         type.kind == TypeKind.Array && type.element != 0 && get_type(type.element, C).kind == TypeKind.Number) {
                         using var initializerSource = AtSource(initializer);
                         value = ArgumentArray(initializer.children, type.element);

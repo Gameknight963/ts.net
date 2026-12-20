@@ -6,12 +6,14 @@ internal sealed partial class MlirCapturePlan
 {
     internal const string Uint32ArrayStorage = "!tsnet.uint32_array";
     internal const string NumericArrayStorage = "!tsnet.numeric_array";
+    internal const string BitArrayStorage = "!tsnet.bit_array";
     internal const string StringArrayStorage = "!tsnet.string_array";
     internal readonly Dictionary<int, string> TypedArrayBindings = [];
     internal readonly Dictionary<int, int> Uint32Constructions = [];
     internal readonly HashSet<int> ComputedUint32Constructions = [];
     internal readonly HashSet<int> NumericArrayConstructions = [];
     internal readonly HashSet<int> NumericArrayLiterals = [];
+    internal readonly HashSet<int> BitArrayLiterals = [];
     internal readonly HashSet<int> ByteArrayToNumbers = [];
     internal readonly HashSet<int> StringArrayConstructions = [];
     internal readonly HashSet<int> StringArrayLiterals = [];
@@ -790,9 +792,10 @@ internal sealed partial class MlirFrontend
 {
     const string Uint32ArrayStorage = MlirCapturePlan.Uint32ArrayStorage;
     const string NumericArrayStorage = MlirCapturePlan.NumericArrayStorage;
+    const string BitArrayStorage = MlirCapturePlan.BitArrayStorage;
     const string StringArrayStorage = MlirCapturePlan.StringArrayStorage;
     const string RegExpArrayStorage = MlirCapturePlan.RegExpArrayStorage;
-    static bool IsTypedArray(string storage) => storage is Uint32ArrayStorage or NumericArrayStorage or StringArrayStorage or RegExpArrayStorage ||
+    static bool IsTypedArray(string storage) => storage is Uint32ArrayStorage or NumericArrayStorage or BitArrayStorage or StringArrayStorage or RegExpArrayStorage ||
         MlirCapturePlan.OwnedIntegerStorage(storage) || MlirCapturePlan.ArrayViewStorage(storage);
 
     sealed partial class Body
@@ -907,6 +910,10 @@ internal sealed partial class MlirFrontend
                 return reference.Numeric
                     ? Unpack(Call("__tsnet_read_numeric_array", "!tsnet.number", reference.Receiver, Pack(reference.Key)))
                     : Call("__tsnet_numeric_array_length", "f64", reference.Receiver);
+            if (reference.Receiver.Type == BitArrayStorage)
+                return reference.Numeric
+                    ? FromInt32(ReadBitArrayBits(reference), false)
+                    : Call("__tsnet_bit_array_length", "f64", reference.Receiver);
             if (reference.Receiver.Type == MlirCapturePlan.Uint8ArrayStorage)
                 return reference.Numeric
                     ? Unpack(Call("__tsnet_uint8_read", "!tsnet.number", reference.Receiver, NumericValue(reference.Key, node)))
@@ -926,6 +933,14 @@ internal sealed partial class MlirFrontend
             return FromInt32(bits, false);
         }
 
+        Value ReadBitArrayBits(Reference reference)
+        {
+            var key = reference.Key;
+            return key.Defined == null && key.Int32Source != null && !key.Int32Unsigned
+                ? Call("__tsnet_read_bit_array_at", "i32", reference.Receiver, new(key.Int32Source, "i32"))
+                : Call("__tsnet_read_bit_array", "i32", reference.Receiver, Pack(key));
+        }
+
         bool TryReadBitwiseArrayOperand(Node node, out Value result)
         {
             result = default;
@@ -933,20 +948,25 @@ internal sealed partial class MlirFrontend
                 return false;
             string storage = owner.NoDynamic ? owner.captures.OwnedArrayValueStorage(node.left, C) : null;
             if (storage == null && owner.NoDynamic && N(node.left) is { kind: NodeKind.Name } array &&
-                owner.captures.TypedArrayBindings.GetValueOrDefault(array.symbol) == Uint32ArrayStorage)
-                storage = Uint32ArrayStorage;
+                owner.captures.TypedArrayBindings.GetValueOrDefault(array.symbol) is Uint32ArrayStorage or BitArrayStorage)
+                storage = owner.captures.TypedArrayBindings[array.symbol];
             if (storage != ByteViewStorage && IsTypedByteRead(node, bitwise: true))
             {
                 result = ReadTypedByte(node, integer: true);
                 return true;
             }
-            if (storage is not (ByteViewStorage or MlirCapturePlan.Int32ArrayStorage or MlirCapturePlan.Uint16ArrayStorage or Uint32ArrayStorage))
+            if (storage is not (ByteViewStorage or MlirCapturePlan.Int32ArrayStorage or MlirCapturePlan.Uint16ArrayStorage or Uint32ArrayStorage or BitArrayStorage))
                 return false;
 
             var reference = TypedArrayReference(Expect(Expression(node.left), storage, node), node);
             if (storage == Uint32ArrayStorage)
             {
                 result = ReadUint32Bits(reference, node);
+                return true;
+            }
+            if (storage == BitArrayStorage)
+            {
+                result = FromInt32(ReadBitArrayBits(reference), false);
                 return true;
             }
             string family = storage == ByteViewStorage ? "byte_view" : IntegerArrayFamily(storage);
@@ -980,6 +1000,16 @@ internal sealed partial class MlirFrontend
             if (reference.Receiver.Type == StringArrayStorage)
             {
                 Effect("__tsnet_write_string_array", reference.Receiver, Pack(reference.Key), Pack(StringArrayElement(value, node)));
+                return;
+            }
+            if (reference.Receiver.Type == BitArrayStorage)
+            {
+                var bitNumber = NumericValue(Convert(value, "f64", node), node);
+                var bits = ToInt32(bitNumber);
+                var bitKey = reference.Key;
+                if (bitKey.Defined == null && bitKey.Int32Source != null && !bitKey.Int32Unsigned)
+                    Effect("__tsnet_write_bit_array_at", reference.Receiver, new(bitKey.Int32Source, "i32"), bits);
+                else Effect("__tsnet_write_bit_array", reference.Receiver, Pack(bitKey), bits);
                 return;
             }
             if (reference.Receiver.Type == Uint32ArrayStorage && reference.Key.Defined == null &&

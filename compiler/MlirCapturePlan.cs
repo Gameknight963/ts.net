@@ -554,6 +554,7 @@ internal sealed partial class MlirCapturePlan
                 throw new MlirTypedRejectionException("Dynamic code is disabled. Regex capture writes need closed prototype uses.");
             // A dead getter branch can prevent the first plan from typing a list.
             result.ValidateScheduledListCallbacks(c);
+            result.PlanLocalBitArrays(c);
             if (result.pendingScheduledArrayParameters.Count != 0)
                 throw new MlirTypedRejectionException("Dynamic code is disabled. An array parameter needs proven scheduled callback state.");
             if (result.PendingScheduledRecordParameters.Count != 0)
