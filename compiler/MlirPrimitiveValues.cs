@@ -375,6 +375,7 @@ internal sealed partial class MlirFrontend
           func.func private @__tsnet_primitive_to_number(!tsnet.primitive_value) -> f64
           func.func private @__tsnet_primitive_as_string(!tsnet.primitive_value) -> !tsnet.string
           func.func private @__tsnet_primitive_as_boolean(!tsnet.primitive_value) -> i1
+          func.func private @__tsnet_primitive_is_string(!tsnet.primitive_value) -> i1
           func.func private @__tsnet_primitive_is_null(!tsnet.primitive_value) -> i1
           func.func private @__tsnet_primitive_is_undefined(!tsnet.primitive_value) -> i1
           func.func private @__tsnet_primitive_truthy(!tsnet.primitive_value) -> i1
@@ -396,7 +397,7 @@ internal sealed partial class MlirFrontend
             ("undefined", "Undefined"), ("null", "Null"), ("number", "Number"), ("string", "String"),
             ("boolean", "Boolean"), ("typeof", "TypeOf"), ("console_text", "ConsoleText"),
             ("as_number", "AsNumber"), ("to_number", "ToNumber"), ("as_string", "AsString"), ("as_boolean", "AsBoolean"),
-            ("is_null", "IsNull"), ("is_undefined", "IsUndefined"), ("truthy", "IsTruthy"),
+            ("is_string", "IsString"), ("is_null", "IsNull"), ("is_undefined", "IsUndefined"), ("truthy", "IsTruthy"),
             ("strict_equal", "StrictEquals"), ("loose_equal", "LooseEquals")
         })
             bindings.Add($"__tsnet_primitive_{name}", new("Tsnet.Runtime", "", "PrimitiveValue", method));
@@ -407,6 +408,30 @@ internal sealed partial class MlirFrontend
 
     sealed partial class Body
     {
+        bool PrimitiveStringTypeofTest(Node test)
+        {
+            if (test.kind != NodeKind.Binary || owner.Op(test) is not ("==" or "===" or "!=" or "!=="))
+                return false;
+            var left = N(test.left);
+            var right = N(test.right);
+            if (right.kind == NodeKind.TypeOf) (left, right) = (right, left);
+            return left.kind == NodeKind.TypeOf && right.kind == NodeKind.String &&
+                is_text(get_token(right.token, C).text, "string", C) &&
+                N(left.left) is { kind: NodeKind.Name } value &&
+                (owner.StorageType(value) == PrimitiveValueStorage ||
+                 owner.captures.NumberStringIterationBindings.Contains(value.symbol) ||
+                 owner.captures.PrimitiveLocals.Contains(value.symbol) ||
+                 owner.captures.PrimitiveIndexLocals.Contains(value.symbol));
+        }
+
+        Value EmitPrimitiveStringTypeofTest(Node test)
+        {
+            int typeOf = N(test.left).kind == NodeKind.TypeOf ? test.left : test.right;
+            var value = Expect(Expression(N(typeOf).left), PrimitiveValueStorage, test);
+            var isString = Call("__tsnet_primitive_is_string", "i1", value);
+            return owner.Op(test) is "!=" or "!==" ? Not(isString) : isString;
+        }
+
         Value PrimitiveReturn(int id, Node function)
         {
             if (owner.captures.FalseOrStringReturnFunctions.Contains(function.symbol) &&

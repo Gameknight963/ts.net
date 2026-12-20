@@ -68,6 +68,11 @@ try {
                 throw "$case emitted different MLIR in strict and default modes."
             }
             $generated = Get-Content -LiteralPath $strictMlir -Raw
+            if ($case -eq 'mlir-raw-mixed-arrays-holes' -and
+                (-not $generated.Contains('func.call @__tsnet_primitive_is_string(') -or
+                 $generated.Contains('func.call @__tsnet_primitive_typeof('))) {
+                throw 'A primitive union typeof comparison did not use a direct tag check.'
+            }
             $rawCount = ([regex]::Matches($generated,
                 'memref.alloc\([^\r\n]+memref<\?x!tsnet.primitive_value>')).Count
             $wrapperCount = ([regex]::Matches($generated,
