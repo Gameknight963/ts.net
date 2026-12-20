@@ -2344,6 +2344,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     owner.captures.PrimitiveLocals.Contains(slot.Key) || owner.captures.PrimitiveIndexLocals.Contains(slot.Key)) continue;
                 if (owner.captures.FixedViewArrayBindings.ContainsKey(slot.Key) ||
                     owner.captures.RawStringArrayBindings.Contains(slot.Key) ||
+                    owner.captures.TypedArrayBindings.GetValueOrDefault(slot.Key) == MlirCapturePlan.RawNumberStringArrayStorage ||
                     owner.captures.VisitorStateFields.ContainsKey(slot.Key)) continue;
                 if (owner.captures.LocalArrowArrayReferences.Contains(slot.Key))
                 {
@@ -2556,6 +2557,11 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 Ready(node);
                 return rawStringValues[node.symbol];
             }
+            if (owner.captures.TypedArrayBindings.GetValueOrDefault(node.symbol) == MlirCapturePlan.RawNumberStringArrayStorage)
+            {
+                Ready(node);
+                return rawNumberStringValues[node.symbol];
+            }
             if (stableCaptureValues.TryGetValue(node.symbol, out var stable)) return ProducerResult(stable, Binding(node.symbol));
             if (function is { } fn && owner.constantCaptures.TryGetValue(fn.symbol, out var constants) &&
                 constants.TryGetValue(node.symbol, out int literal)) return Expression(literal);
@@ -2607,6 +2613,12 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             {
                 if (!initialize) throw Error(binding, "Cannot reassign a raw string array");
                 rawStringValues[symbol] = value;
+                return value;
+            }
+            if (owner.captures.TypedArrayBindings.GetValueOrDefault(symbol) == MlirCapturePlan.RawNumberStringArrayStorage)
+            {
+                if (!initialize) throw Error(binding, "Cannot reassign a raw mixed array");
+                rawNumberStringValues[symbol] = value;
                 return value;
             }
             if (ClosureMethod is { } closure && closure.State.TryGetValue(symbol, out var field))

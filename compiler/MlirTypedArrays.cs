@@ -770,12 +770,13 @@ internal sealed partial class MlirFrontend
         {
             bool records = owner.captures.PlainClasses.RecordListIterations.Contains(id);
             bool mixed = owner.captures.NumberStringIterations.Contains(id);
+            bool rawMixed = mixed && array.Type == MlirCapturePlan.RawNumberStringArrayStorage;
             bool rows = array.Type == MlirCapturePlan.StringRowListStorage;
             bool strings = array.Type == StringArrayStorage;
             if (strings)
                 array = Call("__tsnet_require_string_array_iterable", StringArrayStorage, array);
             if (records) Effect("__tsnet_require_iterable_value", Not(RecordsEqual(array, MissingRecord(array.Type))));
-            bool integerIndex = records || rows || strings;
+            bool integerIndex = records || rows || strings || rawMixed;
             string indexType = integerIndex ? "i32" : "f64";
             string check = Label(), body = Label(), step = Label(), done = Label();
             string index = "%v" + nextValue++;
@@ -787,6 +788,7 @@ internal sealed partial class MlirFrontend
             {
                 MlirCapturePlan.StringRowListStorage => ClrListSize(array),
                 StringArrayStorage => Call("__tsnet_string_array_iteration_length", "i32", array),
+                MlirCapturePlan.RawNumberStringArrayStorage => RawNumberStringArraySize(array),
                 NumberStringArrayStorage => Call("__tsnet_number_string_array_length", "f64", array),
                 _ => TypedArrayRead(new(array, default, false), loop)
             };
@@ -795,7 +797,8 @@ internal sealed partial class MlirFrontend
             Line($"cf.cond_br {more.Name}, ^{body}, ^{done}");
             Mark(body);
             string element = records ? owner.StorageType(target) : StringArrayStorage;
-            var value = mixed ? Call("__tsnet_number_string_read_iteration", PrimitiveValueStorage, array, new(index, "f64"))
+            var value = rawMixed ? RawNumberStringArrayRead(array, index)
+                : mixed ? Call("__tsnet_number_string_read_iteration", PrimitiveValueStorage, array, new(index, "f64"))
                 : records || rows
                 ? Instruction($"\"tsnet.clr_list_read\"({array.Name}, {index}) : ({array.Type}, i32) -> {element}", element)
                 : strings ? Unpack(Call("__tsnet_read_string_array_iteration", "!tsnet.optional_string", array, new(index, "i32")))

@@ -156,7 +156,7 @@ internal static partial class MlirAssemblyEmitter
         var element = Type(type.Element);
         if (element.Kind == Kind.RecordListResult && type.Shape[0] == 1)
             return new(Kind.Array, 1, element.Kind, element.Layout);
-        if (element.Kind is not (Kind.Double or Kind.Boolean or Kind.String or Kind.Value or Kind.ClrRecord or Kind.ClrRecordList or Kind.ClrRecordMap or Kind.ClrNumericRecordMap or Kind.ClrOrderedRecordMap or Kind.ClrList or Kind.ClrDelegate or
+        if (element.Kind is not (Kind.Double or Kind.Boolean or Kind.String or Kind.Value or Kind.PrimitiveValue or Kind.ClrRecord or Kind.ClrRecordList or Kind.ClrRecordMap or Kind.ClrNumericRecordMap or Kind.ClrOrderedRecordMap or Kind.ClrList or Kind.ClrDelegate or
             Kind.ClrNumberDelegateList or Kind.ClrNumberUnaryDelegate or Kind.ClrNumberPromise or Kind.ClrNumberResolver or Kind.ClrNumberPromiseList or Kind.ClrStringArrayList or
             Kind.ClrNumberArrayPromise or Kind.ByteReadBuffer or Kind.ByteRecord or Kind.ByteView or Kind.Uint16View or Kind.StringOrByteView or Kind.TextDecoder or Kind.Error or Kind.Uint32Array or Kind.Uint16Array or Kind.Int32Array or Kind.NumericArray or Kind.StringArray or Kind.NumberStringArray or Kind.NumericMap or Kind.NumericSet or Kind.RegExp or Kind.RegExpArray or Kind.RegExpMatch or Kind.ClrWeakMap))
             throw Unsupported("Unsupported memref element type");
@@ -387,6 +387,7 @@ internal static partial class MlirAssemblyEmitter
             Kind.StringOrRegExp => stringOrRegExp != 0 ? stringOrRegExp : stringOrRegExp = plan.Ref("Tsnet.Runtime", "", "StringOrRegExp", valueType: true),
             Kind.StringOrByteView => stringOrByteView != 0 ? stringOrByteView : stringOrByteView = plan.Ref("Tsnet.Runtime", "", "StringOrByteView", valueType: true),
             Kind.PrimitiveValue => primitiveValue != 0 ? primitiveValue : primitiveValue = plan.Ref("Tsnet.Runtime", "", "PrimitiveValue", valueType: true),
+            Kind.Array when storage.Element == Kind.PrimitiveValue => plan.ArrayType(IlType(new(Kind.PrimitiveValue))),
             Kind.Array when storage.Element == Kind.ByteReadBuffer => plan.ArrayType(-13),
             Kind.Array when storage.Element == Kind.StringOrByteView => plan.ArrayType(IlType(new(storage.Element))),
             Kind.Array when storage.Element is Kind.ByteRecord or Kind.ByteView or Kind.Uint16View or Kind.TextDecoder or Kind.Uint32Array or Kind.Uint16Array or Kind.Int32Array =>
@@ -1601,6 +1602,7 @@ internal static partial class MlirAssemblyEmitter
                             Ins(0x8d, Result().Element switch
                             {
                                 Kind.Boolean => boolean, Kind.String => text, Kind.Value => obj,
+                                Kind.PrimitiveValue => IlType(new(Kind.PrimitiveValue)),
                                 Kind.ClrRecord => clrRecords.Record(Result().Layout!).Type,
                                 Kind.ClrRecordMap or Kind.ClrNumericRecordMap or Kind.ClrOrderedRecordMap =>
                                     clrRecords.Map(Result().Layout!, Result().Element).Type,
@@ -1668,7 +1670,7 @@ internal static partial class MlirAssemblyEmitter
                             }
                             Load(array); Load(index); Ins(0xb7);
                             if (store) Load(op.Operands[0]);
-                            if (element.Kind is Kind.RegExpMatch or Kind.ByteView or Kind.Uint16View or Kind.StringOrByteView)
+                            if (element.Kind is Kind.RegExpMatch or Kind.ByteView or Kind.Uint16View or Kind.StringOrByteView or Kind.PrimitiveValue)
                             {
                                 Ins(store ? 0xa4 : 0xa3, IlType(element));
                                 break;
