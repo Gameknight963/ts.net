@@ -578,4 +578,28 @@ static class References
         }
         return total;
     }
+
+    readonly record struct PathSegment(string? Text, double Number);
+
+    static double ReadPath(PathSegment[] path)
+    {
+        double total = 0;
+        foreach (var segment in path)
+            total += segment.Text is string text ? text.Length : segment.Number;
+        return total;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal static double MixedArrayLiterals()
+    {
+        double total = 0;
+        for (int i = 0; i < 50000; i++)
+        {
+            total += ReadPath([new("tasks", 0), new(null, 1), new("command", 0)]);
+            total += ReadPath([new("compilerOptions", 0), new("target", 0)]);
+            total += ReadPath([new("include", 0), new(null, 0)]);
+            total += ReadPath([new("tasks", 0), new(null, 5), new("command", 0)]);
+        }
+        return total;
+    }
 }

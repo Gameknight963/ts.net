@@ -29,6 +29,7 @@ static class Program
                 "literalrecords" => References.LiteralRecords,
                 "recordarrayloops" => References.RecordArrayLoops,
                 "mappedrecordnumbers" => References.MappedRecordNumbers,
+                "mixedarrayliterals" => References.MixedArrayLiterals,
                 "typedstores" => References.TypedStores,
                 "integerarraycopies" => References.IntegerArrayCopies,
                 "bytearrayparameters" => References.ByteArrayParameters,
