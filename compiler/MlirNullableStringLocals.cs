@@ -17,6 +17,7 @@ internal sealed partial class MlirCapturePlan
             if (group.Count() != 1) continue;
             var (id, binding) = group.Single();
             var local = binding.Source;
+            bool directCapture = CapturedNullableStringForEach.TryGetValue(local.symbol, out var callback);
             if (binding is not { IsParameter: false, IsVar: false, Scope: > 0 } ||
                 local is not { kind: NodeKind.Variable, constant: false, left: not 0, fourth: 0 } ||
                 local.type == 0 || get_type(local.type, c) is not { kind: TypeKind.Any, flags: TypeFlags.NullableString } ||
@@ -29,7 +30,10 @@ internal sealed partial class MlirCapturePlan
             bool valid = true;
             foreach (int reference in names[local.symbol])
             {
-                if (incoming[reference] != 1 || !BindingPrecedes(id, reference, incoming, c))
+                bool reachable = BindingPrecedes(id, reference, incoming, c) ||
+                    directCapture && EnclosingFunction(reference) == callback.Callback &&
+                    BindingPrecedes(id, callback.Call, incoming, c);
+                if (incoming[reference] != 1 || !reachable)
                 {
                     valid = false;
                     break;
@@ -125,6 +129,12 @@ internal sealed partial class MlirCapturePlan
             for (; node != 0; node = Parents.at(node))
                 if (node == ancestor) return true;
             return false;
+        }
+
+        int EnclosingFunction(int id)
+        {
+            for (; id != 0 && N(id).kind != NodeKind.Function; id = Parents.at(id)) { }
+            return id;
         }
     }
 }

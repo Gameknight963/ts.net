@@ -18,7 +18,8 @@ try {
 
     foreach ($name in @('mlir-typed-string-foreach', 'mlir-typed-string-foreach-sparse',
         'mlir-typed-string-foreach-mutate', 'mlir-typed-string-foreach-three-args',
-        'mlir-typed-string-foreach-alias', 'mlir-typed-string-foreach-prototype')) {
+        'mlir-typed-string-foreach-alias', 'mlir-typed-string-foreach-prototype',
+        'mlir-typed-string-foreach-capture', 'mlir-typed-string-foreach-capture-unguarded')) {
         $source = Join-Path $root "tests/$name.ts"
         & tsc.cmd $source --strict --target ES2022 --module commonjs --outDir $nodeDir
         if ($LASTEXITCODE) { throw "$name failed TypeScript checking" }
@@ -32,7 +33,7 @@ try {
         if ($LASTEXITCODE -or $actual -cne $expected) { throw "$name default output differs from Node" }
 
         $typed = Join-Path $scratch "$name.typed.dll"
-        if ($name -eq 'mlir-typed-string-foreach') {
+        if ($name -in @('mlir-typed-string-foreach', 'mlir-typed-string-foreach-capture')) {
             $defaultIr = Join-Path $scratch 'default.mlir'
             $typedIr = Join-Path $scratch 'typed.mlir'
             & dotnet $compiler --backend mlir --emit-mlir $defaultIr $source $default

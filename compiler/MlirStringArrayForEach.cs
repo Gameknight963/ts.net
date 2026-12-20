@@ -76,7 +76,10 @@ internal sealed partial class MlirCapturePlan
                     NodeKind.ClassValue or NodeKind.Arguments or NodeKind.ResolveThis) return false;
                 if (node.kind == NodeKind.Name && node.symbol != 0 &&
                     (Captured.Contains(node.symbol) || declarations[node.symbol].Any(entry =>
-                        entry.Value.Scope > 0 && Owner(entry.Key) != function))) return false;
+                        entry.Value.Scope > 0 && Owner(entry.Key) != function)) &&
+                    (!CapturedNullableStringForEachCallbacks.Contains(N(function).symbol) ||
+                        !PlainClasses.ClosureMethods.TryGetValue(N(function).symbol, out var state) ||
+                        !state.State.ContainsKey(node.symbol))) return false;
                 if (node.left != 0) pending.Push(node.left);
                 if (node.right != 0) pending.Push(node.right);
                 if (node.third != 0) pending.Push(node.third);
@@ -113,6 +116,8 @@ internal sealed partial class MlirFrontend
                     : FromInt32(index, unsigned: true);
                 arguments.Add(DirectArgument(argument, parameter, plan.Function));
             }
+            if (owner.captures.CapturedNullableStringForEachCallbacks.Contains(plan.Function.symbol))
+                arguments.Insert(0, VisitorState());
             Effect(owner.FunctionName(plan.Function), arguments.ToArray());
             var next = Instruction($"arith.addi {index.Name}, {Integer(1).Name} : i32", "i32");
             Jump($"{check}({next.Name} : i32)");

@@ -153,6 +153,7 @@ internal sealed partial class MlirCapturePlan
         {
             var node = N(id);
             return node.kind == NodeKind.Undefined ||
+                kind == TypeKind.String && PrimitiveReads.TryGetValue(id, out var read) && read.Type == TypeKind.String ||
                 kind == TypeKind.String && node.kind == NodeKind.Name &&
                     (StringDefaultParameters.Contains(node.symbol) || ClosedScalarLocals.GetValueOrDefault(node.symbol) == "!tsnet.string") ||
                 node.type != 0 && get_type(node.type, c).kind == kind;
