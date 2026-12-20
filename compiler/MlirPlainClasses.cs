@@ -747,6 +747,7 @@ internal sealed partial class MlirPlainClasses
             var uninitializedFields = new HashSet<int>();
             var arrayFields = new List<Field>();
             var ordinaryArrayLiterals = new List<(int Literal, string Storage)>();
+            var constructorArrayStores = new HashSet<int>();
             var callbackFields = new Dictionary<int, (int Argument, int Store, int Parameter, bool Optional)>();
             var presentCallbackFields = new HashSet<int>();
             var constructorRecordFields = new Dictionary<int, int>();
@@ -1103,6 +1104,30 @@ internal sealed partial class MlirPlainClasses
                             };
                             if (storage == null)
                             {
+                                if (klass.third == 0 && get_type(get_field(member, c).type, c) is
+                                    { kind: TypeKind.Array, element: not 0 } declaredArray &&
+                                    ConstructorFieldWrites(name).ToArray() is [int arrayWrite] &&
+                                    constructorStatements.Length != 0 &&
+                                    Parent(arrayWrite) == constructorStatements[0] &&
+                                    N(arrayWrite).right is int arrayLiteral and not 0 &&
+                                    N(arrayLiteral) is { kind: NodeKind.Array, left: 0, right: 0,
+                                        third: 0, fourth: 0, children: 0, constant: false } &&
+                                    incoming[arrayLiteral] == 1 && Parent(arrayLiteral) == arrayWrite)
+                                {
+                                    string arrayStorage = get_type(declaredArray.element, c).kind switch
+                                    {
+                                        TypeKind.Number => MlirCapturePlan.NumericArrayStorage,
+                                        TypeKind.String => MlirCapturePlan.StringArrayStorage,
+                                        _ => null
+                                    };
+                                    if (arrayStorage != null)
+                                    {
+                                        fields[name] = field with { Storage = arrayStorage };
+                                        constructorArrayStores.Add(arrayWrite);
+                                        ordinaryArrayLiterals.Add((arrayLiteral, arrayStorage));
+                                        continue;
+                                    }
+                                }
                                 foreach (int candidate in ConstructorFieldWrites(name))
                                 {
                                     if (FindClassListAttachment(candidate, name) is not {} attachment) continue;
@@ -2275,7 +2300,8 @@ internal sealed partial class MlirPlainClasses
                     var value = N(write.right);
                     if (value.type == 0 && value.kind is not (NodeKind.Null or NodeKind.Undefined)) return false;
                     var kind = value.type == 0 ? default : get_type(value.type, c).kind;
-                    bool fits = field.ArraySlot != 0 || PayloadArray(field) ||
+                    bool fits = constructorArrayStores.Contains(writeId) && value.kind == NodeKind.Array ||
+                        field.ArraySlot != 0 || PayloadArray(field) ||
                         (field.Nested != null
                         ? field.Storage == NestedRecordField && MlirCapturePlan.IsExplicitUndefined(write.right, c) ||
                             AcceptPayloadInput(write.right, field.Nested)
