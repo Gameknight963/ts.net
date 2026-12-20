@@ -658,8 +658,8 @@ internal sealed partial class MlirPlainClasses
             // A generic declaration has T in its field and constructor types.
             // A closed set of constructions can instead provide one concrete
             // instance layout without changing the runtime class identity.
-            int closedScalarInstanceType = ClosedScalarInstanceType();
-            int ClosedScalarInstanceType()
+            int closedInstanceType = ClosedInstanceType();
+            int ClosedInstanceType()
             {
                 if (returningFactory != 0 || classSites.Count != 1 || nominal || hasEval ||
                     klass.fourth == 0 || N(klass.fourth).type == 0) return 0;
@@ -680,11 +680,17 @@ internal sealed partial class MlirPlainClasses
                 for (int member = declared.fields; member != 0; member = get_field(member, c).next)
                 {
                     var field = get_field(member, c);
-                    if (get_type(field.type, c).kind != TypeKind.Any) continue;
                     int replacement = CompilerFunctions.field(witness, field.name, c);
                     if (replacement == 0) continue;
-                    if (get_type(get_field(replacement, c).type, c).kind is
+                    var originalType = get_type(field.type, c);
+                    var replacementType = get_type(get_field(replacement, c).type, c);
+                    if (originalType.kind == TypeKind.Any && replacementType.kind is
                         TypeKind.Number or TypeKind.Boolean or TypeKind.String) return witness;
+                    if (originalType is { kind: TypeKind.Array, element: not 0 } &&
+                        get_type(originalType.element, c).kind == TypeKind.Any &&
+                        replacementType is { kind: TypeKind.Array, element: not 0 } &&
+                        get_type(replacementType.element, c).kind is TypeKind.Number or TypeKind.String)
+                        return witness;
                 }
                 return 0;
             }
@@ -740,6 +746,7 @@ internal sealed partial class MlirPlainClasses
             var initialBrands = new HashSet<int>();
             var uninitializedFields = new HashSet<int>();
             var arrayFields = new List<Field>();
+            var ordinaryArrayLiterals = new List<(int Literal, string Storage)>();
             var callbackFields = new Dictionary<int, (int Argument, int Store, int Parameter, bool Optional)>();
             var presentCallbackFields = new HashSet<int>();
             var constructorRecordFields = new Dictionary<int, int>();
@@ -903,6 +910,29 @@ internal sealed partial class MlirPlainClasses
                     arrayFields.Add(arrayField);
                     continue;
                 }
+                if (!beforeRegExp && !ownedArrayLayoutsOnly && !hasEval &&
+                    initializer is { kind: NodeKind.Array, left: 0, right: 0, third: 0, fourth: 0, children: 0 } &&
+                    incoming[field.right] == 1 && Parent(field.right) == fieldId && IsFieldName(field.name))
+                {
+                    int member = CompilerFunctions.field(closedInstanceType != 0
+                        ? closedInstanceType : N(klass.fourth).type, field.name, c);
+                    if (member != 0 && get_type(get_field(member, c).type, c) is
+                        { kind: TypeKind.Array, element: not 0 } arrayType)
+                    {
+                        string arrayStorage = get_type(arrayType.element, c).kind switch
+                        {
+                            TypeKind.Number => MlirCapturePlan.NumericArrayStorage,
+                            TypeKind.String => MlirCapturePlan.StringArrayStorage,
+                            _ => null
+                        };
+                        if (arrayStorage != null)
+                        {
+                            if (!fields.TryAdd(field.name, new(field.name, field.right, arrayStorage))) return;
+                            ordinaryArrayLiterals.Add((field.right, arrayStorage));
+                            continue;
+                        }
+                    }
+                }
                 if (!beforeRegExp && !ownedArrayLayoutsOnly && !hasEval && EmptyRecordListLiteral(initializer) &&
                     incoming[field.right] == 1 && Parent(field.right) == fieldId && IsDeclaredRecordList(field.name))
                 {
@@ -1010,7 +1040,7 @@ internal sealed partial class MlirPlainClasses
                 }
                 TypeKind? ClosedCopyKind(int symbol)
                 {
-                    if (closedScalarInstanceType == 0 || names[symbol].Count() != 1 ||
+                    if (closedInstanceType == 0 || names[symbol].Count() != 1 ||
                         captures.Captured.Contains(symbol)) return null;
                     int reference = names[symbol].Single();
                     int useId = Parent(reference);
@@ -1019,7 +1049,7 @@ internal sealed partial class MlirPlainClasses
                         N(assignment.left) is not { kind: NodeKind.Property, left: not 0 } target ||
                         N(target.left) is not { kind: NodeKind.ResolveThis, constant: false } receiver ||
                         !IsName(receiver.left, thisSymbol)) return null;
-                    int member = CompilerFunctions.field(closedScalarInstanceType, target.name, c);
+                    int member = CompilerFunctions.field(closedInstanceType, target.name, c);
                     if (member == 0) return null;
                     TypeKind kind = get_type(get_field(member, c).type, c).kind;
                     return kind is TypeKind.Number or TypeKind.Boolean or TypeKind.String ? kind : null;
@@ -1064,8 +1094,8 @@ internal sealed partial class MlirPlainClasses
                         string storage = field.Storage;
                         if (uninitializedFields.Remove(name))
                         {
-                            int member = CompilerFunctions.field(closedScalarInstanceType != 0
-                                ? closedScalarInstanceType : N(klass.fourth).type, name, c);
+                            int member = CompilerFunctions.field(closedInstanceType != 0
+                                ? closedInstanceType : N(klass.fourth).type, name, c);
                             if (member == 0) return;
                             storage = get_type(get_field(member, c).type, c).kind switch
                             {
@@ -2269,14 +2299,17 @@ internal sealed partial class MlirPlainClasses
                     if (field.Nested != null) payloadUses.Enqueue((writeId, field.Nested));
                     return writes.TryAdd(writeId, field);
                 }
-                if (ExternalRecord(field) && (write.kind != NodeKind.Property || write.left != propertyId)) return false;
+                if (ExternalRecord(field) && (write.kind != NodeKind.Property || write.left != propertyId))
+                    return false;
                 if (field.Nested != null)
                 {
                     payloadUses.Enqueue((propertyId, field.Nested));
                     if (field.Storage == NestedRecordField) nullablePayloadReads.Add(propertyId);
                 }
                 else if (field.Storage != MlirCapturePlan.RegExpStorage &&
-                    !ReadOnlyUse(propertyId, c, captures.Parents, stopAtOuterProperty: field.ArraySlot != 0 || PayloadArray(field))) return false;
+                    !ReadOnlyUse(propertyId, c, captures.Parents, stopAtOuterProperty: field.ArraySlot != 0 ||
+                        PayloadArray(field) || field.Storage is MlirCapturePlan.NumericArrayStorage or
+                            MlirCapturePlan.StringArrayStorage)) return false;
                 if (reads.TryAdd(propertyId, field)) return true;
                 bool sameRead = reads.TryGetValue(propertyId, out var existingRead) && ReferenceEquals(existingRead, field);
                 return ExternalRecord(field) && sameRead;
@@ -3514,7 +3547,8 @@ internal sealed partial class MlirPlainClasses
                 .Concat(writes.Values.Select(field => field.Name)).ToHashSet();
             var constantFields = fields.Values.Where(field => field.Nested == null && field.RowLayout == null && field.FactoryParameter == 0 &&
                 (!nominal || !linked.Fields.ContainsKey((nominalSymbol, field.Name))) &&
-                field.ArraySlot == 0 && N(field.Initializer).kind != NodeKind.Undefined && !writtenFields.Contains(field.Name))
+                field.ArraySlot == 0 && field.Storage is "f64" or "i1" or "!tsnet.string" &&
+                N(field.Initializer).kind != NodeKind.Undefined && !writtenFields.Contains(field.Name))
                 .ToHashSet();
             Field[] layout = fields.Values.Where(field => !constantFields.Contains(field)).ToArray();
             if (arrayCallbackFields.Values.Any(targets => !arrayCallbackCalls.ContainsValue(targets))) return;
@@ -3778,6 +3812,9 @@ internal sealed partial class MlirPlainClasses
             foreach (var (read, getter) in getterReads) InstanceGetterReads.Add(read, getter);
             foreach (var (callbackCall, targets) in arrayCallbackCalls) ArrayCallbackCalls.Add(callbackCall, targets);
             foreach (var (slot, field) in checkedArrays) ArrayFields.Add(slot, field);
+            foreach (var (literal, storage) in ordinaryArrayLiterals)
+                if (storage == MlirCapturePlan.NumericArrayStorage) captures.NumericArrayLiterals.Add(literal);
+                else captures.StringArrayLiterals.Add(literal);
             captures.TypedCallbackTargets.UnionWith(callbackTargets);
             captures.VoidCallbackTargets.UnionWith(voidCallbackTargets);
             foreach (var (callbackCall, signature) in callbackCalls) captures.TypedCallbackCalls.Add(callbackCall, signature);

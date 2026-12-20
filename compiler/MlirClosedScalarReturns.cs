@@ -210,6 +210,20 @@ internal sealed partial class MlirCapturePlan
                     !PlainClasses.RecordChoiceReads.ContainsKey(id) &&
                     !PlainClasses.RecordVariantReads.ContainsKey(id) &&
                     !PlainClasses.ConstantFieldReads.ContainsKey(id) => RecordScalarStorage(field),
+                NodeKind.Index => IndexedArrayResultStorage(result),
+                _ => null
+            };
+        }
+
+        string IndexedArrayResultStorage(Node index)
+        {
+            if (index.left == 0 || index.right == 0 || N(index.left).kind != NodeKind.Property ||
+                N(index.right).type == 0 || get_type(N(index.right).type, c).kind != TypeKind.Number ||
+                !PlainClasses.Reads.TryGetValue(index.left, out var field)) return null;
+            return PayloadFieldStorage(field) switch
+            {
+                NumericArrayStorage => "f64",
+                StringArrayStorage => "!tsnet.string",
                 _ => null
             };
         }

@@ -984,6 +984,7 @@ internal sealed partial class MlirFrontend
             var node = N(id);
             return owner.captures.NumericArrayConstructions.Contains(id) || owner.captures.NumericArrayLiterals.Contains(id) ||
                 owner.captures.ByteArrayToNumbers.Contains(id) ||
+                owner.captures.PlainClasses.Reads.GetValueOrDefault(id)?.Storage == NumericArrayStorage ||
                 node.kind == NodeKind.Name && owner.captures.TypedArrayBindings.GetValueOrDefault(node.symbol) == NumericArrayStorage;
         }
 
