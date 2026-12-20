@@ -46,6 +46,16 @@ internal sealed partial class MlirCapturePlan
 
     bool InDeadBranch(int id, Dictionary<int, bool> branches, Compiler c, int[] incoming)
     {
+        if (id == 0) return false;
+        // Closed constructor callback fallbacks also have a proved dead arm.
+        if (OmittedLogicalArms.Count != 0)
+            for (int child = id; child != 0;)
+            {
+                if (OmittedLogicalArms.Contains(child)) return true;
+                int parent = Parents.at(child);
+                if (parent == 0 || incoming[child] != 1 || incoming[parent] != 1) break;
+                child = parent;
+            }
         if (branches.Count == 0) return false;
         for (int parent = Parents.at(id); parent != 0; id = parent, parent = Parents.at(parent))
         {

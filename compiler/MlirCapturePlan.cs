@@ -188,7 +188,7 @@ internal sealed partial class MlirCapturePlan
         if (typedModuleStorage)
         {
             result.PlanLiteralBranches(c);
-            result.PlanConstructorGuards(c);
+            result.PlanClosedConstructorProofs(c);
             if (getterBranches != null)
                 foreach (var (statement, branch) in getterBranches)
                 {
@@ -215,7 +215,8 @@ internal sealed partial class MlirCapturePlan
             if (result.KnownBranches.Count != 0)
                 result.earlyBranches = new(result.KnownBranches);
         }
-        var branchIncoming = result.KnownBranches.Count == 0 ? null : MlirPlainClasses.RecordIncomingEdges(c);
+        var branchIncoming = result.KnownBranches.Count == 0 && result.OmittedLogicalArms.Count == 0
+            ? null : MlirPlainClasses.RecordIncomingEdges(c);
         // A loop's RHS can capture its TDZ binding even when the unused
         // iteration assignment disappears during suspension lowering. In that
         // case only the source-scope marker remains. It still needs a cell;
@@ -563,7 +564,7 @@ internal sealed partial class MlirCapturePlan
             if (result.PlainClasses.PendingScheduledRecordLists.Count != 0)
                 throw new MlirTypedRejectionException("Dynamic code is disabled. A record list capture requires a runtime lexical frame.");
         }
-        if (typedModuleStorage) result.ValidateConstructorGuards();
+        if (typedModuleStorage) result.ValidateClosedConstructorProofs();
         if (!result.Enabled) return result;
         // All declaration objects are created once per entry run. Even a direct
         // call must become an ordinary lookup if its binding can be replaced.

@@ -131,6 +131,7 @@ internal sealed partial class MlirPlainClasses
     internal readonly Dictionary<int, ArrayField> ArrayFields = [];
     internal readonly Dictionary<int, (int ClassSymbol, int GetterSymbol)> StaticGetterReads = [];
     internal readonly Dictionary<int, (int ClassSymbol, int MethodSymbol)> StaticMethodCalls = [];
+    internal readonly HashSet<int> ConstructorCallbackFallbacks = [];
     internal readonly Dictionary<int, int> StaticMethodAliasClasses = [];
     readonly Dictionary<int, int> staticMethodAliasCalls = [];
     internal bool HasClassCallSites => ClassMethodCalls.Count != 0 ||
@@ -992,6 +993,7 @@ internal sealed partial class MlirPlainClasses
             int constructorId = 0, argumentCount = 0, requiredArgumentCount = 0, constructorBody = 0, constructorReceiver = 0;
             CallbackRouting? routing = null;
             var assignments = new List<Assignment>();
+            var provedCallbackFallbacks = new HashSet<int>();
             var closedScalarParameters = new Dictionary<int, TypeKind>();
             var linkedConstructorWrites = new HashSet<int>();
             if (klass.right != 0)
@@ -1097,8 +1099,10 @@ internal sealed partial class MlirPlainClasses
                     foreach (var (name, argument, storage, store, parameter, optional) in copies)
                     {
                         if (storage != "!tsnet.clr_delegate") continue;
+                        int copiedRead = captures.ConstructorCallbackFallbacks.TryGetValue(N(store).right, out var fallback)
+                            ? fallback.ParameterRead : N(store).right;
                         if (!names[parameter].Where(read => routing?.Names.Contains(read) != true &&
-                            !captures.InDeadBranch(read, c, incoming)).SequenceEqual([N(store).right]) ||
+                            !captures.InDeadBranch(read, c, incoming)).SequenceEqual([copiedRead]) ||
                             captures.Captured.Contains(parameter) || captures.TypedCallbackBindings.ContainsKey(parameter) ||
                             !uninitializedFields.Remove(name) || !callbackFields.TryAdd(name, (argument, store, parameter, optional)))
                             return;
@@ -1187,12 +1191,22 @@ internal sealed partial class MlirPlainClasses
                     if (assignment.kind != NodeKind.Assign || !HasOp(assignment, "=") || assignment.left == 0 || assignment.right == 0)
                         return false;
                     var left = N(assignment.left);
-                    var right = N(assignment.right);
+                    int copiedRead = assignment.right;
+                    bool fallback = captures.ConstructorCallbackFallbacks.TryGetValue(assignment.right, out var candidate);
+                    if (fallback)
+                    {
+                        if (candidate.Declaration != id || candidate.Store != expression.left ||
+                            candidate.FieldName != left.name) return false;
+                        copiedRead = candidate.ParameterRead;
+                    }
+                    var right = N(copiedRead);
                     if (left.kind != NodeKind.Property || left.left == 0 || left.right != 0 || left.fourth != 0 ||
                         !fields.ContainsKey(left.name) || right.kind != NodeKind.Name ||
                         !parameters.TryGetValue(right.symbol, out var parameter)) return false;
+                    if (fallback && (parameter.Storage != "!tsnet.clr_delegate" || parameter.Optional)) return false;
                     var resolve = N(left.left);
                     if (resolve.kind != NodeKind.ResolveThis || resolve.constant || !IsName(resolve.left, thisSymbol)) return false;
+                    if (fallback) provedCallbackFallbacks.Add(assignment.right);
                     copies.Add((left.name, parameter.Position, parameter.Storage, expression.left, right.symbol, parameter.Optional));
                     if (parameter.Storage.StartsWith("!tsnet.clr_class<", StringComparison.Ordinal))
                         linkedConstructorWrites.Add(expression.left);
@@ -1849,6 +1863,7 @@ internal sealed partial class MlirPlainClasses
 
             int RetainedOptionReference(int syntax)
             {
+                if (captures.ConstructorCallbackFallbacks.ContainsKey(syntax)) return 0;
                 var fallback = N(syntax);
                 return incoming[syntax] == 1 &&
                     fallback is { kind: NodeKind.Binary, left: not 0, right: not 0, third: 0, fourth: 0, children: 0 } &&
@@ -3743,6 +3758,7 @@ internal sealed partial class MlirPlainClasses
             }
             if (innerConstructorReferences.Length != 0 || names[inner.symbol].Any(captures.ConstructorGuardReads.Contains))
                 captures.Captured.Remove(inner.symbol);
+            ConstructorCallbackFallbacks.UnionWith(provedCallbackFallbacks);
             if (baseDefinition != null)
             {
                 int baseSymbol = N(baseDeclaration).symbol;

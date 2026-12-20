@@ -3109,7 +3109,9 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             !owner.captures.RegExpNullComparisons.ContainsKey(id) && !owner.captures.RegExpMissingCaptures.ContainsKey(id) &&
             !owner.captures.RegExpUndefinedComparisons.ContainsKey(id);
         Value Expression(int id, bool discardResult = false) =>
-            EagerBinary(N(id), id) ? BinaryExpression(id) : ExpressionCore(id, discardResult);
+            owner.captures.PlainClasses.ConstructorCallbackFallbacks.Contains(id)
+                ? Expression(N(id).left, discardResult)
+                : EagerBinary(N(id), id) ? BinaryExpression(id) : ExpressionCore(id, discardResult);
         Value BinaryExpression(int root)
         {
             var pending = new Stack<(Node Node, Value? Left, int MissingLiteral)>();
