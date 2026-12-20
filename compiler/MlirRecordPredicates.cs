@@ -172,7 +172,6 @@ internal sealed partial class MlirPlainClasses
                     "!tsnet.string" or "!tsnet.optional_string") ||
                 captures.PlainClasses.InstanceGetterReads.ContainsKey(id) ||
                 captures.PlainClasses.StaticGetterReads.ContainsKey(id) ||
-                captures.PlainClasses.ConstantFieldReads.ContainsKey(id) ||
                 captures.PlainClasses.RecordVariantReads.ContainsKey(id)) return false;
 
             borrowedReceivers.Add(resolved.left);
