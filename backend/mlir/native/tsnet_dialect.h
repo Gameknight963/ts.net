@@ -230,6 +230,13 @@ public:
     MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(NumericArrayType)
     static constexpr llvm::StringLiteral name = "tsnet.numeric_array";
 };
+class BitArrayType : public mlir::Type::TypeBase<BitArrayType, mlir::Type,
+    mlir::TypeStorage, mlir::MemRefElementTypeInterface::Trait> {
+public:
+    using Base::Base;
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(BitArrayType)
+    static constexpr llvm::StringLiteral name = "tsnet.bit_array";
+};
 class NumberStringArrayType : public mlir::Type::TypeBase<NumberStringArrayType, mlir::Type,
     mlir::TypeStorage, mlir::MemRefElementTypeInterface::Trait> {
 public:
