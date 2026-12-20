@@ -2507,6 +2507,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             if (ClosureMethod?.State.ContainsKey(node.symbol) == true || HasLocalArrowCellParameter(node.symbol) ||
                 HasLocalArrayReferenceParameter(node.symbol)) return;
             if (Captured(node.symbol) || owner.StaticBindingType(node.symbol) != null ||
+                owner.captures.PlainClasses.Instances.ContainsKey(node.symbol) ||
                 switchBindings.ContainsKey(node.symbol)) return;
             if (!slots.ContainsKey(node.symbol) || !initialized.Contains(node.symbol))
                 throw Error(node, "Binding is captured, global, uninitialized or used before its declaration");
@@ -2580,6 +2581,14 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             var binding = Binding(symbol);
             if (owner.captures.NumericArrayLocals.Contains(symbol) && (value.Type != "f64" || value.Addition != null))
                 throw RejectTyped(binding, "The numeric array local requires a numeric value");
+            if (owner.captures.PlainClasses.Instances.TryGetValue(symbol, out var record))
+            {
+                string recordType = owner.PlainClassType(record);
+                value = Convert(value, recordType, binding);
+                string operation = initialize ? "static_initialize" : "static_write";
+                Line($"\"tsnet.{operation}\"({value.Name}) {{slot = \"{symbol}\"}} : ({recordType}) -> ()");
+                return value;
+            }
             string type = owner.StorageType(binding); value = Convert(value, type, binding);
             if (owner.captures.FixedViewArrayBindings.ContainsKey(symbol))
             {

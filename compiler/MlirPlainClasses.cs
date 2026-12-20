@@ -693,6 +693,7 @@ internal sealed partial class MlirPlainClasses
             var rawPayloadSlots = new HashSet<int>();
             var payloadConstructorArguments = new Dictionary<int, Field[]>();
             var payloadUses = new Queue<(int Syntax, Field[] Layout)>();
+            var voidFunctions = new HashSet<int>();
             var retainedOptions = new Dictionary<int, RetainedOptions>();
             var assertions = new HashSet<int>();
             var emptyRecordAssertions = new HashSet<int>();
@@ -1209,7 +1210,6 @@ internal sealed partial class MlirPlainClasses
             }
             if (uninitializedFields.Count != 0) return;
             var privateMethods = new Dictionary<int, int>();
-            var voidFunctions = new HashSet<int>();
             var staticGetters = new Dictionary<int, int>();
             var gettersRequiringErasure = new HashSet<int>();
             var staticMethods = new Dictionary<int, int>();
@@ -1798,7 +1798,7 @@ internal sealed partial class MlirPlainClasses
                 }
                 return true;
             }
-            bool BindPayload(int declarationId, Field[] layout, int budget)
+            bool BindPayload(int declarationId, Field[] layout, int budget, int reference = 0)
             {
                 var source = N(declarationId);
                 if (payloadBindings.TryGetValue(source.symbol, out var existing))
@@ -1814,6 +1814,18 @@ internal sealed partial class MlirPlainClasses
                     payloadBindings.Add(source.symbol, (declarations[source.symbol].Single().Value, constructorLayout));
                     return true;
                 }
+                if (reference != 0 && captures.Declarations.TryGetValue(declarationId, out var parameterBinding) &&
+                    parameterBinding.IsParameter)
+                {
+                    int owner = CallbackOwner(reference, c, captures);
+                    if (owner == 0) return false;
+                    var function = N(owner);
+                    int position = Array.IndexOf(List(function.children).ToArray(), declarationId);
+                    if (position < 0 || function.symbol == 0 ||
+                        OrdinaryCallSites(c, captures, function.symbol, function, names, incoming) is not {} sites)
+                        return false;
+                    return BindPayloadParameter(layout, sites, position);
+                }
                 if (source.kind != NodeKind.Variable || source.left == 0 || source.fourth != 0 ||
                     !captures.Declarations.TryGetValue(declarationId, out var lexical) ||
                     lexical.IsVar || lexical.IsParameter || !Binding(declarationId) && !LocalConstant(declarationId) ||
@@ -1822,13 +1834,32 @@ internal sealed partial class MlirPlainClasses
                 if (nullablePayloadReads.Contains(source.left) || N(source.left) is { kind: NodeKind.Name } alias &&
                     nullablePayloadBindings.Contains(alias.symbol))
                     nullablePayloadBindings.Add(source.symbol);
-                foreach (int use in names[source.symbol]) payloadUses.Enqueue((use, layout));
+                foreach (int use in names[source.symbol])
+                {
+                    int parent = Parent(use);
+                    if (parent != 0 && N(parent) is { kind: NodeKind.Assign, left: var target, right: not 0 } assignment &&
+                        target == use)
+                    {
+                        int statement = Parent(parent);
+                        if (lexical.Scope != 0 || !HasOp(assignment, "=") || incoming[use] != 1 ||
+                            incoming[assignment.right] != 1 || statement == 0 ||
+                            N(statement) is not { kind: NodeKind.Expression, left: var expression } ||
+                            expression != parent || !AcceptPayloadInput(assignment.right, layout, budget - 1))
+                            return false;
+                        continue;
+                    }
+                    payloadUses.Enqueue((use, layout));
+                }
                 return AcceptPayloadInput(source.left, layout, budget - 1);
             }
             bool BindPayloadArgument(int syntax, Field[] layout, RootCallSites sites, int callIndex)
             {
                 int position = Array.IndexOf(sites.Arguments[callIndex], syntax);
                 if (position < 0 || incoming[syntax] != 1) return false;
+                return BindPayloadParameter(layout, sites, position);
+            }
+            bool BindPayloadParameter(Field[] layout, RootCallSites sites, int position)
+            {
                 int parameterId = List(sites.Function.children).ElementAt(position);
                 var parameter = N(parameterId);
                 if (payloadBindings.TryGetValue(parameter.symbol, out var existing))
@@ -1975,7 +2006,7 @@ internal sealed partial class MlirPlainClasses
                 if (value.kind == NodeKind.Name)
                 {
                     var binding = declarations[value.symbol];
-                    return binding.Count() == 1 && BindPayload(binding.Single().Key, expected, budget);
+                    return binding.Count() == 1 && BindPayload(binding.Single().Key, expected, budget, syntax);
                 }
                 if (value.kind == NodeKind.Call && PayloadFactory(syntax, out var sites, out int result))
                 {

@@ -12,4 +12,7 @@ class Parser {
 const first = new Parser();
 defaults = { verbose: true };
 const second = new Parser();
-console.log(first.mode(), second.mode());
+function changeDefaults(newDefaults: Options): void { defaults = newDefaults; }
+changeDefaults({ verbose: false });
+const third = new Parser();
+console.log(first.mode(), second.mode(), third.mode());
