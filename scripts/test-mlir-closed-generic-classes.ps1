@@ -157,6 +157,48 @@ try {
             throw "A generic array fallback was accepted: $name"
         }
     }
+    foreach ($name in @('mlir-typed-defined-constructor-fields',
+        'mlir-typed-defined-constructor-fields-fallback',
+        'mlir-typed-defined-constructor-fields-initializer',
+        'mlir-typed-defined-constructor-fields-missing-write')) {
+        $source = "tests/$name.ts"
+        $directory = Join-Path $scratch $name
+        [IO.Directory]::CreateDirectory($directory) | Out-Null
+        Copy-Item 'compiler/bin/Release/net10.0/Tsnet.Runtime.dll' $directory
+        tsc.cmd $source --strict --target ES2022 --module commonjs --outDir "$directory/node"
+        if ($LASTEXITCODE) { throw "TypeScript check failed: $name" }
+        $expected = (& node "$directory/node/$name.js") -join "`n"
+        if ($LASTEXITCODE) { throw "Node failed: $name" }
+        dotnet $compiler --emit-mlir "$directory/default.mlir" $source "$directory/default.dll"
+        if ($LASTEXITCODE) { throw "Default compilation failed: $name" }
+        $actual = (& dotnet exec --runtimeconfig $config "$directory/default.dll") -join "`n"
+        if ($LASTEXITCODE -or $actual -cne $expected) { throw "Default output differs from Node: $name" }
+        $ErrorActionPreference = 'Continue'
+        dotnet $compiler --no-dynamic --emit-mlir "$directory/typed.mlir" $source "$directory/typed.dll" 2> "$directory/rejection.txt"
+        $ErrorActionPreference = 'Stop'
+        if ($name.EndsWith('-initializer') -or $name.EndsWith('-missing-write')) {
+            if (-not $LASTEXITCODE) { throw 'An unproved constructor field was accepted' }
+            continue
+        }
+        if ($LASTEXITCODE) { throw 'A defined constructor field was rejected' }
+        $ir = [IO.File]::ReadAllText("$directory/typed.mlir")
+        $fieldStorage = if ($name.EndsWith('-fallback')) {
+            '"\63\6F\75\6E\74" = !tsnet.number'
+        } else {
+            '"\63\6F\75\6E\74" = f64'
+        }
+        if ($ir -cne [IO.File]::ReadAllText("$directory/default.mlir") -or
+            -not $ir.Contains($fieldStorage) -or
+            $ir -match 'func.call @__tsnet_resolve_this\(|func.call @__tsnet_create_class\(') {
+            throw 'A defined constructor field did not use the same plain storage in both modes'
+        }
+        $actual = (& dotnet exec --runtimeconfig $config "$directory/typed.dll") -join "`n"
+        if ($LASTEXITCODE -or $actual -cne $expected) { throw 'Typed constructor field differs from Node' }
+        dotnet $compiler --no-dynamic --no-optimize $source "$directory/unoptimized.dll"
+        if ($LASTEXITCODE) { throw 'Unoptimized constructor field compilation failed' }
+        $actual = (& dotnet exec --runtimeconfig $config "$directory/unoptimized.dll") -join "`n"
+        if ($LASTEXITCODE -or $actual -cne $expected) { throw 'Unoptimized constructor field differs from Node' }
+    }
     $global:LASTEXITCODE = 0
 } finally {
     $tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd([IO.Path]::DirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar

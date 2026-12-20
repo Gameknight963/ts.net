@@ -1152,7 +1152,8 @@ internal sealed partial class MlirPlainClasses
                             }
                         }
                         if (field.Nested == null)
-                            fields[name] = field with { Storage = OptionalClassScalar(storage) };
+                            fields[name] = field with { Storage = DefinedConstructorScalar(name, storage)
+                                ? storage : OptionalClassScalar(storage) };
                     }
                     constructorBody = constructor.symbol;
                     constructorReceiver = thisSymbol;
@@ -1196,6 +1197,36 @@ internal sealed partial class MlirPlainClasses
                             !IsName(receiver.left, thisSymbol)) continue;
                         yield return expression.left;
                     }
+                }
+
+                bool DefinedConstructorScalar(int name, string storage)
+                {
+                    if (klass.third != 0 || storage != "f64" ||
+                        List(fieldBody.children).Any(id => N(id).right != 0 &&
+                            !Marker(N(id).right, "undefined")) ||
+                        ConstructorFieldWrites(name).ToArray() is not [int write]) return false;
+                    int position = Array.IndexOf(constructorStatements, Parent(write));
+                    int valueId = N(write).right;
+                    if (position < 0 || valueId == 0) return false;
+                    if (!scalar_class_literal(valueId, TypeKind.Number, c)) return false;
+                    return constructorStatements.Take(position).All(statement =>
+                    {
+                        var expression = N(statement);
+                        if (expression.kind != NodeKind.Expression || expression.left == 0) return false;
+                        var assignment = N(expression.left);
+                        if (!MlirCapturePlan.PlainAssignment(assignment, c) || !HasOp(assignment, "=") ||
+                            assignment.right == 0 || assignment.left == 0 ||
+                            N(assignment.left) is not { kind: NodeKind.Property, left: not 0,
+                                right: 0, third: 0, fourth: 0, children: 0 } target ||
+                            target.name == name || !fields.ContainsKey(target.name) ||
+                            N(target.left) is not { kind: NodeKind.ResolveThis, constant: false } receiver ||
+                            !IsName(receiver.left, thisSymbol)) return false;
+                        var rhs = N(assignment.right);
+                        if (rhs is { kind: NodeKind.Array, left: 0, right: 0, third: 0,
+                            fourth: 0, children: 0 }) return true;
+                        return rhs.type != 0 && scalar_class_literal(assignment.right,
+                            get_type(rhs.type, c).kind, c);
+                    });
                 }
 
                 (Field[] Layout, int Write) ConstructorRecordField(int name, int declaredType)
