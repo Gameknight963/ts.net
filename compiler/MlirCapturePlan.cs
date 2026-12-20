@@ -428,6 +428,11 @@ internal sealed partial class MlirCapturePlan
             if (result.PlainClasses.HasClassArrayMethods ||
                 result.PlainClasses.FixedFunctionFieldReferences.Keys.Any(symbol => HasStringArrayElements(result.RootFunctions[symbol], c)))
                 result.PlanTypedArrays(c);
+            if (result.PlainClasses.ArrayReplacementParameters.Any(parameter =>
+                result.TypedArrayBindings.GetValueOrDefault(parameter.Key) != parameter.Value))
+                throw new MlirTypedRejectionException("Dynamic code is disabled. A class array replacement needs a proven parameter storage.");
+            if (result.PlainClasses.ArrayLengthParameters.Any(symbol => !result.TypedArrayBindings.ContainsKey(symbol)))
+                throw new MlirTypedRejectionException("Dynamic code is disabled. A class field length needs a proven array parameter.");
             result.PlanClosedScalarReturns(c, earlyStringJoins: true);
             result.PlainClasses.SelectFunctionConstructors(c, result);
             result.PlainClasses.SelectPrototypeRecords(c, result);

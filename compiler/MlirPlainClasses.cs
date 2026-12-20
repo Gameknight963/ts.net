@@ -120,6 +120,9 @@ internal sealed partial class MlirPlainClasses
     internal readonly Dictionary<int, int[]> FixedFunctionFieldReferences = [];
     internal readonly Dictionary<int, Node[]> ArrayCallbackCalls = [];
     internal readonly Dictionary<int, Node> FixedCallbackCalls = [];
+    internal readonly Dictionary<int, string> ArrayReplacementParameters = [];
+    internal readonly HashSet<int> ArrayReplacementReads = [];
+    internal readonly HashSet<int> ArrayLengthParameters = [];
     internal readonly Dictionary<int, ArrayField> ArrayFields = [];
     internal readonly Dictionary<int, (int ClassSymbol, int GetterSymbol)> StaticGetterReads = [];
     internal readonly Dictionary<int, (int ClassSymbol, int MethodSymbol)> StaticMethodCalls = [];
@@ -748,6 +751,9 @@ internal sealed partial class MlirPlainClasses
             var uninitializedFields = new HashSet<int>();
             var arrayFields = new List<Field>();
             var ordinaryArrayLiterals = new List<(int Literal, string Storage)>();
+            var arrayReplacementParameters = new Dictionary<int, string>();
+            var arrayReplacementReads = new HashSet<int>();
+            var arrayLengthParameters = new HashSet<int>();
             var constructorArrayStores = new HashSet<int>();
             var callbackFields = new Dictionary<int, (int Argument, int Store, int Parameter, bool Optional)>();
             var presentCallbackFields = new HashSet<int>();
@@ -2344,14 +2350,34 @@ internal sealed partial class MlirPlainClasses
                     var value = N(write.right);
                     if (value.type == 0 && value.kind is not (NodeKind.Null or NodeKind.Undefined)) return false;
                     var kind = value.type == 0 ? default : get_type(value.type, c).kind;
+                    TypeKind arrayElement = kind == TypeKind.Array && get_type(value.type, c).element != 0
+                        ? get_type(get_type(value.type, c).element, c).kind : default;
+                    bool typedParameterLength = field.Storage == "f64" && kind == TypeKind.Number &&
+                        value is { kind: NodeKind.Property, left: not 0, right: 0, third: 0, fourth: 0, children: 0 } &&
+                        is_text(value.name, "length", c) && N(value.left) is { kind: NodeKind.Name } lengthSource &&
+                        declarations[lengthSource.symbol].Count() == 1 &&
+                        declarations[lengthSource.symbol].Single().Value.IsParameter && lengthSource.type != 0 &&
+                        get_type(lengthSource.type, c).kind == TypeKind.Array;
+                    bool arrayParameterReplacement = field.Storage is
+                            MlirCapturePlan.NumericArrayStorage or MlirCapturePlan.StringArrayStorage &&
+                        value is { kind: NodeKind.Name, type: not 0 } && kind == TypeKind.Array &&
+                        get_type(value.type, c).element != 0 &&
+                        declarations[value.symbol].Count() == 1 &&
+                        declarations[value.symbol].Single().Value.IsParameter &&
+                        (arrayElement == TypeKind.Any ||
+                            arrayElement == TypeKind.Number && field.Storage == MlirCapturePlan.NumericArrayStorage ||
+                            arrayElement == TypeKind.String && field.Storage == MlirCapturePlan.StringArrayStorage) &&
+                        (!arrayReplacementParameters.TryGetValue(value.symbol, out string existingArrayStorage) ||
+                            existingArrayStorage == field.Storage);
                     bool fits = constructorArrayStores.Contains(writeId) && value.kind == NodeKind.Array ||
+                        arrayParameterReplacement ||
                         field.ArraySlot != 0 || PayloadArray(field) ||
                         (field.Nested != null
                         ? field.Storage == NestedRecordField && MlirCapturePlan.IsExplicitUndefined(write.right, c) ||
                             AcceptPayloadInput(write.right, field.Nested)
                         : field.Storage switch
                     {
-                        "f64" => kind == TypeKind.Number && hasDefinedNumber(write.right),
+                        "f64" => kind == TypeKind.Number && (hasDefinedNumber(write.right) || typedParameterLength),
                         "i1" => kind == TypeKind.Boolean && scalar_class_literal(write.right, kind, c),
                         "!tsnet.number" => kind == TypeKind.Number,
                         "!tsnet.optional_boolean" => kind == TypeKind.Boolean,
@@ -2367,6 +2393,12 @@ internal sealed partial class MlirPlainClasses
                     if (N(receiver).kind == NodeKind.Index) nullableIndices.Add(receiver);
                     if (ExternalRecord(field) && !IsDiscardedExpression(writeId, c, captures, incoming)) return false;
                     if (field.Nested != null) payloadUses.Enqueue((writeId, field.Nested));
+                    if (arrayParameterReplacement)
+                    {
+                        arrayReplacementParameters[value.symbol] = field.Storage;
+                        arrayReplacementReads.Add(write.right);
+                    }
+                    if (typedParameterLength) arrayLengthParameters.Add(N(value.left).symbol);
                     return writes.TryAdd(writeId, field);
                 }
                 if (ExternalRecord(field) && (write.kind != NodeKind.Property || write.left != propertyId))
@@ -3889,6 +3921,11 @@ internal sealed partial class MlirPlainClasses
             captures.VoidCallbackTargets.UnionWith(voidCallbackTargets);
             foreach (var (callbackCall, signature) in callbackCalls) captures.TypedCallbackCalls.Add(callbackCall, signature);
             foreach (var (callbackCall, target) in fixedCallbackCalls) FixedCallbackCalls.Add(callbackCall, target);
+            foreach (var (symbol, storage) in arrayReplacementParameters)
+                if (!ArrayReplacementParameters.TryAdd(symbol, storage) && ArrayReplacementParameters[symbol] != storage)
+                    throw new MlirTypedRejectionException("Dynamic code is disabled. An array parameter needs one class field storage.");
+            ArrayReplacementReads.UnionWith(arrayReplacementReads);
+            ArrayLengthParameters.UnionWith(arrayLengthParameters);
             foreach (var (parameter, signature) in callbackParameters) captures.TypedCallbackBindings.Add(parameter, signature);
             foreach (var (value, signature) in missingCallbackValues)
                 captures.ProjectedCallbackOptionValues.Add(value, (signature, default));

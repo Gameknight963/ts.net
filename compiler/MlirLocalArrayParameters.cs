@@ -209,7 +209,8 @@ internal sealed partial class MlirCapturePlan
                 PlainClasses.LocalInstances.ContainsKey(symbol) || PlainClasses.Lists.ContainsKey(symbol) ||
                 LocalArrowCells.ContainsKey(symbol) ||
                 !names[symbol].All(read => incoming[read] == 1 &&
-                    (allowNumericAliases && element == TypeKind.Number && CaptureAlias(read) ||
+                    (PlainClasses.ArrayReplacementReads.Contains(read) ||
+                        allowNumericAliases && element == TypeKind.Number && CaptureAlias(read) ||
                         MlirPlainClasses.ReadOnlyUse(read, c, Parents, stopAtOuterProperty: true)))) continue;
             var literals = new HashSet<int>();
             var forwarded = new HashSet<int>();
@@ -294,6 +295,8 @@ internal sealed partial class MlirCapturePlan
         }
         TypeKind Element(int id)
         {
+            if (PlainClasses.ArrayReplacementParameters.TryGetValue(N(id).symbol, out string replacement))
+                return replacement == NumericArrayStorage ? TypeKind.Number : TypeKind.String;
             var element = LocalArrayElement(id, c);
             return inferStrings && element == TypeKind.Any && get_type(N(id).type, c) is
                 { kind: TypeKind.Array, element: not 0 } ? TypeKind.String : element;
