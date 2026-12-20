@@ -150,7 +150,9 @@ internal sealed partial class MlirPlainClasses
     }
 
     static bool SameField(Field field, Field other) =>
-        field.Name == other.Name && field.Storage == other.Storage && field.MethodSymbol == other.MethodSymbol &&
+        field.Name == other.Name && field.Storage == other.Storage &&
+        (field.RawStringArraySlot?.Selected == true) == (other.RawStringArraySlot?.Selected == true) &&
+        field.MethodSymbol == other.MethodSymbol &&
         field.CallbackSignatureType == other.CallbackSignatureType &&
         (field.CallbackSignatureType != 0 || field.CallbackSignature.symbol == other.CallbackSignature.symbol) &&
         field.StoredClosure == other.StoredClosure && field.ArraySlot == other.ArraySlot &&

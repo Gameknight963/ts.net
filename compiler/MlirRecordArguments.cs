@@ -3525,6 +3525,8 @@ internal sealed partial class MlirPlainClasses
                         ? fieldsFromSource.Select(source => layout.First(field => field.Name == source.Name)).ToArray()
                         : fieldsFromSource);
             layout = SelectDenseStringListFields(layout);
+            layout = layout.Select(field => field.Storage == MlirCapturePlan.StringArrayStorage
+                ? field with { RawStringArraySlot = new RawStringArrayStorageChoice() } : field).ToArray();
             layouts.Add(root, layout);
             Field[] SelectDenseStringListFields(Field[] fields)
             {
@@ -4130,6 +4132,75 @@ internal sealed partial class MlirPlainClasses
         if (ClosureRecordSnapshots.Values.Any(symbol => !bindings.TryGetValue(symbol, out var binding) || !HasLayout(binding)))
             throw new MlirTypedRejectionException("Dynamic code is disabled. A returned object's record field needs a proven typed layout.");
 
+        // The field slot is assigned before enclosing record layouts are built.
+        // Selecting it here changes their CLR field type without rewriting
+        // previously planned nested layouts or spread sources.
+        var rawStringRecordMaps = new Dictionary<int, RecordMap>();
+        foreach (var (call, result) in fieldMaps)
+        {
+            if (!recursiveUses.TryGetValue(call, out var use) || !valid.TryGetValue(use.Elements, out var root) ||
+                !layouts.TryGetValue(root, out var layout)) continue;
+            layoutComponents ??= valid.ToLookup(entry => entry.Value, entry => entry.Key);
+            var component = layoutComponents[root].ToArray();
+            if (fieldMaps.Count(entry => valid.GetValueOrDefault(entry.Value.Output) == root) != 1 ||
+                component.Any(binding => binding.ComputedReads.Count != 0 || binding.ComputedAssignments.Count != 0 ||
+                    binding.Patterns.Count != 0 || binding.StoredInTuple || binding.HasOtherValueInput ||
+                    binding.Deletes.Count != 0 || binding.Assignments.Count != 0 ||
+                    binding.ReceiverAssertions.Count != 0 || binding.ScalarShortCircuits.Count != 0 ||
+                    copiedInputs[binding].Any()) ||
+                recursiveUses.Any(entry => valid.GetValueOrDefault(entry.Value.Elements) == root &&
+                    (fieldPredicates.ContainsKey(entry.Key) || fieldFilters.ContainsKey(entry.Key))))
+                continue;
+            var denseFields = DenseRecordStringFields(root, layout, requireDenseRows: false)
+                .Select(field => field.Name).ToHashSet();
+            if (denseFields.Count == 0 || PlanRecordMap(call, c, captures, names, declarations, incoming,
+                    null, layout, denseFields) is not {} map || map.StringFieldMaps is not { Count: 1 } fieldMapsInMap ||
+                map.Initializers == null || map.RecordReads == null || !SameFieldLayout(layout, map.Fields))
+                continue;
+            int nestedMap = fieldMapsInMap.Keys.Single();
+            int fieldName = map.Fields.FirstOrDefault(field => field.Initializer == nestedMap)?.Name ?? 0;
+            var slot = layout.FirstOrDefault(field => field.Name == fieldName)?.RawStringArraySlot;
+            if (slot == null || !denseFields.Contains(fieldName) ||
+                layout.First(field => field.Name == fieldName) is not
+                    { PayloadSlot: 0, ArraySlot: 0, Optional: false, OwnKeyFlag: 0, Alternative: null } ||
+                names[map.CellParameter].Any(reference => ReturnOwner(reference) != map.FunctionId) ||
+                map.Initializers.LastOrDefault(step => step.Field?.Name == fieldName ||
+                    step.SpreadFields?.Any(field => field.Name == fieldName) == true).Field?.Initializer != nestedMap ||
+                !map.RecordReads.TryGetValue(fieldMapsInMap[nestedMap], out var sourceField) ||
+                sourceField.Name != fieldName ||
+                component.Any(binding => binding.Reads.Any(read => RecordReadName(N(read), c) == fieldName)))
+                continue;
+            var sources = component.SelectMany(binding => binding.Literals).ToArray();
+            if (sources.Length == 0 || sources.Any(source =>
+                    source.Value.Count(field => field.Name == fieldName) != 1 ||
+                    source.Value.First(field => field.Name == fieldName) is not { Initializer: not 0 } field ||
+                    StringArrayFieldLiteral(field.Initializer) != field.Initializer ||
+                    Nodes(N(field.Initializer).children).Any(item => N(item).kind != NodeKind.String)))
+                continue;
+            if (recordSpreads.Any(entry => valid.GetValueOrDefault(entry.Value.Owner) == root &&
+                    entry.Key != map.Element)) continue;
+
+            Field Slot(Field field) => field.Name == fieldName &&
+                field.Storage == MlirCapturePlan.StringArrayStorage
+                    ? field with { RawStringArraySlot = slot } : field;
+            Field[] SlotFields(Field[] fields) => fields?.Select(Slot).ToArray();
+            LiteralInitializer SlotInitializer(LiteralInitializer step) => step with
+            {
+                Field = step.Field == null ? null : Slot(step.Field),
+                SpreadFields = SlotFields(step.SpreadFields),
+                FieldsToCopy = SlotFields(step.FieldsToCopy)
+            };
+            rawStringRecordMaps.Add(call, map with
+            {
+                Fields = SlotFields(map.Fields),
+                Initializers = map.Initializers.Select(SlotInitializer).ToArray()
+            });
+            slot.Selected = true;
+            foreach (var source in sources) captures.RawStringArrayLiterals.Add(source.Value
+                .First(field => field.Name == fieldName).Initializer);
+            captures.RawStringArrayMaps.Add(N(nestedMap).children);
+        }
+
         foreach (var group in owners)
             if (group.All(HasLayout))
                 PublishRecordListOwner(group.First().List.Symbol, group.Key,
@@ -4296,6 +4367,8 @@ internal sealed partial class MlirPlainClasses
                     if (field.Storage == primitiveField && !captures.IsPackedPrimitive(field.Initializer, c))
                         PrimitiveRecordInputs.Add(field.Initializer);
                     if (storage == primitiveField) return field with { Storage = storage };
+                    if (target.RawStringArraySlot?.Selected == true)
+                        return field with { RawStringArraySlot = target.RawStringArraySlot };
                     if (storage == "f64" || OptionalCopyStorage(field.Storage) == storage ||
                         MlirCapturePlan.ViewStorageForArray(field.Storage) == storage)
                         return field with { Storage = storage };
@@ -4418,8 +4491,9 @@ internal sealed partial class MlirPlainClasses
                         if (layout.Any(field => field.Optional || field.OwnKeyFlag != 0 ||
                                 field.Storage is not ("!tsnet.number" or "!tsnet.optional_boolean" or "!tsnet.string" or
                                     MlirCapturePlan.StringArrayStorage)) ||
-                            PlanRecordMap(operation, c, captures, names, declarations, incoming, null, layout,
-                                denseStringFields) is not {} copy || !SameFieldLayout(layout, copy.Fields))
+                            (rawStringRecordMaps.GetValueOrDefault(operation) ??
+                             PlanRecordMap(operation, c, captures, names, declarations, incoming, null, layout,
+                                 denseStringFields)) is not {} copy || !SameFieldLayout(layout, copy.Fields))
                             throw new MlirTypedRejectionException("Dynamic code is disabled. A field map needs a complete record layout.");
                         PublishRecordMap(operation, copy, layout);
                         PublishFieldListResult(map, layout);

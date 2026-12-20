@@ -397,7 +397,11 @@ mlir::Type Dialect::parseType(mlir::DialectAsmParser &parser) const {
             auto type = mlir::dyn_cast<mlir::TypeAttr>(field.getValue());
             if (!type) return false;
             auto value = type.getValue();
-            return value.isF64() || value.isSignlessInteger(1) ||
+            auto array = mlir::dyn_cast<mlir::MemRefType>(value);
+            bool rawStrings = array && array.getRank() == 1 && array.isDynamicDim(0) &&
+                mlir::isa<StringType>(array.getElementType()) && array.getLayout().isIdentity() &&
+                !array.getMemorySpace();
+            return value.isF64() || value.isSignlessInteger(1) || rawStrings ||
                 mlir::isa<NumberType, StringType, OptionalBooleanType, OptionalStringType, ClrNumberResolverType,
                     RegExpType, RegExpArrayType, ClrDelegateType, ClrClassType, ClrRecordType, ClrRecordListType, ClrListType,
                     ClrRecordMapType, ClrNumericRecordMapType,

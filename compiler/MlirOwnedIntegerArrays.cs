@@ -111,7 +111,8 @@ internal sealed partial class MlirCapturePlan
     }
 
     internal string PayloadFieldStorage(MlirPlainClasses.Field field) =>
-        PayloadArrayViewStorage.GetValueOrDefault(field.PayloadSlot, field.Storage);
+        field.RawStringArraySlot?.Selected == true
+            ? RawStringArrayStorage : PayloadArrayViewStorage.GetValueOrDefault(field.PayloadSlot, field.Storage);
 
     internal string OwnedArrayValueStorage(int id, Compiler c)
     {

@@ -5,6 +5,11 @@ namespace Tsnet.Compiler;
 
 internal sealed partial class MlirPlainClasses
 {
+    internal sealed class RawStringArrayStorageChoice
+    {
+        internal bool Selected;
+    }
+
     internal readonly record struct PrototypeMethodComparison(int Class, int Prototype, int InstanceMethod,
         int Receiver, int Name, bool PrototypeFirst);
     readonly Dictionary<int, PrototypeMethodComparison> prototypeMethodCandidates = [];
@@ -15,7 +20,7 @@ internal sealed partial class MlirPlainClasses
     internal sealed record Field(int Name, int Initializer, string Storage, Field[] Nested = null, int FactoryParameter = 0,
         int MethodSymbol = 0, Node CallbackSignature = default, int StoredClosure = 0, Field[] RowLayout = null,
         bool SharedCell = false, int ArraySlot = 0, bool Optional = false, int PayloadSlot = 0, int RecordSnapshot = 0,
-        int OwnKeyFlag = 0, Field Alternative = null)
+        int OwnKeyFlag = 0, Field Alternative = null, RawStringArrayStorageChoice RawStringArraySlot = null)
     {
         internal int CallbackSignatureType { get; init; }
     }
