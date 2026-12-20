@@ -4482,6 +4482,14 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                             // initialization and receiver checks, at loop entry.
                             var length = NumericValue(Expression(induction.Limit), limit);
                             var bound = Instruction($"arith.fptosi {length.Name} : f64 to i32", "i32");
+                            if (induction.Offset != 0)
+                            {
+                                var offset = Integer(induction.Offset);
+                                var difference = Instruction($"arith.subi {bound.Name}, {offset.Name} : i32", "i32");
+                                var zero = Integer(0);
+                                var positive = Instruction($"arith.cmpi sgt, {difference.Name}, {zero.Name} : i32", "i1");
+                                bound = Instruction($"arith.select {positive.Name}, {difference.Name}, {zero.Name} : i32", "i32");
+                            }
                             EmitIntegerLoop(n, induction.Symbol, bound, check, body, increment, done, before);
                             emitted = true;
                         } else if (owner.stringLengthIntegerLoops.Contains(id) && initialized.Contains(limit.symbol)) {

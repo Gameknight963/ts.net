@@ -190,7 +190,38 @@ bool isArrayLength(Value bound, Value array) {
     return isIntrinsic(length, "__tsnet_uint8_array_length", 1) && length.getOperand(0) == array;
 }
 
+// An integer loop with bound max(0, bytes.length - K) can read counter + R
+// without a missing-value result when 0 <= R <= K. Keep this separate from
+// loopBound's plain-length proof, which only covers the counter itself.
+bool affineByteRead(func::CallOp read, DominanceInfo &dominance) {
+    Value index = read.getOperand(1);
+    if (!index.getType().isSignlessInteger(64)) return false;
+    int64_t offset = 0;
+    if (auto add = index.getDefiningOp<arith::AddIOp>()) {
+        auto amount = constant(add.getRhs());
+        if (!amount) return false;
+        index = add.getLhs();
+        offset = *amount;
+    }
+    auto extended = index.getDefiningOp<arith::ExtSIOp>();
+    if (!extended || !extended.getIn().getType().isSignlessInteger(32)) return false;
+    Value bound = loopBound(index, read->getBlock(), dominance);
+    if (!bound) return false;
+    auto select = bound.getDefiningOp<arith::SelectOp>();
+    if (!select || constant(select.getFalseValue()) != 0) return false;
+    Value difference = select.getTrueValue();
+    auto comparison = select.getCondition().getDefiningOp<arith::CmpIOp>();
+    if (!comparison || comparison.getPredicate() != arith::CmpIPredicate::sgt ||
+        comparison.getLhs() != difference || constant(comparison.getRhs()) != 0) return false;
+    auto subtract = difference.getDefiningOp<arith::SubIOp>();
+    if (!subtract || !subtract.getResult().getType().isSignlessInteger(32)) return false;
+    auto displacement = constant(subtract.getRhs());
+    return displacement && offset <= *displacement &&
+        isArrayLength(subtract.getLhs(), read.getOperand(0));
+}
+
 bool inBounds(func::CallOp read, DominanceInfo &dominance, const llvm::StringMap<Bound> &slots) {
+    if (affineByteRead(read, dominance)) return true;
     Value array = read.getOperand(0);
     auto length = byteLiteralLength(array);
     if (auto *load = array.getDefiningOp(); load && load->getName().getStringRef() == "tsnet.static_read")
@@ -221,6 +252,19 @@ void emitIntegerRead(func::CallOp read, func::FuncOp direct,
             Value displacement = builder.create<arith::ConstantIntOp>(loc, offset, 32);
             index = builder.create<arith::AddIOp>(loc, index, displacement);
         }
+    } else if (auto extended = index.getDefiningOp<arith::ExtSIOp>();
+               extended && extended.getIn().getType().isSignlessInteger(32))
+        index = extended.getIn();
+    else if (auto add = index.getDefiningOp<arith::AddIOp>(); add) {
+        auto extended = add.getLhs().getDefiningOp<arith::ExtSIOp>();
+        auto offset = constant(add.getRhs());
+        if (extended && extended.getIn().getType().isSignlessInteger(32) && offset) {
+            // The bounds proof keeps counter + offset within the CLR array,
+            // so the i32 addition cannot wrap on this path.
+            Value displacement = builder.create<arith::ConstantIntOp>(loc, *offset, 32);
+            index = builder.create<arith::AddIOp>(loc, extended.getIn(), displacement);
+        } else
+            index = builder.create<arith::TruncIOp>(loc, builder.getI32Type(), index);
     } else
         index = builder.create<arith::TruncIOp>(loc, builder.getI32Type(), index);
     Value byte = builder.create<func::CallOp>(loc, direct, ValueRange{read.getOperand(0), index}).getResult(0);

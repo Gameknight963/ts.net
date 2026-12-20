@@ -4,7 +4,7 @@ namespace Tsnet.Compiler;
 
 internal sealed partial class MlirFrontend
 {
-    readonly Dictionary<int, (int Symbol, int Limit)> integerLoops = [];
+    readonly Dictionary<int, (int Symbol, int Limit, int Offset)> integerLoops = [];
     readonly HashSet<int> stringLengthIntegerLoops = [];
 
     void PlanIntegerLoops()
@@ -21,9 +21,10 @@ internal sealed partial class MlirFrontend
             if (condition.kind != NodeKind.Binary || condition.right == 0) continue;
             var upper = get_node(condition.right, compiler);
             bool stringLengthBound = FixedStringLengthSnapshot(upper);
+            bool fixedArrayLength = FixedArrayLength(upper);
             if (upper.kind == NodeKind.Number) {
                 if (!il_int_result(condition.right, compiler) || number(get_token(upper.token, compiler).text, compiler) < 0) continue;
-            } else if (!FixedArrayLength(upper) && !stringLengthBound) {
+            } else if (!fixedArrayLength && !stringLengthBound) {
                 if (upper.kind != NodeKind.Name || !captures.Bindings.TryGetValue(upper.symbol, out var limit) ||
                     !limit.Storage.constant || limit.IsVar || limit.IsParameter || captures.Captured.Contains(upper.symbol) ||
                     StorageType(limit.Storage) != "f64") continue;
@@ -33,7 +34,8 @@ internal sealed partial class MlirFrontend
                 if (body.kind != NodeKind.Expression || body.next != 0) continue;
             }
             int symbol = CountedLoopHeader(id, compiler, _ => true, _ => false,
-                allowLength: upper.kind == NodeKind.Property, out int declaration);
+                allowLength: upper.kind == NodeKind.Property, out int declaration,
+                out int offset, allowPositiveOffset: fixedArrayLength);
             if (symbol == 0) continue;
             var binding = get_node(declaration, compiler);
             if (binding.kind != NodeKind.Variable || binding.constant || binding.left == 0 ||
@@ -47,7 +49,7 @@ internal sealed partial class MlirFrontend
                 invalid.Add(symbol);
                 continue;
             }
-            integerLoops.Add(id, (symbol, condition.right));
+            integerLoops.Add(id, (symbol, condition.right, offset));
             if (stringLengthBound) stringLengthIntegerLoops.Add(id);
             if (upper.kind == NodeKind.Property) {
                 int receiver = get_node(upper.left, compiler).symbol;

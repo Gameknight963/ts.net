@@ -47,8 +47,15 @@ internal static partial class CompilerFunctions
 
     internal static int CountedLoopHeader(int entry, Compiler c, Func<int, bool> hasNumericStorage,
         Func<int, bool> isWritten, bool allowLength, out int declaration)
+        => CountedLoopHeader(entry, c, hasNumericStorage, isWritten, allowLength,
+            out declaration, out _, allowPositiveOffset: false);
+
+    internal static int CountedLoopHeader(int entry, Compiler c, Func<int, bool> hasNumericStorage,
+        Func<int, bool> isWritten, bool allowLength, out int declaration, out int offset,
+        bool allowPositiveOffset)
     {
         declaration = 0;
+        offset = 0;
         Node loop = get_node(entry, c);
         if (loop.kind != NodeKind.For || loop.left == 0 || loop.right == 0 || loop.third == 0) { return 0; }
         declaration = il_loop_binding(entry, c);
@@ -56,9 +63,22 @@ internal static partial class CompilerFunctions
         Node binding = get_node(declaration, c);
         if (binding.kind != NodeKind.Variable || binding.left == 0) { return 0; }
         Node initial = get_node(binding.left, c); Node condition = get_node(loop.right, c); Node increment = get_node(loop.third, c);
+        int counterRead = condition.left;
+        if (allowPositiveOffset && get_node(counterRead, c) is { kind: NodeKind.Binary, left: not 0, right: not 0 } addition &&
+            is_text(get_token(addition.token, c).text, text_plus, c) &&
+            get_node(addition.right, c) is { kind: NodeKind.Number } displacement &&
+            il_int_result(addition.right, c))
+        {
+            double amount = number(get_token(displacement.token, c).text, c);
+            if (amount >= 0 && amount <= int.MaxValue)
+            {
+                counterRead = addition.left;
+                offset = (int)amount;
+            }
+        }
         if (binding.kind != NodeKind.Variable || initial.kind != NodeKind.Number || !il_int_result(binding.left, c) || number(get_token(initial.token, c).text, c) < 0 ||
             !hasNumericStorage(binding.symbol) || condition.kind != NodeKind.Binary || !is_text(get_token(condition.token, c).text, text_less, c) ||
-            get_node(condition.left, c).kind != NodeKind.Name || get_node(condition.left, c).symbol != binding.symbol ||
+            get_node(counterRead, c).kind != NodeKind.Name || get_node(counterRead, c).symbol != binding.symbol ||
             increment.kind != NodeKind.Update || !is_text(get_token(increment.token, c).text, text_increment, c) ||
             get_node(increment.left, c).kind != NodeKind.Name || get_node(increment.left, c).symbol != binding.symbol) { return 0; }
         Node bound = get_node(condition.right, c);
