@@ -9,6 +9,7 @@ internal sealed partial class MlirCapturePlan
     internal const string RawNumberStringArrayStorage = "memref<?x!tsnet.primitive_value>";
     internal readonly HashSet<int> NumberStringArrayLiterals = [];
     internal readonly HashSet<int> RawNumberStringArrayLiterals = [];
+    internal readonly HashSet<int> HoistedRawNumberStringArrayLiterals = [];
     internal readonly HashSet<int> NumberStringIterations = [];
     internal readonly HashSet<int> NumberStringIterationBindings = [];
     internal readonly HashSet<int> NumberStringPrimitivePushes = [];
@@ -283,7 +284,7 @@ internal sealed partial class MlirCapturePlan
         if (targets.Count == 0) return;
 
         var formalSources = new Dictionary<int, int[]>();
-        var rawEligibleParameters = new HashSet<int>();
+        var rawEligibleParameters = new Dictionary<int, int>();
         var values = ids.Where(id => N(id).kind == NodeKind.FunctionValue).ToLookup(id => N(id).symbol);
         foreach (var sites in MlirPlainClasses.FindRootCallSites(c, this, names, values, incoming)
             .DistinctBy(sites => sites.Function.symbol))
@@ -303,7 +304,7 @@ internal sealed partial class MlirCapturePlan
                 if (!arguments.All(CompatibleArgument)) continue;
                 formalSources.Add(symbol, arguments);
                 if (parameter is { kind: NodeKind.Variable, left: 0, right: 0, third: 0, fourth: 0 })
-                    rawEligibleParameters.Add(symbol);
+                    rawEligibleParameters.Add(symbol, get_symbol(sites.Function.symbol, c).function);
             }
         }
 
@@ -351,9 +352,10 @@ internal sealed partial class MlirCapturePlan
                 }
         }
 
+        var argumentUses = ids.Where(id => N(id).kind == NodeKind.Arguments).ToArray();
         foreach (var (symbol, arguments) in formalSources)
         {
-            if (!rawEligibleParameters.Contains(symbol) ||
+            if (!rawEligibleParameters.TryGetValue(symbol, out int callee) ||
                 TypedArrayBindings.GetValueOrDefault(symbol) != NumberStringArrayStorage ||
                 !arguments.All(argument => argument != 0 && incoming[argument] == 1 &&
                     N(argument).kind == NodeKind.Array && NumberStringArrayLiterals.Contains(argument)) ||
@@ -362,6 +364,18 @@ internal sealed partial class MlirCapturePlan
                 continue;
             TypedArrayBindings[symbol] = RawNumberStringArrayStorage;
             RawNumberStringArrayLiterals.UnionWith(arguments);
+            bool canObserveArguments = argumentUses.Any(id =>
+            {
+                for (int current = id; current != 0; current = Parents.at(current))
+                    if (current == callee) return true;
+                return false;
+            });
+            if (!canObserveArguments)
+                foreach (int argument in arguments)
+                    if (MlirPlainClasses.CallbackNodes(c, N(argument).children).All(item =>
+                        N(item) is { kind: NodeKind.Number or NodeKind.String, left: 0, right: 0,
+                            third: 0, fourth: 0, children: 0 }))
+                        HoistedRawNumberStringArrayLiterals.Add(argument);
         }
 
         void FindPrimitiveIndexAlias(int read, int loopSymbol)
@@ -458,6 +472,28 @@ internal sealed partial class MlirFrontend
     {
         readonly Dictionary<int, Value> rawNumberStringValues = [];
 
+        void HoistRawNumberStringArrays()
+        {
+            foreach (int id in owner.captures.HoistedRawNumberStringArrayLiterals.Order())
+                if (scalar_owner(id, owner.captures.Parents, C) == FunctionId)
+                    rawNumberStringValues.Add(id, NewRawNumberStringLiteral(N(id)));
+        }
+
+        Value NewRawNumberStringLiteral(Node node)
+        {
+            var items = MlirPlainClasses.CallbackNodes(C, node.children).ToArray();
+            var raw = NewRawNumberStringArray(items.Length);
+            for (int index = 0; index < items.Length; index++)
+            {
+                int item = items[index];
+                if (N(item).kind == NodeKind.Undefined && owner.Op(N(item)) == "hole") continue;
+                var value = PrimitiveArgument(item);
+                var offset = Instruction($"arith.constant {index} : index", "index");
+                Line($"memref.store {value.Name}, {raw.Name}[{offset.Name}] : {raw.Type}");
+            }
+            return raw;
+        }
+
         bool TryNumberStringArrayOperation(int id, Node node, bool discardResult, out Value result)
         {
             result = default;
@@ -467,16 +503,8 @@ internal sealed partial class MlirFrontend
                 var items = MlirPlainClasses.CallbackNodes(C, node.children).ToArray();
                 if (owner.captures.RawNumberStringArrayLiterals.Contains(id))
                 {
-                    var raw = NewRawNumberStringArray(items.Length);
-                    for (int index = 0; index < items.Length; index++)
-                    {
-                        int item = items[index];
-                        if (N(item).kind == NodeKind.Undefined && owner.Op(N(item)) == "hole") continue;
-                        var value = PrimitiveArgument(item);
-                        var offset = Instruction($"arith.constant {index} : index", "index");
-                        Line($"memref.store {value.Name}, {raw.Name}[{offset.Name}] : {raw.Type}");
-                    }
-                    result = raw;
+                    result = rawNumberStringValues.TryGetValue(id, out var hoisted)
+                        ? hoisted : NewRawNumberStringLiteral(node);
                     return true;
                 }
                 result = Call("__tsnet_new_number_string_array", NumberStringArrayStorage, Constant(items.Length));

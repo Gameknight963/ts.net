@@ -22,7 +22,8 @@ try {
 
     foreach ($case in @('mlir-raw-mixed-arrays', 'mlir-raw-mixed-arrays-holes',
             'mlir-raw-mixed-arrays-alias', 'mlir-raw-mixed-arrays-mutable',
-            'mlir-raw-mixed-arrays-default')) {
+            'mlir-raw-mixed-arrays-default', 'mlir-raw-mixed-arrays-hoist',
+            'mlir-raw-mixed-arrays-effects', 'mlir-raw-mixed-arrays-arguments')) {
         $source = Join-Path $root "tests/$case.ts"
         & tsc $source --strict --target ES2022 --module commonjs --outDir $nodeDir
         if ($LASTEXITCODE -ne 0) { throw "TypeScript failed for $case." }
@@ -43,10 +44,11 @@ try {
                 $exitCode = $LASTEXITCODE
             }
             finally { $ErrorActionPreference = $oldPreference }
-            if ($case -in @('mlir-raw-mixed-arrays-mutable', 'mlir-raw-mixed-arrays-default') -and
+            if ($case -in @('mlir-raw-mixed-arrays-mutable', 'mlir-raw-mixed-arrays-default',
+                    'mlir-raw-mixed-arrays-arguments') -and
                 $mode -eq 'strict') {
                 if ($exitCode -eq 0 -or ($errors -join "`n") -notmatch 'Dynamic code is disabled') {
-                    throw 'Mutable fallback was not rejected in strict mode.'
+                    throw "$case was not rejected in strict mode."
                 }
                 continue
             }
@@ -57,7 +59,8 @@ try {
                 throw "$case differed from Node in $mode mode."
             }
         }
-        if ($case -notin @('mlir-raw-mixed-arrays-mutable', 'mlir-raw-mixed-arrays-default')) {
+        if ($case -notin @('mlir-raw-mixed-arrays-mutable', 'mlir-raw-mixed-arrays-default',
+                'mlir-raw-mixed-arrays-arguments')) {
             $strictMlir = Join-Path $tempRoot "$case.strict.mlir"
             $defaultMlir = Join-Path $tempRoot "$case.default.mlir"
             if ((Get-FileHash $strictMlir -Algorithm SHA256).Hash -ne
@@ -69,17 +72,30 @@ try {
                 'memref.alloc\([^\r\n]+memref<\?x!tsnet.primitive_value>')).Count
             $wrapperCount = ([regex]::Matches($generated,
                 'func.call @__tsnet_new_number_string_array')).Count
+            $minimumRawCount = if ($case -in @('mlir-raw-mixed-arrays-hoist', 'mlir-raw-mixed-arrays-effects')) { 1 } else { 2 }
             if ($case -eq 'mlir-raw-mixed-arrays-alias') {
                 if ($rawCount -ne 0 -or $wrapperCount -lt 2) {
                     throw 'Aliased arguments did not retain the ordinary array representation.'
                 }
             }
-            elseif ($rawCount -lt 2 -or $wrapperCount -ne 0) {
+            elseif ($rawCount -lt $minimumRawCount -or $wrapperCount -ne 0) {
                 throw "$case did not use raw mixed arrays."
+            }
+            if ($case -in @('mlir-raw-mixed-arrays-hoist', 'mlir-raw-mixed-arrays-effects')) {
+                $start = $generated.IndexOf('func.func @run_', [StringComparison]::Ordinal)
+                $end = $generated.IndexOf('func.func @', $start + 1, [StringComparison]::Ordinal)
+                if ($start -lt 0) { throw "$case has no run function." }
+                $body = if ($end -lt 0) { $generated.Substring($start) } else { $generated.Substring($start, $end - $start) }
+                $allocation = $body.IndexOf('memref.alloc(', [StringComparison]::Ordinal)
+                $branch = $body.IndexOf('cf.br', [StringComparison]::Ordinal)
+                if ($allocation -lt 0 -or $branch -lt 0 -or
+                    ($case -eq 'mlir-raw-mixed-arrays-hoist') -ne ($allocation -lt $branch)) {
+                    throw "$case placed its array allocation on the wrong side of the loop branch."
+                }
             }
         }
     }
-    Write-Output 'Raw mixed arrays match Node in both modes; aliased, mutable and defaulted arrays retain fallback behavior.'
+    Write-Output 'Raw mixed arrays match Node; constant literals hoist, while effectful and aliased arrays keep their fallback.'
 }
 finally {
     $resolved = [IO.Path]::GetFullPath($tempRoot)

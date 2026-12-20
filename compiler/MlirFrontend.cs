@@ -2428,6 +2428,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         }
                     }
                 }
+                HoistRawNumberStringArrays();
                 Statement(fn.left);
                 if (IsVoidTypedBody)
                 {
@@ -2482,6 +2483,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     .Concat(owner.captures.PlainClasses.ClassDeclarations.Values))
                     Line($"\"tsnet.static_reset\"() {{slot = \"{symbol}\"}} : () -> ()");
                 InitializeVars();
+                HoistRawNumberStringArrays();
                 for (int id = C.statements; id != 0; id = N(id).next) Statement(id);
                 if (!terminated)
                 {
