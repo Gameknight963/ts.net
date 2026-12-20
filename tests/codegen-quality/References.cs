@@ -540,4 +540,42 @@ static class References
         scheduler.Drain();
         return result.GetAwaiter().GetResult();
     }
+
+    sealed class MappedHunk(double count, string[] lines)
+    {
+        internal readonly double Count = count;
+        internal readonly string[] Lines = lines;
+    }
+
+    sealed class MappedPatch(List<MappedHunk> hunks)
+    {
+        internal readonly List<MappedHunk> Hunks = hunks;
+    }
+
+    static readonly MappedPatch mappedPatch = CreateMappedPatch();
+
+    static MappedPatch CreateMappedPatch()
+    {
+        var hunks = new List<MappedHunk>(1000);
+        for (int i = 0; i < 1000; i++) hunks.Add(new MappedHunk(i + 1, ["a"]));
+        return new MappedPatch(hunks);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal static double MappedRecordNumbers()
+    {
+        double total = 0;
+        for (int pass = 0; pass < 50; pass++)
+        {
+            var mapped = new List<MappedHunk>(mappedPatch.Hunks.Count);
+            foreach (var hunk in mappedPatch.Hunks)
+            {
+                var lines = new string[hunk.Lines.Length];
+                for (int index = 0; index < lines.Length; index++) lines[index] = hunk.Lines[index] + "!";
+                mapped.Add(new MappedHunk(hunk.Count, lines));
+            }
+            foreach (var hunk in mapped) total += hunk.Count;
+        }
+        return total;
+    }
 }

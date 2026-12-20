@@ -28,6 +28,7 @@ static class Program
                 "tokencallbacks" => References.TokenCallbacks,
                 "literalrecords" => References.LiteralRecords,
                 "recordarrayloops" => References.RecordArrayLoops,
+                "mappedrecordnumbers" => References.MappedRecordNumbers,
                 "typedstores" => References.TypedStores,
                 "integerarraycopies" => References.IntegerArrayCopies,
                 "bytearrayparameters" => References.ByteArrayParameters,
