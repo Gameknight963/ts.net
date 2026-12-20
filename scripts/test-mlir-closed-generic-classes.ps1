@@ -113,7 +113,9 @@ try {
     if ($LASTEXITCODE) { throw 'Unoptimized generic array local compilation failed' }
     $actual = (& dotnet exec --runtimeconfig $config "$directory/unoptimized.dll") -join "`n"
     if ($LASTEXITCODE -or $actual -cne $expected) { throw 'Unoptimized generic array local output differs from Node' }
-    foreach ($name in @('mlir-typed-generic-optional-returns', 'mlir-typed-generic-optional-returns-null')) {
+    foreach ($name in @('mlir-typed-generic-optional-returns', 'mlir-typed-generic-optional-returns-null',
+        'mlir-typed-generic-array-return-locals',
+        'mlir-typed-generic-array-return-locals-reassigned')) {
         $source = "tests/$name.ts"
         $directory = Join-Path $scratch $name
         [IO.Directory]::CreateDirectory($directory) | Out-Null
@@ -130,7 +132,8 @@ try {
         $ErrorActionPreference = 'Continue'
         dotnet $compiler --no-dynamic --emit-mlir "$directory/typed.mlir" $source "$directory/typed.dll" 2> "$directory/rejection.txt"
         $ErrorActionPreference = 'Stop'
-        if ($name -eq 'mlir-typed-generic-optional-returns') {
+        if ($name -notin @('mlir-typed-generic-optional-returns-null',
+            'mlir-typed-generic-array-return-locals-reassigned')) {
             if ($LASTEXITCODE) { throw 'Optional generic return was rejected' }
             $ir = [IO.File]::ReadAllText("$directory/typed.mlir")
             if ($ir -cne [IO.File]::ReadAllText("$directory/default.mlir") -or

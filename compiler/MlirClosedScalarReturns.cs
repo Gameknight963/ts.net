@@ -6,6 +6,7 @@ internal sealed partial class MlirCapturePlan
 {
     internal readonly Dictionary<int, string> ClosedScalarReturns = [];
     internal readonly Dictionary<int, string> ClosedScalarLocals = [];
+    internal readonly HashSet<int> ClassArrayScalarLocals = [];
     internal readonly HashSet<int> PrimitiveReturnCalls = [];
     internal readonly HashSet<int> FalseOrStringReturnCalls = [];
     internal readonly HashSet<int> FalseOrStringReturnFunctions = [];
@@ -22,12 +23,10 @@ internal sealed partial class MlirCapturePlan
         var values = ids.Where(id => N(id).kind == NodeKind.FunctionValue).ToLookup(id => N(id).symbol);
         var returns = ids.Where(id => N(id).kind == NodeKind.Return).ToLookup(ReturnOwner);
         var incoming = MlirPlainClasses.RecordIncomingEdges(c);
+        if (!earlyStringJoins) PlanClassArrayLocals(c, names, incoming);
         var scalarCalls = PlanClassScalarReturns(c, names, returns, incoming, earlyStringJoins);
         if (!earlyStringJoins)
-        {
             PlanScalarLocals(c, names, incoming, scalarCalls);
-            PlanClassArrayLocals(c, names, incoming);
-        }
         if (earlyStringJoins || !hasRootCandidates) return;
         var candidates = new List<(Node Function, int[] Calls, int[] Expressions)>();
         foreach (var (function, calls, _) in MlirPlainClasses.FindRootCallSites(c, this, names, values, incoming,
@@ -229,6 +228,7 @@ internal sealed partial class MlirCapturePlan
         {
             if (Captured.Contains(symbol) || LocalArrowCells.ContainsKey(symbol) || BindingAlreadyTyped(symbol) ||
                 StringOrByteViewLocals.Contains(symbol)) return null;
+            if (ClassArrayScalarLocals.Contains(symbol)) return ClosedScalarLocals[symbol];
             localDeclarations ??= Declarations.ToLookup(entry => entry.Value.Storage.symbol);
             var entries = localDeclarations[symbol];
             if (entries.Count() != 1) return null;
@@ -379,8 +379,10 @@ internal sealed partial class MlirCapturePlan
         foreach (int id in variables)
         {
             var local = N(id);
-            if (local is not { constant: true, symbol: not 0, type: not 0, left: not 0,
-                right: 0, third: 0, fourth: 0, children: 0 } ||
+            if (local is not { symbol: not 0, type: not 0, left: not 0,
+                right: 0, third: 0, children: 0 } ||
+                local.fourth != 0 && (N(local.fourth).kind != NodeKind.String ||
+                    !is_text(get_token(N(local.fourth).token, c).text, "var", c)) ||
                 get_type(local.type, c).kind is not (TypeKind.Any or TypeKind.Unknown) ||
                 declarations[local.symbol].Count() != 1 || incoming[id] != 1 ||
                 incoming[local.left] != 1 || Parent(local.left) != id ||
@@ -393,6 +395,7 @@ internal sealed partial class MlirCapturePlan
                     BindingPrecedes(id, read, incoming, c) &&
                     MlirPlainClasses.ReadOnlyUse(read, c, Parents))) continue;
             ClosedScalarLocals.Add(local.symbol, storage);
+            ClassArrayScalarLocals.Add(local.symbol);
         }
     }
 
