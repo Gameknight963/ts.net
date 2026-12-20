@@ -48,6 +48,7 @@ static class TypedCodeChecks
         CheckRecordListFieldPresence(session);
         CheckRecordListResults(session);
         CheckTypedInlining(session);
+        CheckSharedLoopInlining(session);
         CheckRecursiveInlining(session, 130);
         CheckRecursiveInlining(session, 1, branching: true);
         CheckProjectedByteStores(session);
@@ -401,6 +402,93 @@ static class TypedCodeChecks
                 if (run(0, 2) != 2 || run(3, 2) != (branching ? 24 : 3 * additions + 2))
                     throw new InvalidOperationException("Keeping mutually recursive calls changed the result");
             }
+        }
+        finally { context.Unload(); }
+    }
+
+    static void CheckSharedLoopInlining(MlirSession session)
+    {
+        static string Source(int additions, bool twoCalls, bool proof)
+        {
+            var arithmetic = new System.Text.StringBuilder();
+            string last = "%x";
+            for (int i = 0; i < additions; i++)
+            {
+                string next = $"%sum{i}";
+                arithmetic.AppendLine($"    {next} = arith.addf {last}, %one : f64");
+                last = next;
+            }
+            string result = proof ? """
+                %present = arith.constant true
+                %donePacked = "tsnet.number_pack"(%acc, %present) : (f64, i1) -> !tsnet.number
+                %defined = "tsnet.number_defined"(%donePacked) : (!tsnet.number) -> i1
+                %checked = "tsnet.proven_number"(%acc, %defined) : (f64, i1) -> f64
+                return %checked : f64
+                """ : "return %acc : f64";
+            string second = twoCalls ? """
+                %y = arith.constant 5.0 : f64
+                %packedY = "tsnet.number_pack"(%y, %true) : (f64, i1) -> !tsnet.number
+                %right = func.call @shared(%count, %packedY) : (i32, !tsnet.number) -> f64
+                %result = arith.addf %left, %right : f64
+                return %result : f64
+                """ : "return %left : f64";
+            return $$"""
+                module {
+                  func.func private @helper(%x: f64) -> !tsnet.number {
+                    %one = arith.constant 1.0 : f64
+                    %present = arith.constant true
+                {{arithmetic}}    %result = "tsnet.number_pack"({{last}}, %present) : (f64, i1) -> !tsnet.number
+                    return %result : !tsnet.number
+                  }
+                  func.func private @shared(%count: i32, %input: !tsnet.number) -> f64 {
+                    %zero = arith.constant 0 : i32
+                    %one = arith.constant 1 : i32
+                    %empty = arith.constant 0.0 : f64
+                    %inputValue = "tsnet.number_payload"(%input) : (!tsnet.number) -> f64
+                    %seedPresent = "tsnet.number_defined"(%input) : (!tsnet.number) -> i1
+                    %seed = arith.select %seedPresent, %inputValue, %empty : f64
+                    cf.br ^check(%zero, %seed : i32, f64)
+                  ^check(%index: i32, %acc: f64):
+                    %more = arith.cmpi slt, %index, %count : i32
+                    cf.cond_br %more, ^body, ^done
+                  ^body:
+                    %packed = func.call @helper(%acc) : (f64) -> !tsnet.number
+                    %value = "tsnet.number_payload"(%packed) : (!tsnet.number) -> f64
+                    %next = arith.addi %index, %one : i32
+                    cf.br ^check(%next, %value : i32, f64)
+                  ^done:
+                {{result}}
+                  }
+                  func.func @run() -> f64 {
+                    %count = arith.constant 2 : i32
+                    %x = arith.constant 3.0 : f64
+                    %true = arith.constant true
+                    %packedX = "tsnet.number_pack"(%x, %true) : (f64, i1) -> !tsnet.number
+                    %left = func.call @shared(%count, %packedX) : (i32, !tsnet.number) -> f64
+                {{second}}
+                  }
+                }
+                """;
+        }
+
+        string large = Source(390, twoCalls: true, proof: false);
+        string optimized = session.Optimize(large, MlirSession.TypedDefaultPipeline);
+        if (!optimized.Contains("call @shared", StringComparison.Ordinal) ||
+            optimized.Contains("call @helper", StringComparison.Ordinal))
+            throw new InvalidOperationException("A shared loop with a large expanded body lost its function boundary");
+        foreach (string inlineCase in new[] { Source(2, true, false), Source(390, false, false), Source(390, true, true) })
+            if (session.Optimize(inlineCase, MlirSession.TypedDefaultPipeline).Contains("call @shared", StringComparison.Ordinal))
+                throw new InvalidOperationException("A small, single-use, or proof-dependent loop stopped inlining");
+
+        byte[] image = session.CompileAssembly(large, "SharedLoopInlining",
+            pipeline: MlirSession.TypedDefaultPipeline, noDynamic: true);
+        var context = new AssemblyLoadContext("SharedLoopInlining", isCollectible: true);
+        try
+        {
+            double value = context.LoadFromStream(new MemoryStream(image)).GetType("Program", true)!
+                .GetMethod("run")!.CreateDelegate<Func<double>>()();
+            if (value != 8 + 4 * 390)
+                throw new InvalidOperationException("Retaining the shared loop changed its result");
         }
         finally { context.Unload(); }
     }

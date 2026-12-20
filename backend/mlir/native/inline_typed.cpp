@@ -95,7 +95,16 @@ bool keepSeparate(func::FuncOp function, const CallCounts &counts, const DirectC
             work.push_back(callee);
         }
     }
-    return false;
+    // Repeatedly expanding a loop body into its caller can leave the CLR with
+    // a much larger method than the MLIR size of the callee suggests.
+    constexpr unsigned sharedLoopBudget = 400;
+    if (operations < sharedLoopBudget || !hasTsnetOperation) return false;
+    DominanceInfo dominance(function);
+    return llvm::any_of(function.getBody(), [&](Block &block) {
+        return llvm::any_of(block.getSuccessors(), [&](Block *next) {
+            return dominance.dominates(next, &block);
+        });
+    });
 }
 
 void keepIndependentBodies(const CallCounts &counts, const llvm::DenseMap<Operation *, Operation *> &callers,
