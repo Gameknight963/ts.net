@@ -11,7 +11,8 @@ internal sealed partial class MlirCapturePlan
     internal bool ReadsHaveValue(int declaration, bool initializer, HashSet<int> reads, HashSet<int> writes, Compiler c, int[] incoming,
         int parameterBody = 0, Func<int, bool?> presenceOnTrue = null, HashSet<int> clears = null,
         Func<int, bool> guardRead = null, bool requiredOnExit = false, bool followKnownBranches = false,
-        Func<int, (bool WhenTrue, bool WhenFalse)> assignedOnOutcome = null)
+        Func<int, (bool WhenTrue, bool WhenFalse)> assignedOnOutcome = null,
+        IReadOnlySet<int> followedBranches = null)
     {
         Node N(int id) => id == 0 ? default : get_node(id, c);
         int block = parameterBody == 0 ? Parents.at(declaration) : parameterBody;
@@ -100,6 +101,8 @@ internal sealed partial class MlirCapturePlan
             }
             if (node.kind == NodeKind.If)
             {
+                if (followedBranches?.Contains(id) == true && KnownBranches.TryGetValue(id, out bool selected))
+                    return ReadsAreAssigned(node.left, assigned) && Walk(selected ? node.right : node.third, ref assigned);
                 if (followKnownBranches && KnownBranches.TryGetValue(id, out bool taken))
                     return Walk(taken ? node.right : node.third, ref assigned);
                 int assignment = clears == null ? 0 : LastConjunct(node.left, c, incoming);

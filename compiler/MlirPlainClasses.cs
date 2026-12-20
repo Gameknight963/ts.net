@@ -3157,7 +3157,8 @@ internal sealed partial class MlirPlainClasses
                 var readsInConstructor = reads.Where(read => read.Value.Name == name && read.Value.CallbackSignature.symbol != 0)
                     .Select(read => read.Key).Concat(memberInvocations).Where(InConstructor).ToHashSet();
                 if (!captures.ReadsHaveValue(0, false, readsInConstructor, [callback.Store], c, incoming,
-                    parameterBody: N(constructorId).left, requiredOnExit: true)) return;
+                    parameterBody: N(constructorId).left, requiredOnExit: true,
+                    followedBranches: captures.ConstructorGuardStatements)) return;
             }
             foreach (var group in optionalCallbackInvocations.ToLookup(call =>
                 (call.Value.Field, call.Value.Receiver, Function: CallbackOwner(call.Key, c, captures))))

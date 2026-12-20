@@ -14,7 +14,8 @@ try {
     $compiler = Join-Path $root 'compiler/bin/Release/net10.0/tsnetc.dll'
     $config = Join-Path $root 'compiler/bin/Release/net10.0/tsnetc.runtimeconfig.json'
     Copy-Item runtime/bin/Release/net10.0/Tsnet.Runtime.dll $scratch
-    foreach ($name in @('mlir-closed-constructor-guard', 'mlir-custom-constructor-instanceof')) {
+    foreach ($name in @('mlir-closed-constructor-guard', 'mlir-closed-constructor-callback',
+        'mlir-custom-constructor-instanceof')) {
         $source = "tests/$name.ts"
         tsc.cmd $source --strict --target ES2022 --module commonjs --outDir "$scratch/node"
         if ($LASTEXITCODE) { throw "TypeScript check failed: $name" }
