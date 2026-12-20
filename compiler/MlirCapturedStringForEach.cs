@@ -7,7 +7,7 @@ internal sealed partial class MlirCapturePlan
 {
     internal readonly Dictionary<int, (int Callback, int Call)> CapturedNullableStringForEach = [];
     internal readonly HashSet<int> CapturedNullableStringForEachCallbacks = [];
-    readonly Dictionary<int, int> capturedStringForEachCandidates = [];
+    readonly Dictionary<int, int[]> capturedStringForEachCandidates = [];
 
     void PlanCapturedStringForEach(Compiler c)
     {
@@ -44,37 +44,87 @@ internal sealed partial class MlirCapturePlan
             int[] captures = names.SelectMany(group => group).Where(id => Owner(id) == value.left)
                 .Select(id => N(id).symbol).Distinct().Where(symbol => declarations[symbol].Any(entry =>
                     entry.Value.Scope > 0 && Owner(entry.Key) != value.left)).ToArray();
-            if (captures.Length != 1) continue;
-            int symbol = captures[0];
-            if (!Captured.Contains(symbol) || declarations[symbol].Count() != 1 ||
-                CapturedNullableStringForEach.ContainsKey(symbol) || BindingAlreadyTyped(symbol)) continue;
-            var (declaration, binding) = declarations[symbol].Single();
-            if (Owner(declaration) != hostId || binding.IsParameter || binding.IsVar ||
-                binding.Source is not { kind: NodeKind.Variable, constant: false, left: not 0,
-                    right: 0, third: 0, fourth: 0 } local || N(local.left).kind != NodeKind.Null ||
-                binding.Storage.type == 0 || get_type(binding.Storage.type, c) is not
-                    { kind: TypeKind.Any, flags: TypeFlags.NullableString } ||
-                !BindingPrecedes(declaration, callId, incoming, c) ||
-                names[symbol].Any(read => incoming[read] != 1 ||
-                    Owner(read) != hostId && Owner(read) != value.left)) continue;
+            if (captures.Length == 0) continue;
+            var fields = new Dictionary<int, MlirPlainClasses.Field>();
+            var nullable = new List<int>();
+            var arrays = new List<(int Symbol, int Literal)>();
+            foreach (int symbol in captures)
+            {
+                if (!Captured.Contains(symbol) || declarations[symbol].Count() != 1 ||
+                    CapturedNullableStringForEach.ContainsKey(symbol) || BindingAlreadyTyped(symbol)) break;
+                var (declaration, binding) = declarations[symbol].Single();
+                if (Owner(declaration) != hostId || binding.IsParameter || binding.IsVar ||
+                    binding.Source is not { kind: NodeKind.Variable, left: not 0,
+                        right: 0, third: 0, fourth: 0 } local || binding.Storage.type == 0 ||
+                    !BindingPrecedes(declaration, callId, incoming, c) ||
+                    names[symbol].Any(read => incoming[read] != 1 ||
+                        Owner(read) != hostId && Owner(read) != value.left ||
+                        Owner(read) == hostId && !BindingPrecedes(declaration, read, incoming, c))) break;
 
-            var field = new MlirPlainClasses.Field(binding.Storage.name, 0, PrimitiveValueStorage);
-            var state = new MlirPlainClasses.ClosureObject(null, new() { [symbol] = field }, [field]);
+                string storage;
+                var type = get_type(binding.Storage.type, c);
+                if (!local.constant && N(local.left).kind == NodeKind.Null &&
+                    type is { kind: TypeKind.Any, flags: TypeFlags.NullableString })
+                {
+                    nullable.Add(symbol);
+                    storage = PrimitiveValueStorage;
+                }
+                else if (local.constant && type.kind == TypeKind.Array && type.element != 0 &&
+                    get_type(type.element, c).kind == TypeKind.String &&
+                    N(local.left) is { kind: NodeKind.Array, children: 0 } && incoming[local.left] == 1 &&
+                    names[symbol].All(read => StringArrayUse(read, hostId)))
+                {
+                    arrays.Add((symbol, local.left));
+                    storage = StringArrayStorage;
+                }
+                else break;
+                fields.Add(symbol, new(binding.Storage.name, 0, storage));
+            }
+            if (fields.Count != captures.Length || nullable.Count == 0 ||
+                fields.Values.Select(field => field.Name).Distinct().Count() != fields.Count) continue;
+            var state = new MlirPlainClasses.ClosureObject(null, fields, fields.Values.ToArray());
             VisitorStates.Add(N(hostId).symbol, state);
-            VisitorStateFields.Add(symbol, field);
+            foreach (var (symbol, field) in fields) VisitorStateFields.Add(symbol, field);
+            foreach (var (symbol, literal) in arrays)
+            {
+                TypedArrayBindings.Add(symbol, StringArrayStorage);
+                StringArrayLiterals.Add(literal);
+            }
             PlainClasses.ClosureMethods.Add(callback.symbol, state);
             PlainClasses.Methods.Add(callback.symbol);
-            CapturedNullableStringForEach.Add(symbol, (value.left, callId));
+            foreach (int symbol in nullable)
+                CapturedNullableStringForEach.Add(symbol, (value.left, callId));
             CapturedNullableStringForEachCallbacks.Add(callback.symbol);
-            capturedStringForEachCandidates.Add(call.children, symbol);
-            Captured.Remove(symbol);
+            capturedStringForEachCandidates.Add(call.children, nullable.ToArray());
+            foreach (int symbol in captures) Captured.Remove(symbol);
+        }
+
+        bool StringArrayUse(int read, int host)
+        {
+            int parentId = Parent(read);
+            var parent = N(parentId);
+            if (parent.kind == NodeKind.Return && parent.left == read && Owner(read) == host) return true;
+            if (parent.kind == NodeKind.Index && parent.left == read && parent.right != 0 &&
+                N(parent.right).type != 0 && get_type(N(parent.right).type, c).kind == TypeKind.Number)
+                return MlirPlainClasses.ReadOnlyUse(parentId, c, Parents);
+            if (parent.kind != NodeKind.Property || parent.left != read || parent.right != 0 ||
+                parent.third != 0 || parent.fourth != 0 || parent.children != 0) return false;
+            if (is_text(parent.name, "length", c))
+                return MlirPlainClasses.ReadOnlyUse(parentId, c, Parents);
+            int callId = Parent(parentId);
+            var call = N(callId);
+            return call.kind == NodeKind.Call && call.left == parentId && call.right == 0 &&
+                call.third == 0 && call.fourth == 0 &&
+                (MethodReceiver(call, "push", c) == read || MethodReceiver(call, "pop", c) == read ||
+                    MethodReceiver(call, "join", c) == read);
         }
     }
 
     void ValidateCapturedStringForEach()
     {
         if (capturedStringForEachCandidates.Keys.Any(argument => !StringArrayForEachCalls.ContainsKey(argument)) ||
-            capturedStringForEachCandidates.Values.Any(symbol => !MutableNullableStringLocals.Contains(symbol)))
+            capturedStringForEachCandidates.Values.SelectMany(symbols => symbols)
+                .Any(symbol => !MutableNullableStringLocals.Contains(symbol)))
             throw new MlirTypedRejectionException(
                 "Dynamic code is disabled. A captured nullable string needs a proved direct callback.");
     }

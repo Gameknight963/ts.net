@@ -312,7 +312,9 @@ internal sealed partial class MlirCapturePlan
             int knownMaps = result.StringMaps.Count;
             result.PlanStringArrayCallbacks(c, mapping: true);
             if (result.StringMaps.Count != knownMaps) result.PlanTypedArrays(c);
+            int beforeForEachArrays = result.TypedArrayBindings.Count;
             result.PlanCapturedStringForEach(c);
+            if (result.TypedArrayBindings.Count != beforeForEachArrays) result.PlanTypedArrays(c);
             result.PlanStringArrayForEach(c);
             result.PlanTextDecoders(c);
             result.PlanTextEncoders(c);

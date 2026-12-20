@@ -19,7 +19,8 @@ try {
     foreach ($name in @('mlir-typed-string-foreach', 'mlir-typed-string-foreach-sparse',
         'mlir-typed-string-foreach-mutate', 'mlir-typed-string-foreach-three-args',
         'mlir-typed-string-foreach-alias', 'mlir-typed-string-foreach-prototype',
-        'mlir-typed-string-foreach-capture', 'mlir-typed-string-foreach-capture-unguarded')) {
+        'mlir-typed-string-foreach-capture', 'mlir-typed-string-foreach-capture-unguarded',
+        'mlir-typed-string-foreach-capture-array-alias')) {
         $source = Join-Path $root "tests/$name.ts"
         & tsc.cmd $source --strict --target ES2022 --module commonjs --outDir $nodeDir
         if ($LASTEXITCODE) { throw "$name failed TypeScript checking" }
@@ -39,7 +40,7 @@ try {
             & dotnet $compiler --backend mlir --emit-mlir $defaultIr $source $default
             if ($LASTEXITCODE) { throw 'Default MLIR emission failed' }
             & dotnet $compiler --backend mlir --no-dynamic --emit-mlir $typedIr $source $typed
-            if ($LASTEXITCODE) { throw 'Dense forEach was rejected' }
+            if ($LASTEXITCODE) { throw "$name was rejected" }
             $ir = [IO.File]::ReadAllText($typedIr)
             if ($ir -cne [IO.File]::ReadAllText($defaultIr) -or
                 $ir -notmatch 'func.call @__tsnet_string_array_iteration_length' -or
