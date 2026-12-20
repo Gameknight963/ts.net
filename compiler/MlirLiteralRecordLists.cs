@@ -836,7 +836,7 @@ internal sealed partial class MlirPlainClasses
             bool differentLiteralRows = classOrigin?.DifferentLiteralRows == true;
             // A declared union permits distinct literal rows, but every row still
             // needs a mergeable scalar layout before the list can stay typed.
-            bool declaredUnionRows = binding?.Storage.type is not 0 &&
+            bool declaredUnionRows = binding is { Storage: { type: not 0 } } &&
                 get_type(binding.Storage.type, c) is { kind: TypeKind.Array, element: not 0 } declaredArray &&
                 get_type(declaredArray.element, c).kind == TypeKind.RecordUnion;
             var requiredClassFields = differentLiteralRows
