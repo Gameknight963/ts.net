@@ -3078,7 +3078,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 : Unpack(Call("__tsnet_uint8_read", "!tsnet.number", reference.Receiver, index));
         }
         bool EagerBinary(Node node, int id) => node.kind == NodeKind.Binary && owner.Op(node) is not ("&&" or "||") &&
-            !PrimitiveStringTypeofTest(node) &&
+            !PrimitiveTypeofTest(node) &&
             !owner.captures.ScheduledCallbackTypeTests.ContainsKey(id) &&
             !owner.captures.PlainClasses.ListTrueComparisons.ContainsKey(id) &&
             !owner.captures.PlainClasses.ListReferenceComparisons.Contains(id) &&
@@ -3599,7 +3599,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     }
                     if (owner.captures.PlainClasses.PrototypeMethodComparisons.TryGetValue(id, out var prototypeMethod))
                         return ComparePrototypeMethod(n, prototypeMethod);
-                    if (PrimitiveStringTypeofTest(n)) return EmitPrimitiveStringTypeofTest(n);
+                    if (PrimitiveTypeofTest(n)) return EmitPrimitiveTypeofTest(n);
                     if (op is "&&" or "||")
                     {
                         if (op == "&&" && owner.captures.AbsentOptionReads.Contains(id)) return Undefined();

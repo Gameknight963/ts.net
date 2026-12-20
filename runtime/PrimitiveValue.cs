@@ -43,6 +43,8 @@ public readonly struct PrimitiveValue
         ? Js.MlirParseNumber(value.text) : NonStringNumber(value);
     public static string AsString(PrimitiveValue value) => value.text;
     public static bool IsString(PrimitiveValue value) => value.tag == Tag.String;
+    public static bool IsNumber(PrimitiveValue value) => value.tag == Tag.Number;
+    public static bool IsBoolean(PrimitiveValue value) => value.tag == Tag.Boolean;
     public static bool AsBoolean(PrimitiveValue value) => value.number != 0;
     public static bool IsNull(PrimitiveValue value) => value.tag == Tag.Null;
     public static bool IsUndefined(PrimitiveValue value) => value.tag == Tag.Undefined;

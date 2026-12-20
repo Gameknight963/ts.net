@@ -28,6 +28,11 @@ function readValue(text: string, keep: boolean): string | number | null | undefi
 function printValue(text: string, keep: boolean): void {
     const result = readValue(text, keep);
     console.log(typeof result, result);
+    console.log(typeof result === "number", "string" === typeof result,
+        typeof result === "object", typeof result === "undefined",
+        "function" !== typeof result);
+    console.log(typeof result == "str\u0069ng", "string" != typeof result,
+        typeof result === "function");
     if (typeof result === "number") console.log(1 / result);
     if (typeof result === "string") console.log(result.length);
     console.log(result === null, result === undefined);
