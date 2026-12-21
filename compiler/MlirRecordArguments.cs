@@ -3487,7 +3487,7 @@ internal sealed partial class MlirPlainClasses
                     var candidate = layout.Select(current => current.Name == field.Name
                         ? current with { Storage = "f64" }
                         : current).ToArray();
-                    if (RecordMapsPreserveLayout(root, candidate)) layout = candidate;
+                    if (RecordMapsPreserveLayout(root, candidate, component)) layout = candidate;
                 }
             }
             if (copies != null && copies.Values.SelectMany(fields => fields).Any(source =>
@@ -3943,13 +3943,20 @@ internal sealed partial class MlirPlainClasses
                 DenseStringArrayFieldReads.UnionWith(field.Reads);
 
         IEnumerable<(int Name, int[] Reads)> DenseRecordStringFields(RecordBinding root, Field[] layout,
-            bool requireDenseRows, bool allowMaps = false, bool publishReads = true)
+            bool requireDenseRows, bool allowMaps = false, IEnumerable<RecordBinding> componentOverride = null,
+            bool publishReads = true)
         {
             if (!layout.Any(field => field.Storage == MlirCapturePlan.StringArrayStorage) ||
                 layout.Any(field => field.RowLayout != null || field.Storage is SelfRecordField or SelfListField))
                 yield break;
-            layoutComponents ??= valid.ToLookup(entry => entry.Value, entry => entry.Key);
-            var component = layoutComponents[root];
+            // Candidate layout probes pass their component before it is added to valid.
+            IEnumerable<RecordBinding> component;
+            if (componentOverride != null) component = componentOverride;
+            else
+            {
+                layoutComponents ??= valid.ToLookup(entry => entry.Value, entry => entry.Key);
+                component = layoutComponents[root];
+            }
             if (component.Any(binding => binding.List != null ||
                     binding.Patterns.Count != 0 || binding.StoredInTuple || binding.HasDeletionHint ||
                     copiedInputs[binding].Any()) ||
@@ -3977,7 +3984,8 @@ internal sealed partial class MlirPlainClasses
             }
         }
 
-        bool RecordMapsPreserveLayout(RecordBinding root, Field[] candidate)
+        bool RecordMapsPreserveLayout(RecordBinding root, Field[] candidate,
+            IReadOnlyCollection<RecordBinding> component)
         {
             // Map plans are published after record layouts are finalized. Probe
             // each consumer now so a field is promoted only if every map can
@@ -3985,8 +3993,10 @@ internal sealed partial class MlirPlainClasses
             foreach (var (call, _) in fieldMaps)
             {
                 if (!recursiveUses.TryGetValue(call, out var use) ||
-                    valid.GetValueOrDefault(use.Elements) != root) continue;
-                var denseFields = DenseRecordStringFields(root, candidate, requireDenseRows: false, publishReads: false)
+                    (valid.TryGetValue(use.Elements, out var mapRoot) ? mapRoot != root : !component.Contains(use.Elements)))
+                    continue;
+                var denseFields = DenseRecordStringFields(root, candidate, requireDenseRows: false,
+                        componentOverride: component, publishReads: false)
                     .Select(field => field.Name).ToHashSet();
                 if (PlanRecordMap(call, c, captures, names, declarations, incoming, null, candidate, denseFields)
                         is not { } map || !SameFieldLayout(candidate, map.Fields))
@@ -4518,11 +4528,16 @@ internal sealed partial class MlirPlainClasses
                             .Select(field => field.Name).ToHashSet();
                         if (layout.Any(field => field.Optional || field.OwnKeyFlag != 0 ||
                                 field.Storage is not ("!tsnet.number" or "f64" or "!tsnet.optional_boolean" or "!tsnet.string" or
-                                    MlirCapturePlan.StringArrayStorage)) ||
-                            (rawStringRecordMaps.GetValueOrDefault(operation) ??
-                             PlanRecordMap(operation, c, captures, names, declarations, incoming, null, layout,
-                                 denseStringFields)) is not {} copy || !SameFieldLayout(layout, copy.Fields))
+                                    MlirCapturePlan.StringArrayStorage)))
                             throw new MlirTypedRejectionException("Dynamic code is disabled. A field map needs a complete record layout.");
+                        var copy = rawStringRecordMaps.GetValueOrDefault(operation) ??
+                            PlanRecordMap(operation, c, captures, names, declarations, incoming, null, layout,
+                                denseStringFields);
+                        if (copy == null)
+                            throw new MlirTypedRejectionException("Dynamic code is disabled. A field map needs a complete record layout.");
+                        if (!SameFieldLayout(layout, copy.Fields))
+                            throw new MlirTypedRejectionException(
+                                "Dynamic code is disabled. A field map output must match its input record fields.");
                         PublishRecordMap(operation, copy, layout);
                         PublishFieldListResult(map, layout);
                     }

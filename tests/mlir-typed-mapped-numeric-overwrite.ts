@@ -1,16 +1,20 @@
 type Hunk = { count: number; lines: string[] };
+type Patch = { hunks: Hunk[] };
 
-const hunks: Hunk[] = [];
-for (let i = 0; i < 4; i++) hunks.push({ count: i + 1, lines: ["x"] });
+const patch: Patch = { hunks: [] };
+for (let i = 0; i < 4; i++) patch.hunks.push({ count: i + 1, lines: ["x"] });
 
-function increaseCounts(values: Hunk[]): Hunk[] {
-    return values.map(hunk => ({
-        ...hunk,
-        count: hunk.count + 10
-    }));
+function increaseCounts(value: Patch): Patch {
+    return {
+        ...value,
+        hunks: value.hunks.map(hunk => ({
+            ...hunk,
+            count: hunk.count + 10
+        }))
+    };
 }
 
-const updated = increaseCounts(hunks);
+const updated = increaseCounts(patch);
 let total = 0;
-for (let i = 0; i < updated.length; i++) total += updated[i].count;
+for (let i = 0; i < updated.hunks.length; i++) total += updated.hunks[i].count;
 console.log(total);

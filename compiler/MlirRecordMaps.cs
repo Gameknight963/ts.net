@@ -78,6 +78,33 @@ internal sealed partial class MlirPlainClasses
                     !SameFieldLayout(inputLayout, fields) &&
                     field.Storage is not ("!tsnet.number" or "f64" or "!tsnet.optional_boolean" or
                         "i1" or "!tsnet.string" or "!tsnet.optional_string"))) return null;
+
+            // A map callback can compute a defined double for a field whose
+            // shared input/output list slot is !tsnet.number. Keep that ABI by
+            // wrapping the result instead of requiring a separate list layout.
+            var inputsByName = inputLayout.ToDictionary(field => field.Name);
+            bool SameMapFieldShape(Field input, Field output) =>
+                input.Optional == output.Optional && input.PayloadSlot == output.PayloadSlot &&
+                input.SharedCell == output.SharedCell && SameField(input with { Storage = output.Storage }, output);
+            bool FitsSharedLayout(Field output) => inputsByName.TryGetValue(output.Name, out var input) &&
+                SameMapFieldShape(input, output) &&
+                (input.Storage == output.Storage || input.Storage == "!tsnet.number" && output.Storage == "f64");
+            if (fields.Length == inputLayout.Length && fields.Select(field => field.Name).Distinct().Count() == fields.Length &&
+                fields.All(FitsSharedLayout))
+            {
+                Field SharedField(Field output) =>
+                    inputsByName[output.Name].Storage == "!tsnet.number" && output.Storage == "f64"
+                        ? output with { Storage = "!tsnet.number" }
+                        : output;
+                fields = fields.Select(SharedField).ToArray();
+                if (recordInitializers != null)
+                    recordInitializers = recordInitializers.Select(step => step with
+                    {
+                        Field = step.Field == null ? null : SharedField(step.Field),
+                        SpreadFields = step.SpreadFields?.Select(SharedField).ToArray(),
+                        FieldsToCopy = step.FieldsToCopy?.Select(SharedField).ToArray()
+                    }).ToArray();
+            }
         }
 
         var captured = new HashSet<int>();
