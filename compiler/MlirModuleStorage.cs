@@ -132,6 +132,11 @@ internal sealed partial class MlirCapturePlan
         {
             var name = N(id);
             if (name.kind != NodeKind.Name || !HasStaticBinding(name.symbol)) continue;
+            if (StaticRecordBindings.ContainsKey(name.symbol) && !ClassFieldRecordUse(id))
+            {
+                StaticRecordBindings.Remove(name.symbol);
+                continue;
+            }
             bool bindingTarget = true;
             for (int child = id, parent = Parents.at(id); parent != 0; child = parent, parent = Parents.at(parent))
             {
@@ -152,5 +157,22 @@ internal sealed partial class MlirCapturePlan
         }
         Captured.ExceptWith(StaticBindings.Keys);
         Captured.ExceptWith(StaticRecordBindings.Keys);
+
+        bool ClassFieldRecordUse(int reference)
+        {
+            for (int parent = Parents.at(reference); parent != 0; parent = Parents.at(parent))
+            {
+                var node = N(parent);
+                if (node.kind == NodeKind.ClassField) return true;
+                if (node.kind == NodeKind.Object) continue;
+                if (node.kind == NodeKind.Property)
+                {
+                    int container = Parents.at(parent);
+                    if (container != 0 && N(container).kind == NodeKind.Object) continue;
+                }
+                return false;
+            }
+            return false;
+        }
     }
 }

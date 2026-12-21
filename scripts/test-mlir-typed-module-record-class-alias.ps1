@@ -75,4 +75,30 @@ try {
     if ($LASTEXITCODE -or $fallbackActual -cne $fallbackExpected) {
         throw "Compatibility output differs from Node.`nExpected:`n$fallbackExpected`nActual:`n$fallbackActual"
     }
+
+    $defaultName = 'mlir-module-record-default-fallback'
+    $defaultSource = "tests/$defaultName.ts"
+    $defaultNodeDirectory = Join-Path $directory 'default-node'
+    tsc.cmd $defaultSource --strict --target ES2022 --module ES2022 --outDir $defaultNodeDirectory
+    if ($LASTEXITCODE) { throw 'Default-record Node compilation failed' }
+    $defaultExpected = (& node (Join-Path $defaultNodeDirectory "$defaultName.js")) -join "`n"
+    if ($LASTEXITCODE) { throw 'Default-record Node execution failed' }
+    $previous = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = 'Continue'
+        $diagnostic = (& dotnet compiler/bin/Release/net10.0/tsnetc.dll --backend mlir --no-dynamic `
+            $defaultSource (Join-Path $directory 'default-rejected.dll') 2>&1) -join "`n"
+        $status = $LASTEXITCODE
+    } finally { $ErrorActionPreference = $previous }
+    if ($status -eq 0 -or $diagnostic -notmatch 'requires a runtime lexical frame') {
+        throw 'Expected a strict rejection for a module record used as a general default argument'
+    }
+    & dotnet compiler/bin/Release/net10.0/tsnetc.dll --backend mlir `
+        $defaultSource (Join-Path $directory 'default-record.dll')
+    if ($LASTEXITCODE) { throw 'Default-record compatibility compilation failed' }
+    [IO.File]::WriteAllText((Join-Path $directory 'default-record.runtimeconfig.json'), $runtimeConfig)
+    $defaultActual = (& dotnet (Join-Path $directory 'default-record.dll')) -join "`n"
+    if ($LASTEXITCODE -or $defaultActual -cne $defaultExpected) {
+        throw "Default-record compatibility output differs from Node.`nExpected:`n$defaultExpected`nActual:`n$defaultActual"
+    }
 } finally { Pop-Location }
