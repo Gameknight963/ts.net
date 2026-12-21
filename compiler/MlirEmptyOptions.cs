@@ -42,7 +42,9 @@ internal sealed partial class MlirCapturePlan
                 MlirPlainClasses.OptionalRecordCandidate(parameter, c) ||
                 parameter.type != 0 && !parameter.constant && OrdinaryForwardingParameter(parameter) &&
                     get_type(parameter.type, c).kind is TypeKind.Shape or TypeKind.Any
-            : EmptyDefault(parameter) || OptionalRecordParameter(parameter);
+            : EmptyDefault(parameter) || OptionalRecordParameter(parameter) ||
+                parameter.type != 0 && !parameter.constant && OrdinaryForwardingParameter(parameter) &&
+                    get_type(parameter.type, c).kind == TypeKind.Shape;
         if (classMethods && !PlainClasses.HasClassCallSites ||
             !Declarations.Values.Any(binding => binding.IsParameter && Candidate(binding.Source))) return;
 
