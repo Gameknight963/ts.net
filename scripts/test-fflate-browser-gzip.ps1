@@ -46,7 +46,7 @@ try {
         throw 'Default and --no-dynamic compilation emitted different MLIR.'
     }
 
-    Copy-Item (Join-Path $repoRoot 'compiler/bin/Release/net10.0/Tsnet.Runtime.dll') $tempRoot
+    Copy-Item (Join-Path $repoRoot 'runtime/bin/Release/net10.0/Tsnet.Runtime.dll') $tempRoot
     $runtimeConfig = Join-Path $tempRoot 'runtimeconfig.json'
     [IO.File]::WriteAllText($runtimeConfig, '{"runtimeOptions":{"tfm":"net10.0","framework":{"name":"Microsoft.NETCore.App","version":"10.0.0"}}}')
     foreach ($assembly in @($strictAssembly, $defaultAssembly)) {
