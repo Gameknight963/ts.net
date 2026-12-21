@@ -2614,6 +2614,10 @@ internal sealed partial class MlirPlainClasses
 
         var valid = new Dictionary<RecordBinding, RecordBinding>();
         var layouts = new Dictionary<RecordBinding, Field[]>();
+        DenseStringArrayProof stringDensity = null;
+        ILookup<RecordBinding, RecordBinding> layoutComponents = null;
+        var densePredicateLayouts = new Dictionary<(RecordBinding Root, bool AllowMaps), bool>();
+        var requiredDenseMaps = new HashSet<int>();
         var projectedLiterals = new Dictionary<int, Field[]>();
         var patterns = new Dictionary<RecordBinding, Dictionary<int, RecordPatternField[]>>();
         var arrayTruthReads = new HashSet<int>();
@@ -2754,7 +2758,6 @@ internal sealed partial class MlirPlainClasses
             }
         }
         var copiedFields = new Dictionary<int, Field[]>();
-        var mapLayouts = fieldMaps.Keys.Select(call => recursiveUses[call].Elements).ToHashSet();
         ConnectSourceListWrites();
         ResolveNestedFieldLayouts();
         foreach (var (literal, spread) in recordSpreads)
@@ -3468,7 +3471,6 @@ internal sealed partial class MlirPlainClasses
             if (literals.Length != 0 && !patterns.ContainsKey(root) &&
                 !component.Any(binding => binding.List?.CopyMaps is { Count: > 0 }) &&
                 !component.Any(binding => binding.List is {} list && classRecordListLayouts.ContainsKey(list.Literal)) &&
-                !component.Any(mapLayouts.Contains) &&
                 !literals.Any(literal => PrototypeCreations.ContainsKey(literal.Key)))
             {
                 var writes = component.SelectMany(binding => binding.Assignments)
@@ -3476,13 +3478,17 @@ internal sealed partial class MlirPlainClasses
                     .Concat(component.SelectMany(binding => binding.ComputedAssignments)
                         .SelectMany(write => write.Value.Select(name => (Name: name, Value: N(write.Key).right))))
                     .ToLookup(write => write.Name, write => write.Value);
-                layout = layout.Select(field =>
-                    field.Storage == "!tsnet.number" && !optionalFields.ContainsKey(field.Name) &&
+                foreach (var field in layout.Where(field => field.Storage == "!tsnet.number" &&
+                    !optionalFields.ContainsKey(field.Name) &&
                     literals.All(literal => literal.Value.Any(value =>
                         value.Name == field.Name && hasDefinedNumber(value.Initializer))) &&
-                    writes[field.Name].All(hasDefinedNumber)
-                        ? field with { Storage = "f64" }
-                        : field).ToArray();
+                    writes[field.Name].All(hasDefinedNumber)).ToArray())
+                {
+                    var candidate = layout.Select(current => current.Name == field.Name
+                        ? current with { Storage = "f64" }
+                        : current).ToArray();
+                    if (RecordMapsPreserveLayout(root, candidate)) layout = candidate;
+                }
             }
             if (copies != null && copies.Values.SelectMany(fields => fields).Any(source =>
                 layout.All(field => field.Name != source.Name || !CopyStorageFits(source.Storage, field.Storage)))) continue;
@@ -3932,16 +3938,12 @@ internal sealed partial class MlirPlainClasses
                 RecordComparisons.Add(id);
         }
 
-        DenseStringArrayProof stringDensity = null;
-        ILookup<RecordBinding, RecordBinding> layoutComponents = null;
-        var densePredicateLayouts = new Dictionary<(RecordBinding Root, bool AllowMaps), bool>();
-        var requiredDenseMaps = new HashSet<int>();
         foreach (var (root, layout) in layouts)
             foreach (var field in DenseRecordStringFields(root, layout, requireDenseRows: true))
                 DenseStringArrayFieldReads.UnionWith(field.Reads);
 
         IEnumerable<(int Name, int[] Reads)> DenseRecordStringFields(RecordBinding root, Field[] layout,
-            bool requireDenseRows, bool allowMaps = false)
+            bool requireDenseRows, bool allowMaps = false, bool publishReads = true)
         {
             if (!layout.Any(field => field.Storage == MlirCapturePlan.StringArrayStorage) ||
                 layout.Any(field => field.RowLayout != null || field.Storage is SelfRecordField or SelfListField))
@@ -3968,10 +3970,29 @@ internal sealed partial class MlirPlainClasses
                     literals.All(literal => literal.Value.Any(initializer => initializer.Name == field.Name &&
                         stringDensity.IsDenseFieldInitializer(initializer.Initializer))))
                 {
-                    foreach (int read in reads) captures.RequireReadOnlyLocalStringArgument(read);
+                    if (publishReads)
+                        foreach (int read in reads) captures.RequireReadOnlyLocalStringArgument(read);
                     yield return (field.Name, reads);
                 }
             }
+        }
+
+        bool RecordMapsPreserveLayout(RecordBinding root, Field[] candidate)
+        {
+            // Map plans are published after record layouts are finalized. Probe
+            // each consumer now so a field is promoted only if every map can
+            // be replanned with the same output layout.
+            foreach (var (call, _) in fieldMaps)
+            {
+                if (!recursiveUses.TryGetValue(call, out var use) ||
+                    valid.GetValueOrDefault(use.Elements) != root) continue;
+                var denseFields = DenseRecordStringFields(root, candidate, requireDenseRows: false, publishReads: false)
+                    .Select(field => field.Name).ToHashSet();
+                if (PlanRecordMap(call, c, captures, names, declarations, incoming, null, candidate, denseFields)
+                        is not { } map || !SameFieldLayout(candidate, map.Fields))
+                    return false;
+            }
+            return true;
         }
 
         if (copySources.Any(entry => !copySourceFields.ContainsKey(entry.Key) ||
@@ -4496,7 +4517,7 @@ internal sealed partial class MlirPlainClasses
                         var denseStringFields = DenseRecordStringFields(root, layout, requireDenseRows: false)
                             .Select(field => field.Name).ToHashSet();
                         if (layout.Any(field => field.Optional || field.OwnKeyFlag != 0 ||
-                                field.Storage is not ("!tsnet.number" or "!tsnet.optional_boolean" or "!tsnet.string" or
+                                field.Storage is not ("!tsnet.number" or "f64" or "!tsnet.optional_boolean" or "!tsnet.string" or
                                     MlirCapturePlan.StringArrayStorage)) ||
                             (rawStringRecordMaps.GetValueOrDefault(operation) ??
                              PlanRecordMap(operation, c, captures, names, declarations, incoming, null, layout,

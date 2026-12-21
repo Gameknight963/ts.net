@@ -35,6 +35,24 @@ try {
         throw 'Defined numeric results differed from Node'
     }
 
+    $mapped = 'mlir-typed-mapped-defined-numeric-records'
+    & tsc.cmd "tests/$mapped.ts" --strict --target ES2022 --module commonjs --outDir $directory
+    if ($LASTEXITCODE) { throw 'Mapped record reference compilation failed' }
+    if ((Compile $mapped 'mapped-strict' $true) -ne 0 -or (Compile $mapped 'mapped-default' $false) -ne 0) {
+        throw 'Mapped records with defined numeric fields were rejected'
+    }
+    $mappedMlir = [IO.File]::ReadAllText("$directory/mapped-strict.mlir")
+    if ($mappedMlir -cne [IO.File]::ReadAllText("$directory/mapped-default.mlir")) {
+        throw 'Mapped record builds emitted different MLIR'
+    }
+    if ($mappedMlir -notmatch '(?s)clr_record_list<.*= f64') {
+        throw 'A mapped record field with proven numeric values did not use double storage'
+    }
+    $expected = ((& node "$directory/$mapped.js") -join "`n").Trim()
+    if ((Run 'mapped-strict') -cne $expected -or (Run 'mapped-default') -cne $expected) {
+        throw 'Mapped record results differed from Node'
+    }
+
     $fallback = 'mlir-typed-maybe-undefined-numeric-record'
     & tsc.cmd "tests/$fallback.ts" --strict --target ES2022 --module commonjs --outDir $directory
     if ($LASTEXITCODE) { throw 'Fallback reference compilation failed' }
