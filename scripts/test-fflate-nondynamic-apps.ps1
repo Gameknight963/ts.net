@@ -13,6 +13,7 @@ if (-not (Test-Path -LiteralPath $compiler)) { throw "Compiler assembly not foun
 
 $cases = @(
     @{ Name = 'str-from-u8'; Source = 'tests/fflate-str-from-u8.ts'; Config = 'tests/fflate-str-from-u8.tsconfig.json'; IgnoreOutputLine = -1 },
+    @{ Name = 'browser-package-smoke'; Source = 'artifacts/applications/fflate-smoke.ts'; Config = 'artifacts/applications/fflate-smoke.tsconfig.json'; IgnoreOutputLine = -1 },
     @{ Name = 'binary-zip-roundtrip'; Source = 'artifacts/applications/fflate-browser-audit/binary-zip-roundtrip.ts'; Config = 'artifacts/applications/fflate-browser-audit/binary-zip-roundtrip.tsconfig.json'; IgnoreOutputLine = 1 },
     @{ Name = 'binary-zip-only'; Source = 'artifacts/applications/fflate-browser-audit/binary-zip-zip-only.ts'; Config = 'artifacts/applications/fflate-browser-audit/binary-zip-zip-only.tsconfig.json'; IgnoreOutputLine = 1 },
     @{ Name = 'binary-unzip-only'; Source = 'artifacts/applications/fflate-browser-audit/binary-zip-unzip-only.ts'; Config = 'artifacts/applications/fflate-browser-audit/binary-zip-unzip-only.tsconfig.json'; IgnoreOutputLine = 1 },
