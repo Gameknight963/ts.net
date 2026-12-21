@@ -30,6 +30,7 @@ internal sealed partial class MlirCapturePlan
     readonly HashSet<int> localArrowReferenceCandidates = [];
     readonly Dictionary<int, ScalarArrayCapture> localArrowScalarArrayCandidates = [];
     readonly Dictionary<int, MlirPlainClasses.RootCallSites> localRecordCalls = [];
+    readonly Dictionary<int, int[]> localFunctionAliases = [];
 
     internal IEnumerable<MlirPlainClasses.RootCallSites> LocalRecordCallCandidates =>
         localArrowCandidates.Values.Select(arrow => arrow.Sites).Concat(scheduledRecordCallCandidates.Values);
@@ -647,6 +648,8 @@ internal sealed partial class MlirCapturePlan
         if (arrow.Captures.Any(ErasedCapture))
             arrow = arrow with { Captures = arrow.Captures.Where(capture => !ErasedCapture(capture)).ToArray() };
         ElidedLocalFunctionBindings.Add(binding);
+        if (localFunctionAliases.TryGetValue(binding, out var aliases))
+            ElidedLocalFunctionBindings.UnionWith(aliases);
         UpdateDirectLocalFunction(arrow);
     }
 

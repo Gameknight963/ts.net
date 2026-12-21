@@ -1672,6 +1672,7 @@ internal sealed partial class MlirCapturePlan
         var roots = MlirPlainClasses.FindRootCallSites(c, this, names, functions, incoming)
             .Where(arrow => HasMutableState(arrow.Function)).ToList();
         var localFactories = new Dictionary<int, LocalRecordFactory>();
+        var aliasesByFunction = new Dictionary<int, int[]>();
         foreach (var (id, declaration) in nested)
         {
             var binding = declaration.Source;
@@ -1716,6 +1717,8 @@ internal sealed partial class MlirCapturePlan
             if (closure.DirectFunctions != null)
                 foreach (var (binding, direct) in closure.DirectFunctions)
                 {
+                    if (aliasesByFunction.TryGetValue(binding, out var aliases))
+                        localFunctionAliases[binding] = aliases;
                     SelectDirectLocalFunction(binding, direct);
                     Captured.Remove(binding);
                     Captured.ExceptWith(direct.Captures.Select(capture => capture.symbol));
@@ -1753,9 +1756,65 @@ internal sealed partial class MlirCapturePlan
             if (function is not { kind: NodeKind.Function, constant: false, right: 0, fourth: 0, internal_continuation: false } ||
                 function.symbol != value.symbol ||
                 function.third != 0 && !is_text(get_token(N(function.third).token, c).text, "function prototype", c) ||
-                MlirPlainClasses.OrdinaryCallSites(c, this, binding.symbol, function, names, incoming) is not {} direct ||
+                !LocalFunctionCallReferences(id, binding.symbol, outer, out var references, out var aliases) ||
+                MlirPlainClasses.OrdinaryCallSites(c, this, binding.symbol, function, names, incoming,
+                    references: references) is not {} direct ||
                 direct.Calls.Length == 0) return false;
+            aliasesByFunction[binding.symbol] = aliases;
             sites = direct;
+            return true;
+        }
+
+        bool LocalFunctionCallReferences(int declaration, int binding, int owner,
+            out int[] callReferences, out int[] aliasBindings)
+        {
+            callReferences = [];
+            aliasBindings = [];
+            var aliases = new HashSet<int>();
+            var declarationByBinding = new Dictionary<int, int> { [binding] = declaration };
+            var pending = new Queue<int>();
+            var seen = new HashSet<int> { binding };
+            var calls = new HashSet<int>();
+            pending.Enqueue(binding);
+
+            while (pending.TryDequeue(out int currentBinding))
+            {
+                foreach (int read in names[currentBinding])
+                {
+                    int parent = Parents.at(read);
+                    var use = N(parent);
+                    if (use is { kind: NodeKind.Call, left: var target } && target == read)
+                    {
+                        if (Owner(parent) != owner ||
+                            !BindingPrecedes(declarationByBinding[currentBinding], parent, incoming, c)) return false;
+                        calls.Add(read);
+                        continue;
+                    }
+
+                    // A function value can be copied through local const names
+                    // only when every copy remains in this function and every
+                    // later read is a direct call. Any other use can observe
+                    // identity or the value captured before a later write.
+                    if (parent == 0 || N(parent) is not
+                        { kind: NodeKind.Variable, left: var initializer, right: 0, third: 0, fourth: 0 } source ||
+                        initializer != read || N(read) is not { kind: NodeKind.Name, symbol: not 0 } ||
+                        !Declarations.TryGetValue(parent, out var alias) ||
+                        alias is not { IsParameter: false, IsVar: false, Scope: > 0 } ||
+                        !alias.Storage.constant || alias.Storage.symbol == 0 ||
+                        alias.Storage.symbol != N(parent).symbol || declarations[alias.Storage.symbol].Count() != 1 ||
+                        Owner(parent) != owner || incoming[read] != 1 || incoming[parent] != 1 ||
+                        !BindingPrecedes(declarationByBinding[currentBinding], parent, incoming, c) ||
+                        !seen.Add(alias.Storage.symbol)) return false;
+
+                    aliases.Add(alias.Storage.symbol);
+                    declarationByBinding.Add(alias.Storage.symbol, parent);
+                    pending.Enqueue(alias.Storage.symbol);
+                }
+            }
+
+            if (calls.Count == 0) return false;
+            callReferences = calls.Order().ToArray();
+            aliasBindings = aliases.ToArray();
             return true;
         }
     }
