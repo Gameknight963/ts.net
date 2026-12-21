@@ -1,3 +1,4 @@
+using Tsnet.Mlir;
 using static Tsnet.Compiler.CompilerFunctions;
 
 namespace Tsnet.Compiler;
@@ -46,6 +47,9 @@ internal sealed partial class MlirCapturePlan
         Node N(int id) => get_node(id, compiler);
         var candidateStaticRecords = new Dictionary<int, int>();
         var reassignedStaticRecordLiterals = new Dictionary<int, HashSet<int>>();
+        var callbackLiteralTargets = new Dictionary<int, Node>();
+        var callbackLiteralInitializers = new Dictionary<int, int[]>();
+        var callbackWrites = new Dictionary<int, Node>();
         var staticRecordReadOwners = new Dictionary<int, int>();
         var staticRecordWriteOwners = new Dictionary<int, int>();
         var declarationCounts = Bindings.Keys.ToDictionary(symbol => symbol, _ => 0);
@@ -98,14 +102,17 @@ internal sealed partial class MlirCapturePlan
             }
         }
 
-        static bool StaticRecordLayout(MlirPlainClasses.Field[] fields) => fields.All(StaticRecordField);
+        bool StaticRecordLayout(MlirPlainClasses.Field[] fields) => fields.All(StaticRecordField);
 
-        static bool StaticRecordField(MlirPlainClasses.Field field) =>
+        bool StaticRecordField(MlirPlainClasses.Field field) =>
             field.Initializer != 0 && field.Alternative == null && !field.Optional && field.MethodSymbol == 0 &&
-            field.FactoryParameter == 0 && field.StoredClosure == 0 && field.CallbackSignature.symbol == 0 &&
+            field.FactoryParameter == 0 && field.StoredClosure == 0 &&
             !field.SharedCell && field.ArraySlot == 0 && field.PayloadSlot == 0 && field.RecordSnapshot == 0 &&
             field.OwnKeyFlag == 0 && field.RawStringArraySlot == null && field.RowLayout == null &&
-            (field.Nested is { } nested
+            (field.CallbackSignature.symbol != 0
+                ? field.CallbackSignatureType != 0 && field.Storage == "!tsnet.clr_delegate" &&
+                    StaticCallbackTarget(field.Initializer, field.CallbackSignatureType).symbol == field.CallbackSignature.symbol
+                : field.Nested is { } nested
                 ? field.Storage == null && StaticRecordLayout(nested)
                 : field.Storage is "f64" or "!tsnet.number" or "i1" or "!tsnet.optional_boolean" or
                     "!tsnet.string" or "!tsnet.optional_string" or RegExpStorage);
@@ -114,7 +121,7 @@ internal sealed partial class MlirCapturePlan
         {
             if (depth == 0) return null;
             if (PlainClasses.RecordLiterals.TryGetValue(syntax, out var known)) return known;
-            return MlirPlainClasses.LiteralFields(syntax, compiler, allowNested: true, budget: depth,
+            var fields = MlirPlainClasses.LiteralFields(syntax, compiler, allowNested: true, budget: depth,
                 leafStorage: value =>
                 {
                     var leaf = N(value);
@@ -130,7 +137,105 @@ internal sealed partial class MlirCapturePlan
                         N(binding.Storage.left).kind == NodeKind.Object)
                         return DescribeStaticRecord(binding.Storage.left, remaining);
                     return null;
-                });
+                },
+                describeField: (literal, property) => DescribeCallbackField(literal, property));
+            if (fields != null)
+                callbackLiteralInitializers[syntax] = CallbackInitializers(fields).ToArray();
+            return fields;
+        }
+
+        MlirPlainClasses.Field DescribeCallbackField(int literal, int propertyId)
+        {
+            var property = N(propertyId);
+            if (property is not { kind: NodeKind.Property, name: not 0, left: not 0 })
+                return null;
+            int objectType = N(literal).type;
+            int owner = Parents.at(literal);
+            var context = N(owner);
+            if (context.type != 0 && (context.kind == NodeKind.Property && context.left == literal ||
+                context.kind == NodeKind.Variable && context.left == literal ||
+                context.kind == NodeKind.Assign && context.right == literal))
+                objectType = context.type;
+            if (objectType == 0) return null;
+            int declared = CompilerFunctions.field(objectType, property.name, compiler);
+            if (declared == 0 || get_field(declared, compiler) is not { optional: false, callbackSignature: not 0 } member ||
+                StaticCallbackTarget(property.left, member.callbackSignature) is not { symbol: not 0 } target)
+                return null;
+            callbackLiteralTargets[property.left] = target;
+            return new(property.name, property.left, "!tsnet.clr_delegate", CallbackSignature: target)
+                { CallbackSignatureType = member.callbackSignature };
+        }
+
+        Node StaticCallbackTarget(int syntax, int signatureType)
+        {
+            if (signatureType == 0 || N(syntax) is not { kind: NodeKind.Name, symbol: not 0 } name ||
+                !RootFunctions.TryGetValue(name.symbol, out var target) || WrittenFunctions.Contains(name.symbol) ||
+                target is not { left: not 0, right: 0, fourth: 0, internal_continuation: false } ||
+                target.third != 0 && (N(target.third) is not { kind: NodeKind.Undefined } prototype ||
+                    !is_text(get_token(prototype.token, compiler).text, "function prototype", compiler)) ||
+                get_type(signatureType, compiler) is not { kind: TypeKind.CallbackSignature } signature)
+                return default;
+            var targetParameters = MlirPlainClasses.CallbackNodes(compiler, target.children).ToArray();
+            int signatureParameter = signature.fields;
+            if (targetParameters.Any(parameter => !CompilerFunctions.OrdinaryForwardingParameter(N(parameter))))
+                return default;
+            foreach (int parameter in targetParameters)
+            {
+                if (signatureParameter == 0 || N(parameter).type == 0 ||
+                    N(parameter).type != get_field(signatureParameter, compiler).type) return default;
+                signatureParameter = get_field(signatureParameter, compiler).next;
+            }
+            if (signatureParameter != 0) return default;
+            bool returnsVoid = (signature.flags & 1) != 0;
+            if (returnsVoid ? get_type(target.type, compiler).kind != TypeKind.Void : target.type != signature.element)
+                return default;
+
+            int targetId = get_symbol(target.symbol, compiler).function;
+            var pending = new Stack<int>();
+            var visited = new HashSet<int>();
+            pending.Push(target.left);
+            while (pending.TryPop(out int id))
+            {
+                if (id == 0 || !visited.Add(id)) continue;
+                var node = N(id);
+                if (node.kind is NodeKind.ResolveThis or NodeKind.SuperBase or NodeKind.SuperCall or
+                    NodeKind.Arguments or NodeKind.FunctionValue or NodeKind.Function or NodeKind.ClassValue)
+                    return default;
+                if (node.kind == NodeKind.Name &&
+                    (node.symbol == 0 || node.symbol == target.symbol || !LocalToTarget(node.symbol, targetId)))
+                    return default;
+                pending.Push(node.left);
+                pending.Push(node.right);
+                pending.Push(node.third);
+                pending.Push(node.fourth);
+                for (int child = node.children; child != 0 && child != node.fourth; child = N(child).next)
+                    pending.Push(child);
+            }
+            return target;
+        }
+
+        bool LocalToTarget(int symbol, int target)
+        {
+            foreach (var (declaration, binding) in Declarations)
+                if (binding.Storage.symbol == symbol && FunctionOwner(declaration) == target) return true;
+            return false;
+        }
+
+        int FunctionOwner(int id)
+        {
+            for (int current = id; current != 0; current = Parents.at(current))
+                if (N(current).kind == NodeKind.Function) return current;
+            return 0;
+        }
+
+        static IEnumerable<int> CallbackInitializers(IEnumerable<MlirPlainClasses.Field> fields)
+        {
+            foreach (var field in fields)
+            {
+                if (field.CallbackSignature.symbol != 0) yield return field.Initializer;
+                if (field.Nested != null)
+                    foreach (int initializer in CallbackInitializers(field.Nested)) yield return initializer;
+            }
         }
 
         for (int id = compiler.statements; id != 0; id = N(id).next) Select(id);
@@ -168,8 +273,94 @@ internal sealed partial class MlirCapturePlan
         foreach (var (symbol, literals) in reassignedStaticRecordLiterals)
             if (StaticRecordBindings.TryGetValue(symbol, out var layout))
                 foreach (int literal in literals) PlainClasses.RecordLiterals.TryAdd(literal, layout);
+
+        var activeCallbackInitializers = new HashSet<int>();
+        foreach (var (symbol, layout) in StaticRecordBindings)
+        {
+            activeCallbackInitializers.UnionWith(CallbackInitializers(layout));
+            AddCallbackFields(layout);
+            if (reassignedStaticRecordLiterals.TryGetValue(symbol, out var replacements))
+                foreach (int literal in replacements)
+                {
+                    if (callbackLiteralInitializers.TryGetValue(literal, out var initializers))
+                        activeCallbackInitializers.UnionWith(initializers);
+                    if (PlainClasses.RecordLiterals.TryGetValue(literal, out var replacementLayout))
+                        AddCallbackFields(replacementLayout);
+                }
+        }
+        foreach (var (initializer, target) in callbackLiteralTargets)
+            if (activeCallbackInitializers.Contains(initializer)) AddNamedCallback(initializer, target);
+        foreach (var (write, target) in callbackWrites)
+            if (staticRecordWriteOwners.TryGetValue(write, out int owner) && StaticRecordBindings.ContainsKey(owner))
+                AddNamedCallback(N(write).right, target);
+        var callbackValueUses = new Dictionary<int, HashSet<int>>();
+        foreach (var (initializer, target) in callbackLiteralTargets)
+            if (activeCallbackInitializers.Contains(initializer)) AddCallbackValueUse(target.symbol, initializer);
+        foreach (var (write, target) in callbackWrites)
+            if (staticRecordWriteOwners.TryGetValue(write, out int owner) && StaticRecordBindings.ContainsKey(owner))
+                AddCallbackValueUse(target.symbol, N(write).right);
+        foreach (var (symbol, acceptedReads) in callbackValueUses)
+        {
+            bool onlyDirectUses = true;
+            for (int id = 1; id <= compiler.node_store.count(); id++)
+            {
+                if (N(id) is not { kind: NodeKind.Name } read || read.symbol != symbol ||
+                    acceptedReads.Contains(id)) continue;
+                int call = Parents.at(id);
+                if (call == 0 || N(call) is not { kind: NodeKind.Call, left: var callee,
+                        right: 0, third: 0, fourth: 0 } || callee != id)
+                {
+                    onlyDirectUses = false;
+                    break;
+                }
+            }
+            if (onlyDirectUses)
+            {
+                Captured.Remove(symbol);
+                ElidedRootCallbackValues.Add(symbol);
+            }
+        }
+        foreach (var (read, owner) in staticRecordReadOwners)
+        {
+            if (!StaticRecordBindings.ContainsKey(owner) ||
+                !StaticRecordReads.TryGetValue(read, out var field) || field.CallbackSignature.symbol == 0)
+                continue;
+            int call = Parents.at(read);
+            if (call == 0 || N(call) is not { kind: NodeKind.Call, left: var callee } || callee != read ||
+                !CallbackCallMatches(call, field.CallbackSignatureType))
+                continue;
+            if (!TypedCallbackCalls.TryAdd(call, field.CallbackSignature) &&
+                TypedCallbackCalls[call].symbol != field.CallbackSignature.symbol)
+                throw new MlirTypedRejectionException("Dynamic code is disabled. A module callback call has conflicting signatures.");
+        }
         Captured.ExceptWith(StaticBindings.Keys);
         Captured.ExceptWith(StaticRecordBindings.Keys);
+
+        void AddNamedCallback(int syntax, Node target)
+        {
+            if (!NamedRecordCallbacks.TryAdd(syntax, target) && NamedRecordCallbacks[syntax].symbol != target.symbol)
+                throw new MlirTypedRejectionException("Dynamic code is disabled. A module callback field has conflicting targets.");
+            TypedCallbackTargets.Add(target.symbol);
+            if (get_type(target.type, compiler).kind == TypeKind.Void) VoidCallbackTargets.Add(target.symbol);
+        }
+
+        void AddCallbackValueUse(int symbol, int syntax)
+        {
+            if (!callbackValueUses.TryGetValue(symbol, out var uses))
+                callbackValueUses.Add(symbol, uses = []);
+            uses.Add(syntax);
+        }
+
+        void AddCallbackFields(IEnumerable<MlirPlainClasses.Field> fields)
+        {
+            foreach (var field in fields)
+            {
+                if (field.CallbackSignature.symbol != 0 && field.Initializer != 0)
+                    AddNamedCallback(field.Initializer, callbackLiteralTargets.GetValueOrDefault(field.Initializer,
+                        field.CallbackSignature));
+                if (field.Nested != null) AddCallbackFields(field.Nested);
+            }
+        }
 
         void RejectStaticRecord(int symbol)
         {
@@ -212,6 +403,12 @@ internal sealed partial class MlirCapturePlan
                     if (write)
                     {
                         if (use.kind == NodeKind.Assign && !PlainAssignment(use, compiler)) return false;
+                        if (field.CallbackSignatureType != 0)
+                        {
+                            var target = StaticCallbackTarget(use.right, field.CallbackSignatureType);
+                            if (target.symbol == 0 || !callbackWrites.TryAdd(useId, target)) return false;
+                        }
+                        else if (field.CallbackSignature.symbol != 0) return false;
                         if (!StaticRecordWrites.TryAdd(useId, field) &&
                             !ReferenceEquals(StaticRecordWrites[useId], field)) return false;
                         staticRecordWriteOwners.TryAdd(useId, symbol);
@@ -220,9 +417,15 @@ internal sealed partial class MlirCapturePlan
                                 !ReferenceEquals(StaticRecordReads[parent], field)) return false;
                             else staticRecordReadOwners.TryAdd(parent, symbol);
                     }
-                    else if (!StaticRecordReads.TryAdd(parent, field) &&
-                        !ReferenceEquals(StaticRecordReads[parent], field)) return false;
-                    else staticRecordReadOwners.TryAdd(parent, symbol);
+                    else
+                    {
+                        if (field.CallbackSignatureType != 0 &&
+                            (use is not { kind: NodeKind.Call, left: var callee } || callee != parent ||
+                                !CallbackCallMatches(useId, field.CallbackSignatureType))) return false;
+                        if (!StaticRecordReads.TryAdd(parent, field) &&
+                            !ReferenceEquals(StaticRecordReads[parent], field)) return false;
+                        staticRecordReadOwners.TryAdd(parent, symbol);
+                    }
                     if (field.Nested != null && useId != 0 && N(useId) is
                         { kind: NodeKind.Property, left: var receiver } nested && receiver == parent)
                     {
@@ -295,6 +498,9 @@ internal sealed partial class MlirCapturePlan
             if (type == 0) return false;
             var kind = get_type(type, compiler).kind;
             if (field.Nested != null) return StaticRecordMatchesShape(field.Nested, type);
+            if (field.CallbackSignatureType != 0)
+                return field.Storage == "!tsnet.clr_delegate" && kind == TypeKind.CallbackSignature &&
+                    SameCallbackSignature(field.CallbackSignatureType, type);
             return field.Storage switch
             {
                 "f64" or "!tsnet.number" => kind == TypeKind.Number,
@@ -302,6 +508,35 @@ internal sealed partial class MlirCapturePlan
                 "!tsnet.string" or "!tsnet.optional_string" => kind == TypeKind.String,
                 _ => false
             };
+        }
+
+        bool SameCallbackSignature(int left, int right)
+        {
+            if (get_type(left, compiler) is not { kind: TypeKind.CallbackSignature } first ||
+                get_type(right, compiler) is not { kind: TypeKind.CallbackSignature } second ||
+                first.flags != second.flags || first.element != second.element) return false;
+            int a = first.fields, b = second.fields;
+            while (a != 0 && b != 0)
+            {
+                if (get_field(a, compiler).type != get_field(b, compiler).type) return false;
+                a = get_field(a, compiler).next;
+                b = get_field(b, compiler).next;
+            }
+            return a == 0 && b == 0;
+        }
+
+        bool CallbackCallMatches(int call, int signatureType)
+        {
+            if (N(call) is not { kind: NodeKind.Call, right: 0, third: 0, fourth: 0 } ||
+                get_type(signatureType, compiler) is not { kind: TypeKind.CallbackSignature } signature) return false;
+            int parameter = signature.fields;
+            for (int argument = N(call).children; argument != 0; argument = N(argument).next)
+            {
+                if (parameter == 0 || N(argument).kind == NodeKind.Spread || N(argument).type == 0 ||
+                    N(argument).type != get_field(parameter, compiler).type) return false;
+                parameter = get_field(parameter, compiler).next;
+            }
+            return parameter == 0;
         }
     }
 }
