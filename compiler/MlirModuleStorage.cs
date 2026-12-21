@@ -132,7 +132,7 @@ internal sealed partial class MlirCapturePlan
         {
             var name = N(id);
             if (name.kind != NodeKind.Name || !HasStaticBinding(name.symbol)) continue;
-            if (StaticRecordBindings.ContainsKey(name.symbol) && !ClassFieldRecordUse(id))
+            if (StaticRecordBindings.ContainsKey(name.symbol) && !StaticRecordUse(id))
             {
                 StaticRecordBindings.Remove(name.symbol);
                 continue;
@@ -158,12 +158,23 @@ internal sealed partial class MlirCapturePlan
         Captured.ExceptWith(StaticBindings.Keys);
         Captured.ExceptWith(StaticRecordBindings.Keys);
 
-        bool ClassFieldRecordUse(int reference)
+        bool StaticRecordUse(int reference)
         {
+            int symbol = N(reference).symbol;
             for (int parent = Parents.at(reference); parent != 0; parent = Parents.at(parent))
             {
                 var node = N(parent);
                 if (node.kind == NodeKind.ClassField) return true;
+                if (node.kind == NodeKind.Conditional && (node.right == reference || node.third == reference))
+                {
+                    reference = parent;
+                    continue;
+                }
+                // The record stays a shared CLR reference; only admit a store whose checked shape matches it.
+                if (MlirCapturePlan.PlainAssignment(node, compiler) && node.right == reference &&
+                    N(node.left) is { kind: NodeKind.Property, name: not 0, right: 0, third: 0, fourth: 0, children: 0 } &&
+                    StaticRecordBindings.TryGetValue(symbol, out var layout) &&
+                    StaticRecordMatchesShape(layout, N(node.left).type)) return true;
                 if (node.kind == NodeKind.Object) continue;
                 if (node.kind == NodeKind.Property)
                 {
@@ -173,6 +184,43 @@ internal sealed partial class MlirCapturePlan
                 return false;
             }
             return false;
+        }
+
+        bool StaticRecordMatchesShape(MlirPlainClasses.Field[] fields, int type)
+        {
+            if (type == 0 || get_type(type, compiler) is not { kind: TypeKind.Shape } shape) return false;
+            int count = 0;
+            for (int memberId = shape.fields; memberId != 0; memberId = get_field(memberId, compiler).next)
+            {
+                var member = get_field(memberId, compiler);
+                var field = fields.FirstOrDefault(field => SameFieldName(field.Name, member.name));
+                if (field == null || member.optional || !StaticRecordFieldMatchesType(field, member.type)) return false;
+                count++;
+            }
+            return count == fields.Length;
+        }
+
+        bool SameFieldName(int left, int right)
+        {
+            int length = text_size(left, compiler);
+            if (length != text_size(right, compiler)) return false;
+            for (int i = 0; i < length; i++)
+                if (text_byte(left, i, compiler) != text_byte(right, i, compiler)) return false;
+            return true;
+        }
+
+        bool StaticRecordFieldMatchesType(MlirPlainClasses.Field field, int type)
+        {
+            if (type == 0) return false;
+            var kind = get_type(type, compiler).kind;
+            if (field.Nested != null) return StaticRecordMatchesShape(field.Nested, type);
+            return field.Storage switch
+            {
+                "f64" or "!tsnet.number" => kind == TypeKind.Number,
+                "i1" or "!tsnet.optional_boolean" => kind == TypeKind.Boolean,
+                "!tsnet.string" or "!tsnet.optional_string" => kind == TypeKind.String,
+                _ => false
+            };
         }
     }
 }
