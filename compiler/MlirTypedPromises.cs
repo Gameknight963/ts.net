@@ -45,7 +45,7 @@ internal sealed partial class MlirCapturePlan
             .Where(group => group.Count() == 1).Select(group => group.Single())
             .Where(binding => !binding.IsParameter && !binding.IsVar && binding.Source.kind == NodeKind.Variable &&
                 binding.Source.constant && binding.Source.left != 0 && !Captured.Contains(binding.Storage.symbol) &&
-                !StaticBindings.ContainsKey(binding.Storage.symbol)).ToArray();
+                !HasStaticBinding(binding.Storage.symbol)).ToArray();
 
         bool ConsoleLog(Node call)
         {

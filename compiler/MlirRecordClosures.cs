@@ -1550,7 +1550,7 @@ internal sealed partial class MlirCapturePlan
     }
 
     bool BindingAlreadyTyped(int symbol) =>
-        StaticBindings.ContainsKey(symbol) || StaticCallbacks.Contains(symbol) ||
+        HasStaticBinding(symbol) || StaticCallbacks.Contains(symbol) ||
         CallbackBooleanLocals.Contains(symbol) ||
         TypedCallbackBindings.ContainsKey(symbol) || ProjectedCallbackBindings.Contains(symbol) ||
         ReturnedClosureBindings.ContainsKey(symbol) || TypedArrayBindings.ContainsKey(symbol) ||

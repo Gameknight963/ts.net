@@ -1047,10 +1047,23 @@ internal sealed partial class MlirPlainClasses
                     TypeKind.Number => "f64", TypeKind.Boolean => "i1", TypeKind.String => "!tsnet.string", _ => null
                 };
                 Field[] nested = initializer.kind == NodeKind.Object ? LiteralFields(field.right, c, allowNested: true,
-                    leafStorage: LateRegExpStorage) : null;
+                    leafStorage: LateRegExpStorage, recordReference: (reference, remaining) =>
+                    {
+                        var source = N(reference);
+                        if (remaining <= 0 || source.kind != NodeKind.Name ||
+                            !captures.StaticRecordBindings.TryGetValue(source.symbol, out var record)) return null;
+                        foreach (var member in record.Where(member => member.Storage == MlirCapturePlan.RegExpStorage))
+                            payloadRegExpInputs.Add(member.Initializer);
+                        return record;
+                    }) :
+                    initializer.kind == NodeKind.Name && captures.StaticRecordBindings.TryGetValue(initializer.symbol, out var staticRecord)
+                        ? staticRecord : null;
+                if (initializer.kind == NodeKind.Name && nested != null)
+                    foreach (var member in nested.Where(member => member.Storage == MlirCapturePlan.RegExpStorage))
+                        payloadRegExpInputs.Add(member.Initializer);
                 if (!IsFieldName(field.name) || (nested == null
                     ? storage == null || !scalar_class_literal(field.right, get_type(initializer.type, c).kind, c)
-                    : !RegisterPayloadLiteral(field.right, nested))) return;
+                    : initializer.kind == NodeKind.Object && !RegisterPayloadLiteral(field.right, nested))) return;
                 if (!fields.TryAdd(field.name, new(field.name, field.right, storage, nested))) return;
             }
             if (!initialBrands.SetEquals(brands)) return;
@@ -1772,7 +1785,7 @@ internal sealed partial class MlirPlainClasses
                                 !captures.Declarations[consumer].IsVar &&
                                 StaticDelegateSignature(target, valueAlias.type) &&
                                 !captures.Captured.Contains(valueAlias.symbol) &&
-                                !captures.StaticBindings.ContainsKey(valueAlias.symbol) &&
+                                !captures.HasStaticBinding(valueAlias.symbol) &&
                                 !captures.ModuleFunctionAliases.ContainsKey(valueAlias.symbol))
                             {
                                 if (!names[valueAlias.symbol].All(read => ReadOnly(read)) ||
@@ -1783,7 +1796,7 @@ internal sealed partial class MlirPlainClasses
                         if (!Binding(consumer) || N(consumer) is not
                             { kind: NodeKind.Variable, constant: true, right: 0, third: 0, fourth: 0 } alias ||
                             alias.left != useId || captures.Declarations[consumer].IsVar ||
-                            captures.StaticBindings.ContainsKey(alias.symbol) ||
+                            captures.HasStaticBinding(alias.symbol) ||
                             captures.ModuleFunctionAliases.ContainsKey(alias.symbol) ||
                             !names[alias.symbol].All(read => DirectStaticCall(read, parameters)) ||
                             !staticAliases.TryAdd(alias.symbol, (classSymbol, target))) return;
@@ -2291,6 +2304,12 @@ internal sealed partial class MlirPlainClasses
                     if (!AcceptPayloadInput(value.left, expected, budget - 1)) return false;
                     assertions.Add(syntax);
                     return true;
+                }
+                if (value.kind == NodeKind.Name && captures.StaticRecordBindings.TryGetValue(value.symbol, out var staticRecord))
+                {
+                    foreach (var field in staticRecord.Where(field => field.Storage == MlirCapturePlan.RegExpStorage))
+                        payloadRegExpInputs.Add(field.Initializer);
+                    return MatchPayloadLayout(staticRecord, expected, shared: true);
                 }
                 if (value.kind == NodeKind.Object)
                 {

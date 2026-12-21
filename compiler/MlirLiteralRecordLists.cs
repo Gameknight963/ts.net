@@ -591,7 +591,7 @@ internal sealed partial class MlirPlainClasses
                     int ordinal = position++;
                     int symbol = N(declaration).symbol;
                     if (!suppliedParameters.Contains(symbol) || Lists.ContainsKey(symbol) ||
-                        captures.StaticBindings.ContainsKey(symbol) || LocalInstances.ContainsKey(symbol) ||
+                        captures.HasStaticBinding(symbol) || LocalInstances.ContainsKey(symbol) ||
                         literalLists.Any(list => list.Symbol == symbol || list.Flow?.Bindings.ContainsKey(symbol) == true) ||
                         !captures.Declarations.TryGetValue(declaration, out var binding) || !binding.IsParameter) continue;
                     bool visitorCapture = captures.Captured.Contains(symbol);
@@ -1292,7 +1292,7 @@ internal sealed partial class MlirPlainClasses
             bool CanBindList(int symbol, bool moduleBinding = false, bool scheduledParameter = false) =>
                 !defaultListBindings.Contains(symbol) && !returnedClassListBindings.Contains(symbol) &&
                 (moduleBinding || scheduledParameter || !captures.Captured.Contains(symbol)) &&
-                !captures.StaticBindings.ContainsKey(symbol) &&
+                !captures.HasStaticBinding(symbol) &&
                 !captures.TypedArrayBindings.ContainsKey(symbol) && !Lists.ContainsKey(symbol) &&
                 !LocalInstances.ContainsKey(symbol);
 

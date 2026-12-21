@@ -109,7 +109,7 @@ internal sealed partial class MlirCapturePlan
             if (table is not { constant: true, left: not 0, right: 0, third: 0, fourth: 0 } ||
                 !Declarations.TryGetValue(declaration, out var binding) || binding.IsVar ||
                 N(table.left).kind != NodeKind.Object ||
-                !Captured.Contains(table.symbol) || StaticBindings.ContainsKey(table.symbol) ||
+                !Captured.Contains(table.symbol) || HasStaticBinding(table.symbol) ||
                 PlainClasses.Instances.ContainsKey(table.symbol) || PlainClasses.RecordLiterals.ContainsKey(table.left))
                 continue;
             var fields = MlirPlainClasses.LiteralFields(table.left, c);

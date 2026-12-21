@@ -67,7 +67,7 @@ internal sealed partial class MlirPlainClasses
             }
             if (!captures.Declarations.TryGetValue(child, out var binding) || binding.IsVar || binding.IsParameter != parameter ||
                 declarations[bind.symbol].Count() != 1 || captures.TypedArrayBindings.ContainsKey(bind.symbol) ||
-                captures.StaticBindings.ContainsKey(bind.symbol))
+                captures.HasStaticBinding(bind.symbol))
                 return null;
             bool array = RecordArrayField(field);
             if (field.Nested != null && AuditedTupleRecordBindings.TryGetValue(bind.symbol, out int auditedPattern))

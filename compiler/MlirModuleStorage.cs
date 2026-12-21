@@ -82,14 +82,56 @@ internal sealed partial class MlirCapturePlan
                 _ => TypedArrayBindings.GetValueOrDefault(node.symbol)
             };
             if (type != null) StaticBindings.Add(node.symbol, type);
+            else if (node.constant && N(node.left).kind == NodeKind.Object &&
+                (PlainClasses.RecordLiterals.TryGetValue(node.left, out var fields) ||
+                    (fields = DescribeStaticRecord(node.left, 16)) != null) && StaticRecordLayout(fields))
+            {
+                PlainClasses.RecordLiterals[node.left] = fields;
+                StaticRecordBindings.Add(node.symbol, fields);
+            }
+        }
+
+        static bool StaticRecordLayout(MlirPlainClasses.Field[] fields) => fields.All(StaticRecordField);
+
+        static bool StaticRecordField(MlirPlainClasses.Field field) =>
+            field.Initializer != 0 && field.Alternative == null && !field.Optional && field.MethodSymbol == 0 &&
+            field.FactoryParameter == 0 && field.StoredClosure == 0 && field.CallbackSignature.symbol == 0 &&
+            !field.SharedCell && field.ArraySlot == 0 && field.PayloadSlot == 0 && field.RecordSnapshot == 0 &&
+            field.OwnKeyFlag == 0 && field.RawStringArraySlot == null && field.RowLayout == null &&
+            (field.Nested is { } nested
+                ? field.Storage == null && StaticRecordLayout(nested)
+                : field.Storage is "f64" or "!tsnet.number" or "i1" or "!tsnet.optional_boolean" or
+                    "!tsnet.string" or "!tsnet.optional_string" or RegExpStorage);
+
+        MlirPlainClasses.Field[] DescribeStaticRecord(int syntax, int depth)
+        {
+            if (depth == 0) return null;
+            if (PlainClasses.RecordLiterals.TryGetValue(syntax, out var known)) return known;
+            return MlirPlainClasses.LiteralFields(syntax, compiler, allowNested: true, budget: depth,
+                leafStorage: value =>
+                {
+                    var leaf = N(value);
+                    return leaf.kind == NodeKind.Name && RegExpBindings.Contains(leaf.symbol) ||
+                        leaf.regexp_literal || RegExpConstructions.Contains(value) ? RegExpStorage : null;
+                },
+                recordReference: (reference, remaining) =>
+                {
+                    var value = N(reference);
+                    if (value.kind == NodeKind.Object) return DescribeStaticRecord(reference, remaining);
+                    if (value.kind == NodeKind.Name && Bindings.TryGetValue(value.symbol, out var binding) &&
+                        binding.Scope == 0 && binding.Storage.constant && binding.Storage.left != 0 &&
+                        N(binding.Storage.left).kind == NodeKind.Object)
+                        return DescribeStaticRecord(binding.Storage.left, remaining);
+                    return null;
+                });
         }
 
         for (int id = compiler.statements; id != 0; id = N(id).next) Select(id);
-        if (StaticBindings.Count == 0) return;
+        if (StaticBindings.Count == 0 && StaticRecordBindings.Count == 0) return;
         for (int id = 1; id <= compiler.node_store.count(); id++)
         {
             var name = N(id);
-            if (name.kind != NodeKind.Name || !StaticBindings.ContainsKey(name.symbol)) continue;
+            if (name.kind != NodeKind.Name || !HasStaticBinding(name.symbol)) continue;
             bool bindingTarget = true;
             for (int child = id, parent = Parents.at(id); parent != 0; child = parent, parent = Parents.at(parent))
             {
@@ -103,10 +145,12 @@ internal sealed partial class MlirCapturePlan
                     target && (context.kind is NodeKind.Assign or NodeKind.Update) && Bindings[name.symbol].Storage.constant)
                 {
                     StaticBindings.Remove(name.symbol);
+                    StaticRecordBindings.Remove(name.symbol);
                     break;
                 }
             }
         }
         Captured.ExceptWith(StaticBindings.Keys);
+        Captured.ExceptWith(StaticRecordBindings.Keys);
     }
 }

@@ -652,7 +652,7 @@ internal sealed partial class MlirPlainClasses
                 if (incoming[actual] != 1) return null;
                 if (N(actual) is { kind: NodeKind.Name } option)
                 {
-                    if (declarations[option.symbol].Count() != 1 || captures.StaticBindings.ContainsKey(option.symbol) ||
+                    if (declarations[option.symbol].Count() != 1 || captures.HasStaticBinding(option.symbol) ||
                         !names[option.symbol].All(actuals.Contains)) return null;
                     var (declaration, optionBinding) = declarations[option.symbol].Single();
                     if (optionBinding.IsParameter || optionBinding.IsVar || optionBinding.Source is not

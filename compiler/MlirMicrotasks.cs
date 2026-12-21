@@ -42,7 +42,7 @@ internal sealed partial class MlirCapturePlan
             int symbol = alias.Storage.symbol;
             bool isModule = alias.Scope == 0;
             if (declarations[symbol].Count() != 1 || RootFunctions.ContainsKey(symbol) ||
-                StaticBindings.ContainsKey(symbol) || (isModule ? !module.Contains(declaration) : Captured.Contains(symbol)) ||
+                HasStaticBinding(symbol) || (isModule ? !module.Contains(declaration) : Captured.Contains(symbol)) ||
                 incoming[alias.Source.left] != 1 || !QueueInitializer(alias.Source.left, out int fallback)) continue;
             var dormant = new List<int>();
             if (fallback != 0 && !CollectFallback(fallback, dormant)) continue;

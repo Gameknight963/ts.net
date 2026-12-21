@@ -61,7 +61,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         PlanDirectClassConstruction();
         PlanIntegerLoops();
         PlanClrListCapacities();
-        bool Local(int symbol) => !captures.Captured.Contains(symbol) && !captures.StaticBindings.ContainsKey(symbol) &&
+        bool Local(int symbol) => !captures.Captured.Contains(symbol) && !captures.HasStaticBinding(symbol) &&
             !captures.LocalArrowCells.ContainsKey(symbol) &&
             captures.Bindings.TryGetValue(symbol, out var binding) &&
             !binding.IsVar && !binding.IsParameter && !binding.Storage.constant;
@@ -534,6 +534,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
     bool SupportedType(int type) => get_type(type, compiler).kind is TypeKind.Number or TypeKind.Boolean or TypeKind.String or TypeKind.Void or TypeKind.Any or TypeKind.Unknown or TypeKind.Array or TypeKind.Shape or TypeKind.RegExp or TypeKind.RecordUnion;
     string StorageType(Node node)
     {
+        if (captures.StaticRecordBindings.TryGetValue(node.symbol, out var staticRecord))
+            return PlainClassType(staticRecord);
         if (node.kind == NodeKind.Function && captures.PlainClasses.StaticMethodValueMethods.ContainsKey(node.symbol))
             return get_type(node.type, compiler).kind switch
             {
@@ -2496,7 +2498,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         if (!owner.captures.ElidedRootCallbackValues.Contains(global.symbol))
                             Store(global.symbol, CreateFunction(global, get_symbol(global.symbol, C).function, Environment()), initialize: true);
                 }
-                foreach (int symbol in owner.captures.StaticBindings.Keys.Concat(owner.captures.StaticCallbacks)
+                foreach (int symbol in owner.captures.StaticBindings.Keys.Concat(owner.captures.StaticRecordBindings.Keys)
+                    .Concat(owner.captures.StaticCallbacks)
                     .Concat(owner.captures.StaticWeakMapLists)
                     .Concat(owner.captures.ModuleArrows.Keys)
                     .Concat(owner.captures.ModuleFunctionAliases.Keys)

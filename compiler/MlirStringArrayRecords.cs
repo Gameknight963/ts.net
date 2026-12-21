@@ -9,7 +9,7 @@ internal sealed partial class MlirPlainClasses
     {
         int symbol = binding.Storage.symbol;
         int literal = binding.Source.left;
-        if (Instances.ContainsKey(symbol) || captures.StaticBindings.ContainsKey(symbol)) return;
+        if (Instances.ContainsKey(symbol) || captures.HasStaticBinding(symbol)) return;
 
         Node N(int id) => get_node(id, c);
         var arrays = new HashSet<int>();

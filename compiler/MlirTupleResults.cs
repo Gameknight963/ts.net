@@ -77,9 +77,9 @@ internal sealed partial class MlirPlainClasses
                 values = values with { Returns = values.Returns.Where(tuple =>
                     !captures.InDeadBranch(tuple.Expression, c, incoming)).ToArray() };
             if (TupleMapCreations.ContainsKey(map.Creation) || map.Directories.Keys.Any(TupleMapCreations.ContainsKey) ||
-                map.Bindings.Any(symbol => TupleMaps.ContainsKey(symbol) || captures.StaticBindings.ContainsKey(symbol) ||
+                map.Bindings.Any(symbol => TupleMaps.ContainsKey(symbol) || captures.HasStaticBinding(symbol) ||
                 LocalInstances.ContainsKey(symbol)) || values.Returns.Length == 0 && !map.OnlyBareEntries ||
-                map.Aliases.Any(symbol => captures.StaticBindings.ContainsKey(symbol) ||
+                map.Aliases.Any(symbol => captures.HasStaticBinding(symbol) ||
                     LocalInstances.ContainsKey(symbol)) ||
                 Select(values, allowNested: true, map) is not {} layout) continue;
             var directory = map.Directories.Count != 0 ? layout[^1] : null;
