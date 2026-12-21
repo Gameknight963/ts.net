@@ -938,6 +938,8 @@ internal sealed partial class MlirCapturePlan
             visitorStates = [];
             if (groups.Length == 0 && !hasTypedRecordCallbacks) return [];
             referencesByFunction ??= names.SelectMany(group => group).ToLookup(Owner);
+            bool hasEval = names.SelectMany(group => group).Any(id => is_text(N(id).name, "eval", c));
+            bool exposesPrototype = MayExposeObjectPrototype(c);
             var candidates = new List<(int Symbol, int Function, int Target, int[] Helpers)>();
             var visitorTargets = new List<(int Enclosing, int Function, int Target, int Creation, int[] Symbols, int[] Helpers)>();
             foreach (var field in PlainClasses.RecordLiterals.Values.SelectMany(layout => layout)
@@ -994,6 +996,7 @@ internal sealed partial class MlirCapturePlan
                     var (declaration, binding) = declarations[symbol].Single();
                     bool recordCapture = PlainClasses.ProvisionalVisitorRecordCaptures.TryGetValue(symbol, out var readers) &&
                         readers.Contains(function);
+                    bool typedArrayCapture = CapturedNumericArray(symbol, declaration, binding);
                     bool listCapture = binding.Source.constant && PlainClasses.Lists.ContainsKey(symbol) &&
                         InlineVisitorCreation(function, enclosing, c, incoming) == creation && helpers.Length == 0;
                     bool mutableCapture = !binding.Source.constant && (recordCapture ||
@@ -1003,7 +1006,7 @@ internal sealed partial class MlirCapturePlan
                         binding.IsParameter && (!listCapture || !PlainClasses.DefaultRecordParameters.Contains(symbol)) ||
                         binding.IsVar || binding.Source is not
                             { kind: NodeKind.Variable, left: not 0, right: 0, third: 0, fourth: 0 } ||
-                        LocalArrowCells.ContainsKey(symbol) || !listCapture && !mutableCapture ||
+                        LocalArrowCells.ContainsKey(symbol) || !listCapture && !mutableCapture && !typedArrayCapture ||
                         !CaptureReady(declaration, binding, enclosing, creation)) continue;
                     int block = Parents.at(declaration), body = N(enclosing).left;
                     if (!binding.IsParameter && block != body &&
@@ -1035,10 +1038,13 @@ internal sealed partial class MlirCapturePlan
                     var recordReaders = PlainClasses.ProvisionalVisitorRecordCaptures.GetValueOrDefault(symbol);
                     var recordLayout = recordReaders == null ? null : PlainClasses.LocalInstances.GetValueOrDefault(symbol);
                     var listLayout = PlainClasses.Lists.GetValueOrDefault(symbol);
-                    if (!Captured.Contains(symbol) || declarations[symbol].Count() != 1 ||
-                        BindingAlreadyTyped(symbol) && pending == null && recordLayout == null && listLayout == null ||
-                        LocalArrowCells.ContainsKey(symbol)) break;
                     var (declaration, binding) = declarations[symbol].Single();
+                    string capturedArrayStorage = CapturedNumericArray(symbol, declaration, binding)
+                        ? NumericArrayStorage : null;
+                    if (!Captured.Contains(symbol) || declarations[symbol].Count() != 1 ||
+                        BindingAlreadyTyped(symbol) && pending == null && recordLayout == null && listLayout == null &&
+                            capturedArrayStorage == null ||
+                        LocalArrowCells.ContainsKey(symbol)) break;
                     if (Owner(declaration) != enclosing || binding.IsVar) break;
                     string storage = ScalarClosureStorage(binding.Storage, c);
                     if (binding.IsParameter)
@@ -1055,6 +1061,7 @@ internal sealed partial class MlirCapturePlan
                         if (storage == null && (pending != null ? TypedArrayBindings.GetValueOrDefault(symbol) == NumberStringArrayStorage :
                             IsMixedVisitorArray(symbol, declaration, binding.Source)))
                             storage = NumberStringArrayStorage;
+                        if (storage == null && capturedArrayStorage != null) storage = capturedArrayStorage;
                         if (pendingVisitorThrowTokens.Contains(symbol)) storage = ErrorStorage;
                         if (recordLayout != null) storage = "!tsnet.clr_record";
                     }
@@ -1083,6 +1090,13 @@ internal sealed partial class MlirCapturePlan
                     cohort.All(target => target.Symbols.Length == 1) &&
                     fields.Values.All(field => field.Storage is not (NumberStringArrayStorage or ErrorStorage)))
                     continue;
+                foreach (int symbol in symbols.Where(symbol => fields[symbol].Storage == NumericArrayStorage &&
+                    !TypedArrayBindings.ContainsKey(symbol)))
+                {
+                    int initializer = declarations[symbol].Single().Value.Source.left;
+                    NumericArrayLiterals.Add(initializer);
+                    TypedArrayBindings.Add(symbol, NumericArrayStorage);
+                }
                 selected.Add((owner, new(null, fields, fields.Values.ToArray()),
                     cohort.Select(target => target.Target).Distinct().ToArray(), helperBindings));
                 sharedSymbols.UnionWith(symbols);
@@ -1151,6 +1165,42 @@ internal sealed partial class MlirCapturePlan
             bool CaptureReady(int declaration, MlirLexicalBinding binding, int owner, int site) =>
                 binding.IsParameter ? InsideFunctionBody(site, owner, incoming, c) :
                     BindingPrecedes(declaration, site, incoming, c);
+
+            bool CapturedNumericArray(int symbol, int declaration, MlirLexicalBinding binding)
+            {
+                if (hasEval || exposesPrototype || !binding.Source.constant || binding.IsParameter || binding.IsVar ||
+                    binding.Source is not { kind: NodeKind.Variable, left: not 0, right: 0, third: 0, fourth: 0 } source ||
+                    N(source.left) is not { kind: NodeKind.Array } literal || incoming[source.left] != 1 ||
+                    get_type(source.type, c) is not { kind: TypeKind.Array, element: not 0 } arrayType ||
+                    get_type(arrayType.element, c).kind != TypeKind.Number ||
+                    HasSpread(literal.children)) return false;
+                return names[symbol].All(read =>
+                {
+                    int parent = Parents.at(read);
+                    var use = N(parent);
+                    if (use.kind == NodeKind.Index && use.left == read && use.right != 0 &&
+                        use.third == 0 && use.fourth == 0 &&
+                        get_type(N(use.right).type, c).kind == TypeKind.Number)
+                        return MlirPlainClasses.ReadOnlyUse(read, c, Parents);
+                    if (use.kind != NodeKind.Property || use.left != read || use.right != 0 ||
+                        use.third != 0 || use.fourth != 0 || !MlirPlainClasses.ReadOnlyUse(read, c, Parents))
+                        return false;
+                    if (is_text(use.name, "length", c)) return true;
+                    if (!(is_text(use.name, "push", c) || is_text(use.name, "pop", c) ||
+                        is_text(use.name, "join", c) || is_text(use.name, "indexOf", c) ||
+                        is_text(use.name, "copyWithin", c))) return false;
+                    var call = N(Parents.at(parent));
+                    return call.kind == NodeKind.Call && call.left == parent && call.right == 0 &&
+                        call.third == 0 && call.fourth == 0;
+                });
+            }
+
+            bool HasSpread(int item)
+            {
+                for (; item != 0; item = N(item).next)
+                    if (N(item).kind == NodeKind.Spread) return true;
+                return false;
+            }
         }
 
         Dictionary<(int Argument, int Formal), string> FindRoutedScalars(RecordClosure[] candidates,
