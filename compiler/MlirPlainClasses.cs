@@ -2922,7 +2922,7 @@ internal sealed partial class MlirPlainClasses
                 }
                 return true;
             }
-            if (constructions.Count == 0 && lists.Count == 0 && staticReads.Count == 0 &&
+            if (!nominal && constructions.Count == 0 && lists.Count == 0 && staticReads.Count == 0 &&
                 staticCalls.Count == 0 && staticAliases.Count == 0) return;
             if (nominal && lists.Count != 0) return;
             foreach (int construction in constructions)
@@ -3324,9 +3324,21 @@ internal sealed partial class MlirPlainClasses
                         MlirCapturePlan.IsExplicitUndefined(entry.Value.Field.Initializer, c))))
                 {
                     if (constructorBody == 0) continue;
-                    var fieldReads = linked.Reads.Where(read => ReferenceEquals(read.Value, link)).Select(read => read.Key);
-                    if (fieldReads.Any(read => !InConstructor(read) &&
-                        !methodReceivers.ContainsKey(N(CallbackOwner(read, c, captures)).symbol))) continue;
+                    var fieldReads = linked.Reads.Where(read => ReferenceEquals(read.Value, link)).Select(read => read.Key).ToArray();
+                    bool unownedFieldRead = false;
+                    foreach (int read in fieldReads)
+                    {
+                        if (read <= 0 || read > c.node_store.count()) { unownedFieldRead = true; break; }
+                        if (InConstructor(read)) continue;
+                        int function = CallbackOwner(read, c, captures);
+                        if (function <= 0 || function > c.node_store.count() ||
+                            !methodReceivers.ContainsKey(get_node(function, c).symbol))
+                        {
+                            unownedFieldRead = true;
+                            break;
+                        }
+                    }
+                    if (unownedFieldRead) continue;
                     var fieldWrites = linked.Writes.Where(write => ReferenceEquals(write.Value, link)).Select(write => write.Key).ToArray();
                     var readsInConstructor = fieldReads.Concat(memberInvocations).Where(InConstructor).ToHashSet();
                     var writesInConstructor = fieldWrites.Where(InConstructor).ToHashSet();
@@ -4169,7 +4181,10 @@ internal sealed partial class MlirPlainClasses
             bool InConstructor(int syntax)
             {
                 for (int parent = Parent(syntax); parent != 0; parent = Parent(parent))
+                {
+                    if (parent < 0 || parent > c.node_store.count()) return false;
                     if (N(parent).kind == NodeKind.Function) return parent == constructorId;
+                }
                 return false;
             }
 

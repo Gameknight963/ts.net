@@ -27,7 +27,7 @@ type List = {
 type Rules = { other: { anyLine: RegExp } };
 
 class Tokenizer {
-    rules: Rules = { other: { anyLine: /\n.*\n/ } };
+    rules: Rules = { other: { anyLine: /\n.*\n/g } };
 
     check(list: List): void {
         for (const item of list.items) {
@@ -71,5 +71,10 @@ const list: List = {
     ],
 };
 
-new Tokenizer().check(list);
-console.log(list.loose, list.items[0].tokens.length, list.items[1].task);
+const tokenizer = new Tokenizer();
+tokenizer.check(list);
+console.log(list.loose, tokenizer.rules.other.anyLine.lastIndex);
+list.loose = false;
+tokenizer.check(list);
+console.log(list.loose, tokenizer.rules.other.anyLine.lastIndex, list.items[0].tokens.length, list.items[1].task,
+    list.items[0].checked === undefined, list.items[1].checked === false);

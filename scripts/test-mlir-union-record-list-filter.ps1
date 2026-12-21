@@ -25,7 +25,7 @@ try {
         $expected=(& node "$directory/node/$fixture.js") -join "`n"
         if($LASTEXITCODE){throw "Node failed: $fixture"}
 
-        if($fixture -in @('mlir-typed-union-record-list-filter','mlir-typed-union-record-list-field-filter-single')) {
+        if($fixture -in @('mlir-typed-union-record-list-filter','mlir-typed-union-record-list-field-filter-single','mlir-typed-union-record-list-field-filter')) {
             dotnet compiler/bin/Release/net10.0/tsnetc.dll --backend mlir --no-dynamic --emit-mlir "$directory/typed.mlir" $source "$directory/Typed.dll"
             if($LASTEXITCODE){throw 'Typed-only compilation failed'}
             dotnet compiler/bin/Release/net10.0/tsnetc.dll --backend mlir --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
