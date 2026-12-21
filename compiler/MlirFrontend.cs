@@ -2174,12 +2174,17 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             Line($"return {result.Name} : {result.Type}");
             owner.module.AppendLine("  }");
         }
-        Value BoxAdapterResult(Value result) => Call(result.Type switch
+        Value BoxAdapterResult(Value result)
         {
-            "!tsnet.number" => "__tsnet_box_nullable",
-            "!tsnet.string" => "__tsnet_box_string",
-            _ => "__tsnet_box_optional_" + ScalarTag(result.Type)
-        }, "!tsnet.value", result);
+            if (result.Type == "!tsnet.null") return Convert(result, "!tsnet.value", function.Value);
+            if (result.Type == "void") return Undefined();
+            return Call(result.Type switch
+            {
+                "!tsnet.number" => "__tsnet_box_nullable",
+                "!tsnet.string" => "__tsnet_box_string",
+                _ => "__tsnet_box_optional_" + ScalarTag(result.Type)
+            }, "!tsnet.value", result);
+        }
         internal void EmitNumber0Adapter()
         {
             var fn = function.Value;
