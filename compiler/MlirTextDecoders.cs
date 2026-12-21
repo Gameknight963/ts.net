@@ -46,6 +46,43 @@ internal sealed partial class MlirCapturePlan
         var names = ids.Where(id => N(id).kind == NodeKind.Name).ToLookup(id => N(id).symbol);
         if (names.SelectMany(group => group).Any(id => is_text(N(id).name, "eval", c))) return;
         var incoming = MlirPlainClasses.RecordIncomingEdges(c);
+
+        // A field initialized with a fresh builtin decoder can use the same
+        // typed representation as a local decoder, but only when every read
+        // stays as a direct decode receiver in that class. PlainClasses still
+        // has to prove the class layout and instance uses before emission.
+        int ClassValueOwner(int id)
+        {
+            for (int parent = id; parent != 0; parent = Parents.at(parent))
+                if (N(parent).kind == NodeKind.ClassValue) return parent;
+            return 0;
+        }
+        bool DecoderFieldInitializer(int fieldId) => N(fieldId) is
+            { kind: NodeKind.ClassField, name: not 0, right: not 0 } field &&
+            Constructor(field.right) && ClassValueOwner(fieldId) != 0;
+
+        bool decoderPrototypeObserved = ids.Any(id => N(id) is
+            { kind: NodeKind.Property, left: not 0, name: not 0 } prototype &&
+            N(prototype.left) is { kind: NodeKind.BuiltinNamespace } builtin &&
+            Text(builtin, "TextDecoder") && Text(prototype, "prototype"));
+
+        if (!decoderPrototypeObserved)
+        {
+            foreach (int fieldId in ids.Where(DecoderFieldInitializer))
+            {
+                var field = N(fieldId);
+                int owner = ClassValueOwner(fieldId);
+                var receiverReads = ids.Where(id => N(id) is
+                    { kind: NodeKind.Property, left: not 0, name: not 0 } property &&
+                    property.name == field.name && ClassValueOwner(id) == owner &&
+                    N(property.left) is { kind: NodeKind.ResolveThis, constant: false }).ToArray();
+                var calls = new Dictionary<int, TextDecode>();
+                if (receiverReads.Length == 0 || !receiverReads.All(read => DirectDecode(read, calls))) continue;
+                TextDecoderConstructions.Add(field.right);
+                foreach (var (call, plan) in calls) TextDecoderCalls.TryAdd(call, plan);
+            }
+        }
+
         var module = ModuleVariableDeclarations(c.statements, c).ToHashSet();
         foreach (var group in Declarations.ToLookup(pair => pair.Value.Storage.symbol))
         {

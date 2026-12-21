@@ -80,4 +80,64 @@ try {
             throw "$mode open-parameter output differs from Node`nExpected:`n$openExpected`nActual:`n$actual"
         }
     }
+
+    $fieldSource = 'tests/mlir-typed-text-decoder-class-field.ts'
+    $fieldNodeDirectory = Join-Path $directory 'field-node'
+    tsc.cmd $fieldSource --strict --target ES2022 --module commonjs --outDir $fieldNodeDirectory
+    if ($LASTEXITCODE) { throw 'Node compilation failed for the TextDecoder field' }
+    $fieldExpected = (& node "$fieldNodeDirectory/mlir-typed-text-decoder-class-field.js") -join "`n"
+    if ($LASTEXITCODE) { throw 'Node failed for the TextDecoder field' }
+    foreach ($mode in @('typed', 'default')) {
+        $arguments = @('--backend', 'mlir', '--emit-mlir', "$directory/field-$mode.mlir")
+        if ($mode -eq 'typed') { $arguments += '--no-dynamic' }
+        $arguments += @($fieldSource, "$directory/field-$mode.dll")
+        & dotnet compiler/bin/Release/net10.0/tsnetc.dll @arguments
+        if ($LASTEXITCODE) { throw "$mode compilation failed for the TextDecoder field" }
+    }
+    $fieldTyped = [IO.File]::ReadAllText("$directory/field-typed.mlir")
+    if ($fieldTyped -cne [IO.File]::ReadAllText("$directory/field-default.mlir")) {
+        throw 'Default and typed-only compilation emitted different code for the TextDecoder field'
+    }
+    if ($fieldTyped.Contains('func.call @__tsnet_resolve_this(') -or
+        $fieldTyped.Contains('func.call @__tsnet_property_get(') -or
+        $fieldTyped -notmatch 'func\.call @__tsnet_decode_bytes\(') {
+        throw 'Expected a direct typed TextDecoder field and byte decode'
+    }
+    foreach ($mode in @('typed', 'default')) {
+        [IO.File]::WriteAllText("$directory/field-$mode.runtimeconfig.json", $runtimeConfig)
+        $actual = (& dotnet "$directory/field-$mode.dll") -join "`n"
+        if ($LASTEXITCODE -or $actual -cne $fieldExpected) {
+            throw "$mode TextDecoder field output differs from Node`nExpected:`n$fieldExpected`nActual:`n$actual"
+        }
+    }
+
+    foreach ($name in @('any-write', 'escape', 'prototype')) {
+        $unsafeSource = "tests/mlir-typed-text-decoder-class-field-$name.ts"
+        $unsafeNodeDirectory = Join-Path $directory "$name-node"
+        tsc.cmd $unsafeSource --strict --target ES2022 --module commonjs --outDir $unsafeNodeDirectory
+        if ($LASTEXITCODE) { throw "Node compilation failed for the $name decoder-field case" }
+        $unsafeExpected = (& node "$unsafeNodeDirectory/mlir-typed-text-decoder-class-field-$name.js") -join "`n"
+        if ($LASTEXITCODE) { throw "Node failed for the $name decoder-field case" }
+
+        $strictProcess = Start-Process -FilePath 'dotnet' -ArgumentList @(
+            'compiler/bin/Release/net10.0/tsnetc.dll', '--backend', 'mlir', '--no-dynamic',
+            $unsafeSource, "$directory/$name-strict.dll") -Wait -PassThru -NoNewWindow `
+            -RedirectStandardOutput "$directory/$name-strict.stdout" `
+            -RedirectStandardError "$directory/$name-strict.stderr"
+        if ($strictProcess.ExitCode -eq 0) { throw "The unsafe $name decoder-field case was accepted by --no-dynamic" }
+
+        & dotnet compiler/bin/Release/net10.0/tsnetc.dll --backend mlir --emit-mlir "$directory/$name-default.mlir" `
+            $unsafeSource "$directory/$name-default.dll"
+        if ($LASTEXITCODE) { throw "Default compilation failed for the $name decoder-field case" }
+        $unsafeMlir = [IO.File]::ReadAllText("$directory/$name-default.mlir")
+        if (-not $unsafeMlir.Contains('func.call @__tsnet_resolve_this(') -and
+            -not $unsafeMlir.Contains('func.call @__tsnet_property_get(')) {
+            throw "The $name decoder-field case did not retain compatibility code"
+        }
+        [IO.File]::WriteAllText("$directory/$name-default.runtimeconfig.json", $runtimeConfig)
+        $unsafeActual = (& dotnet "$directory/$name-default.dll") -join "`n"
+        if ($LASTEXITCODE -or $unsafeActual -cne $unsafeExpected) {
+            throw "Default $name decoder-field output differs from Node`nExpected:`n$unsafeExpected`nActual:`n$unsafeActual"
+        }
+    }
 } finally { Pop-Location }

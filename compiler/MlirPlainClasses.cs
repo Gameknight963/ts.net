@@ -1042,6 +1042,13 @@ internal sealed partial class MlirPlainClasses
                         return;
                     continue;
                 }
+                if (captures.TextDecoderConstructions.Contains(field.right))
+                {
+                    if (!IsFieldName(field.name) || incoming[field.right] != 1 ||
+                        !fields.TryAdd(field.name, new(field.name, field.right, MlirCapturePlan.TextDecoderStorage)))
+                        return;
+                    continue;
+                }
                 string storage = get_type(initializer.type, c).kind switch
                 {
                     TypeKind.Number => "f64", TypeKind.Boolean => "i1", TypeKind.String => "!tsnet.string", _ => null
