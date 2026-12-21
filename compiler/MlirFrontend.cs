@@ -3090,6 +3090,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             var text = value.Type switch
             {
                 "!tsnet.string" => value,
+                "!tsnet.null" => Text("null"),
                 "f64" => Call("__tsnet_number_text", "!tsnet.string", value with { Defined = null }),
                 "i1" => Call("__tsnet_boolean_text", "!tsnet.string", value with { Defined = null }),
                 _ => throw Error(node, "Unsupported string coercion")

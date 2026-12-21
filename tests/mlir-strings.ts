@@ -57,6 +57,7 @@ function loopLocals(count: number): string {
     return result;
 }
 console.log(append("hello", " world"));
+console.log("null coercion", "a" + null, null + "b");
 console.log(choose(true, "left", "right"));
 console.log(choose(false, "left", "right"));
 console.log(effects());
