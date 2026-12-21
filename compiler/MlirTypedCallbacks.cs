@@ -267,7 +267,7 @@ internal sealed partial class MlirPlainClasses
         IReadOnlyDictionary<int, int[]> callbackFieldActuals = null,
         IReadOnlySet<int> suppliers = null, IReadOnlySet<int> primitiveArguments = null,
         IReadOnlyDictionary<(int Argument, int Formal), string> routedScalars = null,
-        IReadOnlyDictionary<int, int> inspectorInputs = null)
+        IReadOnlyDictionary<int, int> inspectorInputs = null, bool includeTypedTargets = false)
     {
         var groups = new List<CallbackGroup>();
         Node N(int id) => get_node(id, c);
@@ -286,7 +286,7 @@ internal sealed partial class MlirPlainClasses
                 ordinal++;
                 int parameter = N(entry).symbol;
                 if (captures.Captured.Contains(parameter) && closureCaptures?.Contains(parameter) != true ||
-                    captures.TypedCallbackBindings.ContainsKey(parameter) ||
+                    !includeTypedTargets && captures.TypedCallbackBindings.ContainsKey(parameter) ||
                     captures.ProjectedCallbackBindings.Contains(parameter) ||
                     declarations[parameter].Count() != 1) continue;
                 var uses = names[parameter].ToArray();
@@ -387,7 +387,8 @@ internal sealed partial class MlirPlainClasses
                     if (target.kind != NodeKind.Function || target.left == 0 ||
                         target.right != 0 || target.third != 0 && !ordinaryPrototype ||
                         target.fourth != 0 || target.internal_continuation ||
-                        captures.TypedCallbackTargets.Contains(target.symbol) || captures.TypedClosures.ContainsKey(target.symbol) ||
+                        !includeTypedTargets && captures.TypedCallbackTargets.Contains(target.symbol) ||
+                        captures.TypedClosures.ContainsKey(target.symbol) ||
                         captures.LoopClosureSnapshots.ContainsKey(target.symbol) ||
                         captures.IgnoredCallbackParameters.ContainsKey(target.symbol))
                         return false;

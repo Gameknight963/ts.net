@@ -452,12 +452,20 @@ internal sealed partial class MlirCapturePlan
     void PlanReturnedCallbackWrappers(Compiler c)
     {
         Node N(int id) => get_node(id, c);
+        var ids = Enumerable.Range(1, c.node_store.count());
+        var capturedReads = ids.Where(id => N(id) is { kind: NodeKind.Name } name &&
+                Captured.Contains(name.symbol))
+            .ToLookup(Owner);
+        var functionsWithThis = ids.Where(id => N(id).kind == NodeKind.ResolveThis).Select(Owner).ToHashSet();
+        bool hasInlineCallbackCaptures = ids.Any(id => N(id) is
+                { kind: NodeKind.FunctionValue, left: not 0 } value &&
+            N(Parents.at(id)).kind == NodeKind.Call && capturedReads.Contains(value.left));
         bool hasTypedRecordCallbacks = PlainClasses.RecordLiterals.Values.Any(fields =>
             fields.Any(field => field.CallbackSignature.symbol != 0));
-        if (!hasTypedRecordCallbacks && !Declarations.Values.Any(binding => binding.IsParameter && Captured.Contains(binding.Storage.symbol) &&
+        if (!hasTypedRecordCallbacks && !hasInlineCallbackCaptures &&
+            !Declarations.Values.Any(binding => binding.IsParameter && Captured.Contains(binding.Storage.symbol) &&
             get_type(binding.Storage.type, c).kind is TypeKind.Any or TypeKind.Unknown or TypeKind.Shape or
                 TypeKind.RecordUnion or TypeKind.Array) && PlainClasses.RequiredPrimitiveRecordParameters.Count == 0) return;
-        var ids = Enumerable.Range(1, c.node_store.count());
         var names = ids.Where(id => N(id).kind == NodeKind.Name).ToLookup(id => N(id).symbol);
         if (names.SelectMany(group => group).Any(id => is_text(N(id).name, "eval", c)))
         {
@@ -487,7 +495,7 @@ internal sealed partial class MlirCapturePlan
         var fallbacks = FindRecordClosures(c, roots, names, values, declarations, module, incoming,
             absentClosures: absentClosures).Values.Where(closure => closure.StoredValues.Length == 0 && closure.Calls.Length != 0)
             .ToArray();
-        if (closures.Length == 0 && fallbacks.Length == 0 && !hasTypedRecordCallbacks &&
+        if (closures.Length == 0 && fallbacks.Length == 0 && !hasTypedRecordCallbacks && !hasInlineCallbackCaptures &&
             PlainClasses.RequiredPrimitiveRecordParameters.Count == 0) return;
         var sitesByFactory = roots.ToDictionary(sites => sites.Function.symbol);
         var suppliers = new Dictionary<int, SnapshotSupplier>();
@@ -772,8 +780,35 @@ internal sealed partial class MlirCapturePlan
             }
             if (record == null)
             {
-                _ = PlanInlineVisitorState([], out var directVisitorStates);
+                var directCallbackGroups = hasInlineCallbackCaptures
+                    ? MlirPlainClasses.FindCallbacks(c, this, names, values, incoming, module, roots,
+                        includeTypedTargets: true).ToArray()
+                    : [];
+                var directCallbackState = PlanInlineVisitorState(directCallbackGroups, out var directVisitorStates);
                 PublishVisitorStates(directVisitorStates);
+                var selectedTargets = directVisitorStates.SelectMany(state => state.Targets)
+                    .Concat(directCallbackState.SelectMany(state => state.Targets)).ToHashSet();
+                foreach (var group in directCallbackGroups.Where(group =>
+                    group.Targets.Any(target => selectedTargets.Contains(target.symbol))))
+                    DirectCallbackCalls.ExceptWith(group.Calls);
+                foreach (var (symbol, receiver, targets, helpers) in directCallbackState)
+                {
+                    if (!receiver.ListReceiver) LocalArrowCells.Add(symbol, receiver.State[symbol]);
+                    Captured.Remove(symbol);
+                    foreach (int target in targets)
+                    {
+                        CallbackReceiverBindings.Add(target, symbol);
+                        PlainClasses.ClosureMethods.Add(target, receiver);
+                        PlainClasses.Methods.Add(target);
+                    }
+                    foreach (int helper in helpers)
+                    {
+                        var arrow = ProvisionalVisitorHelpers[helper].Arrow;
+                        SelectDirectLocalFunction(helper, arrow);
+                        MarkVoidDirectArrow(arrow.Sites, c);
+                        Captured.Remove(helper);
+                    }
+                }
                 return;
             }
 
@@ -929,14 +964,16 @@ internal sealed partial class MlirCapturePlan
             }
             foreach (var group in groups)
             {
-                if (group.Projection is not { RequiresDelegate: true } projection) continue;
+                bool projected = group.Projection is { RequiresDelegate: true };
+                if (group.Projection != null && !projected) continue;
                 foreach (var target in group.Targets)
                 {
                     if (values[target.symbol].Count() != 1 || PlainClasses.Methods.Contains(target.symbol) ||
                         PlainClasses.ClosureMethods.ContainsKey(target.symbol) ||
                         CallbackReceiverBindings.ContainsKey(target.symbol)) continue;
                     int creation = values[target.symbol].Single();
-                    if (!projection.Values.ContainsKey(creation)) continue;
+                    if (projected ? !group.Projection.Values.ContainsKey(creation) :
+                        !InlineCallbackArgument(group.Parameter, creation)) continue;
                     int function = N(creation).left;
                     int enclosing = Owner(creation);
                     var outerSymbols = referencesByFunction[function].Select(read => N(read).symbol).Distinct()
@@ -947,7 +984,8 @@ internal sealed partial class MlirCapturePlan
                     var stateSymbols = outerSymbols.Except(helpers).Concat(helpers.SelectMany(helper =>
                         ProvisionalVisitorHelpers[helper].Arrow.Captures.Select(capture => capture.symbol))).Distinct().ToArray();
                     if (stateSymbols.Length != 0 && enclosing != 0 &&
-                        InlineVisitorCreation(function, enclosing, c, incoming) == creation)
+                        (InlineVisitorCreation(function, enclosing, c, incoming) == creation ||
+                            !projected && InlineCallbackArgument(group.Parameter, creation)))
                     {
                         visitorTargets.Add((enclosing, function, target.symbol, creation, stateSymbols, helpers));
                     }
@@ -1041,7 +1079,8 @@ internal sealed partial class MlirCapturePlan
                 {
                     continue;
                 }
-                if (helperBindings.Length == 0 && cohort.All(target => target.Symbols.Length == 1) &&
+                if (helperBindings.Length == 0 && cohort.Select(target => target.Target).Distinct().Count() == 1 &&
+                    cohort.All(target => target.Symbols.Length == 1) &&
                     fields.Values.All(field => field.Storage is not (NumberStringArrayStorage or ErrorStorage)))
                     continue;
                 selected.Add((owner, new(null, fields, fields.Values.ToArray()),
@@ -1089,6 +1128,25 @@ internal sealed partial class MlirCapturePlan
                 !PlainClasses.Lists.ContainsKey(symbol) && !PlainClasses.ListLiterals.ContainsKey(source.left) &&
                 !PlainClasses.TupleLiterals.ContainsKey(source.left) &&
                 names[symbol].All(read => MlirPlainClasses.ReadOnlyUse(read, c, Parents, stopAtOuterProperty: true));
+
+            bool InlineCallbackArgument(int parameter, int creation)
+            {
+                if (declarations[parameter].Count() != 1) return false;
+                var (declaration, binding) = declarations[parameter].Single();
+                if (!binding.IsParameter) return false;
+                int helper = Owner(declaration);
+                if (helper == 0 || N(helper).symbol == 0) return false;
+                var formals = MlirPlainClasses.CallbackNodes(c, N(helper).children).ToArray();
+                int position = Array.FindIndex(formals, id => N(id).symbol == parameter);
+                if (position < 0) return false;
+                int call = Parents.at(creation);
+                int function = N(creation).left;
+                if (functionsWithThis.Contains(function)) return false;
+                return N(call) is { kind: NodeKind.Call, left: not 0 } invocation &&
+                    N(invocation.left) is { kind: NodeKind.Name } callee && callee.symbol == N(helper).symbol &&
+                    Owner(call) == Owner(creation) &&
+                    MlirPlainClasses.CallbackNodes(c, invocation.children).ElementAtOrDefault(position) == creation;
+            }
 
             bool CaptureReady(int declaration, MlirLexicalBinding binding, int owner, int site) =>
                 binding.IsParameter ? InsideFunctionBody(site, owner, incoming, c) :
