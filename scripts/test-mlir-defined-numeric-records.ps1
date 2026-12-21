@@ -53,6 +53,27 @@ try {
         throw 'Mapped record results differed from Node'
     }
 
+    $overwrite = 'mlir-typed-mapped-numeric-overwrite'
+    & tsc.cmd "tests/$overwrite.ts" --strict --target ES2022 --module commonjs --outDir $directory
+    if ($LASTEXITCODE) { throw 'Mapped numeric overwrite reference compilation failed' }
+    $ErrorActionPreference = 'Continue'
+    try {
+        $strictOutput = @(& dotnet $compiler --backend mlir --no-dynamic `
+            "tests/$overwrite.ts" "$directory/overwrite-strict.dll" 2>&1 | ForEach-Object { $_.ToString() })
+        $strictExitCode = $LASTEXITCODE
+    }
+    finally { $ErrorActionPreference = 'Stop' }
+    if ($strictExitCode -eq 0 -or ($strictOutput -join "`n") -notmatch 'Dynamic code is disabled') {
+        throw 'A mapped field overwrite should require compatibility mode until its result layout is proved.'
+    }
+    if ((Compile $overwrite 'overwrite-default' $false) -ne 0) {
+        throw 'Compatibility compilation failed for a mapped numeric overwrite'
+    }
+    $expected = ((& node "$directory/$overwrite.js") -join "`n").Trim()
+    if ((Run 'overwrite-default') -cne $expected) {
+        throw 'Compatibility result for a mapped numeric overwrite differed from Node'
+    }
+
     $fallback = 'mlir-typed-maybe-undefined-numeric-record'
     & tsc.cmd "tests/$fallback.ts" --strict --target ES2022 --module commonjs --outDir $directory
     if ($LASTEXITCODE) { throw 'Fallback reference compilation failed' }
