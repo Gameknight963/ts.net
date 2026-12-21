@@ -1179,6 +1179,7 @@ internal sealed partial class MlirPlainClasses
             bool hasTypedUse = fieldArguments != null || classOrigin != null || attachment != null ||
                 weakMap != null || indices.Count != 0 || sorts.Count != 0 || replacements.Count != 0 ||
                 iterations.Count != 0 || reversals.Count != 0 || pops.Count != 0 || atReads.Count != 0 ||
+                pushes.Count != 0 && layout != null ||
                 (flow.HasDefault || normalization.Assignment != 0 || initialStore != 0 || suppliedArguments != null) &&
                 (lengths.Count != 0 || pushes.Count != 0) ||
                 visitorCapture && pushes.Count != 0 ||
