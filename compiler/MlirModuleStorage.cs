@@ -45,6 +45,9 @@ internal sealed partial class MlirCapturePlan
     {
         Node N(int id) => get_node(id, compiler);
         var candidateStaticRecords = new Dictionary<int, int>();
+        var reassignedStaticRecordLiterals = new Dictionary<int, HashSet<int>>();
+        var staticRecordReadOwners = new Dictionary<int, int>();
+        var staticRecordWriteOwners = new Dictionary<int, int>();
         var declarationCounts = Bindings.Keys.ToDictionary(symbol => symbol, _ => 0);
         foreach (var declaration in Declarations.Values)
             declarationCounts[declaration.Storage.symbol]++;
@@ -83,7 +86,7 @@ internal sealed partial class MlirCapturePlan
                 _ => TypedArrayBindings.GetValueOrDefault(node.symbol)
             };
             if (type != null) StaticBindings.Add(node.symbol, type);
-            else if (node.constant && N(node.left).kind == NodeKind.Object)
+            else if (N(node.left).kind == NodeKind.Object)
             {
                 bool existingLayout = PlainClasses.RecordLiterals.TryGetValue(node.left, out var fields);
                 if (!existingLayout) fields = DescribeStaticRecord(node.left, 16);
@@ -138,7 +141,7 @@ internal sealed partial class MlirCapturePlan
             if (name.kind != NodeKind.Name || !HasStaticBinding(name.symbol)) continue;
             if (StaticRecordBindings.ContainsKey(name.symbol) && !StaticRecordUse(id))
             {
-                StaticRecordBindings.Remove(name.symbol);
+                RejectStaticRecord(name.symbol);
                 continue;
             }
             bool bindingTarget = true;
@@ -154,7 +157,7 @@ internal sealed partial class MlirCapturePlan
                     target && (context.kind is NodeKind.Assign or NodeKind.Update) && Bindings[name.symbol].Storage.constant)
                 {
                     StaticBindings.Remove(name.symbol);
-                    StaticRecordBindings.Remove(name.symbol);
+                    RejectStaticRecord(name.symbol);
                     break;
                 }
             }
@@ -162,16 +165,88 @@ internal sealed partial class MlirCapturePlan
         foreach (var (symbol, literal) in candidateStaticRecords)
             if (StaticRecordBindings.ContainsKey(symbol))
                 PlainClasses.RecordLiterals.TryAdd(literal, StaticRecordBindings[symbol]);
+        foreach (var (symbol, literals) in reassignedStaticRecordLiterals)
+            if (StaticRecordBindings.TryGetValue(symbol, out var layout))
+                foreach (int literal in literals) PlainClasses.RecordLiterals.TryAdd(literal, layout);
         Captured.ExceptWith(StaticBindings.Keys);
         Captured.ExceptWith(StaticRecordBindings.Keys);
+
+        void RejectStaticRecord(int symbol)
+        {
+            StaticRecordBindings.Remove(symbol);
+            foreach (int read in staticRecordReadOwners.Where(pair => pair.Value == symbol).Select(pair => pair.Key).ToArray())
+            {
+                staticRecordReadOwners.Remove(read);
+                StaticRecordReads.Remove(read);
+            }
+            foreach (int write in staticRecordWriteOwners.Where(pair => pair.Value == symbol).Select(pair => pair.Key).ToArray())
+            {
+                staticRecordWriteOwners.Remove(write);
+                StaticRecordWrites.Remove(write);
+            }
+            reassignedStaticRecordLiterals.Remove(symbol);
+        }
 
         bool StaticRecordUse(int reference)
         {
             int symbol = N(reference).symbol;
+            if (!StaticRecordBindings.TryGetValue(symbol, out var layout)) return false;
+            int child = reference;
             for (int parent = Parents.at(reference); parent != 0; parent = Parents.at(parent))
             {
                 var node = N(parent);
                 if (node.kind == NodeKind.ClassField) return true;
+                if (node.kind == NodeKind.Property)
+                {
+                    int container = Parents.at(parent);
+                    if (container != 0 && N(container).kind == NodeKind.Object) continue;
+                }
+                if (node is { kind: NodeKind.Property, left: not 0, right: 0, third: 0, fourth: 0, children: 0 } property &&
+                    property.left == child)
+                {
+                    var field = layout.FirstOrDefault(field => SameFieldName(field.Name, property.name));
+                    if (field == null) return false;
+                    int useId = Parents.at(parent);
+                    var use = N(useId);
+                    bool write = useId != 0 && use.left == parent && use.kind is NodeKind.Assign or NodeKind.Update;
+                    if (write)
+                    {
+                        if (use.kind == NodeKind.Assign && !PlainAssignment(use, compiler)) return false;
+                        if (!StaticRecordWrites.TryAdd(useId, field) &&
+                            !ReferenceEquals(StaticRecordWrites[useId], field)) return false;
+                        staticRecordWriteOwners.TryAdd(useId, symbol);
+                        if (use.kind == NodeKind.Update || !is_text(get_token(use.token, compiler).text, "=", compiler))
+                            if (!StaticRecordReads.TryAdd(parent, field) &&
+                                !ReferenceEquals(StaticRecordReads[parent], field)) return false;
+                            else staticRecordReadOwners.TryAdd(parent, symbol);
+                    }
+                    else if (!StaticRecordReads.TryAdd(parent, field) &&
+                        !ReferenceEquals(StaticRecordReads[parent], field)) return false;
+                    else staticRecordReadOwners.TryAdd(parent, symbol);
+                    if (field.Nested != null && useId != 0 && N(useId) is
+                        { kind: NodeKind.Property, left: var receiver } nested && receiver == parent)
+                    {
+                        layout = field.Nested;
+                        child = parent;
+                        continue;
+                    }
+                    return true;
+                }
+                    if (node.kind == NodeKind.Assign && node.left == child && node.right != 0 &&
+                    PlainAssignment(node, compiler) && is_text(get_token(node.token, compiler).text, "=", compiler))
+                {
+                    var replacement = N(node.right);
+                    if (replacement.kind != NodeKind.Object) return false;
+                    var replacementLayout = PlainClasses.RecordLiterals.GetValueOrDefault(node.right) ??
+                        DescribeStaticRecord(node.right, 16);
+                    if (replacementLayout == null || !MlirPlainClasses.SameClosedRecordLayout(layout, replacementLayout)) return false;
+                    if (!reassignedStaticRecordLiterals.TryGetValue(symbol, out var literals))
+                        reassignedStaticRecordLiterals.Add(symbol, literals = []);
+                    literals.Add(node.right);
+                    child = parent;
+                    continue;
+                }
+                if (node.kind == NodeKind.Expression && node.left == child) return true;
                 if (node.kind == NodeKind.Conditional && (node.right == reference || node.third == reference))
                 {
                     reference = parent;
@@ -180,7 +255,6 @@ internal sealed partial class MlirCapturePlan
                 // The record stays a shared CLR reference; only admit a store whose checked shape matches it.
                 if (MlirCapturePlan.PlainAssignment(node, compiler) && node.right == reference &&
                     N(node.left) is { kind: NodeKind.Property, name: not 0, right: 0, third: 0, fourth: 0, children: 0 } &&
-                    StaticRecordBindings.TryGetValue(symbol, out var layout) &&
                     StaticRecordMatchesShape(layout, N(node.left).type)) return true;
                 if (node.kind == NodeKind.Object) continue;
                 if (node.kind == NodeKind.Property)

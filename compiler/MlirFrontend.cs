@@ -3722,6 +3722,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     if (owner.captures.RegExpCaptureWrites.TryGetValue(id, out uint captureIndex))
                         return WriteRegExpCapture(n, captureIndex);
                     if (owner.captures.ErrorFieldWrites.TryGetValue(id, out var errorWrite)) return AssignClrField(n, errorWrite);
+                    if (owner.captures.StaticRecordWrites.TryGetValue(id, out var staticRecordWrite))
+                        return AssignClrField(n, staticRecordWrite);
                     if (owner.captures.PlainClasses.Writes.TryGetValue(id, out var writtenField))
                         return AssignClrField(n, writtenField);
                     if (owner.captures.PlainClasses.ComputedRecordWrites.TryGetValue(id, out var computedFields))
@@ -4147,6 +4149,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         return ReadRecordVariantField(n, guardedRegExp.Plan, guardedRegExp.Slots);
                     if (owner.captures.PlainClasses.RecordVariantReads.TryGetValue(id, out var storedRecordField))
                         return ReadRecordVariantField(n, storedRecordField);
+                    if (owner.captures.StaticRecordReads.TryGetValue(id, out var staticRecordField))
+                        return ReadRecordProperty(id, n, staticRecordField);
                     if (owner.captures.PlainClasses.Reads.TryGetValue(id, out var field))
                     {
                         var value = ReadRecordProperty(id, n, field);
