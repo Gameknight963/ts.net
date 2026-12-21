@@ -221,6 +221,8 @@ func (b *irBuilder) typ(t *checker.Type) int {
 		kind = 1
 	case flags&checker.TypeFlagsBooleanLike != 0:
 		kind = 2
+	case flags&checker.TypeFlagsNull != 0:
+		kind = 11
 	case flags&checker.TypeFlagsVoid != 0:
 		// A void annotation does not erase a JavaScript return value.
 		kind = 4

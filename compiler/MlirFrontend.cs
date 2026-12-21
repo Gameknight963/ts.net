@@ -427,7 +427,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         module.AppendLine("  func.func private @__tsnet_box_boolean(%value: i1) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_box_string(%value: !tsnet.string) -> !tsnet.value");
         module.AppendLine("  func.func private @__tsnet_undefined() -> !tsnet.value");
-        module.AppendLine("  func.func private @__tsnet_null() -> !tsnet.value");
+        module.AppendLine("  func.func private @__tsnet_null() -> !tsnet.null");
         module.AppendLine("  func.func private @__tsnet_typeof(%value: !tsnet.value) -> !tsnet.string");
         module.AppendLine("  func.func private @__tsnet_truthy(%value: !tsnet.value) -> i1");
         module.AppendLine("  func.func private @__tsnet_nullish(%value: !tsnet.value) -> i1");
@@ -531,7 +531,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         return Encoding.UTF8.GetString(bytes);
     }
     string Op(Node node) => Text(get_token(node.token, compiler).text);
-    bool SupportedType(int type) => get_type(type, compiler).kind is TypeKind.Number or TypeKind.Boolean or TypeKind.String or TypeKind.Void or TypeKind.Any or TypeKind.Unknown or TypeKind.Array or TypeKind.Shape or TypeKind.RegExp or TypeKind.RecordUnion;
+    bool SupportedType(int type) => get_type(type, compiler).kind is TypeKind.Number or TypeKind.Boolean or TypeKind.String or TypeKind.Void or TypeKind.Any or TypeKind.Unknown or TypeKind.Array or TypeKind.Shape or TypeKind.RegExp or TypeKind.RecordUnion or TypeKind.Null;
     string StorageType(Node node)
     {
         if (captures.StaticRecordBindings.TryGetValue(node.symbol, out var staticRecord))
@@ -542,6 +542,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 TypeKind.Number => "f64",
                 TypeKind.Boolean => "i1",
                 TypeKind.String => generalStrings ? "!tsnet.value" : "!tsnet.string",
+                TypeKind.Null => "!tsnet.null",
                 _ => "!tsnet.value"
             };
         if (captures.EmptyOptionParameters.Contains(node.symbol)) return "i1";
@@ -610,6 +611,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             TypeKind.Number => "f64",
             TypeKind.Boolean => compatibilityBooleanParameters.Contains(node.symbol) ? "!tsnet.value" : "i1",
             TypeKind.String => generalStrings ? "!tsnet.value" : "!tsnet.string",
+            TypeKind.Null => "!tsnet.null",
             TypeKind.Void or TypeKind.Any or TypeKind.Unknown or TypeKind.Array or TypeKind.Shape or TypeKind.RegExp or TypeKind.RecordUnion => "!tsnet.value",
             _ => throw Error(node, "Unsupported value type")
         };
@@ -1924,6 +1926,9 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         }
         Value StrictEqual(Value left, Value right, Node node)
         {
+            if (left.Type == "!tsnet.null" && right.Type == "!tsnet.null") return Boolean(true);
+            if (left.Type == "!tsnet.null" && right.Type is not ("!tsnet.value" or PrimitiveValueStorage)) return Boolean(false);
+            if (right.Type == "!tsnet.null" && left.Type is not ("!tsnet.value" or PrimitiveValueStorage)) return Boolean(false);
             if (left.Type == StringOrByteViewStorage) return CompareStringOrByteView(left, right, node);
             if (right.Type == StringOrByteViewStorage) return CompareStringOrByteView(right, left, node);
             if (left.Type == PrimitiveValueStorage || right.Type == PrimitiveValueStorage)
@@ -1950,6 +1955,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         () => Call("__tsnet_box_number", "!tsnet.value", Constant(double.NaN)), addition.Source);
             }
             if (value.Type == type) return value;
+            if (value.Type == "!tsnet.null" && type == "!tsnet.value")
+                return Instruction($"builtin.unrealized_conversion_cast {value.Name} : !tsnet.null to !tsnet.value", "!tsnet.value");
             if (IsListCompletionType(type) && value.Type == CompletionListType(type))
                 return PackListCompletion(value, Boolean(false));
             if (type == ErrorStorage && IsErrorStorage(value.Type)) return AsBaseError(value, node);
@@ -1988,6 +1995,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             => value.Defined == null ? result : Instruction($"arith.andi {value.Defined}, {result.Name} : i1", "i1");
         Value Truthy(Value value, Node node)
         {
+            if (value.Type == "!tsnet.null") return Boolean(false);
             if (IsListCompletionType(value.Type)) return ListCompletionTruthy(value);
             if (value.Type == StringOrByteViewStorage) return Call("__tsnet_text_or_bytes_truthy", "i1", value);
             if (value.Type == PrimitiveValueStorage) return Call("__tsnet_primitive_truthy", "i1", value);
@@ -3283,7 +3291,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 case NodeKind.Null:
                     if (owner.captures.PlainClasses.MissingRecords.TryGetValue(id, out var nullRecord))
                         return MissingRecord(owner.PlainClassType(nullRecord));
-                    return Instruction("func.call @__tsnet_null() : () -> !tsnet.value", "!tsnet.value");
+                    return Instruction("func.call @__tsnet_null() : () -> !tsnet.null", "!tsnet.null");
                 case NodeKind.CatchValue: return caughtValue ?? throw Error(n, "Caught value outside a catch binding");
                 case NodeKind.AsyncAwait:
                     return n.right == 0 ? Call("__tsnet_async_await", "!tsnet.value", Boxed(n.left, n))
@@ -3561,6 +3569,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     if (owner.captures.AbsentOptionReads.Contains(n.left)) return Expression(n.right);
                     if (owner.captures.OwnedArrayFallbacks.Contains(id)) return OwnedArrayFallback(n);
                     var left = Expression(n.left);
+                    if (left.Type == "!tsnet.null") return Expression(n.right, discardResult: discardResult);
                     if (left.Addition != null) left = Convert(left, "!tsnet.value", n);
                     var isNullish = left.Type == MlirCapturePlan.RegExpMatchStorage ? Not(Truthy(left, n)) :
                         Paired(left.Type) ? Not(Defined(left)) :

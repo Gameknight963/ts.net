@@ -25,9 +25,10 @@ internal static partial class MlirAssemblyEmitter
     static readonly MlirExternalBinding Int32ArrayReadBinding = new("Tsnet.Runtime", "", "Js", "MlirReadInt32Array");
     static readonly MlirExternalBinding EqualBinding = new("Tsnet.Runtime", "", "Js", "Equal");
     static readonly MlirExternalBinding UndefinedBinding = new("Tsnet.Runtime", "", "Js", "GetUndefined");
+    static readonly MlirExternalBinding NullBinding = new("Tsnet.Runtime", "", "Js", "MlirNull");
     static readonly MlirExternalBinding BoxStringBinding = new("Tsnet.Runtime", "", "Js", "MlirBoxString");
     static readonly MlirExternalBinding CollectionViewBlockBinding = new("Tsnet.Runtime", "", "Js", "MlirCollectionViewBlock");
-    enum Kind { Double, Boolean, Int32, Int64, Index, Array, ClrArrayReference, ByteReadBuffer, ByteRecord, ByteView, Uint16View, TextDecoder, String, Value, Number, OptionalBoolean, OptionalString,
+    enum Kind { Double, Boolean, Int32, Int64, Index, Array, ClrArrayReference, ByteReadBuffer, ByteRecord, ByteView, Uint16View, TextDecoder, String, Value, Null, Number, OptionalBoolean, OptionalString,
         CollectionBlock, CollectionView, ClrRecord, ClrRecordList, RecordListResult, ClrRecordMap, ClrNumericRecordMap, ClrOrderedRecordMap, ClrList, ClrWeakMap,
         ClrRecordSelf, ClrRecordSelfList, ClrRecordSelfOrderedMap, ClrDelegate, ClrNumberDelegate, ClrNumberDelegateList, Error,
         ClrNumberUnaryDelegate, ClrNumberPromise, ClrNumberResolver, ClrNumberExecutor, ClrNumberPromiseList, ClrStringArrayList,
@@ -41,7 +42,7 @@ internal static partial class MlirAssemblyEmitter
             Kind.Int64 or Kind.Index => -16,
             Kind.ByteReadBuffer => -13,
             Kind.Array => Element switch { Kind.Boolean => -14, Kind.String => -15, Kind.Value => -7, _ => -12 },
-            Kind.String or Kind.OptionalString => -4, Kind.Value => -5, Kind.Number => -10, Kind.OptionalBoolean => -11, _ => -1
+            Kind.String or Kind.OptionalString => -4, Kind.Value or Kind.Null => -5, Kind.Number => -10, Kind.OptionalBoolean => -11, _ => -1
         };
     }
     sealed record ListElement(Storage Type);
@@ -75,6 +76,7 @@ internal static partial class MlirAssemblyEmitter
         "f64" => new(Kind.Double),
         "string" => new(Kind.String),
         "value" => new(Kind.Value),
+        "null" => new(Kind.Null),
         "number" => new(Kind.Number),
         "optional_boolean" => new(Kind.OptionalBoolean),
         "optional_string" => new(Kind.OptionalString),
@@ -157,7 +159,7 @@ internal static partial class MlirAssemblyEmitter
         var element = Type(type.Element);
         if (element.Kind == Kind.RecordListResult && type.Shape[0] == 1)
             return new(Kind.Array, 1, element.Kind, element.Layout);
-        if (element.Kind is not (Kind.Double or Kind.Boolean or Kind.String or Kind.Value or Kind.PrimitiveValue or Kind.ClrRecord or Kind.ClrRecordList or Kind.ClrRecordMap or Kind.ClrNumericRecordMap or Kind.ClrOrderedRecordMap or Kind.ClrList or Kind.ClrDelegate or
+        if (element.Kind is not (Kind.Double or Kind.Boolean or Kind.String or Kind.Value or Kind.Null or Kind.PrimitiveValue or Kind.ClrRecord or Kind.ClrRecordList or Kind.ClrRecordMap or Kind.ClrNumericRecordMap or Kind.ClrOrderedRecordMap or Kind.ClrList or Kind.ClrDelegate or
             Kind.ClrNumberDelegateList or Kind.ClrNumberUnaryDelegate or Kind.ClrNumberPromise or Kind.ClrNumberResolver or Kind.ClrNumberPromiseList or Kind.ClrStringArrayList or
             Kind.ClrNumberArrayPromise or Kind.ByteReadBuffer or Kind.ByteRecord or Kind.ByteView or Kind.Uint16View or Kind.StringOrByteView or Kind.TextDecoder or Kind.Error or Kind.Uint32Array or Kind.Uint16Array or Kind.Int32Array or Kind.NumericArray or Kind.BitArray or Kind.StringArray or Kind.NumberStringArray or Kind.NumericMap or Kind.NumericSet or Kind.RegExp or Kind.RegExpArray or Kind.RegExpMatch or Kind.ClrWeakMap))
             throw Unsupported("Unsupported memref element type");
@@ -571,6 +573,11 @@ internal static partial class MlirAssemblyEmitter
             {
                 if (bindings == null || !bindings.TryGetValue(f.Name, out var binding))
                     throw Unsupported("Unbound external function " + f.Name);
+                if (binding == NullBinding)
+                {
+                    f.Method = 0;
+                    continue;
+                }
                 int owner = plan.Ref(binding.Assembly, binding.Namespace, binding.Type);
                 string method = stopFlow != null && f.Name == "__tsnet_object_throw_token"
                     ? "CreateBranchStopToken" : binding.Method;
@@ -1371,6 +1378,10 @@ internal static partial class MlirAssemblyEmitter
                             else throw Unsupported("Unsupported constant");
                             break;
                         }
+                        case "builtin.unrealized_conversion_cast":
+                            Arity(1, 1); Expect(op.Operands[0], new(Kind.Null)); Expect(op.Results[0].Id, new(Kind.Value));
+                            Load(op.Operands[0]);
+                            break;
                         case "poc.string": case "tsnet.string_constant":
                         {
                             Arity(0, 1); Expect(op.Results[0].Id, new(Kind.String));
@@ -1591,7 +1602,7 @@ internal static partial class MlirAssemblyEmitter
                                     Ins(0x73, RecordListResult(Result().Layout!).Constructor);
                                 }
                                 else if (Result().Element == Kind.Double) plan.Number(f.Method, 0);
-                                else Ins(Result().Element == Kind.String ? 0x14 : 0x16);
+                                else Ins(Result().Element is Kind.String or Kind.Null or Kind.Value ? 0x14 : 0x16);
                                 break;
                             }
                             if (op.Name != "tsnet.local")
@@ -1607,7 +1618,7 @@ internal static partial class MlirAssemblyEmitter
                             } else Ins(0x20, checked((int)Result().Length));
                             Ins(0x8d, Result().Element switch
                             {
-                                Kind.Boolean => boolean, Kind.String => text, Kind.Value => obj,
+                                Kind.Boolean => boolean, Kind.String => text, Kind.Value or Kind.Null => obj,
                                 Kind.PrimitiveValue => IlType(new(Kind.PrimitiveValue)),
                                 Kind.ClrRecord => clrRecords.Record(Result().Layout!).Type,
                                 Kind.ClrRecordMap or Kind.ClrNumericRecordMap or Kind.ClrOrderedRecordMap =>
@@ -1684,7 +1695,7 @@ internal static partial class MlirAssemblyEmitter
                             Ins(element.Kind switch
                             {
                                 Kind.Boolean => store ? 0x9c : 0x91,
-                                Kind.String or Kind.Value or Kind.ClrRecord or Kind.ClrRecordList or Kind.ClrRecordMap or Kind.ClrNumericRecordMap or Kind.ClrOrderedRecordMap or Kind.ClrList or Kind.ClrWeakMap or Kind.ClrNumberDelegateList or Kind.ClrDelegate or
+                                Kind.String or Kind.Value or Kind.Null or Kind.ClrRecord or Kind.ClrRecordList or Kind.ClrRecordMap or Kind.ClrNumericRecordMap or Kind.ClrOrderedRecordMap or Kind.ClrList or Kind.ClrWeakMap or Kind.ClrNumberDelegateList or Kind.ClrDelegate or
                                     Kind.ClrNumberUnaryDelegate or Kind.ClrNumberPromise or Kind.ClrNumberResolver or Kind.ClrNumberPromiseList or Kind.ClrStringArrayList or Kind.ClrNumberArrayPromise or
                                     Kind.ByteReadBuffer or Kind.ByteRecord or Kind.TextDecoder or Kind.Error or Kind.Uint32Array or Kind.Uint16Array or Kind.Int32Array or Kind.NumericArray or Kind.BitArray or Kind.StringArray or Kind.NumericMap or Kind.NumericSet or Kind.RegExp or Kind.RegExpArray => store ? 0xa2 : 0x9a,
                                 _ => store ? 0xa1 : 0x99
@@ -1698,6 +1709,13 @@ internal static partial class MlirAssemblyEmitter
                             Arity(callee.Inputs.Length, callee.Output.Kind == Kind.Void ? 0 : 1);
                             for (int i = 0; i < op.Operands.Length; i++) Expect(op.Operands[i], callee.Inputs[i]);
                             if (op.Results.Length != 0) Expect(op.Results[0].Id, callee.Output);
+                            if (callee.Inputs.Length == 0 && callee.Output.Kind == Kind.Null && Binds(callee, NullBinding))
+                            {
+                                // CLR null is the existing representation of TypeScript null.
+                                // Avoid calling the compatibility helper to construct it.
+                                Ins(0x14);
+                                break;
+                            }
                             if (callee.Output.Kind == Kind.Value)
                             {
                                 if (callee.Inputs.Length == 0 && Binds(callee, UndefinedBinding))

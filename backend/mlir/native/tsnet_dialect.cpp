@@ -37,7 +37,7 @@ Dialect::Dialect(mlir::MLIRContext *context)
     : mlir::Dialect(getDialectNamespace(), context, mlir::TypeID::get<Dialect>()) {
     // Promotion creates ub.poison even when the input has no UB operations.
     context->getOrLoadDialect<mlir::ub::UBDialect>();
-    addTypes<StringType, ValueType, NumberType, OptionalBooleanType, OptionalStringType, CollectionBlockType, CollectionViewType>();
+    addTypes<StringType, ValueType, NullType, NumberType, OptionalBooleanType, OptionalStringType, CollectionBlockType, CollectionViewType>();
     addTypes<ClrClassType, ClrRecordType, ClrRecordListType, ClrListType, ClrRecordMapType, ClrNumericRecordMapType, ClrOrderedRecordMapType,
         ClrDelegateType, ClrNumberDelegateType, ClrNumberDelegateListType>();
     addTypes<RecordListResultType>();
@@ -293,6 +293,7 @@ mlir::Type Dialect::parseType(mlir::DialectAsmParser &parser) const {
     if (mlir::failed(parser.parseKeyword(&tag))) return {};
     if (tag == "string") return StringType::get(getContext());
     if (tag == "value") return ValueType::get(getContext());
+    if (tag == "null") return NullType::get(getContext());
     if (tag == "uint8_array") return Uint8ArrayType::get(getContext());
     if (tag == "byte_record") return ByteRecordType::get(getContext());
     if (tag == "byte_view") return ByteViewType::get(getContext());
@@ -424,6 +425,7 @@ mlir::Type Dialect::parseType(mlir::DialectAsmParser &parser) const {
 }
 void Dialect::printType(mlir::Type type, mlir::DialectAsmPrinter &printer) const {
     if (mlir::isa<ValueType>(type)) { printer << "value"; return; }
+    if (mlir::isa<NullType>(type)) { printer << "null"; return; }
     if (mlir::isa<Uint8ArrayType>(type)) { printer << "uint8_array"; return; }
     if (mlir::isa<ByteRecordType>(type)) { printer << "byte_record"; return; }
     if (mlir::isa<ByteViewType>(type)) { printer << "byte_view"; return; }
@@ -1015,7 +1017,7 @@ mlir::LogicalResult LocalOp::verify() {
          !mlir::isa<Uint8ArrayType, Uint16ArrayType, Int32ArrayType>(element)))
         return emitOpError("requires the default memory space or a typed array byref slot");
     if (!element.isF64() && !element.isSignlessInteger(1) &&
-        !mlir::isa<StringType, ValueType, PrimitiveValueType, Uint8ArrayType, ByteRecordType, ByteViewType, Uint16ViewType, TextDecoderType, ErrorType, Uint16ArrayType, Int32ArrayType, Uint32ArrayType, NumericArrayType, BitArrayType, NumberStringArrayType, NumericMapType, NumericSetType, RegExpType, RegExpArrayType, RegExpMatchType, StringArrayType, ClrClassType, ClrRecordType, ClrRecordListType, ClrRecordMapType, ClrNumericRecordMapType, ClrOrderedRecordMapType,
+        !mlir::isa<StringType, ValueType, NullType, PrimitiveValueType, Uint8ArrayType, ByteRecordType, ByteViewType, Uint16ViewType, TextDecoderType, ErrorType, Uint16ArrayType, Int32ArrayType, Uint32ArrayType, NumericArrayType, BitArrayType, NumberStringArrayType, NumericMapType, NumericSetType, RegExpType, RegExpArrayType, RegExpMatchType, StringArrayType, ClrClassType, ClrRecordType, ClrRecordListType, ClrRecordMapType, ClrNumericRecordMapType, ClrOrderedRecordMapType,
             StringOrByteViewType, ClrListType, ClrDelegateType, ClrNumberDelegateListType, ClrNumberUnaryDelegateType, ClrNumberPromiseType, ClrNumberResolverType,
             ClrNumberPromiseListType, ClrNumberArrayPromiseType, ClrStringArrayListType, RecordListResultType, ClrWeakMapType>(element))
         return emitOpError("requires a supported local element type");

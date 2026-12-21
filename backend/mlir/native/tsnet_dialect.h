@@ -167,6 +167,13 @@ public:
     MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(ValueType)
     static constexpr llvm::StringLiteral name = "tsnet.value";
 };
+class NullType : public mlir::Type::TypeBase<NullType, mlir::Type,
+    mlir::TypeStorage, mlir::MemRefElementTypeInterface::Trait> {
+public:
+    using Base::Base;
+    MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(NullType)
+    static constexpr llvm::StringLiteral name = "tsnet.null";
+};
 class Uint8ArrayType : public mlir::Type::TypeBase<Uint8ArrayType, mlir::Type,
     mlir::TypeStorage, mlir::MemRefElementTypeInterface::Trait> {
 public:

@@ -19,13 +19,28 @@ internal static partial class MlirAssemblyEmitter
         foreach (var function in functions)
         {
             if (function.Source.Blocks.IsEmpty) continue;
-            CheckBlocks(function.Source.Blocks, function.Name);
+            var valueTypes = new Dictionary<int, MlirType>();
+            CollectTypes(function.Source.Blocks, valueTypes);
+            CheckBlocks(function.Source.Blocks, function.Name, valueTypes);
             foreach (var type in function.Source.Inputs) CheckType(type, function.Name, null);
             foreach (var type in function.Source.Outputs) CheckType(type, function.Name, null);
         }
         return functions.Where(f => !f.Source.Blocks.IsEmpty || externals.Contains(f.Name)).ToArray();
 
-        void CheckBlocks(IEnumerable<MlirBlock> blocks, string function)
+        void CollectTypes(IEnumerable<MlirBlock> blocks, Dictionary<int, MlirType> valueTypes)
+        {
+            foreach (var block in blocks)
+            {
+                foreach (var argument in block.Arguments) valueTypes.Add(argument.Id, argument.Type);
+                foreach (var operation in block.Operations)
+                {
+                    foreach (var result in operation.Results) valueTypes.Add(result.Id, result.Type);
+                    foreach (var region in operation.Regions) CollectTypes(region.Blocks, valueTypes);
+                }
+            }
+        }
+
+        void CheckBlocks(IEnumerable<MlirBlock> blocks, string function, Dictionary<int, MlirType> valueTypes)
         {
             foreach (var block in blocks)
             {
@@ -40,6 +55,13 @@ internal static partial class MlirAssemblyEmitter
                              !IsTypedExternal(target, binding)))
                             throw Disabled(function, operation.Source, $"runtime call '{target.Name}'");
                     }
+                    else if (operation.Name == "builtin.unrealized_conversion_cast")
+                    {
+                        if (operation.Operands.Length != 1 || operation.Results.Length != 1 ||
+                            !valueTypes.TryGetValue(operation.Operands[0], out var inputType) ||
+                            Type(inputType).Kind != Kind.Null || Type(operation.Results[0].Type).Kind != Kind.Value)
+                            throw Disabled(function, operation.Source, "unsupported typed conversion");
+                    }
                     else if (operation.Name == "tsnet.throw")
                     {
                         if (operation.Operands.Length is not (1 or 2))
@@ -48,8 +70,9 @@ internal static partial class MlirAssemblyEmitter
                     else if (!IsTypedOperation(operation.Name))
                         throw Disabled(function, operation.Source, $"operation '{operation.Name}'");
 
-                    foreach (var result in operation.Results) CheckType(result.Type, function, operation.Source);
-                    foreach (var region in operation.Regions) CheckBlocks(region.Blocks, function);
+                    if (operation.Name != "builtin.unrealized_conversion_cast")
+                        foreach (var result in operation.Results) CheckType(result.Type, function, operation.Source);
+                    foreach (var region in operation.Regions) CheckBlocks(region.Blocks, function, valueTypes);
                 }
                 foreach (var argument in block.Arguments) CheckType(argument.Type, function, null);
             }
@@ -60,6 +83,7 @@ internal static partial class MlirAssemblyEmitter
     }
 
     static bool IsTypedOperation(string name) =>
+        name == "builtin.unrealized_conversion_cast" ||
         name.StartsWith("arith.", StringComparison.Ordinal) ||
         name.StartsWith("cf.", StringComparison.Ordinal) ||
         name.StartsWith("memref.", StringComparison.Ordinal) ||
@@ -109,7 +133,7 @@ internal static partial class MlirAssemblyEmitter
             foreach (var part in type.Inputs.Concat(type.Outputs)) CheckTypedStorage(part, function, source, classLayouts);
             return;
         }
-        if (type.Kind is "f64" or "integer" or "index" or "string" or "number" or "optional_boolean" or "uint8_array" or "byte_record" or "byte_view" or "uint16_view" or "text_decoder" or "uint16_array" or "int32_array" or "uint32_array" or "numeric_array" or "bit_array" or
+        if (type.Kind is "f64" or "integer" or "index" or "string" or "null" or "number" or "optional_boolean" or "uint8_array" or "byte_record" or "byte_view" or "uint16_view" or "text_decoder" or "uint16_array" or "int32_array" or "uint32_array" or "numeric_array" or "bit_array" or
             "clr_number_delegate" or "clr_number_delegate_list" or "clr_number_unary_delegate" or "clr_number_promise" or
             "clr_number_resolver" or "clr_number_executor" or "clr_number_promise_list" or "clr_string_array_list" or
             "clr_number_array_promise" or "clr_number_array_delegate" or "numeric_map" or "numeric_set" or "regexp" or "regexp_array" or "regexp_match" or "string_or_regexp" or "string_or_byte_view" or "primitive_value" or "string_array" or "number_string_array" or "optional_string" ||
@@ -120,6 +144,8 @@ internal static partial class MlirAssemblyEmitter
 
     static bool IsTypedExternal(Function function, MlirExternalBinding binding)
     {
+        if (binding is { Assembly: "Tsnet.Runtime", Namespace: "", Type: "Js", Method: "MlirNull" })
+            return Signature(Kind.Null);
         if (binding is { Assembly: "Tsnet.Runtime", Namespace: "", Type: "StringOrByteView" })
             return binding.Method switch
             {
