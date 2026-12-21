@@ -44,6 +44,7 @@ internal sealed partial class MlirCapturePlan
     void PlanStaticBindings(Compiler compiler)
     {
         Node N(int id) => get_node(id, compiler);
+        var candidateStaticRecords = new Dictionary<int, int>();
         var declarationCounts = Bindings.Keys.ToDictionary(symbol => symbol, _ => 0);
         foreach (var declaration in Declarations.Values)
             declarationCounts[declaration.Storage.symbol]++;
@@ -82,12 +83,15 @@ internal sealed partial class MlirCapturePlan
                 _ => TypedArrayBindings.GetValueOrDefault(node.symbol)
             };
             if (type != null) StaticBindings.Add(node.symbol, type);
-            else if (node.constant && N(node.left).kind == NodeKind.Object &&
-                (PlainClasses.RecordLiterals.TryGetValue(node.left, out var fields) ||
-                    (fields = DescribeStaticRecord(node.left, 16)) != null) && StaticRecordLayout(fields))
+            else if (node.constant && N(node.left).kind == NodeKind.Object)
             {
-                PlainClasses.RecordLiterals[node.left] = fields;
-                StaticRecordBindings.Add(node.symbol, fields);
+                bool existingLayout = PlainClasses.RecordLiterals.TryGetValue(node.left, out var fields);
+                if (!existingLayout) fields = DescribeStaticRecord(node.left, 16);
+                if (fields != null && StaticRecordLayout(fields))
+                {
+                    if (!existingLayout) candidateStaticRecords.Add(node.symbol, node.left);
+                    StaticRecordBindings.Add(node.symbol, fields);
+                }
             }
         }
 
@@ -155,6 +159,9 @@ internal sealed partial class MlirCapturePlan
                 }
             }
         }
+        foreach (var (symbol, literal) in candidateStaticRecords)
+            if (StaticRecordBindings.ContainsKey(symbol))
+                PlainClasses.RecordLiterals.TryAdd(literal, StaticRecordBindings[symbol]);
         Captured.ExceptWith(StaticBindings.Keys);
         Captured.ExceptWith(StaticRecordBindings.Keys);
 

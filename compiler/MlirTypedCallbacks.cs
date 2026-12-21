@@ -179,7 +179,7 @@ internal sealed partial class MlirPlainClasses
         foreach (var (symbol, function) in captures.RootFunctions)
         {
             if (function.right != 0 || function.fourth != 0 || function.internal_continuation ||
-                captures.Captured.Contains(symbol) || captures.WrittenFunctions.Contains(symbol) ||
+                captures.WrittenFunctions.Contains(symbol) ||
                 functionValues.Contains(symbol)) continue;
             var references = captures.ModuleFunctionAliasCalls.TryGetValue(symbol, out var calls)
                 ? calls.Select(call => get_node(call, c).left) : null;
