@@ -146,12 +146,70 @@ internal sealed partial class MlirCapturePlan
         string ScalarArgument(int id)
         {
             if (id == 0 || incoming[id] != 1 || N(id).type == 0) return null;
-            return get_type(N(id).type, c).kind switch
+            TypeKind kind = get_type(N(id).type, c).kind;
+            string storage = kind switch
             {
                 TypeKind.Boolean => "i1",
                 TypeKind.Number => "f64",
                 _ => null,
             };
+            return storage != null && DefinitelyScalarArgument(id, kind, []) ? storage : null;
+        }
+
+        bool DefinitelyScalarArgument(int id, TypeKind kind, HashSet<int> visited)
+        {
+            if (id == 0 || !visited.Add(id) || N(id).type == 0 ||
+                get_type(N(id).type, c).kind != kind) return false;
+            var node = N(id);
+            if (node.kind == NodeKind.Assert)
+            {
+                return node.left != 0 && DefinitelyScalarArgument(node.left, kind, visited);
+            }
+            if (node.kind == NodeKind.Name)
+            {
+                if (IsOmittedOptionBinding(node.symbol) || declarations[node.symbol].Count() != 1) return false;
+                var binding = declarations[node.symbol].Single();
+                if (binding.IsParameter)
+                    return !binding.Source.constant || binding.Source.left != 0 &&
+                        DefinitelyScalarArgument(binding.Source.left, kind, visited);
+                return !binding.IsVar && binding.Source is { kind: NodeKind.Variable, constant: true, left: not 0 } &&
+                    DefinitelyScalarArgument(binding.Source.left, kind, visited);
+            }
+            if (node.kind is NodeKind.Number or NodeKind.Boolean) return true;
+            if (node.kind == NodeKind.Conditional)
+                return DefinitelyScalarArgument(node.right, kind, visited) &&
+                    DefinitelyScalarArgument(node.third, kind, visited);
+            if (node.kind == NodeKind.Binary)
+            {
+                var token = get_token(node.token, c);
+                if (is_text(token.text, "&&", c) || is_text(token.text, "||", c) || is_text(token.text, "??", c))
+                    return DefinitelyScalarArgument(node.left, kind, visited) &&
+                        DefinitelyScalarArgument(node.right, kind, visited);
+                if (is_text(token.text, "===", c) || is_text(token.text, "!==", c) ||
+                    is_text(token.text, "==", c) || is_text(token.text, "!=", c) ||
+                    is_text(token.text, "<", c) || is_text(token.text, "<=", c) ||
+                    is_text(token.text, ">", c) || is_text(token.text, ">=", c) ||
+                    is_text(token.text, "in", c) || is_text(token.text, "instanceof", c))
+                    return kind == TypeKind.Boolean;
+                if (kind != TypeKind.Number ||
+                    !(is_text(token.text, "+", c) || is_text(token.text, "-", c) ||
+                      is_text(token.text, "*", c) || is_text(token.text, "/", c) ||
+                      is_text(token.text, "%", c) || is_text(token.text, "**", c) ||
+                      is_text(token.text, "&", c) || is_text(token.text, "|", c) ||
+                      is_text(token.text, "^", c) || is_text(token.text, "<<", c) ||
+                      is_text(token.text, ">>", c) || is_text(token.text, ">>>", c))) return false;
+                return DefinitelyScalarArgument(node.left, TypeKind.Number, []) &&
+                    DefinitelyScalarArgument(node.right, TypeKind.Number, []);
+            }
+            if (node.kind == NodeKind.Unary)
+            {
+                var token = get_token(node.token, c);
+                if (is_text(token.text, "!", c)) return kind == TypeKind.Boolean;
+                return kind == TypeKind.Number &&
+                    (is_text(token.text, "+", c) || is_text(token.text, "-", c) || is_text(token.text, "~", c)) &&
+                    DefinitelyScalarArgument(node.left, TypeKind.Number, []);
+            }
+            return false;
         }
 
         bool StringArgument(int id) => id != 0 && incoming[id] == 1 && N(id).type != 0 &&

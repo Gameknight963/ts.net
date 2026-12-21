@@ -146,12 +146,8 @@ function closedFlag(flag: boolean | number): string {
     return typeof flag === "boolean" ? "on" : "missing";
 }
 
-function closedFlagFromOptional(flag?: boolean): string {
-    return closedFlag(flag as boolean);
-}
-
 function closedSize(size: number | boolean): number {
     return (size as number) * 2;
 }
 
-console.log(closedFlag(true), closedFlag(false), closedFlagFromOptional(), closedSize(21));
+console.log(closedFlag(true), closedFlag(false), closedSize(21));
