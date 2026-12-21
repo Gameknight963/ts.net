@@ -1039,6 +1039,10 @@ internal sealed partial class MlirCapturePlan
                     var recordLayout = recordReaders == null ? null : PlainClasses.LocalInstances.GetValueOrDefault(symbol);
                     var listLayout = PlainClasses.Lists.GetValueOrDefault(symbol);
                     var (declaration, binding) = declarations[symbol].Single();
+                    var readers = cohort.Where(target => target.Symbols.Contains(symbol)).ToArray();
+                    bool listCapture = listLayout != null && binding.Source.constant && !binding.IsParameter &&
+                        !binding.IsVar && helpers.Length == 0 && readers.Length != 0 && readers.All(target =>
+                            InlineVisitorCreation(target.Function, enclosing, c, incoming) == target.Creation);
                     string capturedArrayStorage = CapturedNumericArray(symbol, declaration, binding)
                         ? NumericArrayStorage : null;
                     if (!Captured.Contains(symbol) || declarations[symbol].Count() != 1 ||
@@ -1062,11 +1066,12 @@ internal sealed partial class MlirCapturePlan
                             IsMixedVisitorArray(symbol, declaration, binding.Source)))
                             storage = NumberStringArrayStorage;
                         if (storage == null && capturedArrayStorage != null) storage = capturedArrayStorage;
+                        if (storage == null && listCapture)
+                            storage = "!tsnet.clr_record_list";
                         if (pendingVisitorThrowTokens.Contains(symbol)) storage = ErrorStorage;
                         if (recordLayout != null) storage = "!tsnet.clr_record";
                     }
                     if (storage == null) break;
-                    var readers = cohort.Where(target => target.Symbols.Contains(symbol)).ToArray();
                     if (readers.Any(target => !CaptureReady(declaration, binding, enclosing, target.Creation))) break;
                     var readerBodies = readers.Select(target => target.Function).ToHashSet();
                     readerBodies.UnionWith(helpers.Where(helper => helper.Arrow.Captures.Any(capture => capture.symbol == symbol))
@@ -1088,7 +1093,8 @@ internal sealed partial class MlirCapturePlan
                 }
                 if (helperBindings.Length == 0 && cohort.Select(target => target.Target).Distinct().Count() == 1 &&
                     cohort.All(target => target.Symbols.Length == 1) &&
-                    fields.Values.All(field => field.Storage is not (NumberStringArrayStorage or ErrorStorage)))
+                    fields.Values.All(field => field.Storage is not
+                        (NumberStringArrayStorage or ErrorStorage or "!tsnet.clr_record_list")))
                     continue;
                 foreach (int symbol in symbols.Where(symbol => fields[symbol].Storage == NumericArrayStorage &&
                     !TypedArrayBindings.ContainsKey(symbol)))
