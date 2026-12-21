@@ -23,7 +23,7 @@ try {
         [IO.Directory]::CreateDirectory($directory) | Out-Null
         $referenceOptions=@(); $nodeOptions=@()
         if($fixture.StartsWith('stack-location') -or $fixture -eq 'mlir-number-pair-callbacks') { $referenceOptions=@('--sourceMap'); $nodeOptions=@('--enable-source-maps') }
-        tsc.cmd "tests/$fixture.ts" --strict --target ES2022 --module commonjs --outDir "$directory/node" @referenceOptions
+        tsc.cmd "tests/$fixture.ts" --strict --target ES2022 --module commonjs --lib ESNext,DOM --outDir "$directory/node" @referenceOptions
         if($LASTEXITCODE){throw "Node compilation failed: $fixture"}
         $expected=(& node @nodeOptions "$directory/node/$fixture.js") -join "`n"
         if($LASTEXITCODE){throw "Node failed: $fixture"}
