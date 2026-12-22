@@ -67,8 +67,9 @@ internal sealed partial class MlirCapturePlan
                     parameter.type == 0) return false;
                 var kind = get_type(parameter.type, c).kind;
                 var expected = arity == 1 ? TypeKind.Number : TypeKind.String;
-                if (kind != expected && !(arity != 0 && kind is TypeKind.Any or TypeKind.Unknown)) return false;
-                if (arity != 0 && !SafeScalarUses(parameter.symbol, number: arity == 1)) return false;
+                if (kind != expected && kind is not (TypeKind.Any or TypeKind.Unknown)) return false;
+                if ((arity != 0 || kind is TypeKind.Any or TypeKind.Unknown) &&
+                    !SafeScalarUses(parameter.symbol, number: arity == 1)) return false;
                 arity++;
             }
             return arity != 0;
@@ -79,6 +80,9 @@ internal sealed partial class MlirCapturePlan
 
         void RecordScalars(Node callback, int arity)
         {
+            var match = N(callback.children);
+            if (match.type != 0 && get_type(match.type, c).kind is TypeKind.Any or TypeKind.Unknown)
+                RegexCallbackScalars.Add(match.symbol, "!tsnet.string");
             for (int id = callback.children; id != 0; id = N(id).next)
                 RegexCallbackParameters.Add(N(id).symbol);
             if (arity == 1) return;
