@@ -1,0 +1,12 @@
+const text: string = "AéB";
+let index: number = 0;
+console.log(text[index]);
+index = 1;
+console.log(text[index]);
+index = 2;
+console.log(text[index]);
+index = 3;
+console.log(text[index]);
+index = 0.5;
+console.log(text[index]);
+console.log(Array.isArray([]));

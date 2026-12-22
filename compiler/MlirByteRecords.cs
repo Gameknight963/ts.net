@@ -101,6 +101,16 @@ internal sealed partial class MlirCapturePlan
         // A computed read may expose Array or Object through an inherited
         // constructor. Validate all retained bodies against the final typed read plans.
         Node N(int id) => id == 0 ? default : get_node(id, c);
+        bool TypedStringIndex(Node index)
+        {
+            if (index is not { kind: NodeKind.Index, left: not 0, right: not 0, third: 0, fourth: 0, children: 0 } ||
+                N(index.left).type == 0 || get_type(N(index.left).type, c).kind != TypeKind.String) return false;
+            var key = N(index.right);
+            return key.kind == NodeKind.Undefined ||
+                key.type != 0 && get_type(key.type, c).kind == TypeKind.Number ||
+                key.kind == NodeKind.Name && (RegexCallbackScalars.GetValueOrDefault(key.symbol) == "f64" ||
+                    InferredNumericLocals.Contains(key.symbol));
+        }
         int[] incoming = null;
         for (int id = 1; id <= c.node_store.count(); id++)
         {
@@ -108,9 +118,12 @@ internal sealed partial class MlirCapturePlan
                 ByteRecordReads.Contains(id) || PlainClasses.TupleMapReads.Contains(id) ||
                 PlainClasses.ComputedRecordFieldIndices.Contains(id) || PlainClasses.RecordFieldSelections.ContainsKey(id) ||
                 N(N(id).right) is { kind: NodeKind.Name } key && InferredNumericLocals.Contains(key.symbol) ||
+                TypedStringIndex(N(id)) ||
                 IsReplacementStringIndex(N(id), c)) continue;
             if (!InsideOmittedBody(id))
+            {
                 throw new MlirTypedRejectionException("Dynamic code is disabled. A computed read could expose a constructor used by a builtin test.");
+            }
         }
 
         bool InsideOmittedBody(int id)
