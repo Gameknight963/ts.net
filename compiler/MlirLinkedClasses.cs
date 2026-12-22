@@ -168,7 +168,7 @@ internal sealed partial class MlirPlainClasses
                 sites.Add(site);
             }
             if (sites.Count == 0) return null;
-            Field[] result = null;
+            var producers = new List<Field[]>();
             foreach (int site in sites)
             {
                 var arguments = CallbackNodes(c, N(site).children).ToArray();
@@ -176,18 +176,24 @@ internal sealed partial class MlirPlainClasses
                 if (position < arguments.Length && N(arguments[position]).kind != NodeKind.Undefined)
                 {
                     var projected = Project(arguments[position], memberName);
-                    if (projected == null || result != null && !SameClosedRecordLayout(result, projected)) return null;
-                    result ??= projected;
+                    if (projected == null) return null;
+                    producers.Add(projected);
                 }
                 else if (!mayUseFallback) return null;
             }
             if (fallback != 0)
             {
                 var projected = Project(fallback, memberName);
-                if (projected == null || result != null && !SameClosedRecordLayout(result, projected)) return null;
-                result ??= projected;
+                if (projected == null) return null;
+                producers.Add(projected);
             }
-            return result;
+            if (producers.Count == 0) return null;
+            if (memberName != 0)
+            {
+                var result = producers[0];
+                return producers.All(projected => SameClosedRecordLayout(result, projected)) ? result : null;
+            }
+            return MergeClosedRecordProducers(owner, fieldName, producers);
 
             Field[] Project(int sourceId, int member)
             {
@@ -204,6 +210,10 @@ internal sealed partial class MlirPlainClasses
                     return left != null && right != null && SameClosedRecordLayout(left, right) ? left : null;
                 }
                 if (value.kind != NodeKind.Object) return null;
+                if (member == 0)
+                    return DescribeClosedRecord(sourceId, 16, c, constantInitializer,
+                        leafStorage: syntax => PayloadRegExpStorage(syntax, c)) ??
+                        (value.children == 0 ? [] : null);
                 int matching = 0;
                 foreach (int child in CallbackNodes(c, value.children))
                     if (N(child) is { kind: NodeKind.Property, name: var name, left: not 0, right: 0,
@@ -214,6 +224,80 @@ internal sealed partial class MlirPlainClasses
                     }
                 return matching == 0 ? null : DescribeClosedRecord(matching, 16, c, constantInitializer,
                     leafStorage: syntax => PayloadRegExpStorage(syntax, c));
+            }
+
+            Field[] MergeClosedRecordProducers(int classOwner, int classField, List<Field[]> inputs)
+            {
+                if (!declaredFields.ContainsKey((classOwner, classField))) return null;
+                int instanceType = N(classes[classOwner].Class.fourth).type;
+                if (instanceType == 0) return null;
+                int declaredMember = CompilerFunctions.field(instanceType, classField, c);
+                if (declaredMember == 0 || get_type(get_field(declaredMember, c).type, c) is not
+                    { kind: TypeKind.Shape } shape) return null;
+
+                var merged = new Dictionary<int, Field>();
+                var present = new Dictionary<int, int>();
+                foreach (var input in inputs)
+                {
+                    var seen = new HashSet<int>();
+                    foreach (var field in input)
+                    {
+                        if (!seen.Add(field.Name)) return null;
+                        if (merged.TryGetValue(field.Name, out var previous))
+                        {
+                            if (!SameField(previous, field)) return null;
+                            merged[field.Name] = previous with
+                            {
+                                Initializer = 0,
+                                Optional = previous.Optional || field.Optional
+                            };
+                        }
+                        else merged.Add(field.Name, field with { Initializer = 0 });
+                        present[field.Name] = present.GetValueOrDefault(field.Name) + 1;
+                    }
+                }
+
+                int producerCount = inputs.Count;
+                foreach (var (name, field) in merged.ToArray())
+                    if (present[name] != producerCount)
+                    {
+                        int member = CompilerFunctions.field(get_field(declaredMember, c).type, name, c);
+                        if (member == 0 || !get_field(member, c).optional) return null;
+                        merged[name] = field with { Optional = true };
+                    }
+
+                // Class-valued options are discovered by the same closed
+                // constructor proof. They may be assigned after the source
+                // record is created, so include their slots in its layout.
+                foreach (var option in plan.Options.Where(option => option.Key.Owner == classOwner &&
+                    option.Key.Record == classField).Select(option => option.Value))
+                {
+                    if (merged.TryGetValue(option.Member, out var existing) && existing.Storage != null &&
+                        existing.Storage != LinkedClassStorage(option.Target) &&
+                        existing.Storage != "!tsnet.null" && existing.Storage != "!tsnet.value") return null;
+                    merged[option.Member] = new(option.Member, 0, LinkedClassStorage(option.Target), Optional: true);
+                }
+
+                // Include optional scalar members from the declared shape even
+                // when no constructor producer spells them out.
+                for (int id = shape.fields; id != 0; id = get_field(id, c).next)
+                {
+                    var member = get_field(id, c);
+                    if (!member.optional || merged.ContainsKey(member.name) ||
+                        plan.Options.Keys.Any(option => option.Owner == classOwner && option.Record == classField &&
+                            option.Member == member.name)) continue;
+                    string storage = MlirCapturePlan.OwnedArrayStorage(member.arrayFamily) ??
+                        get_type(member.type, c).kind switch
+                        {
+                            TypeKind.Number => "!tsnet.number",
+                            TypeKind.Boolean => "!tsnet.optional_boolean",
+                            TypeKind.String => "!tsnet.optional_string",
+                            _ => null
+                        };
+                    if (storage == null) continue;
+                    merged.Add(member.name, new(member.name, 0, storage, Optional: true));
+                }
+                return merged.Count == 0 ? null : merged.Values.ToArray();
             }
         }
 
@@ -498,6 +582,15 @@ internal sealed partial class MlirPlainClasses
             {
                 if (!plan.PayloadCopies.TryAdd(id, assignment.right)) return new();
                 plan.Classes.Add(sourceOwner);
+            }
+            if (layout == null && N(assignment.right) is { kind: NodeKind.Property, left: not 0, name: not 0 } forwarded &&
+                N(forwarded.left) is { kind: NodeKind.ResolveThis, constant: false, left: not 0 } sourceReceiver &&
+                receivers.TryGetValue(N(sourceReceiver.left).symbol, out int sourceClass) &&
+                declaredFields.ContainsKey((sourceClass, forwarded.name)) &&
+                (layout = ClosedConstructorFieldProjection(sourceClass, forwarded.name, 0)) != null)
+            {
+                if (!plan.PayloadCopies.TryAdd(id, assignment.right)) return new();
+                plan.Classes.Add(sourceClass);
             }
             if (layout == null)
             {
