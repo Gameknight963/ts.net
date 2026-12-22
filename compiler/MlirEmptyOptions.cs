@@ -367,6 +367,9 @@ internal sealed partial class MlirCapturePlan
 
     internal static bool MayExposeObjectPrototype(Compiler c, IReadOnlySet<int> comparedMethods = null)
     {
+        Vector<int> parents = default;
+        int[] incoming = null;
+        bool hasParents = false;
         for (int id = 1; id <= c.node_store.count(); id++)
         {
             if (comparedMethods?.Contains(id) == true) continue;
@@ -377,8 +380,22 @@ internal sealed partial class MlirCapturePlan
                 NodeKind.String => get_token(access.token, c).text,
                 _ => 0
             };
-            if (name != 0 && (is_text(name, "prototype", c) || is_text(name, "__proto__", c) ||
-                is_text(name, "getPrototypeOf", c) || is_text(name, "setPrototypeOf", c))) return true;
+            if (name == 0 || !(is_text(name, "prototype", c) || is_text(name, "__proto__", c) ||
+                is_text(name, "getPrototypeOf", c) || is_text(name, "setPrototypeOf", c))) continue;
+            if (access.kind == NodeKind.String)
+            {
+                // A prototype-related word used only as a string comparison has no
+                // prototype effect. Keep computed keys and API arguments conservative.
+                if (!hasParents) { parents = il_node_parents(c); hasParents = true; }
+                incoming ??= MlirPlainClasses.RecordIncomingEdges(c);
+                int parent = parents.at(id);
+                var expression = parent == 0 ? default : get_node(parent, c);
+                if (incoming[id] == 1 && expression.kind == NodeKind.Binary &&
+                    (expression.left == id || expression.right == id) &&
+                    (is_text(get_token(expression.token, c).text, "===", c) ||
+                     is_text(get_token(expression.token, c).text, "!==", c))) continue;
+            }
+            return true;
         }
         return false;
     }

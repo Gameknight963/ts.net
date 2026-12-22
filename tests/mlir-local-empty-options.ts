@@ -1,7 +1,16 @@
 interface PrintOptions { label?: string; }
+interface EmptyOptions { value?: number; }
 
 function printNow(options: PrintOptions = {}): void {
     console.log("root", options.label ?? "default");
+}
+
+function isPrototypeName(key: string): boolean {
+    return key === "__proto__";
+}
+
+function readEmpty(options: EmptyOptions = {}): number {
+    return options.value ?? 1;
 }
 
 class LocalOptionsPrinter {
@@ -22,3 +31,5 @@ class LocalOptionsPrinter {
 }
 
 new LocalOptionsPrinter().run();
+console.log("prototype name", isPrototypeName("count"));
+console.log("empty options", readEmpty());
