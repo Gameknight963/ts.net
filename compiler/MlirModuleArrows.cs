@@ -88,6 +88,8 @@ internal sealed partial class MlirCapturePlan
         if (names.SelectMany(group => group).Any(id => is_text(N(id).name, "eval", c))) return;
         var functionValues = ids.Where(id => N(id).kind == NodeKind.FunctionValue).ToLookup(id => N(id).symbol);
         var declarationCounts = Declarations.Values.ToLookup(binding => binding.Storage.symbol);
+        var ownedArrayParameters = c.ArrayParameterHints.Keys
+            .Select(id => N(id).symbol).ToHashSet();
         var incoming = MlirPlainClasses.RecordIncomingEdges(c);
         foreach (int id in candidates)
         {
@@ -102,7 +104,8 @@ internal sealed partial class MlirCapturePlan
             var function = N(value.left);
             if (function is not { kind: NodeKind.Function, left: not 0, right: 0, third: 0, fourth: 0,
                     constant: false, internal_continuation: false } || function.symbol != value.symbol ||
-                MlirPlainClasses.OrdinaryCallSites(c, this, binding.symbol, function, names, incoming) is not {} sites) continue;
+                MlirPlainClasses.OrdinaryCallSites(c, this, binding.symbol, function, names, incoming,
+                    canOmit: SupportsDirectArrowParameter, supportsDefault: SupportsDirectArrowParameter) is not {} sites) continue;
 
             ModuleArrows.Add(binding.symbol, sites);
             ModuleArrowBindings.Add(function.symbol, binding.symbol);
@@ -136,6 +139,10 @@ internal sealed partial class MlirCapturePlan
         bool SupportsDefault(Node parameter) => MlirPlainClasses.OrdinaryDefaultParameter(parameter) &&
             (StringDefault(parameter, c) || parameter.type != 0 &&
                 get_type(parameter.type, c).kind is TypeKind.Number or TypeKind.Boolean or TypeKind.String);
+
+        bool SupportsDirectArrowParameter(Node parameter) => SupportsDefault(parameter) ||
+            parameter.constant && OrdinaryForwardingParameter(parameter) &&
+            ownedArrayParameters.Contains(parameter.symbol);
     }
 }
 

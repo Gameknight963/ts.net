@@ -35,3 +35,20 @@ console.log(
     optionalByteArrayTruthy(),
     optionalByteArrayTruthy(new Uint8Array(0)),
 );
+
+const chooseOptionalBytes = (value?: Uint8Array): Uint8Array => value || new Uint8Array(0);
+const missingBytes = chooseOptionalBytes();
+const emptyBytes = chooseOptionalBytes(new Uint8Array(0));
+const parentBytes = new Uint8Array([3, 7, 9]);
+const windowBytes = chooseOptionalBytes(parentBytes.subarray(1, 2));
+windowBytes[0] = 8;
+console.log(missingBytes.length, emptyBytes.length, parentBytes[1], windowBytes.length);
+
+const chooseOptionalBytesBlock = (value?: Uint8Array): Uint8Array => {
+    return value || new Uint8Array(0);
+};
+const blockMissingBytes = chooseOptionalBytesBlock();
+const blockParentBytes = new Uint8Array([4, 5]);
+const blockWindowBytes = chooseOptionalBytesBlock(blockParentBytes.subarray(1));
+blockWindowBytes[0] = 6;
+console.log(blockMissingBytes.length, blockParentBytes[1], blockWindowBytes.length);

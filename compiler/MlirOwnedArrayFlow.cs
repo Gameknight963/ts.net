@@ -17,7 +17,9 @@ internal sealed partial class MlirCapturePlan
         Node N(int id) => id == 0 ? default : get_node(id, c);
         int block = parameterBody == 0 ? Parents.at(declaration) : parameterBody;
         while (parameterBody == 0 && N(block) is { kind: NodeKind.Block, name: 0 }) block = Parents.at(block);
-        if (N(block).kind != NodeKind.Block) return false;
+        bool isBlock = N(block).kind == NodeKind.Block;
+        bool expressionBody = parameterBody != 0 && !isBlock;
+        if (!isBlock && !expressionBody) return false;
         if (!reads.Concat(writes).All(InBlock) || clears != null && !clears.All(InBlock)) return false;
 
         var canClear = new HashSet<int>();
@@ -38,10 +40,13 @@ internal sealed partial class MlirCapturePlan
 
         bool declared = parameterBody != 0;
         bool assigned = declared && initializer;
-        return Walk(block, ref assigned) && (!requiredOnExit || assigned || MlirPlainClasses.AlwaysReturnsOrThrows(block, c));
+        bool walked = expressionBody ? WalkExpression(block, ref assigned) : Walk(block, ref assigned);
+        return walked && (!requiredOnExit || assigned ||
+            !expressionBody && MlirPlainClasses.AlwaysReturnsOrThrows(block, c));
 
         bool InBlock(int id)
         {
+            if (id == block) return true;
             for (int parent = Parents.at(id); parent != 0; parent = Parents.at(parent))
             {
                 if (parent == block) return true;

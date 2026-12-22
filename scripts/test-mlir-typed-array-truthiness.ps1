@@ -22,6 +22,12 @@ try {
         [IO.File]::ReadAllText("$directory/default.mlir")) {
         throw 'Default and typed-only compilation emitted different code'
     }
+    $typedMlir = [IO.File]::ReadAllText("$directory/typed.mlir")
+    foreach ($function in @('chooseOptionalBytes', 'chooseOptionalBytesBlock')) {
+        if ($typedMlir -notmatch "func.func @$function`_f\d+\(%a\d+: !tsnet.byte_view\) -> !tsnet.byte_view") {
+            throw "$function did not use the typed byte-view ABI"
+        }
+    }
 
     $runtimeConfig = '{"runtimeOptions":{"tfm":"net10.0","framework":{"name":"Microsoft.NETCore.App","version":"10.0.0"}}}'
     Copy-Item runtime/bin/Release/net10.0/Tsnet.Runtime.dll $directory -Force
