@@ -91,6 +91,21 @@ function conditionalBackwardCounter(text: string): number {
     return sum;
 }
 
+const bitTable = new Uint32Array(0x10000);
+function bitwiseTable(text: string): number {
+    for (let i: number = 0; i < text.length; i++) {
+        bitTable[text.charCodeAt(i)] |= 1 << i;
+    }
+    let bits: number = 0;
+    for (let i: number = 0; i < text.length; i++) {
+        bits |= bitTable[text.charCodeAt(i)];
+    }
+    for (let i: number = 0; i < text.length; i++) {
+        bitTable[text.charCodeAt(i)] = 0;
+    }
+    return bits;
+}
+
 function capturedBackwardCounter(text: string): number {
     const length: number = text.length;
     let i: number = length;
@@ -110,3 +125,4 @@ console.log(prefixDecrement("abc"), Number.isNaN(changedReceiver("abc")),
 console.log(Number.isNaN(changedBackwardReceiver("abc")), Number.isNaN(changedBackwardCounter("abc")));
 console.log(Number.isNaN(conditionalBackwardCounter("abc")));
 console.log(Number.isNaN(capturedBackwardCounter("abc")));
+console.log("bitwise UTF-16 lookup", bitwiseTable("A\uD83D\uDE00B"));

@@ -47,7 +47,10 @@ try {
         (Body 'changedBackwardReceiver') -match '__tsnet_read_char_code_at_bounded' -or
         (Body 'changedBackwardCounter') -match '__tsnet_read_char_code_at_bounded' -or
         (Body 'conditionalBackwardCounter') -match '__tsnet_read_char_code_at_bounded' -or
-        (Body 'capturedBackwardCounter') -match '__tsnet_read_char_code_at_bounded') {
+        (Body 'capturedBackwardCounter') -match '__tsnet_read_char_code_at_bounded' -or
+        (Body 'bitwiseTable') -notmatch '__tsnet_read_char_code_at_bounded_i32' -or
+        (Body 'bitwiseTable') -notmatch '__tsnet_read_uint32_bits_at' -or
+        (Body 'bitwiseTable') -notmatch '__tsnet_write_uint32_bits_at') {
         throw 'Bounded character reads or fallback used the wrong helper.'
     }
     'Bounded character reads match Node; unsafe indexes retain the ordinary helper.'

@@ -1051,7 +1051,12 @@ internal sealed partial class MlirFrontend
             if (reference.Receiver.Type == Uint32ArrayStorage && reference.Key.Defined == null &&
                 value.Defined == null && value.Int32Source != null)
             {
-                Effect("__tsnet_write_uint32_bits", reference.Receiver, reference.Key, new(value.Int32Source, "i32"));
+                if (reference.Key.Int32Source != null)
+                    Effect("__tsnet_write_uint32_bits_at", reference.Receiver,
+                        new(reference.Key.Int32Source, "i32"), new(value.Int32Source, "i32"));
+                else
+                    Effect("__tsnet_write_uint32_bits", reference.Receiver,
+                        reference.Key, new(value.Int32Source, "i32"));
                 return;
             }
             if (CanWriteIntegerBits(reference) && value.Defined == null && value.Int32Source != null)

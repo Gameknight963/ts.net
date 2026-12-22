@@ -24,6 +24,7 @@ internal sealed partial class MlirFrontend
           func.func private @__tsnet_read_char_code_at_int(!tsnet.string, i32) -> f64
           func.func private @__tsnet_read_char_code_at_bounded(!tsnet.string, f64) -> f64
           func.func private @__tsnet_read_char_code_at_bounded_int(!tsnet.string, i32) -> f64
+          func.func private @__tsnet_read_char_code_at_bounded_i32(!tsnet.string, f64) -> i32
           func.func private @__tsnet_scan_code_unit(!tsnet.string, f64, f64) -> f64
           func.func private @__tsnet_scan_any_code_unit(!tsnet.string, f64, f64, f64, f64) -> f64
           func.func private @__tsnet_read_char(!tsnet.string, !tsnet.number) -> !tsnet.string
@@ -69,6 +70,7 @@ internal sealed partial class MlirFrontend
         bindings.Add("__tsnet_read_char_code_at_int", new("Tsnet.Runtime", "", "Js", "MlirReadCharCodeAtInt"));
         bindings.Add("__tsnet_read_char_code_at_bounded", new("Tsnet.Runtime", "", "Js", "MlirReadCharCodeAtBounded"));
         bindings.Add("__tsnet_read_char_code_at_bounded_int", new("Tsnet.Runtime", "", "Js", "MlirReadCharCodeAtBoundedInt"));
+        bindings.Add("__tsnet_read_char_code_at_bounded_i32", new("Tsnet.Runtime", "", "Js", "MlirReadCharCodeAtBoundedInt32"));
         bindings.Add("__tsnet_scan_code_unit", new("Tsnet.Runtime", "", "Js", "MlirScanCodeUnit"));
         bindings.Add("__tsnet_scan_any_code_unit", new("Tsnet.Runtime", "", "Js", "MlirScanAnyCodeUnit"));
         bindings.Add("__tsnet_read_char", new("Tsnet.Runtime", "", "Js", "MlirReadChar"));
@@ -226,6 +228,25 @@ internal sealed partial class MlirFrontend
             if (target is not { kind: NodeKind.Property, left: not 0, right: 0, third: 0, fourth: 0, children: 0 } ||
                 !HasTypedStringReceiver(target.left)) return false;
             string method = owner.Text(target.name);
+            bool IsDirectUint32ArrayKey()
+            {
+                int parent = owner.captures.Parents.at(callId);
+                if (N(parent) is not { kind: NodeKind.Index, left: not 0, right: var key } access || key != callId ||
+                    N(access.left) is not { kind: NodeKind.Name, symbol: not 0 } array) return false;
+                if (owner.captures.TypedArrayBindings.GetValueOrDefault(array.symbol) != MlirCapturePlan.Uint32ArrayStorage)
+                    return false;
+                int consumerId = owner.captures.Parents.at(parent);
+                var consumer = N(consumerId);
+                bool HasOperator(Node node, string op) => is_text(get_token(node.token, owner.Source).text, op, owner.Source);
+                bool BitwiseOperator(Node node) => HasOperator(node, "|") || HasOperator(node, "&") ||
+                    HasOperator(node, "^") || HasOperator(node, "<<") || HasOperator(node, ">>") ||
+                    HasOperator(node, ">>>");
+                if (consumer.kind == NodeKind.Binary && (consumer.left == parent || consumer.right == parent))
+                    return BitwiseOperator(consumer);
+                return consumer.kind == NodeKind.Assign && (consumer.left == parent || consumer.right == parent) &&
+                    (HasOperator(consumer, "|=") || HasOperator(consumer, "&=") || HasOperator(consumer, "^=") ||
+                     HasOperator(consumer, "<<=") || HasOperator(consumer, ">>=") || HasOperator(consumer, ">>>="));
+            }
             string transform = StringTransform(method);
             string searchHelper = StringSearchHelper(method);
             if (transform == null && searchHelper == null && method is not ("repeat" or "slice" or "substring" or "substr" or "charAt" or "charCodeAt" or
@@ -360,9 +381,14 @@ internal sealed partial class MlirFrontend
                 "substr" => Call("__tsnet_substr_text", "!tsnet.string", receiver, arguments[0], arguments[1]),
                 "charAt" => Call("__tsnet_read_char", "!tsnet.string", receiver, arguments[0]),
                 "codePointAt" => Unpack(Call("__tsnet_read_code_point", "!tsnet.number", receiver, arguments[0])),
+                _ when arguments[0].Defined == null && owner.captures.BoundedCharCodeCalls.Contains(callId) &&
+                    IsDirectUint32ArrayKey() =>
+                    FromInt32(Call("__tsnet_read_char_code_at_bounded_i32", "i32", receiver, arguments[0]),
+                        unsigned: false),
                 _ when arguments[0].Defined == null && owner.captures.BoundedCharCodeCalls.Contains(callId) =>
                     arguments[0].Int32Source != null
-                        ? Call("__tsnet_read_char_code_at_bounded_int", "f64", receiver, new(arguments[0].Int32Source, "i32"))
+                        ? Call("__tsnet_read_char_code_at_bounded_int", "f64", receiver,
+                            new(arguments[0].Int32Source, "i32"))
                         : Call("__tsnet_read_char_code_at_bounded", "f64", receiver, arguments[0]),
                 _ => arguments[0].Defined == null && arguments[0].Int32Source != null
                     ? Call("__tsnet_read_char_code_at_int", "f64", receiver, new(arguments[0].Int32Source, "i32"))

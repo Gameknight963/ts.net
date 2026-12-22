@@ -467,6 +467,7 @@ internal static partial class MlirAssemblyEmitter
             "MlirReadCharCodeAtInt" => Signature(Kind.Double, Kind.String, Kind.Int32),
             "MlirReadCharCodeAtBounded" => Signature(Kind.Double, Kind.String, Kind.Double),
             "MlirReadCharCodeAtBoundedInt" => Signature(Kind.Double, Kind.String, Kind.Int32),
+            "MlirReadCharCodeAtBoundedInt32" => Signature(Kind.Int32, Kind.String, Kind.Double),
             "MlirScanCodeUnit" => Signature(Kind.Double, Kind.String, Kind.Double, Kind.Double),
             "MlirScanAnyCodeUnit" => Signature(Kind.Double, Kind.String, Kind.Double, Kind.Double, Kind.Double, Kind.Double),
             "MlirReadChar" => Signature(Kind.String, Kind.String, Kind.Number),

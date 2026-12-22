@@ -89,6 +89,9 @@ public static partial class Js
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static double MlirReadCharCodeAtBoundedInt(string text, int index) => text[index];
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static int MlirReadCharCodeAtBoundedInt32(string text, double index) => text[(int)index];
+
     public static double MlirScanCodeUnit(string text, double start, double needle)
     {
         int length = text.Length;
