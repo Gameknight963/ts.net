@@ -1,3 +1,4 @@
+using Tsnet.Mlir;
 using static Tsnet.Compiler.CompilerFunctions;
 
 namespace Tsnet.Compiler;
@@ -45,8 +46,18 @@ internal sealed partial class MlirPlainClasses
 
         internal void Select(MlirCapturePlan captures)
         {
+            static void Add<T>(Dictionary<int, T> values, int key, T value)
+            {
+                if (!values.TryAdd(key, value) && !EqualityComparer<T>.Default.Equals(values[key], value))
+                    throw new MlirTypedRejectionException("Dynamic code is disabled. Conflicting callback plans share a value.");
+            }
+            static void AddParameters(Dictionary<int, Node[]> values, int key, Node[] parameters)
+            {
+                if (!values.TryAdd(key, parameters) && !values[key].SequenceEqual(parameters))
+                    throw new MlirTypedRejectionException("Dynamic code is disabled. Conflicting callback plans share parameters.");
+            }
             var signature = Targets[0];
-            if (Projection == null) captures.TypedCallbackBindings.Add(Parameter, signature);
+            if (Projection == null) Add(captures.TypedCallbackBindings, Parameter, signature);
             else
             {
                 bool direct = PresenceOnly;
@@ -60,12 +71,12 @@ internal sealed partial class MlirPlainClasses
                 }
                 foreach (var (expression, target) in Projection.Values)
                     if (!Bindings.ContainsKey(target))
-                        captures.ProjectedCallbackOptionValues.Add(expression, (direct ? default : signature, targets.GetValueOrDefault(target)));
+                        Add(captures.ProjectedCallbackOptionValues, expression, (direct ? default : signature, targets.GetValueOrDefault(target)));
                 foreach (var (symbol, isStatic) in Projection.Options)
                 {
                     SelectOptionBinding(symbol);
                     if (!isStatic) continue;
-                    if (direct) captures.StaticBindings.Add(symbol, "i1");
+                    if (direct) Add(captures.StaticBindings, symbol, "i1");
                     else captures.StaticCallbacks.Add(symbol);
                     captures.Captured.Remove(symbol);
                 }
@@ -73,12 +84,12 @@ internal sealed partial class MlirPlainClasses
                 void SelectOptionBinding(int symbol)
                 {
                     if (direct) captures.ProjectedCallbackBindings.Add(symbol);
-                    else captures.TypedCallbackBindings.Add(symbol, signature);
+                    else Add(captures.TypedCallbackBindings, symbol, signature);
                 }
             }
             if (NamedArguments != null)
                 foreach (var (expression, target) in NamedArguments)
-                    captures.ProjectedCallbackOptionValues.Add(expression, (signature, target));
+                    Add(captures.ProjectedCallbackOptionValues, expression, (signature, target));
             if (BooleanResults != null)
                 foreach (var (call, local) in BooleanResults)
                 {
@@ -87,13 +98,13 @@ internal sealed partial class MlirPlainClasses
                 }
             if (IgnoredParameters != null)
                 foreach (var (symbol, parameters) in IgnoredParameters)
-                    captures.IgnoredCallbackParameters.Add(symbol, parameters);
+                    AddParameters(captures.IgnoredCallbackParameters, symbol, parameters);
             if (UndefinedBooleanTargets != null)
                 foreach (int symbol in UndefinedBooleanTargets)
-                    captures.ClosedScalarReturns.Add(symbol, "i1");
+                    Add(captures.ClosedScalarReturns, symbol, "i1");
             foreach (int call in Calls)
             {
-                captures.TypedCallbackCalls.Add(call, signature);
+                Add(captures.TypedCallbackCalls, call, signature);
                 if (Targets.Length == 1 && !captures.CallbackReceiverBindings.ContainsKey(signature.symbol) &&
                     !captures.VisitorStateCallbacks.Contains(signature.symbol))
                     captures.DirectCallbackCalls.Add(call);
@@ -108,7 +119,7 @@ internal sealed partial class MlirPlainClasses
             }
             foreach (var (symbol, binding) in Bindings)
             {
-                captures.TypedCallbackBindings.Add(symbol, signature);
+                Add(captures.TypedCallbackBindings, symbol, signature);
                 if (binding.Scope != 0) continue;
                 captures.StaticCallbacks.Add(symbol);
                 captures.Captured.Remove(symbol);

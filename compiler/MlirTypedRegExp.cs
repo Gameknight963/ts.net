@@ -508,55 +508,211 @@ internal sealed partial class MlirCapturePlan
             group.Targets.Any(target => !functionResults.Contains(target.symbol))) || requiredRecords.Any(record =>
             !recordValues.TryGetValue(record.Id, out var actual) ||
             !MlirPlainClasses.SameFieldLayout(record.Layout, actual)) || !PlanClosureLayouts(out var closures) || !PlanMatches()) return;
+        // Class selection can discover some of the same record facts as this
+        // pass. Validate every map overlap before publishing any regex facts,
+        // then merge identical layouts and reject conflicting proofs.
+        bool SameFields(MlirPlainClasses.Field[] left, MlirPlainClasses.Field[] right)
+        {
+            if (left == null || right == null) return left == right;
+            if (left.Length != right.Length) return false;
+            var unmatched = right.ToList();
+            foreach (var field in left)
+            {
+                int match = unmatched.FindIndex(other => SameField(field, other));
+                if (match < 0) return false;
+                unmatched.RemoveAt(match);
+            }
+            return true;
+        }
+        bool SameField(MlirPlainClasses.Field left, MlirPlainClasses.Field right) =>
+            left == null ? right == null : right != null && left.Name == right.Name &&
+            left.Initializer == right.Initializer && left.Storage == right.Storage &&
+            left.FactoryParameter == right.FactoryParameter && left.MethodSymbol == right.MethodSymbol &&
+            left.CallbackSignature.Equals(right.CallbackSignature) && left.CallbackSignatureType == right.CallbackSignatureType &&
+            left.StoredClosure == right.StoredClosure && left.SharedCell == right.SharedCell &&
+            left.ArraySlot == right.ArraySlot && left.Optional == right.Optional && left.PayloadSlot == right.PayloadSlot &&
+            left.RecordSnapshot == right.RecordSnapshot && left.OwnKeyFlag == right.OwnKeyFlag &&
+            (left.RawStringArraySlot?.Selected == true) == (right.RawStringArraySlot?.Selected == true) &&
+            SameFields(left.Nested, right.Nested) && SameFields(left.RowLayout, right.RowLayout) &&
+            SameField(left.Alternative, right.Alternative);
+        bool SameInitializers(MlirPlainClasses.LiteralInitializer[] left, MlirPlainClasses.LiteralInitializer[] right) =>
+            left.Length == right.Length && left.Zip(right).All(pair =>
+                SameField(pair.First.Field, pair.Second.Field) && pair.First.SpreadSource == pair.Second.SpreadSource &&
+                SameFields(pair.First.SpreadFields, pair.Second.SpreadFields) && pair.First.Discard == pair.Second.Discard &&
+                pair.First.SetOwnKeyFlag == pair.Second.SetOwnKeyFlag &&
+                pair.First.SkipMissingSpread == pair.Second.SkipMissingSpread &&
+                SameFields(pair.First.FieldsToCopy, pair.Second.FieldsToCopy));
+        bool SameChoice(MlirPlainClasses.RecordChoice left, MlirPlainClasses.RecordChoice right) =>
+            SameFields(left.First, right.First) && SameFields(left.Second, right.Second);
+        bool SameChoiceRead(MlirPlainClasses.RecordChoiceRead left, MlirPlainClasses.RecordChoiceRead right) =>
+            left.Symbol == right.Symbol && SameField(left.First, right.First) && SameField(left.Second, right.Second);
+        bool SameVariantRead(MlirPlainClasses.RecordVariantRead left, MlirPlainClasses.RecordVariantRead right) =>
+            SameField(left.Slot, right.Slot) && SameFields(left.Members, right.Members);
+        bool SameClosure(MlirPlainClasses.ClosureObject left, MlirPlainClasses.ClosureObject right) =>
+            left.Self == right.Self && left.DelegateTarget == right.DelegateTarget && left.ListReceiver == right.ListReceiver &&
+            SameFields(left.Layout, right.Layout) && left.State.Count == right.State.Count &&
+            left.State.All(entry => right.State.TryGetValue(entry.Key, out var field) && SameField(entry.Value, field)) &&
+            (left.Initializers == null ? right.Initializers == null : right.Initializers != null &&
+                left.Initializers.Length == right.Initializers.Length && left.Initializers.Zip(right.Initializers).All(pair =>
+                    SameField(pair.First.Field, pair.Second.Field) && pair.First.IsSelector == pair.Second.IsSelector)) &&
+            (left.CheckedStringCaptures == null ? right.CheckedStringCaptures == null :
+                right.CheckedStringCaptures != null && left.CheckedStringCaptures.SetEquals(right.CheckedStringCaptures)) &&
+            (left.Methods == null ? right.Methods == null : right.Methods != null && left.Methods.Count == right.Methods.Count &&
+                left.Methods.All(entry => right.Methods.TryGetValue(entry.Key, out var method) && method.Equals(entry.Value)));
+        bool SameGuardedRead((MlirPlainClasses.RecordVariantRead Plan, int[] Slots) left,
+            (MlirPlainClasses.RecordVariantRead Plan, int[] Slots) right) =>
+            SameVariantRead(left.Plan, right.Plan) && left.Slots.SequenceEqual(right.Slots);
+        bool CanMerge<T>(Dictionary<int, T> current, Dictionary<int, T> proposed, Func<T, T, bool> same) =>
+            proposed.All(entry => !current.TryGetValue(entry.Key, out var prior) || same(prior, entry.Value));
+        bool Stage<T>(Dictionary<int, T> map, int key, T value, Func<T, T, bool> same)
+        {
+            if (map.TryGetValue(key, out var prior)) return same(prior, value);
+            map.Add(key, value);
+            return true;
+        }
+        void Merge<T>(Dictionary<int, T> current, Dictionary<int, T> proposed)
+        {
+            foreach (var entry in proposed) current.TryAdd(entry.Key, entry.Value);
+        }
+        var plannedArrayBindings = arrayBindings.ToDictionary(symbol => symbol, _ => RegExpArrayStorage);
+        var plannedGuardedReads = guardedSlots.ToDictionary(entry => entry.Key,
+            entry => (guardedReads[entry.Key], entry.Value));
+        var plannedReplacements = replacementsNeedingStringFields.ToDictionary(entry => entry.Key, entry => entry.Value);
+        var plannedClosureCalls = new Dictionary<int, int>();
+        var plannedClosureObjects = new Dictionary<int, MlirPlainClasses.ClosureObject>();
+        var plannedClosureMethods = new Dictionary<int, MlirPlainClasses.ClosureObject>();
+        var plannedSiblingCalls = new Dictionary<int, int>();
+        var plannedClosureOwners = new Dictionary<int, int>();
+        var plannedMethodCreations = new Dictionary<int, int>();
+        var plannedRecordResults = new Dictionary<int, MlirPlainClasses.Field[]>();
+        foreach (var (symbol, layout) in recordResults)
+            if (!Stage(plannedRecordResults, symbol, layout, SameFields))
+                throw new MlirTypedRejectionException("Dynamic code is disabled. Repeated regex record results disagree.");
+        var plannedInstances = new Dictionary<int, MlirPlainClasses.Field[]>();
+        var plannedLocalInstances = new Dictionary<int, MlirPlainClasses.Field[]>();
+        foreach (var (symbol, layout) in recordBindings)
+        {
+            int declaration = declarations[symbol].Single().Key;
+            if (!Stage(module.Contains(declaration) ? plannedInstances : plannedLocalInstances, symbol, layout, SameFields))
+                throw new MlirTypedRejectionException("Dynamic code is disabled. Repeated regex record bindings disagree.");
+        }
+        foreach (var (closure, state) in closures)
+        {
+            foreach (int call in closure.Calls)
+                if (!Stage(plannedClosureCalls, call, closure.Function.symbol, EqualityComparer<int>.Default.Equals))
+                    throw new MlirTypedRejectionException("Dynamic code is disabled. A closure call has conflicting targets.");
+            if (storedClosureSites.TryGetValue(closure.Function.symbol, out var sites))
+                foreach (int call in sites)
+                    if (!Stage(plannedClosureCalls, call, closure.Function.symbol, EqualityComparer<int>.Default.Equals))
+                        throw new MlirTypedRejectionException("Dynamic code is disabled. A closure call has conflicting targets.");
+            var captured = new MlirPlainClasses.ClosureObject(null, state, state.Values.ToArray());
+            if (!Stage(plannedClosureObjects, closure.Creation, captured, SameClosure) ||
+                !Stage(plannedClosureMethods, closure.Function.symbol, captured, SameClosure) ||
+                !Stage(plannedClosureOwners, closure.Creation, closure.Function.symbol, EqualityComparer<int>.Default.Equals) ||
+                !Stage(plannedMethodCreations, closure.Function.symbol, closure.Creation, EqualityComparer<int>.Default.Equals))
+                throw new MlirTypedRejectionException("Dynamic code is disabled. A returned closure has conflicting layouts.");
+            foreach (int call in closure.SelfCalls)
+                if (!Stage(plannedSiblingCalls, call, closure.Function.symbol, EqualityComparer<int>.Default.Equals))
+                    throw new MlirTypedRejectionException("Dynamic code is disabled. A closure call has conflicting targets.");
+            if (!Stage(plannedRecordResults, closure.Factory.symbol, state.Values.ToArray(), SameFields))
+                throw new MlirTypedRejectionException("Dynamic code is disabled. Repeated regex record results disagree.");
+            foreach (int declaration in closure.Bindings)
+            {
+                int symbol = N(declaration).symbol;
+                if (!Stage(module.Contains(declaration) ? plannedInstances : plannedLocalInstances,
+                        symbol, state.Values.ToArray(), SameFields))
+                    throw new MlirTypedRejectionException("Dynamic code is disabled. Repeated regex record bindings disagree.");
+            }
+        }
+        if (!CanMerge(PlainClasses.RecordLiterals, recordLiterals, SameFields) ||
+            !CanMerge(PlainClasses.RecordResults, plannedRecordResults, SameFields) ||
+            !CanMerge(PlainClasses.RecordInitializers, recordInitializers, SameInitializers) ||
+            !CanMerge(PlainClasses.Reads, recordReads, SameField) ||
+            !CanMerge(PlainClasses.LocalRecordChoices, localRecordChoices, SameChoice) ||
+            !CanMerge(PlainClasses.RecordChoiceReads, recordChoiceReads, SameChoiceRead) ||
+            !CanMerge(PlainClasses.RecordVariantReads, variantReads, SameVariantRead) ||
+            !CanMerge(PlainClasses.RecordVariantInputs, variantInputs, EqualityComparer<int>.Default.Equals) ||
+            !CanMerge(PlainClasses.RegexRecordStores, regexRecordStores, SameFields) ||
+            !CanMerge(PlainClasses.RegexRecordRootStores, regexRecordRootStores, EqualityComparer<int>.Default.Equals) ||
+            !CanMerge(PlainClasses.Writes, recordWrites, SameField) ||
+            !CanMerge(PlainClasses.Calls, recordMethodCalls, EqualityComparer<int>.Default.Equals) ||
+            !CanMerge(TypedArrayBindings, plannedArrayBindings, StringComparer.Ordinal.Equals) ||
+            !CanMerge(RegExpUndefinedComparisons, undefinedComparisons, EqualityComparer<int>.Default.Equals) ||
+            !CanMerge(VariantRegExpCalls, variantCalls, (left, right) =>
+                left.Exec == right.Exec && SameVariantRead(left.Plan, right.Plan)) ||
+            !CanMerge(GuardedRegExpReads, plannedGuardedReads, SameGuardedRead) ||
+            !CanMerge(RegExpReplacementsNeedingStringFields, plannedReplacements, EqualityComparer<int>.Default.Equals) ||
+            !CanMerge(RecordClosureCalls, plannedClosureCalls, EqualityComparer<int>.Default.Equals) ||
+            !CanMerge(PlainClasses.ClosureObjects, plannedClosureObjects, SameClosure) ||
+            !CanMerge(PlainClasses.ClosureMethods, plannedClosureMethods, SameClosure) ||
+            plannedClosureOwners.Any(entry => PlainClasses.ClosureObjects.TryGetValue(entry.Key, out var existing) &&
+                !PlainClasses.ClosureMethods.Any(method => method.Key == entry.Value && ReferenceEquals(method.Value, existing))) ||
+            plannedMethodCreations.Any(entry => PlainClasses.ClosureMethods.TryGetValue(entry.Key, out var existing) &&
+                !PlainClasses.ClosureObjects.Any(creation => creation.Key == entry.Value && ReferenceEquals(creation.Value, existing))) ||
+            !CanMerge(PlainClasses.SiblingClosureCalls, plannedSiblingCalls, EqualityComparer<int>.Default.Equals) ||
+            !CanMerge(PlainClasses.Instances, plannedInstances, SameFields) ||
+            !CanMerge(PlainClasses.LocalInstances, plannedLocalInstances, SameFields) ||
+            !CanMerge(StringOrRegExpReads, unionReads, EqualityComparer<bool>.Default.Equals) ||
+            !CanMerge(RegExpReads, reads, EqualityComparer<RegExpMember>.Default.Equals) ||
+            !CanMerge(ClosedScalarReturns, nullMethodsPreview(), StringComparer.Ordinal.Equals))
+            throw new MlirTypedRejectionException("Dynamic code is disabled. Repeated regex and class proofs disagree.");
+
+        Dictionary<int, string> nullMethodsPreview()
+        {
+            var nullMethods = recordMethods.Where(method =>
+                N(MlirPlainClasses.SoleReturn(N(get_symbol(method, c).function), c)) is { kind: NodeKind.Null, left: 0 }).ToHashSet();
+            return nullMethods.ToDictionary(method => method, _ => PrimitiveValueStorage);
+        }
         RegExpBindings.UnionWith(bindings);
         RegExpArrayLiterals.UnionWith(arrayLiterals);
         MissingRegExpValues.UnionWith(missing);
-        foreach (int symbol in arrayBindings) TypedArrayBindings.Add(symbol, RegExpArrayStorage);
-        foreach (var (comparison, operand) in undefinedComparisons) RegExpUndefinedComparisons.Add(comparison, operand);
+        Merge(TypedArrayBindings, plannedArrayBindings);
+        Merge(RegExpUndefinedComparisons, undefinedComparisons);
         RegExpReturns.UnionWith(functionResults);
         foreach (var group in selectedCallbacks) group.Select(this);
-        foreach (var (closure, state) in closures)
-        {
-            SelectRecordClosure(closure, state, module, c);
-            if (storedClosureSites.TryGetValue(closure.Function.symbol, out var sites))
-                foreach (int call in sites) RecordClosureCalls.Add(call, closure.Function.symbol);
-        }
+        Merge(PlainClasses.ClosureObjects, plannedClosureObjects);
+        Merge(PlainClasses.ClosureMethods, plannedClosureMethods);
+        Merge(PlainClasses.SiblingClosureCalls, plannedSiblingCalls);
+        PlainClasses.Methods.UnionWith(closures.Select(entry => entry.Closure.Function.symbol));
+        Merge(PlainClasses.RecordResults, plannedRecordResults);
+        Captured.ExceptWith(closures.SelectMany(entry => entry.State.Keys));
+        foreach (var closure in closures)
+            foreach (int declaration in closure.Closure.Bindings) Captured.Remove(N(declaration).symbol);
+        Merge(RecordClosureCalls, plannedClosureCalls);
         StringOrRegExpParameters.UnionWith(unionParameters);
-        foreach (var (id, text) in unionReads) StringOrRegExpReads.Add(id, text);
+        Merge(StringOrRegExpReads, unionReads);
         RegExpConstructions.UnionWith(origins);
-        foreach (var (id, member) in reads) RegExpReads.Add(id, member);
+        Merge(RegExpReads, reads);
         RegExpTests.UnionWith(tests);
         RegExpTruthMatches.UnionWith(truthMatches);
         RegExpExecs.UnionWith(execs);
-        foreach (var (call, plan) in variantCalls) VariantRegExpCalls.Add(call, plan);
-        foreach (var (read, slots) in guardedSlots) GuardedRegExpReads.Add(read, (guardedReads[read], slots));
+        Merge(VariantRegExpCalls, variantCalls);
+        Merge(GuardedRegExpReads, plannedGuardedReads);
         StringRegExpMatches.UnionWith(stringMatches);
         GlobalRegExpMatches.UnionWith(globalMatches);
         StringRegExpSearches.UnionWith(stringSearches);
-        foreach (var (call, receiver) in replacementsNeedingStringFields)
-            RegExpReplacementsNeedingStringFields.Add(call, receiver);
+        Merge(RegExpReplacementsNeedingStringFields, plannedReplacements);
         RegExpWrites.UnionWith(writes);
-        foreach (var (id, layout) in recordLiterals) PlainClasses.RecordLiterals.Add(id, layout);
+        Merge(PlainClasses.RecordLiterals, recordLiterals);
         PlainClasses.RecordAssertions.UnionWith(recordAssertions);
-        foreach (var (symbol, layout) in recordResults) PlainClasses.RecordResults.Add(symbol, layout);
-        foreach (var (id, initializers) in recordInitializers) PlainClasses.RecordInitializers.Add(id, initializers);
-        foreach (var (id, field) in recordReads) PlainClasses.Reads.Add(id, field);
-        foreach (var (symbol, choice) in localRecordChoices) PlainClasses.LocalRecordChoices.Add(symbol, choice);
-        foreach (var (id, choice) in recordChoiceReads) PlainClasses.RecordChoiceReads.Add(id, choice);
-        foreach (var (id, choice) in variantReads) PlainClasses.RecordVariantReads.Add(id, choice);
-        foreach (var (input, alternative) in variantInputs) PlainClasses.RecordVariantInputs.Add(input, alternative);
-        foreach (var (store, layout) in regexRecordStores) PlainClasses.RegexRecordStores.Add(store, layout);
-        foreach (var (read, store) in regexRecordRootStores) PlainClasses.RegexRecordRootStores.Add(read, store);
+        Merge(PlainClasses.RecordInitializers, recordInitializers);
+        Merge(PlainClasses.Reads, recordReads);
+        Merge(PlainClasses.LocalRecordChoices, localRecordChoices);
+        Merge(PlainClasses.RecordChoiceReads, recordChoiceReads);
+        Merge(PlainClasses.RecordVariantReads, variantReads);
+        Merge(PlainClasses.RecordVariantInputs, variantInputs);
+        Merge(PlainClasses.RegexRecordStores, regexRecordStores);
+        Merge(PlainClasses.RegexRecordRootStores, regexRecordRootStores);
         // The class planner still owns the guards for the original field reads.
         PlainClasses.RecursiveRecordReads.UnionWith(missingRecords.Where(id =>
             recordValues.ContainsKey(id) && !regexRecordRootStores.ContainsKey(id)));
-        foreach (var (id, field) in recordWrites) PlainClasses.Writes.Add(id, field);
+        Merge(PlainClasses.Writes, recordWrites);
         PlainClasses.Methods.UnionWith(recordMethods);
-        foreach (var (call, method) in recordMethodCalls) PlainClasses.Calls.Add(call, method);
+        Merge(PlainClasses.Calls, recordMethodCalls);
         PlainClasses.RecordCallsWithSurplus.UnionWith(surplusRecordCalls);
         var nullMethods = recordMethods.Where(method =>
             N(MlirPlainClasses.SoleReturn(N(get_symbol(method, c).function), c)) is { kind: NodeKind.Null, left: 0 }).ToHashSet();
-        foreach (int method in nullMethods) ClosedScalarReturns.Add(method, PrimitiveValueStorage);
+        foreach (int method in nullMethods) ClosedScalarReturns.TryAdd(method, PrimitiveValueStorage);
         foreach (var (call, method) in recordMethodCalls)
         {
             if (!nullMethods.Contains(method)) continue;
@@ -571,11 +727,11 @@ internal sealed partial class MlirCapturePlan
             if (missingRecords.Contains(declaration)) PlainClasses.NullableRecordBindings.Add(symbol);
             if (module.Contains(declaration))
             {
-                PlainClasses.Instances.Add(symbol, layout);
                 Captured.Remove(symbol);
             }
-            else PlainClasses.LocalInstances.Add(symbol, layout);
         }
+        Merge(PlainClasses.Instances, plannedInstances);
+        Merge(PlainClasses.LocalInstances, plannedLocalInstances);
 
         bool PlanClosureLayouts(out List<(RecordClosure Closure, Dictionary<int, MlirPlainClasses.Field> State)> layouts)
         {
@@ -1246,8 +1402,7 @@ internal sealed partial class MlirCapturePlan
             int owner = EnclosingFunction(id);
             if (owner == 0) return false;
             int symbol = N(owner).symbol;
-            if (recordResults.TryGetValue(symbol, out var existing))
-                return MlirPlainClasses.SameFieldLayout(existing, layout);
+            if (recordResults.TryGetValue(symbol, out var existing)) return MlirPlainClasses.SameFieldLayout(existing, layout);
             if ((!directCallsByFunction.TryGetValue(symbol, out var sites) &&
                 !PlainClasses.StaticGettersNeedingReturnTypes.Contains(symbol)) || declarations.Contains(symbol) ||
                 PlainClasses.RecordResults.ContainsKey(symbol) || !ReturnedValues(owner, out var expressions)) return false;
