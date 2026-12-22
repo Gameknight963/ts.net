@@ -360,15 +360,25 @@ internal sealed partial class MlirPlainClasses
             if (!FieldRead(destination) || incoming[assignment.left] != 1 ||
                 incoming[destination.left] != 1 || incoming[assignment.right] != 1) continue;
             int owner = 0;
-            int target;
+            int target = 0;
             if (child.kind == NodeKind.Name)
             {
                 target = constructedBindings.GetValueOrDefault(child.symbol);
                 if (target == 0 || !IsDiscardedExpression(id, c, captures, incoming)) continue;
             }
-            else if (!FieldRead(child) || !receivers.TryGetValue(Owner(child.left), out owner) ||
-                CallbackOwner(id, c, captures) != soleFunction(classes[owner].Class.right) ||
-                !initializers.TryGetValue((owner, child.name), out target)) continue;
+            else if (FieldRead(child))
+            {
+                bool constructorField = receivers.TryGetValue(Owner(child.left), out owner) &&
+                    CallbackOwner(id, c, captures) == soleFunction(classes[owner].Class.right) &&
+                    initializers.TryGetValue((owner, child.name), out target);
+                if (!constructorField)
+                {
+                    target = LinkedInstanceClass(destination.left);
+                    owner = 0;
+                    if (target == 0 || !IsDiscardedExpression(id, c, captures, incoming)) continue;
+                }
+            }
+            else continue;
             if (!declaredFields.TryGetValue((target, destination.name), out var field) ||
                 field.right != 0 && !MlirCapturePlan.IsExplicitUndefined(field.right, c) ||
                 InheritedObjectProperty(destination.name, c) ||
@@ -393,8 +403,8 @@ internal sealed partial class MlirPlainClasses
             {
                 if (!AddField(owner, child.name, target)) return new();
                 plan.Classes.Add(owner);
-                plan.Classes.Add(target);
             }
+            plan.Classes.Add(target);
             // The seed only proposes a layout. SelectClass checks every store and use.
             plan.ExternalRecordFields.TryAdd((target, destination.name),
                 new(destination.name, field.right, null, layout, Optional: field.right == 0));
