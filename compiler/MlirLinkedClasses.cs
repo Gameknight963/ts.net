@@ -119,6 +119,104 @@ internal sealed partial class MlirPlainClasses
         bool FieldRead(Node node) => node is
             { kind: NodeKind.Property, name: not 0, left: not 0, right: 0, third: 0, fourth: 0, children: 0 };
 
+        // A class field can forward a nested record from its constructor input
+        // into another linked class. Derive the projected layout only from all
+        // concrete producers; SelectClass and the payload-copy audit still
+        // prove the source read and destination write before publishing it.
+        Field[] ClosedConstructorFieldProjection(int owner, int fieldName, int memberName)
+        {
+            if (!classes.TryGetValue(owner, out var definition) ||
+                !declaredFields.ContainsKey((owner, fieldName))) return null;
+            int constructor = soleFunction(definition.Class.right);
+            if (constructor == 0 || N(constructor) is not { kind: NodeKind.Function, fourth: not 0, left: not 0 } function ||
+                N(function.left) is not { kind: NodeKind.Block, children: not 0 } body) return null;
+            int receiver = N(function.fourth).symbol;
+            var stores = CallbackNodes(c, body.children).Where(statement =>
+            {
+                var expression = N(statement);
+                var assignment = N(expression.left);
+                return expression.kind == NodeKind.Expression && expression.left != 0 &&
+                    MlirCapturePlan.PlainAssignment(assignment, c) &&
+                    N(assignment.left) is { kind: NodeKind.Property, name: var name, left: not 0,
+                        right: 0, third: 0, fourth: 0, children: 0 } target && name == fieldName &&
+                    N(target.left) is { kind: NodeKind.ResolveThis, constant: false, left: not 0 } self &&
+                    N(self.left).symbol == receiver;
+            }).Select(statement => N(N(statement).left)).ToArray();
+            if (stores.Length != 1) return null;
+            var source = N(stores[0].right);
+            int parameter = 0;
+            int fallback = 0;
+            if (source.kind == NodeKind.Name) parameter = source.symbol;
+            else if (source is { kind: NodeKind.Binary, left: not 0, right: not 0 } choice &&
+                is_text(get_token(choice.token, c).text, "||", c) && N(choice.left) is { kind: NodeKind.Name } name)
+            {
+                parameter = name.symbol;
+                fallback = choice.right;
+            }
+            else return Project(stores[0].right, memberName);
+
+            int firstParameter = N(function.fourth).next;
+            var parameters = CallbackNodes(c, firstParameter).ToArray();
+            int position = Array.FindIndex(parameters, id => N(id).symbol == parameter);
+            if (position < 0 || captures.Captured.Contains(parameter)) return null;
+            var sites = new List<int>();
+            foreach (int reference in names[owner])
+            {
+                int site = captures.Parents.at(reference);
+                if (site == 0 || N(site) is not { kind: NodeKind.Construct, left: var callee } || callee != reference)
+                    return null;
+                sites.Add(site);
+            }
+            if (sites.Count == 0) return null;
+            Field[] result = null;
+            foreach (int site in sites)
+            {
+                var arguments = CallbackNodes(c, N(site).children).ToArray();
+                bool mayUseFallback = fallback != 0;
+                if (position < arguments.Length && N(arguments[position]).kind != NodeKind.Undefined)
+                {
+                    var projected = Project(arguments[position], memberName);
+                    if (projected == null || result != null && !SameClosedRecordLayout(result, projected)) return null;
+                    result ??= projected;
+                }
+                else if (!mayUseFallback) return null;
+            }
+            if (fallback != 0)
+            {
+                var projected = Project(fallback, memberName);
+                if (projected == null || result != null && !SameClosedRecordLayout(result, projected)) return null;
+                result ??= projected;
+            }
+            return result;
+
+            Field[] Project(int sourceId, int member)
+            {
+                var value = N(sourceId);
+                if (value.kind == NodeKind.Name)
+                {
+                    int initializer = constantInitializer(value.symbol);
+                    return initializer == 0 ? null : Project(initializer, member);
+                }
+                if (value.kind == NodeKind.Conditional)
+                {
+                    var left = Project(value.right, member);
+                    var right = Project(value.third, member);
+                    return left != null && right != null && SameClosedRecordLayout(left, right) ? left : null;
+                }
+                if (value.kind != NodeKind.Object) return null;
+                int matching = 0;
+                foreach (int child in CallbackNodes(c, value.children))
+                    if (N(child) is { kind: NodeKind.Property, name: var name, left: not 0, right: 0,
+                        third: 0, fourth: 0, children: 0 } && name == member)
+                    {
+                        if (matching != 0) return null;
+                        matching = N(child).left;
+                    }
+                return matching == 0 ? null : DescribeClosedRecord(matching, 16, c, constantInitializer,
+                    leafStorage: syntax => PayloadRegExpStorage(syntax, c));
+            }
+        }
+
         var ordinaryAssignments = classes.Count == 0 ? [] : Enumerable.Range(1, incoming.Length - 1)
             .Where(id => incoming[id] == 1 && MlirCapturePlan.PlainAssignment(N(id), c)).ToArray();
         var assignments = classes.Count < 2 ? [] : ordinaryAssignments;
@@ -393,6 +491,14 @@ internal sealed partial class MlirPlainClasses
             bool constructorRecordParameter = false;
             layout ??= DescribeClosedRecord(assignment.right, 16, c, constantInitializer,
                 leafStorage: syntax => PayloadRegExpStorage(syntax, c));
+            if (layout == null && N(assignment.right) is { kind: NodeKind.Property, left: not 0, name: not 0 } source &&
+                N(source.left) is { kind: NodeKind.Property, left: not 0, name: not 0 } record &&
+                receivers.TryGetValue(Owner(record.left), out int sourceOwner) &&
+                (layout = ClosedConstructorFieldProjection(sourceOwner, record.name, source.name)) != null)
+            {
+                if (!plan.PayloadCopies.TryAdd(id, assignment.right)) return new();
+                plan.Classes.Add(sourceOwner);
+            }
             if (layout == null)
             {
                 layout = ClosedConstructorRecordParameterLayout(owner, id, target, destination.name);
