@@ -85,7 +85,8 @@ internal sealed partial class MlirCapturePlan
         ILookup<int, KeyValuePair<int, MlirLexicalBinding>> declarations)
     {
         id = RegExpConstructionOrigin(id, c, declarations, PlainClasses.Reads,
-            PlainClasses.RecordLiterals, PlainClasses.RecordInitializers);
+            PlainClasses.RecordLiterals, PlainClasses.RecordInitializers, staticReads: StaticRecordReads,
+            staticWrites: StaticRecordWrites);
         if (!RegExpConstructions.Contains(id)) return PatternCaptures.Unknown;
         var pattern = get_node(get_node(id, c).children, c);
         if (pattern.kind != NodeKind.String) return PatternCaptures.Unknown;
@@ -110,7 +111,9 @@ internal sealed partial class MlirCapturePlan
         ILookup<int, KeyValuePair<int, MlirLexicalBinding>> declarations,
         Dictionary<int, MlirPlainClasses.Field> reads, Dictionary<int, MlirPlainClasses.Field[]> literals,
         Dictionary<int, MlirPlainClasses.LiteralInitializer[]> initializers,
-        Func<MlirPlainClasses.Field, bool> acceptField = null)
+        Func<MlirPlainClasses.Field, bool> acceptField = null,
+        Dictionary<int, MlirPlainClasses.Field> staticReads = null,
+        Dictionary<int, MlirPlainClasses.Field> staticWrites = null)
     {
         // A shared layout does not prove that two regex values have the same flags.
         var visited = new HashSet<int>();
@@ -131,6 +134,10 @@ internal sealed partial class MlirCapturePlan
                 if (matching.Length != 1) return 0;
                 id = matching[0].Initializer;
             }
+            else if (staticReads != null && staticReads.TryGetValue(id, out field) &&
+                field.Storage == RegExpStorage &&
+                !(staticWrites?.Values.Any(write => ReferenceEquals(write, field)) ?? false))
+                id = field.Initializer;
             else id = ConstInitializer(node);
         }
         return 0;
@@ -233,6 +240,8 @@ internal sealed partial class MlirCapturePlan
         var writes = new HashSet<int>();
         var pending = new Queue<int>(origins);
         foreach (var (read, field) in PlainClasses.Reads)
+            if (field.Storage == RegExpStorage && LiveSyntax(read)) pending.Enqueue(read);
+        foreach (var (read, field) in StaticRecordReads)
             if (field.Storage == RegExpStorage && LiveSyntax(read)) pending.Enqueue(read);
         var recordWork = new Queue<int>();
         var recordValues = new Dictionary<int, MlirPlainClasses.Field[]>();
@@ -1020,7 +1029,7 @@ internal sealed partial class MlirCapturePlan
                 if (path == null && !recordReads.ContainsKey(syntax))
                 {
                     int origin = RegExpConstructionOrigin(syntax, c, declarations, recordReads, recordLiterals,
-                        recordInitializers, UnwrittenField);
+                        recordInitializers, UnwrittenField, StaticRecordReads, StaticRecordWrites);
                     // A global match produces a list of whole matches rather than a single capture set.
                     return origin != 0 && Constructor(origin) && HasNoGlobalOrStickyFlag(origin);
                 }
@@ -1620,7 +1629,8 @@ internal sealed partial class MlirCapturePlan
             var leaf = N(id);
             if (TypedString(id)) return "!tsnet.optional_string";
             if (Constructor(id) || RegExpConstructionOrigin(id, c, declarations, PlainClasses.Reads,
-                    PlainClasses.RecordLiterals, PlainClasses.RecordInitializers) != 0)
+                    PlainClasses.RecordLiterals, PlainClasses.RecordInitializers, staticReads: StaticRecordReads,
+                    staticWrites: StaticRecordWrites) != 0)
                 return RegExpStorage;
             int call = id;
             if (leaf.kind == NodeKind.Name && declarations[leaf.symbol].Count() == 1)

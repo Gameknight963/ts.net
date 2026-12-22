@@ -45,6 +45,8 @@ internal sealed partial class MlirCapturePlan
     void PlanStaticBindings(Compiler compiler)
     {
         Node N(int id) => get_node(id, compiler);
+        int[] incoming = null;
+        Dictionary<int, int[]> names = null;
         var candidateStaticRecords = new Dictionary<int, int>();
         var reassignedStaticRecordLiterals = new Dictionary<int, HashSet<int>>();
         var callbackLiteralTargets = new Dictionary<int, Node>();
@@ -56,6 +58,20 @@ internal sealed partial class MlirCapturePlan
         foreach (var declaration in Declarations.Values)
             declarationCounts[declaration.Storage.symbol]++;
 
+        bool ClosedModuleObject(int declaration, Node node)
+        {
+            if (node is not { kind: NodeKind.Variable, constant: true, left: not 0 } ||
+                N(node.left).kind != NodeKind.Object) return false;
+            incoming ??= MlirPlainClasses.RecordIncomingEdges(compiler);
+            names ??= Enumerable.Range(1, compiler.node_store.count())
+                .Where(id => N(id).kind == NodeKind.Name)
+                .GroupBy(id => N(id).symbol)
+                .ToDictionary(group => group.Key, group => group.ToArray());
+            if (!names.TryGetValue(node.symbol, out var reads)) return false;
+            return reads.Length != 0 && reads.All(read =>
+                ModuleBindingPrecedes(declaration, read, incoming, compiler));
+        }
+
         void Select(int id)
         {
             var node = N(id);
@@ -65,7 +81,8 @@ internal sealed partial class MlirCapturePlan
                 return;
             }
             if (node.kind != NodeKind.Variable || node.left == 0 || node.fourth != 0 ||
-                !Captured.Contains(node.symbol) || declarationCounts.GetValueOrDefault(node.symbol) != 1 ||
+                !Captured.Contains(node.symbol) && !ClosedModuleObject(id, node) ||
+                declarationCounts.GetValueOrDefault(node.symbol) != 1 ||
                 !Declarations.TryGetValue(id, out var declaration) || declaration.Scope != 0 ||
                 declaration.IsVar || declaration.IsParameter || declaration.Source.kind != NodeKind.Variable)
                 return;
@@ -115,7 +132,7 @@ internal sealed partial class MlirCapturePlan
                 : field.Nested is { } nested
                 ? field.Storage == null && StaticRecordLayout(nested)
                 : field.Storage is "f64" or "!tsnet.number" or "i1" or "!tsnet.optional_boolean" or
-                    "!tsnet.string" or "!tsnet.optional_string" or RegExpStorage);
+                    "!tsnet.string" or "!tsnet.optional_string" or "!tsnet.value" or RegExpStorage);
 
         MlirPlainClasses.Field[] DescribeStaticRecord(int syntax, int depth)
         {
@@ -126,7 +143,7 @@ internal sealed partial class MlirCapturePlan
                 {
                     var leaf = N(value);
                     return leaf.kind == NodeKind.Name && RegExpBindings.Contains(leaf.symbol) ||
-                        leaf.regexp_literal || RegExpConstructions.Contains(value) ? RegExpStorage : null;
+                        leaf.regexp_literal || RegExpConstructions.Contains(value) ? RegExpStorage : "!tsnet.value";
                 },
                 recordReference: (reference, remaining) =>
                 {
@@ -402,6 +419,7 @@ internal sealed partial class MlirCapturePlan
                     bool write = useId != 0 && use.left == parent && use.kind is NodeKind.Assign or NodeKind.Update;
                     if (write)
                     {
+                        if (field.Storage == RegExpStorage) return false;
                         if (use.kind == NodeKind.Assign && !PlainAssignment(use, compiler)) return false;
                         if (field.CallbackSignatureType != 0)
                         {

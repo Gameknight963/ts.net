@@ -15,6 +15,13 @@ internal sealed partial class MlirCapturePlan
     internal readonly Dictionary<int, MlirPlainClasses.Field[]> StaticRecordBindings = [];
     internal readonly Dictionary<int, MlirPlainClasses.Field> StaticRecordReads = [];
     internal readonly Dictionary<int, MlirPlainClasses.Field> StaticRecordWrites = [];
+    internal bool TryReadStableStaticRegExpField(int syntax, out MlirPlainClasses.Field field)
+    {
+        if (!StaticRecordReads.TryGetValue(syntax, out field) || field.Storage != RegExpStorage)
+            return false;
+        var candidate = field;
+        return !StaticRecordWrites.Values.Any(write => ReferenceEquals(write, candidate));
+    }
     internal bool HasStaticBinding(int symbol) => StaticBindings.ContainsKey(symbol) || StaticRecordBindings.ContainsKey(symbol);
     internal readonly MlirPlainClasses PlainClasses = new();
     internal readonly Dictionary<int, MlirLexicalBinding> Bindings = [];
@@ -377,6 +384,8 @@ internal sealed partial class MlirCapturePlan
             result.PlanErrorObjects(c);
             result.PlanIdentityCatches(c);
             result.PlanStaticBindings(c);
+            if (result.StaticRecordBindings.Values.SelectMany(fields => fields).Any(field => field.Storage == RegExpStorage))
+                result.PlanTypedRegExp(c);
             result.FinalizeReturnedClosures();
             int unusedStaticMembers = result.PlainClasses.UnusedStaticMembers.Count;
             classVariants?.Clear();

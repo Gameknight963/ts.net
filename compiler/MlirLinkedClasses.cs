@@ -212,7 +212,7 @@ internal sealed partial class MlirPlainClasses
                 if (value.kind != NodeKind.Object) return null;
                 if (member == 0)
                     return DescribeClosedRecord(sourceId, 16, c, constantInitializer,
-                        leafStorage: syntax => PayloadRegExpStorage(syntax, c)) ??
+                        leafStorage: syntax => PayloadRegExpStorage(syntax, c, captures)) ??
                         (value.children == 0 ? [] : null);
                 int matching = 0;
                 foreach (int child in CallbackNodes(c, value.children))
@@ -223,7 +223,7 @@ internal sealed partial class MlirPlainClasses
                         matching = N(child).left;
                     }
                 return matching == 0 ? null : DescribeClosedRecord(matching, 16, c, constantInitializer,
-                    leafStorage: syntax => PayloadRegExpStorage(syntax, c));
+                    leafStorage: syntax => PayloadRegExpStorage(syntax, c, captures));
             }
 
             Field[] MergeClosedRecordProducers(int classOwner, int classField, List<Field[]> inputs)
@@ -574,7 +574,7 @@ internal sealed partial class MlirPlainClasses
                 captures.PlainClasses.RegexRecordRootStores.ContainsValue(id);
             bool constructorRecordParameter = false;
             layout ??= DescribeClosedRecord(assignment.right, 16, c, constantInitializer,
-                leafStorage: syntax => PayloadRegExpStorage(syntax, c));
+                leafStorage: syntax => PayloadRegExpStorage(syntax, c, captures));
             if (layout == null && N(assignment.right) is { kind: NodeKind.Property, left: not 0, name: not 0 } source &&
                 N(source.left) is { kind: NodeKind.Property, left: not 0, name: not 0 } record &&
                 receivers.TryGetValue(Owner(record.left), out int sourceOwner) &&
@@ -768,7 +768,7 @@ internal sealed partial class MlirPlainClasses
                     N(arguments[position]).kind == NodeKind.Spread || N(arguments[position]).type == 0 ||
                     get_type(N(arguments[position]).type, c).kind != TypeKind.Shape) return null;
                 var input = DescribeClosedRecord(arguments[position], 16, c, constantInitializer,
-                    leafStorage: syntax => PayloadRegExpStorage(syntax, c));
+                    leafStorage: syntax => PayloadRegExpStorage(syntax, c, captures));
                 if (input == null || layout != null && !SameClosedRecordLayout(layout, input)) return null;
                 layout ??= input;
             }

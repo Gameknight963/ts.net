@@ -131,6 +131,7 @@ internal sealed partial class MlirPlainClasses
         bool DirectRegExpReceiver(int id)
         {
             var classes = captures.PlainClasses;
+            bool regexField = true;
             while (id != 0 && incoming[id] == 1)
             {
                 var access = N(id);
@@ -145,11 +146,16 @@ internal sealed partial class MlirPlainClasses
                     borrowedReceivers.Add(access.left);
                     return true;
                 }
-                if (access is not { kind: NodeKind.Property, left: not 0, right: 0, third: 0, fourth: 0, children: 0 } ||
-                    !classes.Reads.TryGetValue(id, out var field) || field.MethodSymbol != 0 ||
+                if (access is not { kind: NodeKind.Property, left: not 0, right: 0, third: 0, fourth: 0, children: 0 })
+                    return false;
+                bool staticRecordRead = captures.TryReadStableStaticRegExpField(id, out var field);
+                if (!staticRecordRead && !classes.Reads.TryGetValue(id, out field) || field.MethodSymbol != 0 ||
+                    staticRecordRead && (field.Optional || field.Alternative != null ||
+                        (regexField ? field.Storage != MlirCapturePlan.RegExpStorage : field.Nested == null)) ||
                     classes.InstanceGetterReads.ContainsKey(id) || classes.StaticGetterReads.ContainsKey(id) ||
                     classes.ConstantFieldReads.ContainsKey(id) || classes.RecordVariantReads.ContainsKey(id))
                     return false;
+                regexField = false;
                 id = access.left;
             }
             return false;

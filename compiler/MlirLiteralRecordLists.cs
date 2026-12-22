@@ -212,12 +212,21 @@ internal sealed partial class MlirPlainClasses
         }
     }
 
-    static string PayloadRegExpStorage(int id, Compiler c)
+    static string PayloadRegExpStorage(int id, Compiler c, MlirCapturePlan captures = null)
     {
         var value = get_node(id, c);
-        return value is { kind: NodeKind.Construct, left: not 0 } &&
+        if (value is { kind: NodeKind.Construct, left: not 0 } &&
             get_node(value.left, c) is { kind: NodeKind.BuiltinNamespace } target &&
-            is_text(get_token(target.token, c).text, "RegExp", c) ? MlirCapturePlan.RegExpStorage : null;
+            is_text(get_token(target.token, c).text, "RegExp", c))
+            return MlirCapturePlan.RegExpStorage;
+        if (value.regexp_literal || captures?.RegExpConstructions.Contains(id) == true)
+            return MlirCapturePlan.RegExpStorage;
+        if (captures == null) return null;
+        if (captures.TryReadStableStaticRegExpField(id, out _) ||
+            captures.PlainClasses.Reads.TryGetValue(id, out var read) &&
+                read.Storage == MlirCapturePlan.RegExpStorage)
+            return MlirCapturePlan.RegExpStorage;
+        return null;
     }
 
     internal static Field[] LiteralFields(int id, Compiler c, bool allowNested = false, int budget = 16,

@@ -485,7 +485,7 @@ internal sealed partial class MlirPlainClasses
             FindPrototypeMethodComparisons();
             if (captures.Declarations.Values.Any(binding => binding.IsParameter && MlirCapturePlan.StringDefault(binding.Source, c)))
                 SelectMethodStringDefaults(ProposedLinks());
-            if (Enumerable.Range(1, incoming.Length - 1).Any(id => PayloadRegExpStorage(id, c) != null))
+            if (Enumerable.Range(1, incoming.Length - 1).Any(id => PayloadRegExpStorage(id, c, captures) != null))
             {
                 var proposals = ProposedLinks();
                 foreach (var group in proposals.ExternalRecordCandidates.GroupBy(site => site.Value))
@@ -2394,8 +2394,11 @@ internal sealed partial class MlirPlainClasses
                 return value.kind is NodeKind.Property or NodeKind.Assign;
             }
 
-            string LateRegExpStorage(int syntax) =>
-                beforeRegExp || ownedArrayLayoutsOnly ? null : PayloadRegExpStorage(syntax, c);
+            string LateRegExpStorage(int syntax)
+            {
+                if (beforeRegExp || ownedArrayLayoutsOnly) return null;
+                return PayloadRegExpStorage(syntax, c, captures);
+            }
 
             Field[] DescribePayloadReference(int syntax, int depth) =>
                 DescribeClosedRecord(syntax, depth, c, ConstantInitializer, LateRegExpStorage);
