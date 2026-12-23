@@ -82,6 +82,33 @@ try {
         }
         Write-Output "$($case.Name): Node output and paired MLIR match"
     }
+
+    $case = @{ Name = 'streaming-entry-callback'; Source = 'tests/fflate-nondynamic-streaming-zip.ts'; Config = 'tests/fflate-nondynamic-streaming-zip.tsconfig.json' }
+    $source = Join-Path $repoRoot $case.Source
+    $config = Join-Path $repoRoot $case.Config
+    $strictAssembly = Join-Path $tempRoot ($case.Name + '.strict.dll')
+    $defaultAssembly = Join-Path $tempRoot ($case.Name + '.default.dll')
+    $previousErrorActionPreference = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = 'Continue'
+        $strictOutput = @(& dotnet $compiler --backend mlir --project $config --no-dynamic $source $strictAssembly 2>&1 |
+            ForEach-Object { $_.ToString() })
+        $strictExitCode = $LASTEXITCODE
+    }
+    finally { $ErrorActionPreference = $previousErrorActionPreference }
+    if ($strictExitCode -eq 0 -or ($strictOutput -join "`n") -notmatch 'runtime lexical frame') {
+        throw 'The streaming ZIP entry callback should currently reject its returned CRC closure with --no-dynamic.'
+    }
+    & dotnet $compiler --backend mlir --project $config --emit-mlir (Join-Path $tempRoot ($case.Name + '.default.mlir')) $source $defaultAssembly
+    if ($LASTEXITCODE -ne 0) { throw 'The streaming ZIP entry callback failed in compatibility mode.' }
+    $nodeLines = @(& node --experimental-strip-types $source 2>&1 | ForEach-Object { $_.ToString() })
+    if ($LASTEXITCODE -ne 0) { throw 'Node failed to run the streaming ZIP entry callback.' }
+    $actualLines = @(& dotnet exec --runtimeconfig $runtimeConfig $defaultAssembly 2>&1 |
+        ForEach-Object { $_.ToString() })
+    if ($LASTEXITCODE -ne 0 -or ($actualLines -join "`n") -ne ($nodeLines -join "`n")) {
+        throw 'The streaming ZIP entry callback compatibility output differed from Node.'
+    }
+    Write-Output 'streaming-entry-callback: --no-dynamic rejects its returned CRC closure; compatibility matches Node'
 }
 finally {
     $resolvedTemp = [IO.Path]::GetFullPath($tempRoot)

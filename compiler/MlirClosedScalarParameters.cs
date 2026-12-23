@@ -27,14 +27,31 @@ internal sealed partial class MlirCapturePlan
         var functions = ids.Where(id => N(id).kind == NodeKind.FunctionValue).ToLookup(id => N(id).symbol);
         var incoming = MlirPlainClasses.RecordIncomingEdges(c);
         var declarations = Declarations.Values.ToLookup(binding => binding.Storage.symbol);
-        var omittedInputs = new Dictionary<int, int[]>();
-        var forwardedClassInputs = new Dictionary<int, int[]>();
+        var omittedInputs = new Dictionary<int, Dictionary<int, int>>();
+        var parameterInputs = new Dictionary<int, Dictionary<int, int>>();
         var parameterOwners = new Dictionary<int, int>();
+        var ambiguousOmittedInputs = new HashSet<int>();
+        var ambiguousParameterInputs = new HashSet<int>();
+        var classForwardedParameters = new HashSet<int>();
         var callSites = MlirPlainClasses.FindRootCallSites(c, this, names, functions, incoming)
             .Concat(PlainClasses.ClosedClassCallSites(c, this, names, incoming))
             .Concat(PlainClasses.ClosedClosureCallSites(c, this, names, incoming));
         foreach (var (function, calls, arguments) in callSites)
         {
+            if (calls.Length != arguments.Length)
+            {
+                for (int id = function.children; id != 0; id = N(id).next)
+                {
+                    int symbol = N(id).symbol;
+                    if (!Candidate(N(id))) continue;
+                    ambiguousOmittedInputs.Add(symbol);
+                    ambiguousParameterInputs.Add(symbol);
+                    omittedInputs.Remove(symbol);
+                    parameterInputs.Remove(symbol);
+                    parameterOwners.Remove(symbol);
+                }
+                continue;
+            }
             if (arguments.Length == 0) continue;
             int position = 0;
             for (int id = function.children; id != 0; id = N(id).next, position++)
@@ -47,60 +64,113 @@ internal sealed partial class MlirCapturePlan
                     continue;
                 if (beforeLocalArrows)
                 {
-                    if (!PlainClasses.LocalInstances.ContainsKey(symbol) &&
-                        !StringOrRegExpParameters.Contains(symbol) && !RegExpBindings.Contains(symbol) &&
-                        !TypedArrayBindings.ContainsKey(symbol) && !TypedCallbackBindings.ContainsKey(symbol) &&
-                        !ProjectedCallbackArguments.Contains(symbol) && !ProjectedCallbackBindings.Contains(symbol) &&
-                        !ErrorBindings.Contains(symbol) &&
-                        arguments.All(site => site[position] != 0 && incoming[site[position]] == 1 &&
-                            (N(site[position]).kind == NodeKind.Name || IsExplicitUndefined(site[position], c))))
+                    if (PlainClasses.LocalInstances.ContainsKey(symbol) ||
+                        StringOrRegExpParameters.Contains(symbol) || RegExpBindings.Contains(symbol) ||
+                        TypedArrayBindings.ContainsKey(symbol) || TypedCallbackBindings.ContainsKey(symbol) ||
+                        ProjectedCallbackArguments.Contains(symbol) || ProjectedCallbackBindings.Contains(symbol) ||
+                        ErrorBindings.Contains(symbol))
                     {
-                        omittedInputs.Add(symbol, arguments.Select(site => site[position]).ToArray());
-                        parameterOwners.Add(symbol, get_symbol(function.symbol, c).function);
+                        ambiguousOmittedInputs.Add(symbol);
+                        omittedInputs.Remove(symbol);
+                        parameterOwners.Remove(symbol);
+                        continue;
                     }
-                    continue;
-                }
-                if (parameter.constant)
-                {
-                    if (!PlainClasses.OptionalRecordParameters.Contains(symbol) &&
-                        !OptionalOwnedArrayParameters.Contains(symbol) &&
-                        !StringDefaultParameters.Contains(symbol) && !StringFallbackParameters.Contains(symbol) &&
-                        !StringOrRegExpParameters.Contains(symbol) && !RegExpBindings.Contains(symbol) &&
-                        !TypedArrayBindings.ContainsKey(symbol) && !TypedCallbackBindings.ContainsKey(symbol) &&
-                        !PlainClasses.LocalInstances.ContainsKey(symbol))
+                    int owner = get_symbol(function.symbol, c).function;
+                    if (ambiguousOmittedInputs.Contains(symbol) ||
+                        parameterOwners.TryGetValue(symbol, out int previousOwner) && previousOwner != owner)
                     {
-                        if (arguments.All(site => IsMissingOwnedArrayArgument(site[position], c)))
+                        omittedInputs.Remove(symbol);
+                        parameterOwners.Remove(symbol);
+                        ambiguousOmittedInputs.Add(symbol);
+                        continue;
+                    }
+                    parameterOwners.TryAdd(symbol, owner);
+                    if (!omittedInputs.TryGetValue(symbol, out var inputs)) omittedInputs[symbol] = inputs = [];
+                    for (int index = 0; index < calls.Length; index++)
+                    {
+                        int input = arguments[index][position];
+                        if (input == 0 || incoming[input] != 1 ||
+                            N(input).kind != NodeKind.Name && !IsExplicitUndefined(input, c) ||
+                            inputs.TryGetValue(calls[index], out int previousInput) && previousInput != input)
                         {
-                            // Keep the existing argument position using an absent scalar.
-                            // Reads still have the meaning of undefined.
-                            OmittedParameters.Add(symbol);
-                            ClosedScalarParameters.TryAdd(symbol, "i1");
+                            omittedInputs.Remove(symbol);
+                            parameterOwners.Remove(symbol);
+                            ambiguousOmittedInputs.Add(symbol);
+                            break;
                         }
-                        else if (parameter.left == 0 && get_type(parameter.type, c).kind == TypeKind.Any &&
-                            arguments.Any(site => StringArgument(site[position])) &&
-                            arguments.All(site => site[position] == 0 || N(site[position]).kind == NodeKind.Undefined ||
-                                StringArgument(site[position])))
-                            ClosedScalarParameters.TryAdd(symbol, "!tsnet.string");
+                        inputs[calls[index]] = input;
                     }
                     continue;
                 }
-                string storage = ScalarArgument(arguments[0][position]);
-                if (storage != null && arguments.All(site => ScalarArgument(site[position]) == storage))
-                    ClosedScalarParameters.TryAdd(symbol, storage);
-                else if (!BindingAlreadyTyped(symbol) &&
-                    !PlainClasses.Lists.ContainsKey(symbol) && !RegExpBindings.Contains(symbol) &&
-                    !StringOrRegExpParameters.Contains(symbol) && !IsStringOrByteViewParameter(symbol) &&
-                    !ErrorBindings.Contains(symbol) && !StringDefaultParameters.Contains(symbol) &&
-                    !StringFallbackParameters.Contains(symbol))
+                if (!parameterInputs.TryGetValue(symbol, out var parameterInputsByCall))
+                    parameterInputs[symbol] = parameterInputsByCall = [];
+                int functionOwner = get_symbol(function.symbol, c).function;
+                if (parameterOwners.TryGetValue(symbol, out int previousParameterOwner) && previousParameterOwner != functionOwner)
                 {
-                    if (storage == null && arguments.All(site => StringArgument(site[position])))
-                        ClosedScalarParameters.TryAdd(symbol, "!tsnet.string");
-                    else if (calls.Length != 0 && PlainClasses.ClassMethodCalls.Contains(calls[0]) &&
-                        !ProjectedCallbackArguments.Contains(symbol))
-                        forwardedClassInputs.Add(symbol, arguments.Select(site => site[position]).ToArray());
+                    parameterInputs.Remove(symbol);
+                    ambiguousParameterInputs.Add(symbol);
+                    continue;
                 }
+                parameterOwners.TryAdd(symbol, functionOwner);
+                bool conflictingInput = false;
+                for (int index = 0; index < calls.Length; index++)
+                {
+                    int input = arguments[index][position];
+                    if (parameterInputsByCall.TryGetValue(calls[index], out int previousInput) && previousInput != input)
+                    {
+                        conflictingInput = true;
+                        break;
+                    }
+                    parameterInputsByCall[calls[index]] = input;
+                }
+                if (conflictingInput)
+                {
+                    parameterInputs.Remove(symbol);
+                    ambiguousParameterInputs.Add(symbol);
+                    continue;
+                }
+                if (calls.Length != 0 && PlainClasses.ClassMethodCalls.Contains(calls[0]))
+                    classForwardedParameters.Add(symbol);
             }
         }
+
+        foreach (var (symbol, inputs) in parameterInputs)
+        {
+            if (ambiguousParameterInputs.Contains(symbol) || inputs.Count == 0) continue;
+            var parameter = declarations[symbol].Single().Source;
+            if (parameter.constant)
+            {
+                if (PlainClasses.OptionalRecordParameters.Contains(symbol) ||
+                    OptionalOwnedArrayParameters.Contains(symbol) || StringDefaultParameters.Contains(symbol) ||
+                    StringFallbackParameters.Contains(symbol) || StringOrRegExpParameters.Contains(symbol) ||
+                    RegExpBindings.Contains(symbol) || TypedArrayBindings.ContainsKey(symbol) ||
+                    TypedCallbackBindings.ContainsKey(symbol) || PlainClasses.LocalInstances.ContainsKey(symbol)) continue;
+                if (inputs.Values.All(input => IsMissingOwnedArrayArgument(input, c)))
+                {
+                    // Keep the existing argument position using an absent scalar.
+                    // Reads still have the meaning of undefined.
+                    OmittedParameters.Add(symbol);
+                    ClosedScalarParameters.TryAdd(symbol, "i1");
+                }
+                else if (parameter.left == 0 && get_type(parameter.type, c).kind == TypeKind.Any &&
+                    inputs.Values.Any(StringArgument) &&
+                    inputs.Values.All(input => input == 0 || N(input).kind == NodeKind.Undefined || StringArgument(input)))
+                    ClosedScalarParameters.TryAdd(symbol, "!tsnet.string");
+                continue;
+            }
+            if (BindingAlreadyTyped(symbol) || PlainClasses.Lists.ContainsKey(symbol) || RegExpBindings.Contains(symbol) ||
+                StringOrRegExpParameters.Contains(symbol) || IsStringOrByteViewParameter(symbol) || ErrorBindings.Contains(symbol) ||
+                StringDefaultParameters.Contains(symbol) || StringFallbackParameters.Contains(symbol)) continue;
+            string storage = ScalarArgument(inputs.Values.First());
+            if (storage != null && inputs.Values.All(input => ScalarArgument(input) == storage))
+                ClosedScalarParameters.TryAdd(symbol, storage);
+            else if (storage == null && inputs.Values.All(StringArgument))
+                ClosedScalarParameters.TryAdd(symbol, "!tsnet.string");
+        }
+
+        var forwardedClassInputs = parameterInputs.Where(entry => classForwardedParameters.Contains(entry.Key) &&
+            !ambiguousParameterInputs.Contains(entry.Key) && !ClosedScalarParameters.ContainsKey(entry.Key))
+            .ToDictionary(entry => entry.Key, entry => entry.Value);
 
         // Only explicit undefined can start a chain. A forwarded parameter
         // becomes known once every incoming argument has been proved.
@@ -110,7 +180,8 @@ internal sealed partial class MlirCapturePlan
             found = false;
             foreach (var (parameter, inputs) in omittedInputs)
             {
-                if (OmittedParameters.Contains(parameter) || !inputs.All(AbsentInput)) continue;
+                if (ambiguousOmittedInputs.Contains(parameter) || OmittedParameters.Contains(parameter) ||
+                    !inputs.Values.All(AbsentInput)) continue;
                 OmittedParameters.Add(parameter);
                 ClosedScalarParameters.Add(parameter, "i1");
                 found = true;
@@ -123,8 +194,8 @@ internal sealed partial class MlirCapturePlan
             foreach (var (parameter, inputs) in forwardedClassInputs)
             {
                 if (ClosedScalarParameters.ContainsKey(parameter)) continue;
-                string storage = ClassScalarArgument(inputs[0]);
-                if (storage == null || !inputs.All(input => ClassScalarArgument(input) == storage)) continue;
+                string storage = inputs.Count == 0 ? null : ClassScalarArgument(inputs.Values.First());
+                if (storage == null || !inputs.Values.All(input => ClassScalarArgument(input) == storage)) continue;
                 ClosedScalarParameters.Add(parameter, storage);
                 found = true;
             }
