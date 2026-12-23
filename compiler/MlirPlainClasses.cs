@@ -1042,6 +1042,16 @@ internal sealed partial class MlirPlainClasses
                         return;
                     continue;
                 }
+                if (!beforeRegExp && !ownedArrayLayoutsOnly && !hasEval && initializer.kind == NodeKind.Call &&
+                    initializer.left != 0 && N(initializer.left) is { kind: NodeKind.Name } closureFactory &&
+                    RecordResults.TryGetValue(closureFactory.symbol, out var closureRecord) &&
+                    closureRecord.Any(member => member.MethodSymbol != 0) && incoming[field.right] == 1 &&
+                    Parent(field.right) == fieldId)
+                {
+                    if (!IsFieldName(field.name) || !fields.TryAdd(field.name,
+                        new(field.name, field.right, null, Nested: closureRecord))) return;
+                    continue;
+                }
                 if (captures.TextDecoderConstructions.Contains(field.right))
                 {
                     if (!IsFieldName(field.name) || incoming[field.right] != 1 ||
@@ -2503,6 +2513,27 @@ internal sealed partial class MlirPlainClasses
                         !BindMethodCall(writeId, method, strict: true, out int callId)) return false;
                     classFieldCalls.Add(callId);
                     return reads.TryAdd(propertyId, field);
+                }
+                if (field.Nested?.Any(member => member.MethodSymbol != 0) == true)
+                {
+                    if (write is not { kind: NodeKind.Property, right: 0, third: 0, fourth: 0, children: 0 } method ||
+                        method.left != propertyId || Parent(writeId) == 0 ||
+                        N(Parent(writeId)) is not { kind: NodeKind.Call } invocation || invocation.left != writeId ||
+                        incoming[writeId] != 1 || incoming[Parent(writeId)] != 1) return false;
+                    payloadUses.Enqueue((propertyId, field.Nested));
+                    return reads.TryAdd(propertyId, field);
+                }
+                if (field.MethodSymbol != 0)
+                {
+                    int target = get_symbol(field.MethodSymbol, c).function;
+                    if (!captures.PlainClasses.ClosureMethods.ContainsKey(field.MethodSymbol) || target == 0 ||
+                        write is not { kind: NodeKind.Call, right: 0, third: 0, fourth: 0 } || write.left != propertyId ||
+                        !BindMethodCall(propertyId, target, strict: true, out int callId)) return false;
+                    if (Calls.ContainsKey(callId) || calls.TryGetValue(callId, out int existing) && existing != field.MethodSymbol ||
+                        !calls.TryAdd(callId, field.MethodSymbol) && calls[callId] != field.MethodSymbol ||
+                        !reads.TryAdd(propertyId, field)) return false;
+                    classFieldCalls.Add(callId);
+                    return true;
                 }
                 if (field.CallbackSignature.symbol != 0)
                 {

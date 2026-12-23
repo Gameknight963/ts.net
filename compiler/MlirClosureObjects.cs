@@ -172,7 +172,9 @@ internal sealed partial class MlirPlainClasses
         void Select(Node factory, int[] directCalls, int[] statements)
         {
             int factoryId = FunctionId(factory);
-            if ((directCalls == null && functionValues.Contains(factory.symbol)) || declarations.Contains(factory.symbol)) return;
+            if (directCalls is { Length: 0 }) directCalls = null;
+            if ((directCalls == null && functionValues.Contains(factory.symbol)) || declarations.Contains(factory.symbol))
+                return;
             var exit = N(statements[^1]);
             int objectId = exit.left;
             int? self = null;
@@ -447,12 +449,18 @@ internal sealed partial class MlirPlainClasses
             var values = new HashSet<int>();
             var comparisons = new HashSet<int>();
             var exposedReads = new Dictionary<int, Field>();
+            bool storedInClassField = false;
             while (uses.TryDequeue(out int use))
             {
                 if (!values.Add(use)) return;
                 int parent = Parent(use);
                 var consumer = N(parent);
                 if (incoming[use] != 1) return;
+                if (consumer.kind == NodeKind.ClassField && consumer.right == use)
+                {
+                    storedInClassField = true;
+                    continue;
+                }
                 if (consumer.kind == NodeKind.Binary && (consumer.left == use || consumer.right == use) &&
                     (is_text(get_token(consumer.token, c).text, "===", c) || is_text(get_token(consumer.token, c).text, "!==", c)))
                 {
@@ -460,7 +468,17 @@ internal sealed partial class MlirPlainClasses
                     continue;
                 }
                 if (consumer.left != use) return;
-                if (consumer.kind == NodeKind.Expression) continue;
+                if (consumer.kind == NodeKind.Expression)
+                {
+                    int owner = Parent(parent);
+                    if (consumer.left == use && owner != 0 && N(owner) is { kind: NodeKind.ClassField } ownerField &&
+                        ownerField.right == parent)
+                    {
+                        storedInClassField = true;
+                        continue;
+                    }
+                    continue;
+                }
                 if (consumer.kind == NodeKind.Variable && Declaration(parent))
                 {
                     int symbol = consumer.symbol;
@@ -494,11 +512,11 @@ internal sealed partial class MlirPlainClasses
                 if (selfReturns.Contains(FunctionId(method))) uses.Enqueue(invocation);
             }
             bool callsMethods = calls.Count != 0 || conditionalCalls.Count != 0;
-            if (!callsMethods && (exposedReads.Count == 0 ||
+            if (!callsMethods && !storedInClassField && (exposedReads.Count == 0 ||
                     methodIds.Any(nestedFunctions.Contains)) ||
                 comparisons.Any(id => !values.Contains(N(id).left) || !values.Contains(N(id).right))) return;
 
-            var live = new HashSet<int>(calls.Values.Select(MethodId));
+            var live = storedInClassField ? new HashSet<int>(methodIds) : new HashSet<int>(calls.Values.Select(MethodId));
             foreach (var choice in conditionalCalls.Values)
             {
                 live.Add(FunctionId(choice.WhenTrue));
@@ -526,7 +544,9 @@ internal sealed partial class MlirPlainClasses
                     var capture = state[symbol];
                     state[symbol] = capture with { Name = ReserveCaptureField(capture.Name) };
                 }
-            var layout = state.Values.Concat(initializers.Select(initializer => initializer.Field)).ToArray();
+            var layout = state.Values.Concat(initializers.Select(initializer => initializer.Field))
+                .Concat(methods.Values.Select(method => new Field(method.name, 0, null, MethodSymbol: method.symbol)))
+                .ToArray();
             var closure = new ClosureObject(self, state, layout, initializers.Count == 0 ? null : initializers.ToArray(),
                 CheckedStringCaptures: checkedStrings, Methods: methods);
             ClosureObjects.Add(objectId, closure);

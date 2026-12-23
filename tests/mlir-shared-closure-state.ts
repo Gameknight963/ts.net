@@ -53,6 +53,20 @@ function makeBox(value: number) {
     };
 }
 
+type Counter = { advance(delta: number): number; current(): number };
+function makeCounter(initial: number): Counter {
+    let value = initial;
+    return {
+        advance(delta: number): number { value += delta; return value; },
+        current(): number { return value; }
+    };
+}
+class CounterOwner {
+    private readonly counter: Counter = makeCounter(4);
+    advance(delta: number): number { return this.counter.advance(delta); }
+    current(): number { return this.counter.current(); }
+}
+
 function readBoxThroughFactory(initial: number, updated: number): number {
     const box = makeBox(initial);
     const alias = box;
@@ -65,3 +79,5 @@ function readBoxThroughFactory(initial: number, updated: number): number {
 }
 
 console.log(readBoxThroughFactory(7, 11), readBoxThroughFactory(2, 5));
+const owner = new CounterOwner();
+console.log(owner.advance(3), owner.current(), owner.advance(-2), owner.current());
