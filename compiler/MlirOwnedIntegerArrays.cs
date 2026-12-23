@@ -175,6 +175,113 @@ internal sealed partial class MlirCapturePlan
         return use.kind == NodeKind.Index && use.right != 0;
     }
 
+    static bool NumericLength(Node construct, Compiler c)
+    {
+        var length = construct.children == 0 ? default : get_node(construct.children, c);
+        return construct.children == 0 || length.next == 0 && length.kind != NodeKind.Spread &&
+            (length.kind == NodeKind.Undefined || length.type != 0 && get_type(length.type, c).kind == TypeKind.Number);
+    }
+
+    // A closed module initializer can return an owned array without needing a
+    // lexical frame. Keep the call at its original module position; only its
+    // proven result and local storage use typed array representations.
+    void PlanDirectModuleArrayFactories(Compiler c)
+    {
+        Node N(int id) => id == 0 ? default : get_node(id, c);
+        int FunctionOwner(int id)
+        {
+            for (; id != 0 && N(id).kind != NodeKind.Function; id = Parents.at(id)) { }
+            return id;
+        }
+
+        string DirectStorage(Node target)
+        {
+            if (target.kind != NodeKind.BuiltinNamespace) return null;
+            int name = get_token(target.token, c).text;
+            if (is_text(name, "Uint8Array", c)) return Uint8ArrayStorage;
+            if (is_text(name, "Uint16Array", c)) return Uint16ArrayStorage;
+            if (is_text(name, "Int32Array", c)) return Int32ArrayStorage;
+            return null;
+        }
+
+        var ids = Enumerable.Range(1, c.node_store.count()).ToArray();
+        var names = ids.Where(id => N(id).kind == NodeKind.Name).ToLookup(id => N(id).symbol);
+        var returns = ids.Where(id => N(id).kind == NodeKind.Return).ToLookup(FunctionOwner);
+        var module = ModuleVariableDeclarations(c.statements, c);
+        foreach (int declarationId in module)
+        {
+            var declaration = N(declarationId);
+            if (declaration is not { constant: true, left: not 0, right: 0, third: 0, fourth: 0, symbol: not 0 } ||
+                !Declarations.TryGetValue(declarationId, out var moduleBinding) || moduleBinding.Scope != 0 ||
+                N(declaration.left) is not { kind: NodeKind.Call, left: not 0, children: 0, right: 0, third: 0, fourth: 0 } call ||
+                Parents.at(declaration.left) != declarationId || N(call.left) is not { kind: NodeKind.FunctionValue, symbol: not 0 } value ||
+                !ImmediateArrows.TryGetValue(value.symbol, out var sites) || sites.Calls.Length != 1 || sites.Calls[0] != declaration.left)
+                continue;
+
+            var function = sites.Function;
+            int functionId = get_symbol(function.symbol, c).function;
+            if (functionId == 0 || N(functionId) is not
+                { kind: NodeKind.Function, right: 0, internal_continuation: false } ||
+                !MlirPlainClasses.AlwaysReturnsOrThrows(N(functionId).left, c)) continue;
+            var functionReturns = returns[functionId].ToArray();
+            if (functionReturns.Length == 0) continue;
+
+            int arraySymbol = 0, allocationId = 0;
+            string storage = null;
+            bool valid = true;
+            foreach (int returnId in functionReturns)
+            {
+                var returned = N(returnId).left;
+                if (returned == 0 || N(returned) is not { kind: NodeKind.Name, symbol: not 0 } name ||
+                    !Bindings.TryGetValue(name.symbol, out var local) || local.IsParameter)
+                {
+                    valid = false;
+                    break;
+                }
+                int localDeclaration = Declarations.FirstOrDefault(entry => entry.Value.Storage.symbol == name.symbol).Key;
+                if (localDeclaration == 0 || FunctionOwner(localDeclaration) != functionId ||
+                    local.IsVar || !local.Source.constant ||
+                    N(local.Source.left) is not { kind: NodeKind.Construct, left: not 0, children: not 0, right: 0, third: 0, fourth: 0 } construct ||
+                    DirectStorage(N(construct.left)) is not { } resultStorage ||
+                    !NumericLength(construct, c))
+                {
+                    valid = false;
+                    break;
+                }
+                if (N(localDeclaration).symbol != name.symbol ||
+                    FunctionOwner(localDeclaration) != functionId ||
+                    arraySymbol != 0 && (arraySymbol != name.symbol || storage != resultStorage))
+                {
+                    valid = false;
+                    break;
+                }
+                arraySymbol = name.symbol;
+                storage = resultStorage;
+                allocationId = local.Source.left;
+            }
+            if (!valid || arraySymbol == 0 || allocationId == 0 ||
+                OwnedIntegerConstructions.ContainsKey(allocationId) || OwnedArrayReturns.ContainsKey(function.symbol) ||
+                TypedArrayBindings.ContainsKey(arraySymbol) || TypedArrayBindings.ContainsKey(declaration.symbol))
+                continue;
+
+            bool OnlyArrayUses(IEnumerable<int> reads, IReadOnlySet<int> allowedReturns) => reads.All(read =>
+            {
+                int parent = Parents.at(read);
+                return allowedReturns.Contains(parent) || OwnedArrayUse(read, c);
+            });
+
+            var allowedReturns = functionReturns.ToHashSet();
+            if (!OnlyArrayUses(names[arraySymbol], allowedReturns) ||
+                !OnlyArrayUses(names[declaration.symbol], new HashSet<int>())) continue;
+
+            TypedArrayBindings.Add(arraySymbol, storage);
+            TypedArrayBindings.Add(declaration.symbol, storage);
+            OwnedIntegerConstructions.Add(allocationId, storage);
+            OwnedArrayReturns.Add(function.symbol, storage);
+            ownedArrayCalls.Add(declaration.left, storage);
+        }
+    }
+
     void PlanOwnedIntegerArrays(Compiler c, Func<int, bool> deadUse = null)
     {
         Node N(int id) => id == 0 ? default : get_node(id, c);
@@ -285,6 +392,15 @@ internal sealed partial class MlirCapturePlan
                     !byteCopies.ContainsKey(site) && !possibleConversions.ContainsKey(site))
                     AddAllocation(site, allocation);
             aliases.Add((binding.symbol, sites.Where(site => site.Allocation.ArraySource != 0).Select(site => site.Id).ToArray()));
+        }
+        // Constructor aliases with no array-to-array conversions are fully
+        // proven above. Apply that proof before the remaining array analysis,
+        // which can return early for an unrelated unsupported array use.
+        foreach (var (symbol, conversions) in aliases)
+        {
+            if (conversions.Length != 0) continue;
+            OwnedArrayConstructorAliases.Add(symbol);
+            Captured.Remove(symbol);
         }
         foreach (var decode in TextDecoderCalls.Values)
         {
@@ -1001,7 +1117,7 @@ internal sealed partial class MlirCapturePlan
 
         ArrayAllocation? PlanAllocation(Node construct, string storage)
         {
-            if (NumericLength(construct)) return new(storage);
+            if (NumericLength(construct, c)) return new(storage);
             if (storage is Uint16ArrayStorage or Int32ArrayStorage && NumericArrayLiteral(construct.children))
                 return new(storage);
             if (storage != Uint8ArrayStorage || construct.children == 0 ||
@@ -1025,13 +1141,6 @@ internal sealed partial class MlirCapturePlan
             else if (allocation.Window is {} window) byteCopies.Add(id, window);
             else if (allocation.ArraySource != 0) possibleConversions.Add(id, allocation.ArraySource);
             else constructors.Add(id, allocation.Storage);
-        }
-
-        bool NumericLength(Node construct)
-        {
-            var length = N(construct.children);
-            return construct.children == 0 || length.next == 0 && length.kind != NodeKind.Spread &&
-                (length.kind == NodeKind.Undefined || length.type != 0 && get_type(length.type, c).kind == TypeKind.Number);
         }
 
         string BuiltinStorage(Node target)
