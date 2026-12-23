@@ -536,6 +536,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
     {
         if (captures.StaticRecordBindings.TryGetValue(node.symbol, out var staticRecord))
             return PlainClassType(staticRecord);
+        if (captures.StaticRecordParameters.TryGetValue(node.symbol, out var staticParameterRecord))
+            return PlainClassType(staticParameterRecord);
         if (node.kind == NodeKind.Function && captures.PlainClasses.StaticMethodValueMethods.ContainsKey(node.symbol))
             return get_type(node.type, compiler).kind switch
             {
