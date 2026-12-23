@@ -1056,7 +1056,7 @@ internal sealed partial class MlirPlainClasses
                             continue;
                         }
                     }
-                    if (callbackSignature != 0 && klass.right == 0 && !beforeRegExp && !ownedArrayLayoutsOnly &&
+                    if (callbackSignature != 0 && !beforeRegExp && !ownedArrayLayoutsOnly &&
                         get_field(declaredField, c).optional == false)
                     {
                         if (!IsFieldName(field.name) || !fields.TryAdd(field.name,
