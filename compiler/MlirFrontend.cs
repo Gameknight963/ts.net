@@ -534,6 +534,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
     bool SupportedType(int type) => get_type(type, compiler).kind is TypeKind.Number or TypeKind.Boolean or TypeKind.String or TypeKind.Void or TypeKind.Any or TypeKind.Unknown or TypeKind.Array or TypeKind.Shape or TypeKind.RegExp or TypeKind.RecordUnion or TypeKind.Null;
     string StorageType(Node node)
     {
+        if (get_type(node.type, compiler) is { kind: TypeKind.Any, flags: var typeFlags } &&
+            (typeFlags & TypeFlags.OptionalString) != 0) return "!tsnet.optional_string";
         if (captures.StaticRecordBindings.TryGetValue(node.symbol, out var staticRecord))
             return PlainClassType(staticRecord);
         if (captures.StaticRecordParameters.TryGetValue(node.symbol, out var staticParameterRecord))

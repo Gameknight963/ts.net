@@ -48,7 +48,7 @@ internal static partial class CompilerFunctions
         {
             int kind = r.integer(); int name = r.id(); int fields = r.id(); int element = r.id(); int flags = r.integer();
             if (kind == (int)TypeKind.CallbackSignature && (flags & ~1) != 0 ||
-                kind == (int)TypeKind.Any && (flags & ~TypeFlags.NullableString) != 0 ||
+                kind == (int)TypeKind.Any && (flags & ~(TypeFlags.NullableString | TypeFlags.OptionalString)) != 0 ||
                 kind != (int)TypeKind.CallbackSignature && kind != (int)TypeKind.Any && flags != 0)
                 throw new CompilationException("invalid frontend type flags");
             Type record = new Type { kind = (TypeKind)kind, name = name, id = (int)i - 1, fields = fields,

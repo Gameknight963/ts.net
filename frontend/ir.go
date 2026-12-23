@@ -21,6 +21,7 @@ import (
 type irType struct{ kind, name, fields, element, flags int }
 
 const irNullableStringFlag = 2
+const irOptionalStringFlag = 4
 
 type irField struct{ name, typ, next, optional, arrayFamily, callbackSignature, mayBeCallable int }
 type irToken struct{ text, line, column, file int }
@@ -193,8 +194,9 @@ func (b *irBuilder) typ(t *checker.Type) int {
 	// Preserve this closed scalar union separately from any. Its storage is
 	// selected by the backend only after checking writes and escapes.
 	stringOrNull := false
+	stringOrUndefined := false
 	if flags&checker.TypeFlagsUnion != 0 {
-		seenString, seenNull, onlyStringOrNull := false, false, true
+		seenString, seenNull, seenUndefined, onlyStringOrNull, onlyStringOrUndefined := false, false, false, true, true
 		for _, part := range t.Types() {
 			partFlags := part.Flags()
 			switch {
@@ -202,11 +204,17 @@ func (b *irBuilder) typ(t *checker.Type) int {
 				seenString = true
 			case partFlags&checker.TypeFlagsNull != 0:
 				seenNull = true
+				onlyStringOrUndefined = false
+			case partFlags&checker.TypeFlagsUndefined != 0:
+				seenUndefined = true
+				onlyStringOrNull = false
 			default:
 				onlyStringOrNull = false
+				onlyStringOrUndefined = false
 			}
 		}
 		stringOrNull = seenString && seenNull && onlyStringOrNull
+		stringOrUndefined = seenString && seenUndefined && onlyStringOrUndefined
 	}
 	kind := 4
 	switch {
@@ -256,7 +264,7 @@ func (b *irBuilder) typ(t *checker.Type) int {
 			kind = 2
 		}
 	}
-	if kind != 6 && kind != 7 && !stringOrNull {
+	if kind != 6 && kind != 7 && !stringOrNull && !stringOrUndefined {
 		if id := b.primitives[kind]; id != 0 {
 			b.typeIDs[t] = id
 			return id
@@ -265,6 +273,8 @@ func (b *irBuilder) typ(t *checker.Type) int {
 	typeFlags := 0
 	if stringOrNull && kind == 4 {
 		typeFlags = irNullableStringFlag
+	} else if stringOrUndefined && kind == 4 {
+		typeFlags = irOptionalStringFlag
 	}
 	b.types = append(b.types, irType{kind: kind, flags: typeFlags})
 	id := len(b.types)
@@ -274,7 +284,7 @@ func (b *irBuilder) typ(t *checker.Type) int {
 		b.types[id-1].element = element
 		return id
 	}
-	if kind != 6 && kind != 9 && !stringOrNull {
+	if kind != 6 && kind != 9 && !stringOrNull && !stringOrUndefined {
 		b.primitives[kind] = id
 		return id
 	}

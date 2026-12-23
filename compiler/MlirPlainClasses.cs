@@ -1038,6 +1038,24 @@ internal sealed partial class MlirPlainClasses
                         continue;
                     int declaredField = declaredInstanceType == 0 ? 0 : CompilerFunctions.field(declaredInstanceType, field.name, c);
                     int callbackSignature = declaredField == 0 ? 0 : get_field(declaredField, c).callbackSignature;
+                    if (declaredField != 0 && get_field(declaredField, c).optional)
+                    {
+                        var declaredFieldType = get_type(get_field(declaredField, c).type, c);
+                        string optionalStorage = declaredFieldType.kind switch
+                        {
+                            TypeKind.Number => "!tsnet.number",
+                            TypeKind.Boolean => "!tsnet.optional_boolean",
+                            TypeKind.String => "!tsnet.optional_string",
+                            TypeKind.Any when (declaredFieldType.flags & TypeFlags.OptionalString) != 0 => "!tsnet.optional_string",
+                            _ => null
+                        };
+                        if (optionalStorage != null)
+                        {
+                            if (!IsFieldName(field.name) || !fields.TryAdd(field.name,
+                                new(field.name, field.right, optionalStorage, Optional: true))) return;
+                            continue;
+                        }
+                    }
                     if (callbackSignature != 0 && klass.right == 0 && !beforeRegExp && !ownedArrayLayoutsOnly &&
                         get_field(declaredField, c).optional == false)
                     {
@@ -2022,6 +2040,7 @@ internal sealed partial class MlirPlainClasses
                 }
             }
             else if (callbackFields.Count != 0 || retainedOptions.Count != 0) return;
+
             bool HasPayloadArrays(Field field) => PayloadArray(field) ||
                 field.Nested != null && field.Nested.Any(HasPayloadArrays);
             bool hasArrayFields = arrayCallbackFields.Count != 0 || arrayFields.Count != 0 || fields.Values.Any(HasPayloadArrays);
