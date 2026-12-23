@@ -784,10 +784,12 @@ internal sealed partial class MlirCapturePlan
                     ? MlirPlainClasses.FindCallbacks(c, this, names, values, incoming, module, roots,
                         includeTypedTargets: true).ToArray()
                     : [];
+                var boundReceiverTargets = SelectBoundReceiverCallbacks(directCallbackGroups);
                 var directCallbackState = PlanInlineVisitorState(directCallbackGroups, out var directVisitorStates);
                 PublishVisitorStates(directVisitorStates);
                 var selectedTargets = directVisitorStates.SelectMany(state => state.Targets)
-                    .Concat(directCallbackState.SelectMany(state => state.Targets)).ToHashSet();
+                    .Concat(directCallbackState.SelectMany(state => state.Targets))
+                    .Concat(boundReceiverTargets).ToHashSet();
                 foreach (var group in directCallbackGroups.Where(group =>
                     group.Targets.Any(target => selectedTargets.Contains(target.symbol))))
                     DirectCallbackCalls.ExceptWith(group.Calls);
@@ -1156,12 +1158,12 @@ internal sealed partial class MlirCapturePlan
                 if (!binding.IsParameter) return false;
                 int helper = Owner(declaration);
                 if (helper == 0 || N(helper).symbol == 0) return false;
+                int function = N(creation).left;
+                if (functionsWithThis.Contains(function)) return false;
                 var formals = MlirPlainClasses.CallbackNodes(c, N(helper).children).ToArray();
                 int position = Array.FindIndex(formals, id => N(id).symbol == parameter);
                 if (position < 0) return false;
                 int call = Parents.at(creation);
-                int function = N(creation).left;
-                if (functionsWithThis.Contains(function)) return false;
                 return N(call) is { kind: NodeKind.Call, left: not 0 } invocation &&
                     N(invocation.left) is { kind: NodeKind.Name } callee && callee.symbol == N(helper).symbol &&
                     Owner(call) == Owner(creation) &&
@@ -1206,6 +1208,129 @@ internal sealed partial class MlirCapturePlan
                 for (; item != 0; item = N(item).next)
                     if (N(item).kind == NodeKind.Spread) return true;
                 return false;
+            }
+        }
+
+        HashSet<int> SelectBoundReceiverCallbacks(MlirPlainClasses.CallbackGroup[] groups)
+        {
+            var selected = new HashSet<int>();
+            var nameReferences = ids.Where(id => N(id).kind == NodeKind.Name).ToLookup(Owner);
+            var plans = new List<(MlirPlainClasses.CallbackGroup Group,
+                (Node Target, int Creation, int Owner, int Receiver, int FieldName,
+                    MlirPlainClasses.Field[] ReceiverLayout)[] Candidates)>();
+            foreach (var group in groups)
+            {
+                if (group.Projection != null || group.Targets.Length == 0 ||
+                    PlainClasses.ClosureMethods.ContainsKey(group.Targets[0].symbol)) continue;
+                var candidates = new List<(Node Target, int Creation, int Owner, int Receiver, int FieldName,
+                    MlirPlainClasses.Field[] ReceiverLayout)>();
+                foreach (var target in group.Targets)
+                {
+                    if (PlainClasses.Methods.Contains(target.symbol) ||
+                        PlainClasses.ClosureMethods.ContainsKey(target.symbol) || values[target.symbol].Count() != 1)
+                    {
+                        candidates.Clear();
+                        break;
+                    }
+                    int creation = values[target.symbol].Single();
+                    if (!is_text(get_token(N(creation).token, c).text, "arrow function", c) ||
+                        !IsDirectCallbackArgument(group.Parameter, creation))
+                    {
+                        candidates.Clear();
+                        break;
+                    }
+                    int owner = Owner(creation);
+                    int function = N(creation).left;
+                    var thisUses = ids.Where(id => Owner(id) == function && N(id).kind == NodeKind.ResolveThis).ToArray();
+                    if (thisUses.Length == 0 || thisUses.Any(id => N(id).constant || N(N(id).left).kind != NodeKind.Name) ||
+                        ids.Any(id => Owner(id) == function && N(id).kind is NodeKind.Arguments or NodeKind.SuperBase or NodeKind.SuperCall))
+                    {
+                        candidates.Clear();
+                        break;
+                    }
+                    int receiver = N(N(thisUses[0]).left).symbol;
+                    if (!PlainClasses.Receivers.TryGetValue(receiver, out var receiverLayout) ||
+                        declarations[receiver].Count() != 1 || Owner(declarations[receiver].Single().Key) != owner ||
+                        !Captured.Contains(receiver))
+                    {
+                        candidates.Clear();
+                        break;
+                    }
+                    if (thisUses.Any(id => N(N(id).left).symbol != receiver))
+                    {
+                        candidates.Clear();
+                        break;
+                    }
+                    var outerSymbols = nameReferences[function].Select(read => N(read).symbol).Distinct()
+                        .Where(symbol => declarations[symbol].Any(declaration =>
+                            declaration.Value.Scope != 0 && Owner(declaration.Key) != function)).ToArray();
+                    if (outerSymbols.Length != 1 || outerSymbols[0] != receiver)
+                    {
+                        candidates.Clear();
+                        break;
+                    }
+                    int fieldName = PlainClasses.Receivers[receiver].FirstOrDefault()?.Name ?? 0;
+                    if (fieldName == 0)
+                        fieldName = ids.Where(id => Owner(id) == function && N(id) is
+                                { kind: NodeKind.Property, left: not 0, name: not 0 } property &&
+                            N(property.left) is { kind: NodeKind.ResolveThis, constant: false, left: not 0 } resolve &&
+                            N(resolve.left).symbol == receiver)
+                            .Select(id => N(id).name).FirstOrDefault();
+                    if (fieldName == 0)
+                    {
+                        candidates.Clear();
+                        break;
+                    }
+                    candidates.Add((target, creation, owner, receiver, fieldName, receiverLayout));
+                }
+                if (candidates.Count != group.Targets.Length || candidates.Select(candidate => candidate.Owner).Distinct().Count() != 1 ||
+                    candidates.Select(candidate => candidate.Receiver).Distinct().Count() != 1) continue;
+                plans.Add((group, candidates.ToArray()));
+            }
+            foreach (var batch in plans.GroupBy(plan =>
+                (Owner: plan.Candidates[0].Owner, Receiver: plan.Candidates[0].Receiver)))
+            {
+                var targets = batch.SelectMany(plan => plan.Candidates).ToArray();
+                var callbackFunctions = targets.Select(candidate => get_symbol(candidate.Target.symbol, c).function).ToHashSet();
+                if (targets.Select(candidate => candidate.Target.symbol).Distinct().Count() != targets.Length ||
+                    names[batch.Key.Receiver].Any(read => Owner(read) != batch.Key.Owner &&
+                        !callbackFunctions.Contains(Owner(read)))) continue;
+                foreach (var plan in batch)
+                {
+                    plan.Group.Select(this);
+                    foreach (var candidate in plan.Candidates)
+                    {
+                        var field = new MlirPlainClasses.Field(candidate.FieldName, 0, "!tsnet.clr_record",
+                            Nested: candidate.ReceiverLayout);
+                        var closure = new MlirPlainClasses.ClosureObject(null,
+                            new() { [candidate.Receiver] = field }, [field], DelegateTarget: candidate.Target.symbol);
+                        PlainClasses.ClosureObjects.Add(candidate.Creation, closure);
+                        PlainClasses.ClosureMethods.Add(candidate.Target.symbol, closure);
+                        PlainClasses.Methods.Add(candidate.Target.symbol);
+                        TypedCallbackTargets.Add(candidate.Target.symbol);
+                        selected.Add(candidate.Target.symbol);
+                        if (plan.Group.ReturnsVoid || get_type(candidate.Target.type, c).kind == TypeKind.Void)
+                            VoidCallbackTargets.Add(candidate.Target.symbol);
+                    }
+                }
+                Captured.Remove(batch.Key.Receiver);
+            }
+            return selected;
+
+            bool IsDirectCallbackArgument(int parameter, int creation)
+            {
+                if (!declarations.Contains(parameter) || declarations[parameter].Count() != 1) return false;
+                var (declaration, binding) = declarations[parameter].Single();
+                if (!binding.IsParameter) return false;
+                int helper = Owner(declaration);
+                if (helper == 0 || N(helper).symbol == 0) return false;
+                var formals = MlirPlainClasses.CallbackNodes(c, N(helper).children).ToArray();
+                int position = Array.FindIndex(formals, id => N(id).symbol == parameter);
+                int call = Parents.at(creation);
+                return position >= 0 && N(call) is { kind: NodeKind.Call, left: not 0 } invocation &&
+                    N(invocation.left) is { kind: NodeKind.Name } callee && callee.symbol == N(helper).symbol &&
+                    Owner(call) == Owner(creation) &&
+                    MlirPlainClasses.CallbackNodes(c, invocation.children).ElementAtOrDefault(position) == creation;
             }
         }
 
