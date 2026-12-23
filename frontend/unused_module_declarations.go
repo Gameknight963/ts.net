@@ -134,6 +134,7 @@ func (b *irBuilder) unusedModuleDeclarations(entry *ast.SourceFile, files []*ast
 	candidates := map[*ast.Node]*ast.Node{} // declaration to containing statement
 	unused := map[*ast.Node][]*ast.Node{}
 	objectFields := map[*ast.Node][]moduleObjectField{}
+	deadTypedArrayFills := map[*ast.Symbol][]*ast.Node{}
 	pureNamespaces := b.pristineNamespaceInitializers(files, entry)
 	pureClasses := b.pristineClassInitializers(files, entry)
 	var writes map[*ast.Symbol]bool
@@ -179,6 +180,27 @@ func (b *irBuilder) unusedModuleDeclarations(entry *ast.SourceFile, files []*ast
 				}
 			}
 			if declaration == nil {
+				if bindings := b.removableModuleConstBindings(statement); len(bindings) != 0 {
+					valid := true
+					for _, binding := range bindings {
+						symbol := b.c.GetSymbolAtLocation(binding.Name())
+						if symbol == nil || !uniqueModuleImplementation(binding, symbol.Declarations) {
+							valid = false
+							break
+						}
+					}
+					if valid {
+						for _, binding := range bindings {
+							candidates[binding] = statement
+						}
+						unused[statement] = nil
+						continue
+					}
+				}
+				if symbol := b.unusedTypedArrayFillTarget(statement); symbol != nil {
+					unused[statement] = nil
+					deadTypedArrayFills[b.moduleBinding(symbol)] = append(deadTypedArrayFills[b.moduleBinding(symbol)], statement)
+				}
 				continue
 			}
 			symbol := declaration.Symbol()
@@ -216,6 +238,12 @@ func (b *irBuilder) unusedModuleDeclarations(entry *ast.SourceFile, files []*ast
 				}
 				delete(unused, statement)
 				pending = append(pending, statement)
+			}
+		}
+		for _, fill := range deadTypedArrayFills[b.moduleBinding(symbol)] {
+			if _, omitted := unused[fill]; omitted {
+				delete(unused, fill)
+				pending = append(pending, fill)
 			}
 		}
 		if symbol.Flags&ast.SymbolFlagsAlias != 0 {
@@ -329,6 +357,31 @@ func (b *irBuilder) unusedModuleDeclarations(entry *ast.SourceFile, files []*ast
 	return unused, pureNamespaces
 }
 
+func (b *irBuilder) removableModuleConstBindings(statement *ast.Node) []*ast.Node {
+	if statement == nil || statement.Kind != ast.KindVariableStatement ||
+		ast.GetCombinedNodeFlags(statement.AsVariableStatement().DeclarationList)&ast.NodeFlagsConst == 0 {
+		return nil
+	}
+	declarations := statement.AsVariableStatement().DeclarationList.AsVariableDeclarationList().Declarations.Nodes
+	if len(declarations) == 0 {
+		return nil
+	}
+	for _, declaration := range declarations {
+		initializer := declaration.Initializer()
+		if initializer == nil || !(b.unusedTypedArrayAllocation(initializer) || b.unusedTypedArrayConstructorAlias(initializer)) {
+			return nil
+		}
+	}
+	return declarations
+}
+
+func (b *irBuilder) unusedTypedArrayConstructorAlias(node *ast.Node) bool {
+	if node == nil || node.Kind != ast.KindIdentifier || !binaryBuiltinName(node.Text()) {
+		return false
+	}
+	return b.isBuiltinIdentifier(node)
+}
+
 func (b *irBuilder) moduleBinding(symbol *ast.Symbol) *ast.Symbol {
 	if symbol != nil && symbol.Flags&ast.SymbolFlagsAlias != 0 {
 		symbol = b.c.GetAliasedSymbol(symbol)
@@ -439,7 +492,8 @@ func (b *irBuilder) removableModuleDeclaration(statement *ast.Node) *ast.Node {
 	case ast.KindVariableStatement:
 		if declaration := singleModuleConst(statement); declaration != nil {
 			value := declaration.Initializer()
-			if functionExpression(value) || b.moduleLiteralHasNoEffects(value) || b.hoistedNamespaceFunction(value) != nil {
+			if functionExpression(value) || b.moduleLiteralHasNoEffects(value) ||
+				b.unusedTypedArrayAllocation(value) || b.hoistedNamespaceFunction(value) != nil {
 				return declaration
 			}
 		}
