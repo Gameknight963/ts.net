@@ -175,7 +175,7 @@ internal sealed partial class MlirCapturePlan
         return use.kind == NodeKind.Index && use.right != 0;
     }
 
-    void PlanOwnedIntegerArrays(Compiler c)
+    void PlanOwnedIntegerArrays(Compiler c, Func<int, bool> deadUse = null)
     {
         Node N(int id) => id == 0 ? default : get_node(id, c);
         var ids = Enumerable.Range(1, c.node_store.count());
@@ -205,7 +205,10 @@ internal sealed partial class MlirCapturePlan
         if (constructors.Count == 0 && byteLiterals.Count == 0 && byteCopies.Count == 0 && aliasCandidates.Length == 0 &&
             c.ArrayParameterHints.Count == 0 && Uint8ArrayParameters.Count == 0 && !hasRecordKeyLoop) return;
 
-        var names = ids.Where(id => N(id).kind == NodeKind.Name && !PlainClasses.ConstructorRoutingNames.Contains(id))
+        // Uses in bodies that the emitter has already proved unreachable do
+        // not prevent a live constructor alias from becoming a typed allocation.
+        var names = ids.Where(id => N(id).kind == NodeKind.Name && deadUse?.Invoke(id) != true &&
+                !PlainClasses.ConstructorRoutingNames.Contains(id))
             .ToLookup(id => N(id).symbol);
         if (names.SelectMany(group => group).Any(id => is_text(N(id).name, "eval", c))) return;
         var incoming = MlirPlainClasses.RecordIncomingEdges(c);
