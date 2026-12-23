@@ -59,7 +59,8 @@ internal static partial class MlirAssemblyEmitter
                     {
                         if (operation.Operands.Length != 1 || operation.Results.Length != 1 ||
                             !valueTypes.TryGetValue(operation.Operands[0], out var inputType) ||
-                            Type(inputType).Kind != Kind.Null || Type(operation.Results[0].Type).Kind != Kind.Value)
+                            Type(inputType).Kind != Kind.Null ||
+                            Type(operation.Results[0].Type).Kind is not (Kind.Value or Kind.Error))
                             throw Disabled(function, operation.Source, "unsupported typed conversion");
                     }
                     else if (operation.Name == "tsnet.throw")
@@ -184,6 +185,7 @@ internal static partial class MlirAssemblyEmitter
         if (binding is { Assembly: "Tsnet.Runtime", Namespace: "", Type: "TypedError" })
             return binding.Method switch
             {
+                "IsPresent" => Signature(Kind.Boolean, Kind.Error),
                 "Create" => Signature(Kind.Error, Kind.String, Kind.Boolean),
                 "CreateObjectToken" => Signature(Kind.Error),
                 "ReadMessage" => Signature(Kind.String, Kind.Error),

@@ -22,6 +22,7 @@ type irType struct{ kind, name, fields, element, flags int }
 
 const irNullableStringFlag = 2
 const irOptionalStringFlag = 4
+const irTypedErrorFlag = 8
 
 type irField struct{ name, typ, next, optional, arrayFamily, callbackSignature, mayBeCallable int }
 type irToken struct{ text, line, column, file int }
@@ -61,6 +62,7 @@ type irBuilder struct {
 	moduleAliases         map[*ast.SourceFile]map[string]*ast.SourceFile
 	moduleRecords         map[*ast.SourceFile]int
 	moduleRegistry        int
+	typedErrorType        int
 	usingFor              *ast.Node
 	usingAsync            map[int]bool
 	usingStack            int
@@ -140,6 +142,17 @@ func (b *irBuilder) typ(t *checker.Type) int {
 
 	if t == nil {
 		t = b.c.GetAnyType()
+	}
+	if b.typedErrorReference(t) {
+		if id := b.typeIDs[t]; id != 0 {
+			return id
+		}
+		if b.typedErrorType == 0 {
+			b.types = append(b.types, irType{kind: 4, flags: irTypedErrorFlag})
+			b.typedErrorType = len(b.types)
+		}
+		b.typeIDs[t] = b.typedErrorType
+		return b.typedErrorType
 	}
 	recordUnionView := b.recordUnionView(t)
 	if t.Flags()&(checker.TypeFlagsESSymbolLike|checker.TypeFlagsBigIntLike) != 0 {
@@ -350,6 +363,43 @@ func (b *irBuilder) typ(t *checker.Type) int {
 	return id
 }
 
+func (b *irBuilder) typedErrorReference(t *checker.Type) bool {
+	if t == nil {
+		return false
+	}
+	if t.Flags()&checker.TypeFlagsUnion != 0 {
+		parts := t.Types()
+		if len(parts) != 2 {
+			return false
+		}
+		var errorType *checker.Type
+		nullCount := 0
+		for _, part := range parts {
+			if part.Flags()&checker.TypeFlagsNull != 0 {
+				nullCount++
+			} else if errorType == nil {
+				errorType = part
+			} else {
+				return false
+			}
+		}
+		return nullCount == 1 && b.nativeErrorType(errorType)
+	}
+	return b.nativeErrorType(t)
+}
+
+func (b *irBuilder) nativeErrorType(t *checker.Type) bool {
+	if t == nil || t.Symbol() == nil || !errorKind(t.Symbol().Name) {
+		return false
+	}
+	for _, declaration := range t.Symbol().Declarations {
+		if file := ast.GetSourceFileOfNode(declaration); file != nil && strings.HasPrefix(file.FileName(), "bundled:///libs/") {
+			return true
+		}
+	}
+	return false
+}
+
 func (b *irBuilder) typeMayBeCallable(t *checker.Type, seen map[*checker.Type]bool) bool {
 	if t == nil || seen[t] {
 		return false
@@ -405,6 +455,7 @@ func (b *irBuilder) callbackSignature(t *checker.Type) int {
 		return 0
 	}
 	types := make([]int, len(parameters))
+	arrayFamilies := make([]int, len(parameters))
 	for index, parameter := range parameters {
 		if parameter.Flags&ast.SymbolFlagsOptional != 0 {
 			return 0
@@ -413,10 +464,16 @@ func (b *irBuilder) callbackSignature(t *checker.Type) int {
 			return 0
 		}
 		typeID := b.typ(b.c.GetTypeOfSymbol(parameter))
-		if typeID == 0 || b.types[typeID-1].kind > 2 {
+		arrayFamily := ownedArrayParameterHint(b.c.GetTypeOfSymbol(parameter))
+		if arrayFamily != 0 && arrayFamily != 1 {
+			return 0
+		}
+		typedError := typeID != 0 && b.types[typeID-1].kind == 4 && b.types[typeID-1].flags&irTypedErrorFlag != 0
+		if typeID == 0 || b.types[typeID-1].kind > 2 && !typedError && arrayFamily == 0 {
 			return 0
 		}
 		types[index] = typeID
+		arrayFamilies[index] = arrayFamily
 	}
 	result := b.c.GetReturnTypeOfSignature(signature)
 	voidResult := result.Flags()&checker.TypeFlagsVoid != 0
@@ -429,6 +486,9 @@ func (b *irBuilder) callbackSignature(t *checker.Type) int {
 	for _, typeID := range types {
 		keyParts = append(keyParts, strconv.Itoa(typeID))
 	}
+	for _, family := range arrayFamilies {
+		keyParts = append(keyParts, strconv.Itoa(family))
+	}
 	keyParts = append(keyParts, strconv.Itoa(resultType))
 	key := strings.Join(keyParts, ":")
 	if id := b.callbackSignatures[key]; id != 0 {
@@ -438,7 +498,7 @@ func (b *irBuilder) callbackSignature(t *checker.Type) int {
 	id := len(b.types)
 	last := 0
 	for index, parameter := range parameters {
-		b.fields = append(b.fields, irField{name: b.text(ast.SymbolName(parameter)), typ: types[index]})
+		b.fields = append(b.fields, irField{name: b.text(ast.SymbolName(parameter)), typ: types[index], arrayFamily: arrayFamilies[index]})
 		field := len(b.fields)
 		if last == 0 {
 			b.types[id-1].fields = field

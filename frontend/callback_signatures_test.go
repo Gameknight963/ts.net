@@ -19,6 +19,7 @@ interface Visitor {
   rest: (...values: number[]) => number;
   withThis: (this: Context, value: number) => void;
 }
+
 interface OtherVisitor { onValue?: (value: number) => void }
 `, func(b *irBuilder, file *ast.SourceFile) {
 		b.textIDs = map[string]int{}
@@ -74,6 +75,98 @@ interface OtherVisitor { onValue?: (value: number) => void }
 		if readSignature.kind != 10 || readSignature.flags != 0 || readSignature.fields != 0 ||
 			b.types[readSignature.element-1].kind != 0 {
 			t.Errorf("unexpected read signature: %+v", readSignature)
+		}
+	})
+}
+
+func TestShapeFieldsExportTypedReferenceCallbackSignatures(t *testing.T) {
+	withReflectionProgram(t, `
+interface DataHandler {
+  onData?: (error: Error | null, chunk: Uint8Array, final: boolean) => void;
+  onWords?: (chunk: Uint16Array) => void;
+  lookalike?: (chunk: { readonly length: number; readonly [index: number]: number }) => void;
+}
+class CallbackOwner {
+  handler!: (error: Error | null, chunk: Uint8Array, final: boolean) => void;
+  send(error: Error | null, chunk: Uint8Array): void { this.handler(error, chunk, true); }
+}
+`, func(b *irBuilder, file *ast.SourceFile) {
+		b.textIDs = map[string]int{}
+		b.typeIDs = map[*checker.Type]int{}
+		b.primitives = map[int]int{}
+		b.symbolIDs = map[*ast.Symbol]int{}
+
+		id := b.typ(b.c.GetDeclaredTypeOfSymbol(file.Locals["DataHandler"]))
+		fields := map[string]irField{}
+		for field := b.types[id-1].fields; field != 0; field = b.fields[field-1].next {
+			entry := b.fields[field-1]
+			fields[b.texts[entry.name-1]] = entry
+		}
+		signatureID := fields["onData"].callbackSignature
+		if signatureID == 0 {
+			t.Fatal("onData has no exported callback signature")
+		}
+		if fields["lookalike"].callbackSignature != 0 {
+			t.Fatal("a typed-array lookalike received a direct array ABI")
+		}
+		if fields["onWords"].callbackSignature != 0 {
+			t.Fatal("an unsupported typed-array family received a direct callback ABI")
+		}
+		signature := b.types[signatureID-1]
+		if signature.kind != 10 || signature.flags&1 == 0 {
+			t.Fatalf("unexpected onData signature: %+v", signature)
+		}
+		parameters := make([]irField, 0, 3)
+		for field := signature.fields; field != 0; field = b.fields[field-1].next {
+			parameters = append(parameters, b.fields[field-1])
+		}
+		if len(parameters) != 3 {
+			t.Fatalf("onData has %d parameters, want 3", len(parameters))
+		}
+		if b.types[parameters[0].typ-1].kind != 4 || b.types[parameters[0].typ-1].flags&irTypedErrorFlag == 0 {
+			t.Errorf("error | null was not preserved as the typed Error reference")
+		}
+		if parameters[1].arrayFamily != 1 {
+			t.Errorf("Uint8Array callback parameter has family %d, want Uint8", parameters[1].arrayFamily)
+		}
+		if b.types[parameters[2].typ-1].kind != 2 {
+			t.Errorf("final parameter has type kind %d, want boolean", b.types[parameters[2].typ-1].kind)
+		}
+		owner := b.c.GetDeclaredTypeOfSymbol(file.Locals["CallbackOwner"])
+		send := b.c.GetTypeOfPropertyOfType(owner, "send")
+		signatures := b.c.GetSignaturesOfType(send, checker.SignatureKindCall)
+		if len(signatures) != 1 {
+			t.Fatal("CallbackOwner.send has no call signature")
+		}
+		if sendError := b.typ(b.c.GetTypeOfSymbol(signatures[0].Parameters()[0])); b.types[sendError-1].flags&irTypedErrorFlag == 0 {
+			t.Errorf("Error | null method parameter was not preserved as the typed Error reference")
+		}
+		for _, statement := range file.Statements.Nodes {
+			b.lower(statement)
+		}
+		methodError := false
+		methodErrorSymbol := 0
+		for _, node := range b.nodes {
+			if node.kind == 13 && node.name != 0 && b.texts[node.name-1] == "error" {
+				methodError = true
+				methodErrorSymbol = node.symbol
+				if b.types[node.typ-1].flags&irTypedErrorFlag == 0 {
+					t.Errorf("lowered Error | null parameter has type flags %d", b.types[node.typ-1].flags)
+				}
+			}
+		}
+		if !methodError {
+			t.Error("no lowered Error | null method parameter was found")
+		}
+		if methodErrorSymbol != 0 && b.symbols[methodErrorSymbol-1].typ > 0 &&
+			b.types[b.symbols[methodErrorSymbol-1].typ-1].flags&irTypedErrorFlag == 0 {
+			t.Errorf("Error | null parameter symbol has type flags %d", b.types[b.symbols[methodErrorSymbol-1].typ-1].flags)
+		}
+		for _, node := range b.nodes {
+			if node.kind == 3 && node.name != 0 && b.texts[node.name-1] == "error" && node.symbol == methodErrorSymbol &&
+				b.types[node.typ-1].flags&irTypedErrorFlag == 0 {
+				t.Errorf("Error | null parameter read has type flags %d", b.types[node.typ-1].flags)
+			}
 		}
 	})
 }

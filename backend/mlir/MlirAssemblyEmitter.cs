@@ -1379,7 +1379,9 @@ internal static partial class MlirAssemblyEmitter
                             break;
                         }
                         case "builtin.unrealized_conversion_cast":
-                            Arity(1, 1); Expect(op.Operands[0], new(Kind.Null)); Expect(op.Results[0].Id, new(Kind.Value));
+                            Arity(1, 1); Expect(op.Operands[0], new(Kind.Null));
+                            if (Result().Kind is not (Kind.Value or Kind.Error))
+                                throw Unsupported("Unsupported null reference conversion");
                             Load(op.Operands[0]);
                             break;
                         case "poc.string": case "tsnet.string_constant":

@@ -10,7 +10,7 @@ internal sealed partial class MlirFrontend
 
     IEnumerable<string> IgnoredCallbackAbiTypes(Node function) =>
         IgnoredCallbackParameters(function).Select(ParameterType).Concat(
-            captures.IgnoredCallbackParameterTypes.GetValueOrDefault(function.symbol)?.Select(CallbackAbiType) ?? []);
+            captures.IgnoredCallbackParameterTypes.GetValueOrDefault(function.symbol)?.Select(type => CallbackAbiType(type)) ?? []);
 
     string CallbackType(Node function)
     {
@@ -28,18 +28,25 @@ internal sealed partial class MlirFrontend
             throw new MlirTypedRejectionException("Dynamic code is disabled. A delegate field needs a declared callback signature.");
         var parameters = new List<string>();
         for (int field = signature.fields; field != 0; field = get_field(field, compiler).next)
-            parameters.Add(CallbackAbiType(get_field(field, compiler).type));
+            parameters.Add(CallbackAbiType(get_field(field, compiler).type, get_field(field, compiler).arrayFamily));
         string result = (signature.flags & 1) != 0 ? "()" : CallbackAbiType(signature.element);
         return $"!tsnet.clr_delegate<({string.Join(", ", parameters)}) -> {result}>";
     }
 
-    string CallbackAbiType(int type) => get_type(type, compiler).kind switch
+    string CallbackAbiType(int type, OwnedArrayFamily arrayFamily = OwnedArrayFamily.None)
     {
-        TypeKind.Number => "!tsnet.number",
-        TypeKind.Boolean => "!tsnet.optional_boolean",
-        TypeKind.String => "!tsnet.optional_string",
-        _ => throw new MlirTypedRejectionException("Dynamic code is disabled. A delegate field needs scalar arguments and a scalar result.")
-    };
+        if (arrayFamily == OwnedArrayFamily.Uint8) return MlirCapturePlan.Uint8ArrayStorage;
+        if (arrayFamily != OwnedArrayFamily.None)
+            throw new MlirTypedRejectionException("Dynamic code is disabled. A delegate field has an unsupported typed-array parameter.");
+        return get_type(type, compiler) switch
+        {
+            { kind: TypeKind.Number } => "!tsnet.number",
+            { kind: TypeKind.Boolean } => "!tsnet.optional_boolean",
+            { kind: TypeKind.String } => "!tsnet.optional_string",
+            { kind: TypeKind.Any, flags: var flags } when (flags & TypeFlags.TypedError) != 0 => MlirCapturePlan.ErrorStorage,
+            _ => throw new MlirTypedRejectionException("Dynamic code is disabled. A delegate field needs scalar values or supported typed references.")
+        };
+    }
 
     string StaticBindingType(int symbol)
     {
@@ -205,17 +212,33 @@ internal sealed partial class MlirFrontend
             int parameter = signature.fields;
             for (int argument = call.children; argument != 0; argument = N(argument).next)
             {
-                if (parameter == 0 || N(argument).kind == NodeKind.Spread || N(argument).type == 0 ||
-                    N(argument).type != get_field(parameter, C).type)
+                if (parameter == 0 || N(argument).kind == NodeKind.Spread || N(argument).type == 0)
                     throw RejectTyped(call, "A delegate call needs arguments matching its declared signature");
-                string storage = get_type(get_field(parameter, C).type, C).kind switch
+                var signatureParameter = get_field(parameter, C);
+                bool nullError = N(argument).kind == NodeKind.Null &&
+                    get_type(signatureParameter.type, C) is { kind: TypeKind.Any, flags: var flags } &&
+                    (flags & TypeFlags.TypedError) != 0;
+                if (N(argument).type != signatureParameter.type && !nullError)
+                    throw RejectTyped(N(argument), "A delegate call needs arguments matching its declared signature");
+                string storage = owner.CallbackAbiType(signatureParameter.type, signatureParameter.arrayFamily);
+                var value = Expression(argument);
+                if (storage is "!tsnet.number" or "!tsnet.optional_boolean" or "!tsnet.optional_string")
                 {
-                    TypeKind.Number => "f64",
-                    TypeKind.Boolean => "i1",
-                    TypeKind.String => "!tsnet.string",
-                    _ => throw RejectTyped(N(argument), "A delegate argument needs scalar storage")
-                };
-                operands.Add(Pack(Convert(Expression(argument), storage, N(argument))));
+                    string scalar = storage switch
+                    {
+                        "!tsnet.number" => "f64",
+                        "!tsnet.optional_boolean" => "i1",
+                        _ => "!tsnet.string"
+                    };
+                    operands.Add(Pack(Convert(value, scalar, N(argument))));
+                }
+                else
+                {
+                    if (nullError) value = Convert(value, storage, N(argument));
+                    else if (value.Type != storage)
+                        throw RejectTyped(N(argument), "A delegate argument needs its declared typed-reference storage");
+                    operands.Add(value);
+                }
                 parameter = get_field(parameter, C).next;
             }
             if (parameter != 0) throw RejectTyped(call, "A delegate call has the wrong number of arguments");

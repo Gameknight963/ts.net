@@ -41,6 +41,39 @@ internal sealed partial class MlirCapturePlan
 
     readonly record struct ArrayAllocation(string Storage, string Bytes = null, ByteWindow? Window = null, int ArraySource = 0);
 
+    // Callback invocations on structural records are analyzed outside the
+    // class selector. Preserve their exact array-parameter use before array
+    // provenance is closed; the worklist still validates every other use.
+    void PlanTypedCallbackArrayParameters(Compiler c)
+    {
+        var hinted = c.ArrayParameterHints
+            .Where(hint => hint.Value == OwnedArrayFamily.Uint8)
+            .Select(hint => get_node(hint.Key, c).symbol)
+            .Where(symbol => symbol != 0)
+            .ToHashSet();
+        if (hinted.Count == 0) return;
+        for (int id = 1; id <= c.node_store.count(); id++)
+        {
+            var call = get_node(id, c);
+            if (call is not { kind: NodeKind.Call, left: not 0 }) continue;
+            var target = get_node(call.left, c);
+            if (target is not { kind: NodeKind.Property, type: not 0 }) continue;
+            var signature = get_type(target.type, c);
+            if (signature.kind != TypeKind.CallbackSignature) continue;
+            int parameter = signature.fields;
+            for (int argument = call.children; argument != 0; argument = get_node(argument, c).next)
+            {
+                var actual = get_node(argument, c);
+                if (parameter == 0) break;
+                var expected = get_field(parameter, c);
+                if (actual.kind == NodeKind.Name && actual.type == expected.type &&
+                    expected.arrayFamily == OwnedArrayFamily.Uint8 && hinted.Contains(actual.symbol))
+                    Uint8ArrayParameters.Add(actual.symbol);
+                parameter = expected.next;
+            }
+        }
+    }
+
     internal static bool OwnedIntegerStorage(string storage) =>
         storage is Uint8ArrayStorage or Uint16ArrayStorage or Int32ArrayStorage;
 
@@ -321,6 +354,22 @@ internal sealed partial class MlirCapturePlan
         var incoming = MlirPlainClasses.RecordIncomingEdges(c);
         bool TypeAssertion(Node node) => node.kind == NodeKind.Assert &&
             is_text(get_token(node.token, c).text, "as", c);
+        bool TypedCallbackArrayArgument(int callId, int argumentId, string storage)
+        {
+            if (storage != Uint8ArrayStorage ||
+                !TypedCallbackSignatureCalls.TryGetValue(callId, out int signatureType) ||
+                get_type(signatureType, c) is not { kind: TypeKind.CallbackSignature } signature) return false;
+            int parameter = signature.fields;
+            for (int argument = N(callId).children; argument != 0; argument = N(argument).next)
+            {
+                if (argument == argumentId)
+                    return parameter != 0 && get_field(parameter, c).arrayFamily == OwnedArrayFamily.Uint8 &&
+                        N(argument).type == get_field(parameter, c).type;
+                if (parameter == 0) return false;
+                parameter = get_field(parameter, c).next;
+            }
+            return false;
+        }
         bool ByteCodeUnitAssertion(int assertion)
         {
             int outer = assertion;
@@ -618,7 +667,13 @@ internal sealed partial class MlirCapturePlan
         }
         foreach (int id in byteLiterals.Keys) Queue(id, Uint8ArrayStorage);
         foreach (int symbol in Uint8ArrayParameters)
-            if (!BindParameterInFunction(symbol, Uint8ArrayStorage)) return;
+        {
+            int declaration = declarations[symbol].Count() == 1 ? declarations[symbol].Single().Key : 0;
+            int owner = declaration == 0 ? 0 : N(FunctionOwner(declaration)).symbol;
+            bool callbackTarget = TypedCallbackTargets.Contains(owner);
+            bool bound = callbackTarget ? Bind(symbol, Uint8ArrayStorage) : BindParameterInFunction(symbol, Uint8ArrayStorage);
+            if (!bound) return;
+        }
         foreach (var (id, storage) in recordFields) Queue(id, storage);
         foreach (var (initializer, field) in PlainClasses.PayloadArrayInitializers)
         {
@@ -717,6 +772,7 @@ internal sealed partial class MlirCapturePlan
             if (use.children == id && (IsArrayBufferViewTest(use, c) || MlirPlainClasses.IsCertifiedArrayTest(use, c)))
                 continue;
             bool directArgument = use.kind is NodeKind.Call or NodeKind.Construct && use.left != id && calls.Contains(parent);
+            bool typedCallbackArrayArgument = use.kind == NodeKind.Call && TypedCallbackArrayArgument(parent, id, storage);
             bool localAssignment = use.kind == NodeKind.Assign && use.right == id &&
                 N(use.left).kind == NodeKind.Name && PlainAssignment(use, c);
             if (byteRecordReads.Contains(id) && use.kind == NodeKind.Variable && use.left == id &&
@@ -881,6 +937,7 @@ internal sealed partial class MlirCapturePlan
                 LinkArrayValue(storage, id, FunctionOwner(parent));
             }
             else if (use.kind == NodeKind.Array && PlanTupleElement(id)) continue;
+            else if (typedCallbackArrayArgument) continue;
             else if (directArgument)
             {
                 foreach (var site in calls[parent])

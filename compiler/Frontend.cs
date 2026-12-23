@@ -3,7 +3,7 @@ using System.Buffers.Binary;
 namespace Tsnet.Compiler;
 
 using static Tsnet.Compiler.CompilerFunctions;
-internal enum OwnedArrayFamily { Uint8 = 1, Uint16, Int32 }
+internal enum OwnedArrayFamily { None = 0, Uint8 = 1, Uint16, Int32 }
 
 internal sealed class IrReader
 {
@@ -48,7 +48,9 @@ internal static partial class CompilerFunctions
         {
             int kind = r.integer(); int name = r.id(); int fields = r.id(); int element = r.id(); int flags = r.integer();
             if (kind == (int)TypeKind.CallbackSignature && (flags & ~1) != 0 ||
-                kind == (int)TypeKind.Any && (flags & ~(TypeFlags.NullableString | TypeFlags.OptionalString)) != 0 ||
+                kind == (int)TypeKind.Any && (flags & ~(TypeFlags.NullableString | TypeFlags.OptionalString | TypeFlags.TypedError)) != 0 ||
+                kind == (int)TypeKind.Any && (flags & TypeFlags.TypedError) != 0 &&
+                    (flags & (TypeFlags.NullableString | TypeFlags.OptionalString)) != 0 ||
                 kind != (int)TypeKind.CallbackSignature && kind != (int)TypeKind.Any && flags != 0)
                 throw new CompilationException("invalid frontend type flags");
             Type record = new Type { kind = (TypeKind)kind, name = name, id = (int)i - 1, fields = fields,
@@ -63,7 +65,7 @@ internal static partial class CompilerFunctions
             int callbackSignature = r.id();
             bool optional = (flags & 1) != 0;
             int family = flags >> 1;
-            if (family > (int)OwnedArrayFamily.Int32 || family != 0 && !optional)
+            if (family > (int)OwnedArrayFamily.Int32)
                 throw new CompilationException("invalid frontend record field flags");
             if (callbackSignature != 0 &&
                 (callbackSignature > c.type_store.count() || get_type(callbackSignature, c).kind != TypeKind.CallbackSignature))
@@ -71,10 +73,16 @@ internal static partial class CompilerFunctions
             int mayBeCallable = r.id();
             if (mayBeCallable > 1 || callbackSignature != 0 && mayBeCallable == 0)
                 throw new CompilationException("invalid frontend callable field flag");
-            c.HasOptionalArrayFields |= family != 0;
+            c.HasOptionalArrayFields |= optional && family != 0;
             Field record = new Field { name = name, type = type, next = next, optional = optional,
                 arrayFamily = (OwnedArrayFamily)family, callbackSignature = callbackSignature, mayBeCallable = mayBeCallable != 0 };
             c.field_store.add(record);
+        }
+        for (int fieldId = 1; fieldId <= count; fieldId++)
+        {
+            var field = get_field(fieldId, c);
+            if (field.arrayFamily != OwnedArrayFamily.None && !field.optional && !IsCallbackSignatureField(fieldId, c))
+                throw new CompilationException("invalid frontend callback array parameter hint");
         }
         count = r.id();
         for (int i = 0; i < count; i++)
@@ -186,5 +194,23 @@ internal static partial class CompilerFunctions
             previous = binding;
         }
         if (!r.AtEnd) { print("tsnetc: trailing frontend IR data"); exit(1); }
+    }
+
+    static bool SignatureHasArrayFamily(int first, int fieldId, Compiler c)
+    {
+        for (int field = first; field != 0; field = get_field(field, c).next)
+            if (field == fieldId) return true;
+        return false;
+    }
+
+    static bool IsCallbackSignatureField(int fieldId, Compiler c)
+    {
+        for (int typeId = 1; typeId <= c.type_store.count(); typeId++)
+        {
+            var type = get_type(typeId, c);
+            if (type.kind == TypeKind.CallbackSignature && SignatureHasArrayFamily(type.fields, fieldId, c))
+                return true;
+        }
+        return false;
     }
 }

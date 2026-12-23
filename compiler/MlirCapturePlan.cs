@@ -346,6 +346,7 @@ internal sealed partial class MlirCapturePlan
             // closure state. Establish that shape before array provenance so
             // the parameter's closed callers can prove its storage.
             result.PlanReturnedClosures(c, byteCapturesOnly: true);
+            result.PlanTypedCallbackArrayParameters(c);
             result.PlanOwnedIntegerArrays(c, deadClassUse);
             result.PlanDirectModuleArrayFactories(c);
             result.ConfirmTupleViewBranches();

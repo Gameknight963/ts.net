@@ -29,8 +29,10 @@ func (b *irBuilder) preserveDynamicType(n *ast.Node, row *irNode) {
 				row.typ = any
 				return
 			}
-			kind := b.types[b.typ(b.c.GetTypeOfSymbol(symbol))-1].kind
-			if kind == 4 || kind == 5 || row.symbol != 0 && b.symbols[row.symbol-1].typ == any {
+			symbolType := b.typ(b.c.GetTypeOfSymbol(symbol))
+			typ := b.types[symbolType-1]
+			if typ.kind == 4 && typ.flags&irTypedErrorFlag == 0 || typ.kind == 5 ||
+				row.symbol != 0 && b.symbols[row.symbol-1].typ == any {
 				row.typ = any
 			}
 		}

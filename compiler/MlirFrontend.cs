@@ -534,6 +534,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
     bool SupportedType(int type) => get_type(type, compiler).kind is TypeKind.Number or TypeKind.Boolean or TypeKind.String or TypeKind.Void or TypeKind.Any or TypeKind.Unknown or TypeKind.Array or TypeKind.Shape or TypeKind.RegExp or TypeKind.RecordUnion or TypeKind.Null;
     string StorageType(Node node)
     {
+        if (get_type(node.type, compiler) is { kind: TypeKind.Any, flags: var typedFlags } &&
+            (typedFlags & TypeFlags.TypedError) != 0) return ErrorStorage;
         if (get_type(node.type, compiler) is { kind: TypeKind.Any, flags: var typeFlags } &&
             (typeFlags & TypeFlags.OptionalString) != 0) return "!tsnet.optional_string";
         if (captures.StaticRecordBindings.TryGetValue(node.symbol, out var staticRecord))
@@ -1931,6 +1933,10 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         Value StrictEqual(Value left, Value right, Node node)
         {
             if (left.Type == "!tsnet.null" && right.Type == "!tsnet.null") return Boolean(true);
+            if (left.Type == "!tsnet.null" && IsErrorStorage(right.Type))
+                return Not(Call("__tsnet_error_present", "i1", right));
+            if (right.Type == "!tsnet.null" && IsErrorStorage(left.Type))
+                return Not(Call("__tsnet_error_present", "i1", left));
             if (left.Type == "!tsnet.null" && right.Type is not ("!tsnet.value" or PrimitiveValueStorage)) return Boolean(false);
             if (right.Type == "!tsnet.null" && left.Type is not ("!tsnet.value" or PrimitiveValueStorage)) return Boolean(false);
             if (left.Type == StringOrByteViewStorage) return CompareStringOrByteView(left, right, node);
@@ -1961,6 +1967,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             if (value.Type == type) return value;
             if (value.Type == "!tsnet.null" && type == "!tsnet.value")
                 return Instruction($"builtin.unrealized_conversion_cast {value.Name} : !tsnet.null to !tsnet.value", "!tsnet.value");
+            if (value.Type == "!tsnet.null" && IsErrorStorage(type))
+                return Instruction($"builtin.unrealized_conversion_cast {value.Name} : !tsnet.null to {type}", type);
             if (IsListCompletionType(type) && value.Type == CompletionListType(type))
                 return PackListCompletion(value, Boolean(false));
             if (type == ErrorStorage && IsErrorStorage(value.Type)) return AsBaseError(value, node);
@@ -2024,6 +2032,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             if (value.Addition is {} addition)
                 return Merge(addition.IsString, () => Truthy(Concat(addition.Left, addition.Right, addition.Source), node), () => Boolean(false), node);
             if (value.Type == "!tsnet.value") return Instruction($"func.call @__tsnet_truthy({value.Name}) : (!tsnet.value) -> i1", "i1");
+            if (IsErrorStorage(value.Type)) return Call("__tsnet_error_present", "i1", value);
             if (value.Type == "i1") return Present(value with { Defined = null }, value);
             if (value.Type == "!tsnet.string")
             {

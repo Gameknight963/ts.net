@@ -11,7 +11,12 @@ internal struct TextRange
 internal enum TokenKind { End, Name, Number, String, Punctuation }
 
 internal enum TypeKind { Number, String, Boolean, Void, Any, Unknown, Shape, Array, RegExp, RecordUnion, CallbackSignature, Null }
-internal static class TypeFlags { internal const int NullableString = 2; internal const int OptionalString = 4; }
+internal static class TypeFlags
+{
+    internal const int NullableString = 2;
+    internal const int OptionalString = 4;
+    internal const int TypedError = 8;
+}
 
 internal enum NodeKind
 {

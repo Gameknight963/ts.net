@@ -10,6 +10,8 @@ public class TypedError : Exception
 
     public static TypedError Create(string message, bool present) => new(message, present);
 
+    public static bool IsPresent(TypedError error) => error is not null;
+
     public static TypedError CreateObjectToken() => new ObjectToken(false);
 
     public static TypedError CreateBranchStopToken() => new ObjectToken(true);
