@@ -8,12 +8,16 @@ internal sealed partial class MlirFrontend
     IEnumerable<Node> IgnoredCallbackParameters(Node function) =>
         captures.IgnoredCallbackParameters.GetValueOrDefault(function.symbol) ?? [];
 
+    IEnumerable<string> IgnoredCallbackAbiTypes(Node function) =>
+        IgnoredCallbackParameters(function).Select(ParameterType).Concat(
+            captures.IgnoredCallbackParameterTypes.GetValueOrDefault(function.symbol)?.Select(CallbackAbiType) ?? []);
+
     string CallbackType(Node function)
     {
         bool staticMethodValue = captures.PlainClasses.StaticMethodValueMethods.ContainsKey(function.symbol);
         var parameters = staticMethodValue
             ? SourceParameters(function) : Parameters(function);
-        return $"!tsnet.clr_delegate<({string.Join(", ", parameters.Concat(IgnoredCallbackParameters(function)).Select(ParameterType))}) -> " +
+        return $"!tsnet.clr_delegate<({string.Join(", ", parameters.Select(ParameterType).Concat(IgnoredCallbackAbiTypes(function)))}) -> " +
             $"{(captures.VoidCallbackTargets.Contains(function.symbol) ? "()" : AbiType(function))}>";
     }
 

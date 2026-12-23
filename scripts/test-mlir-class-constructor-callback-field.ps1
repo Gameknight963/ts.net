@@ -60,7 +60,30 @@ try {
     if ($strictExitCode -eq 0 -or ($diagnostic -join "`n") -notmatch 'Dynamic code is disabled') {
         throw 'An unguarded call through an uninitialized callback field must retain the compatibility fallback.'
     }
-    Write-Output 'Constructor callback fields: guarded reads and typed writes match Node; unguarded calls reject under --no-dynamic.'
+
+    $sharedSource = Join-Path $repoRoot 'tests/mlir-class-shared-callback-arity.ts'
+    $sharedExpected = @(& node --experimental-strip-types $sharedSource 2>&1 | ForEach-Object { $_.ToString() }) -join "`n"
+    if ($LASTEXITCODE -ne 0) { throw 'Node failed to run the shared callback arity fixture.' }
+    $previousErrorActionPreference = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = 'Continue'
+        $sharedDiagnostic = @(& dotnet $compiler --backend mlir --no-dynamic $sharedSource `
+            (Join-Path $tempRoot 'shared-strict.dll') 2>&1 | ForEach-Object { $_.ToString() })
+        $sharedStrictExitCode = $LASTEXITCODE
+    }
+    finally { $ErrorActionPreference = $previousErrorActionPreference }
+    if ($sharedStrictExitCode -eq 0 -or ($sharedDiagnostic -join "`n") -notmatch 'Dynamic code is disabled') {
+        throw 'A callback target with another direct use must not have its emitted signature widened.'
+    }
+    $sharedAssembly = Join-Path $tempRoot 'shared-default.dll'
+    & dotnet $compiler --backend mlir $sharedSource $sharedAssembly
+    if ($LASTEXITCODE -ne 0) { throw 'The shared callback arity fixture failed in default mode.' }
+    $sharedActual = @(& dotnet exec --runtimeconfig $runtimeConfig $sharedAssembly 2>&1 |
+        ForEach-Object { $_.ToString() }) -join "`n"
+    if ($LASTEXITCODE -ne 0 -or $sharedActual -cne $sharedExpected) {
+        throw "Shared callback arity output differed from Node.`nExpected:`n$sharedExpected`nActual:`n$sharedActual"
+    }
+    Write-Output 'Constructor callback fields: shorter inline callbacks match Node; unguarded calls and shared callback targets reject under --no-dynamic.'
 }
 finally {
     $resolvedTemp = [IO.Path]::GetFullPath($tempRoot)

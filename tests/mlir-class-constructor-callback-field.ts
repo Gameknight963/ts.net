@@ -1,8 +1,4 @@
-type Transform = (value: number) => number;
-
-function double(value: number): number {
-    return value * 2;
-}
+type Transform = (value: number, ignored: number) => number;
 
 class CallbackOwner {
     transform!: Transform;
@@ -14,10 +10,10 @@ class CallbackOwner {
 
     apply(value: number): number {
         if (!this.transform) throw new Error("missing callback");
-        return this.transform(value) + this.bias;
+        return this.transform(value, 99) + this.bias;
     }
 }
 
 const owner = new CallbackOwner(4);
-owner.transform = double;
+owner.transform = (value: number): number => value * 2;
 console.log(owner.apply(3));

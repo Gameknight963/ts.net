@@ -2356,7 +2356,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         .Concat(LocalArrowParameters(f))
                         .Concat(owner.Parameters(f).Select(p => $"%a{p.symbol}: {owner.ParameterType(p)}"))
                         .Concat(RegExpCaptureParameters(f))
-                        .Concat(owner.IgnoredCallbackParameters(f).Select((p, index) => $"%ignored{index}: {owner.ParameterType(p)}"))))
+                        .Concat(owner.IgnoredCallbackAbiTypes(f).Select((type, index) => $"%ignored{index}: {type}"))))
                     .Append(')');
                 if (!IsVoidTypedBody && !owner.voidBodies.Contains(f.symbol)) owner.module.Append(" -> ").Append(owner.AbiType(f));
                 owner.module.AppendLine(" {");

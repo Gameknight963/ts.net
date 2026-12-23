@@ -840,6 +840,7 @@ internal sealed partial class MlirPlainClasses
             var missingCallbackValues = new Dictionary<int, Node>();
             var recordParameters = new HashSet<int>();
             var callbackTargets = new HashSet<int>();
+            var ignoredCallbackParameterTypes = new Dictionary<int, int[]>();
             var voidCallbackTargets = new HashSet<int>();
             var callbackCalls = new Dictionary<int, Node>();
             var callbackSignatureCalls = new Dictionary<int, int>();
@@ -2615,8 +2616,11 @@ internal sealed partial class MlirPlainClasses
                     {
                         if (incoming[writeId] > 1 || property.third != 0 || property.children != 0 ||
                             write.right == 0 || !HasOp(write, "=")) return false;
-                        if (!ClassCallbackTarget(write.right, field.CallbackSignatureType, out var target))
+                        if (!ClassCallbackTarget(write.right, field.CallbackSignatureType, out var target,
+                            out var ignoredParameterTypes))
                             throw new MlirTypedRejectionException("Dynamic code is disabled. A class callback assignment needs a compatible static delegate.");
+                        if (ignoredParameterTypes.Length != 0 && !ignoredCallbackParameterTypes.TryAdd(target.symbol, ignoredParameterTypes))
+                            return false;
                         if (N(write.right).kind == NodeKind.Name)
                         {
                             if (callbackNameValues.TryGetValue(write.right, out var previous) && previous.symbol != target.symbol)
@@ -4275,6 +4279,8 @@ internal sealed partial class MlirPlainClasses
                 captures.TypedCallbackTargets.Add(target);
                 if (captures.RootFunctions.ContainsKey(target)) captures.Captured.Remove(target);
             }
+            foreach (var (target, types) in ignoredCallbackParameterTypes)
+                captures.IgnoredCallbackParameterTypes.Add(target, types);
             foreach (var (syntax, target) in callbackNameValues)
                 if (!captures.NamedRecordCallbacks.TryAdd(syntax, target) &&
                     captures.NamedRecordCallbacks[syntax].symbol != target.symbol)
@@ -4414,9 +4420,10 @@ internal sealed partial class MlirPlainClasses
             return parameter == 0;
         }
 
-        bool ClassCallbackTarget(int syntax, int signatureType, out Node target)
+        bool ClassCallbackTarget(int syntax, int signatureType, out Node target, out int[] ignoredParameterTypes)
         {
             target = default;
+            ignoredParameterTypes = [];
             bool named = N(syntax) is { kind: NodeKind.Name, symbol: not 0 } reference &&
                 captures.RootFunctions.TryGetValue(reference.symbol, out _);
             if (named) target = captures.RootFunctions[N(syntax).symbol];
@@ -4427,6 +4434,8 @@ internal sealed partial class MlirPlainClasses
                 captures.WrittenFunctions.Contains(target.symbol) || named && functionValues.Contains(target.symbol) ||
                 captures.TypedClosures.ContainsKey(target.symbol) || captures.LoopClosureSnapshots.ContainsKey(target.symbol) ||
                 captures.VisitorStateCallbacks.Contains(target.symbol) ||
+                captures.IgnoredCallbackParameters.ContainsKey(target.symbol) ||
+                captures.IgnoredCallbackParameterTypes.ContainsKey(target.symbol) ||
                 get_type(signatureType, c) is not { kind: TypeKind.CallbackSignature } signature) return false;
             var parameters = List(target.children).ToArray();
             int expected = signature.fields;
@@ -4439,7 +4448,23 @@ internal sealed partial class MlirPlainClasses
                     return false;
                 expected = get_field(expected, c).next;
             }
-            if (expected != 0 || target.type == 0) return false;
+            if (expected != 0)
+            {
+                if (parameters.Any(parameter => !OrdinaryForwardingParameter(N(parameter))) || named ||
+                    N(syntax) is not { kind: NodeKind.FunctionValue, symbol: var valueSymbol } ||
+                    valueSymbol != target.symbol || functionValues[target.symbol].Count() != 1 ||
+                    functionValues[target.symbol].Single() != syntax || names[target.symbol].Any() || incoming[syntax] != 1)
+                    return false;
+                var ignoredTypes = new List<int>();
+                for (; expected != 0; expected = get_field(expected, c).next)
+                {
+                    int type = get_field(expected, c).type;
+                    if (get_type(type, c).kind is not (TypeKind.Number or TypeKind.Boolean or TypeKind.String)) return false;
+                    ignoredTypes.Add(type);
+                }
+                ignoredParameterTypes = ignoredTypes.ToArray();
+            }
+            if (target.type == 0) return false;
             TypeKind declaredResult = (signature.flags & 1) != 0 ? TypeKind.Void : get_type(signature.element, c).kind;
             if (get_type(target.type, c).kind != declaredResult) return false;
             var pending = new Stack<int>();
