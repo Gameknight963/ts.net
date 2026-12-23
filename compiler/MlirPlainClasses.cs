@@ -842,6 +842,8 @@ internal sealed partial class MlirPlainClasses
             var callbackTargets = new HashSet<int>();
             var voidCallbackTargets = new HashSet<int>();
             var callbackCalls = new Dictionary<int, Node>();
+            var callbackSignatureCalls = new Dictionary<int, int>();
+            var callbackNameValues = new Dictionary<int, Node>();
             var fixedCallbackCalls = new Dictionary<int, Node>();
             var fixedCallbackFields = new Dictionary<int, Node>();
             var arrayCallbackFields = new Dictionary<int, Node[]>();
@@ -1034,6 +1036,15 @@ internal sealed partial class MlirPlainClasses
                             return unusedMethods.Contains(owner) || unusedMethodBodies.Contains(owner);
                         }))
                         continue;
+                    int declaredField = declaredInstanceType == 0 ? 0 : CompilerFunctions.field(declaredInstanceType, field.name, c);
+                    int callbackSignature = declaredField == 0 ? 0 : get_field(declaredField, c).callbackSignature;
+                    if (callbackSignature != 0 && klass.right == 0 && !beforeRegExp && !ownedArrayLayoutsOnly &&
+                        get_field(declaredField, c).optional == false)
+                    {
+                        if (!IsFieldName(field.name) || !fields.TryAdd(field.name,
+                            new(field.name, 0, "!tsnet.clr_delegate") { CallbackSignatureType = callbackSignature })) return;
+                        continue;
+                    }
                     if (!IsFieldName(field.name) || !fields.TryAdd(field.name, new(field.name, field.right, null))) return;
                     uninitializedFields.Add(field.name);
                     continue;
@@ -2579,6 +2590,37 @@ internal sealed partial class MlirPlainClasses
                         optionalCallbackInvocations.Add(writeId, (field.Name, CallbackReceiver(receiver)));
                     return valid;
                 }
+                if (field.CallbackSignatureType != 0)
+                {
+                    if (write.kind == NodeKind.Assign && write.left == propertyId)
+                    {
+                        if (incoming[writeId] > 1 || property.third != 0 || property.children != 0 ||
+                            write.right == 0 || !HasOp(write, "=")) return false;
+                        if (!ClassCallbackTarget(write.right, field.CallbackSignatureType, out var target))
+                            throw new MlirTypedRejectionException("Dynamic code is disabled. A class callback assignment needs a compatible static delegate.");
+                        if (N(write.right).kind == NodeKind.Name)
+                        {
+                            if (callbackNameValues.TryGetValue(write.right, out var previous) && previous.symbol != target.symbol)
+                                return false;
+                            callbackNameValues.TryAdd(write.right, target);
+                        }
+                        callbackTargets.Add(target.symbol);
+                        if ((get_type(field.CallbackSignatureType, c).flags & 1) != 0)
+                            voidCallbackTargets.Add(target.symbol);
+                        return writes.TryAdd(writeId, field);
+                    }
+                    if (IsCallbackPresenceUse(propertyId, write)) return reads.TryAdd(propertyId, field);
+                    if (property is not { third: 0, children: 0 } ||
+                        write is not { kind: NodeKind.Call, right: 0, third: 0, fourth: 0 } ||
+                        write.left != propertyId || incoming[writeId] > 1 ||
+                        !CallbackSignatureMatchesCall(writeId, field.CallbackSignatureType) ||
+                        ((get_type(field.CallbackSignatureType, c).flags & 1) != 0 &&
+                            !IsDiscardedExpression(writeId, c, captures, incoming)) ||
+                        !callbackSignatureCalls.TryAdd(writeId, field.CallbackSignatureType) ||
+                        !reads.TryAdd(propertyId, field)) return false;
+                    optionalCallbackInvocations.TryAdd(writeId, (field.Name, CallbackReceiver(receiver)));
+                    return true;
+                }
                 if (ExternalRecord(field) && linked.ExternalConstructorRecordStores.Contains(writeId) &&
                     write.kind == NodeKind.Assign && write.left == propertyId && write.right != 0 && field.Nested != null)
                     return writes.TryAdd(writeId, field);
@@ -3427,7 +3469,7 @@ internal sealed partial class MlirPlainClasses
                     var value = N(test);
                     if (value is { kind: NodeKind.Unary, left: not 0 } && HasOp(value, "!")) return !Presence(value.left);
                     return value.kind == NodeKind.Property && reads.TryGetValue(test, out var field) &&
-                        field.Name == name && field.CallbackSignature.symbol != 0 &&
+                        field.Name == name && (field.CallbackSignature.symbol != 0 || field.CallbackSignatureType != 0) &&
                         CallbackReceiver(value.left) == receiver ? true : null;
                 }
             }
@@ -4209,9 +4251,19 @@ internal sealed partial class MlirPlainClasses
             foreach (var (literal, storage) in ordinaryArrayLiterals)
                 if (storage == MlirCapturePlan.NumericArrayStorage) captures.NumericArrayLiterals.Add(literal);
                 else captures.StringArrayLiterals.Add(literal);
-            captures.TypedCallbackTargets.UnionWith(callbackTargets);
+            foreach (int target in callbackTargets)
+            {
+                captures.TypedCallbackTargets.Add(target);
+                if (captures.RootFunctions.ContainsKey(target)) captures.Captured.Remove(target);
+            }
+            foreach (var (syntax, target) in callbackNameValues)
+                if (!captures.NamedRecordCallbacks.TryAdd(syntax, target) &&
+                    captures.NamedRecordCallbacks[syntax].symbol != target.symbol)
+                    throw new MlirTypedRejectionException("Dynamic code is disabled. A class callback value has conflicting targets.");
             captures.VoidCallbackTargets.UnionWith(voidCallbackTargets);
             foreach (var (callbackCall, signature) in callbackCalls) captures.TypedCallbackCalls.Add(callbackCall, signature);
+            foreach (var (callbackCall, signature) in callbackSignatureCalls)
+                captures.TypedCallbackSignatureCalls.Add(callbackCall, signature);
             foreach (var (callbackCall, target) in fixedCallbackCalls) FixedCallbackCalls.Add(callbackCall, target);
             foreach (var (symbol, storage) in arrayReplacementParameters)
                 if (!ArrayReplacementParameters.TryAdd(symbol, storage) && ArrayReplacementParameters[symbol] != storage)
@@ -4327,6 +4379,67 @@ internal sealed partial class MlirPlainClasses
             var receiver = N(id);
             if (receiver.kind == NodeKind.ResolveThis && !receiver.constant) receiver = N(receiver.left);
             return receiver.kind == NodeKind.Name ? receiver.symbol : 0;
+        }
+
+        bool CallbackSignatureMatchesCall(int callId, int signatureType)
+        {
+            if (N(callId) is not { kind: NodeKind.Call, right: 0, third: 0, fourth: 0 } call ||
+                get_type(signatureType, c) is not { kind: TypeKind.CallbackSignature } signature) return false;
+            int parameter = signature.fields;
+            for (int argument = call.children; argument != 0; argument = N(argument).next)
+            {
+                if (parameter == 0 || N(argument).kind == NodeKind.Spread || N(argument).type == 0 ||
+                    N(argument).type != get_field(parameter, c).type) return false;
+                parameter = get_field(parameter, c).next;
+            }
+            return parameter == 0;
+        }
+
+        bool ClassCallbackTarget(int syntax, int signatureType, out Node target)
+        {
+            target = default;
+            bool named = N(syntax) is { kind: NodeKind.Name, symbol: not 0 } reference &&
+                captures.RootFunctions.TryGetValue(reference.symbol, out _);
+            if (named) target = captures.RootFunctions[N(syntax).symbol];
+            else target = InlineCallback(syntax, c, names, functionValues, incoming);
+            if (target.symbol == 0 ||
+                target is not { left: not 0, right: 0, fourth: 0, internal_continuation: false } ||
+                target.third != 0 && !Marker(target.third, "function prototype") ||
+                captures.WrittenFunctions.Contains(target.symbol) || named && functionValues.Contains(target.symbol) ||
+                captures.TypedClosures.ContainsKey(target.symbol) || captures.LoopClosureSnapshots.ContainsKey(target.symbol) ||
+                captures.VisitorStateCallbacks.Contains(target.symbol) ||
+                get_type(signatureType, c) is not { kind: TypeKind.CallbackSignature } signature) return false;
+            var parameters = List(target.children).ToArray();
+            int expected = signature.fields;
+            if (parameters.Length > 16) return false;
+            foreach (int parameter in parameters)
+            {
+                var formal = N(parameter);
+                if (expected == 0 || formal.type == 0 || formal.constant ||
+                    get_type(formal.type, c).kind != get_type(get_field(expected, c).type, c).kind)
+                    return false;
+                expected = get_field(expected, c).next;
+            }
+            if (expected != 0 || target.type == 0) return false;
+            TypeKind declaredResult = (signature.flags & 1) != 0 ? TypeKind.Void : get_type(signature.element, c).kind;
+            if (get_type(target.type, c).kind != declaredResult) return false;
+            var pending = new Stack<int>();
+            var seen = new HashSet<int>();
+            pending.Push(target.left);
+            while (pending.TryPop(out int id))
+            {
+                if (id == 0 || !seen.Add(id)) continue;
+                var node = N(id);
+                if (node.kind is NodeKind.ResolveThis or NodeKind.SuperBase or NodeKind.SuperCall or
+                    NodeKind.Arguments or NodeKind.FunctionValue or NodeKind.Function or NodeKind.ClassValue) return false;
+                pending.Push(node.left);
+                pending.Push(node.right);
+                pending.Push(node.third);
+                pending.Push(node.fourth);
+                for (int child = node.children; child != 0 && child != node.fourth; child = N(child).next)
+                    pending.Push(child);
+            }
+            return true;
         }
 
         bool IsCallbackPresenceUse(int id, Node parent) => parent.left == id &&

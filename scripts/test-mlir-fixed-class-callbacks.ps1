@@ -12,10 +12,14 @@ try {
     $compiler = Join-Path $root 'compiler/bin/Release/net10.0/tsnetc.dll'
     $config = Join-Path $root 'compiler/bin/Release/net10.0/tsnetc.runtimeconfig.json'
     foreach ($name in @('mlir-typed-fixed-class-callback', 'mlir-typed-multiple-class-callbacks',
-        'mlir-typed-class-callback-local-capture', 'mlir-typed-class-callback-receiver')) {
+        'mlir-typed-class-delegate-field',
+        'mlir-typed-class-callback-local-capture', 'mlir-typed-class-callback-receiver',
+        'mlir-class-delegate-field-capture', 'mlir-class-delegate-field-unchecked')) {
         $source = "tests/$name.ts"
         $directory = Join-Path $scratch $name
         [IO.Directory]::CreateDirectory($directory) | Out-Null
+        [IO.Directory]::CreateDirectory((Join-Path $directory 'node')) | Out-Null
+        Set-Content -LiteralPath (Join-Path $directory 'node/package.json') -Value '{"type":"commonjs"}' -NoNewline
         Copy-Item 'compiler/bin/Release/net10.0/Tsnet.Runtime.dll' $directory
         tsc.cmd $source --strict --target ES2022 --module commonjs --outDir "$directory/node"
         if ($LASTEXITCODE) { throw "TypeScript check failed: $name" }
@@ -29,18 +33,24 @@ try {
         $ErrorActionPreference = 'Continue'
         dotnet $compiler --no-dynamic --emit-mlir "$directory/typed.mlir" $source "$directory/typed.dll" 2> "$directory/rejection.txt"
         $ErrorActionPreference = 'Stop'
-        if ($name -in @('mlir-typed-class-callback-local-capture', 'mlir-typed-class-callback-receiver')) {
+        if ($name -in @('mlir-typed-class-callback-local-capture', 'mlir-typed-class-callback-receiver',
+            'mlir-class-delegate-field-unchecked')) {
             if (-not $LASTEXITCODE) { throw "An unsupported callback was accepted: $name" }
             continue
         }
-        if ($LASTEXITCODE) { throw "A typed callback was rejected: $name" }
+        if ($LASTEXITCODE) {
+            $reason = [IO.File]::ReadAllText("$directory/rejection.txt").Trim()
+            throw "A typed callback was rejected: $name. $reason"
+        }
         $ir = [IO.File]::ReadAllText("$directory/typed.mlir")
         if ($ir -cne [IO.File]::ReadAllText("$directory/default.mlir")) {
             throw "Callback modes emitted different IR: $name"
         }
         $direct = $ir.Contains('func.call @function__')
         $delegate = $ir.Contains('"tsnet.clr_delegate_call"')
-        if ($name -eq 'mlir-typed-fixed-class-callback') {
+        if ($name -eq 'mlir-typed-class-delegate-field') {
+            if (-not $delegate) { throw 'A mutable callback field did not use typed delegate dispatch' }
+        } elseif ($name -eq 'mlir-typed-fixed-class-callback') {
             if (-not $direct -or $delegate) { throw 'A fixed callback did not use a direct call' }
         } elseif ($direct -or -not $delegate) {
             throw 'Multiple callback targets lost delegate dispatch'

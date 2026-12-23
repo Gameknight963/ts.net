@@ -1,5 +1,6 @@
 namespace Tsnet.Compiler;
 
+using Tsnet.Mlir;
 using static CompilerFunctions;
 
 internal sealed partial class MlirFrontend
@@ -15,6 +16,26 @@ internal sealed partial class MlirFrontend
         return $"!tsnet.clr_delegate<({string.Join(", ", parameters.Concat(IgnoredCallbackParameters(function)).Select(ParameterType))}) -> " +
             $"{(captures.VoidCallbackTargets.Contains(function.symbol) ? "()" : AbiType(function))}>";
     }
+
+    string CallbackType(int signatureType)
+    {
+        var signature = get_type(signatureType, compiler);
+        if (signature.kind != TypeKind.CallbackSignature)
+            throw new MlirTypedRejectionException("Dynamic code is disabled. A delegate field needs a declared callback signature.");
+        var parameters = new List<string>();
+        for (int field = signature.fields; field != 0; field = get_field(field, compiler).next)
+            parameters.Add(CallbackAbiType(get_field(field, compiler).type));
+        string result = (signature.flags & 1) != 0 ? "()" : CallbackAbiType(signature.element);
+        return $"!tsnet.clr_delegate<({string.Join(", ", parameters)}) -> {result}>";
+    }
+
+    string CallbackAbiType(int type) => get_type(type, compiler).kind switch
+    {
+        TypeKind.Number => "!tsnet.number",
+        TypeKind.Boolean => "!tsnet.optional_boolean",
+        TypeKind.String => "!tsnet.optional_string",
+        _ => throw new MlirTypedRejectionException("Dynamic code is disabled. A delegate field needs scalar arguments and a scalar result.")
+    };
 
     string StaticBindingType(int symbol)
     {
@@ -166,5 +187,44 @@ internal sealed partial class MlirFrontend
 
             Value VoidResult() => compared ? Boolean(false) with { Defined = Boolean(false).Name } : new("", "void");
         }
+
+        Value InvokeTypedCallback(Node call, int signatureType)
+        {
+            var signature = get_type(signatureType, C);
+            if (signature.kind != TypeKind.CallbackSignature)
+                throw RejectTyped(call, "A delegate call needs a declared callback signature");
+            var callback = Expression(call.left);
+            string expected = owner.CallbackType(signatureType);
+            if (callback.Type != expected)
+                throw RejectTyped(call, "A delegate field has a different callback signature");
+            var operands = new List<Value> { callback };
+            int parameter = signature.fields;
+            for (int argument = call.children; argument != 0; argument = N(argument).next)
+            {
+                if (parameter == 0 || N(argument).kind == NodeKind.Spread || N(argument).type == 0 ||
+                    N(argument).type != get_field(parameter, C).type)
+                    throw RejectTyped(call, "A delegate call needs arguments matching its declared signature");
+                string storage = get_type(get_field(parameter, C).type, C).kind switch
+                {
+                    TypeKind.Number => "f64",
+                    TypeKind.Boolean => "i1",
+                    TypeKind.String => "!tsnet.string",
+                    _ => throw RejectTyped(N(argument), "A delegate argument needs scalar storage")
+                };
+                operands.Add(Pack(Convert(Expression(argument), storage, N(argument))));
+                parameter = get_field(parameter, C).next;
+            }
+            if (parameter != 0) throw RejectTyped(call, "A delegate call has the wrong number of arguments");
+            string result = (signature.flags & 1) != 0 ? "()" : owner.CallbackAbiType(signature.element);
+            string operation = $"\"tsnet.clr_delegate_call\"({string.Join(", ", operands.Select(value => value.Name))}) : " +
+                $"({string.Join(", ", operands.Select(value => value.Type))}) -> {result}";
+            if (result == "()")
+            {
+                Operation(operation);
+                return new("", "void");
+            }
+            return Unpack(Instruction(operation, result));
+        }
+
     }
 }

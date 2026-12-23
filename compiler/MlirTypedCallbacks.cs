@@ -9,6 +9,7 @@ internal sealed partial class MlirCapturePlan
     internal readonly HashSet<int> VoidCallbackTargets = [];
     internal readonly Dictionary<int, Node> TypedCallbackBindings = [];
     internal readonly Dictionary<int, Node> TypedCallbackCalls = [];
+    internal readonly Dictionary<int, int> TypedCallbackSignatureCalls = [];
     internal readonly Dictionary<int, (Node Signature, int Read, int Arguments)> TypedOptionalCallbackCalls = [];
     internal readonly HashSet<int> DirectCallbackCalls = [];
     internal readonly Dictionary<int, int> CallbackReceiverBindings = [];

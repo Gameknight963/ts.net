@@ -33,6 +33,7 @@ internal sealed partial class MlirFrontend
         field.StoredClosure != 0 ? PlainClassType(captures.PlainClasses.ClosureMethods[field.StoredClosure].Layout) :
         field.RecordSnapshot != 0 ? PlainClassType(captures.PlainClasses.LocalInstances[field.RecordSnapshot]) :
         field.CallbackSignature.symbol != 0 ? CallbackType(field.CallbackSignature) :
+        field.CallbackSignatureType != 0 ? CallbackType(field.CallbackSignatureType) :
         field.RowLayout != null ? field.Storage switch
         {
             NumericRecordMap => NumericRecordMapType(PlainClassType(field.RowLayout, list: true)),
@@ -390,6 +391,7 @@ internal sealed partial class MlirFrontend
             foreach (var field in plan.Fields)
                 if (field.Nested != null || !plan.Assignments.Any(assignment => assignment.Field == field.Name))
                 {
+                    if (field.Initializer == 0 && field.CallbackSignatureType != 0) continue;
                     if (MlirCapturePlan.IsExplicitUndefined(field.Initializer, C))
                     {
                         // Null nullable numbers and booleans already represent undefined.
