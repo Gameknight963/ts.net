@@ -1824,7 +1824,17 @@ internal sealed partial class MlirPlainClasses
             results.Add(symbol, result);
             directRecordResults.Add(result);
             foreach (int expression in expressions) returned.Add((result, expression));
-            foreach (int call in sites.Calls) resultCalls.Add(call, result);
+            foreach (int call in sites.Calls)
+            {
+                resultCalls.Add(call, result);
+                int parent = captures.Parents.at(call);
+                if (parent != 0 && N(parent) is { kind: NodeKind.Destructure, constant: true, left: var source } &&
+                    source == call)
+                {
+                    result.Patterns.Add(parent);
+                    consumed.Add(call);
+                }
+            }
         }
 
         var callbacks = FindCallbacks(c, captures, names, functionValues, incoming, flatModule, directCalls);
