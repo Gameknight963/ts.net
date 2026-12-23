@@ -35,6 +35,7 @@ internal sealed partial class MlirPlainClasses
     {
         Node N(int id) => get_node(id, c);
         int Parent(int id) => captures.Parents.at(id);
+        bool IsName(int id, int symbol) => id != 0 && N(id) is { kind: NodeKind.Name } name && name.symbol == symbol;
         IEnumerable<int> List(int first)
         {
             for (int id = first; id != 0; id = N(id).next) yield return id;
@@ -166,6 +167,41 @@ internal sealed partial class MlirPlainClasses
             }
             return List(parameter).All(id => N(id).left != 0 || N(id).constant);
         }
+
+        bool ConstructorFieldStore(int assignment, int value)
+        {
+            if (N(assignment) is not { kind: NodeKind.Assign, left: not 0, right: var source } store ||
+                source != value || !MlirCapturePlan.PlainAssignment(store, c) || incoming[assignment] != 1 ||
+                N(Parent(assignment)) is not { kind: NodeKind.Expression, left: var expression } ||
+                expression != assignment) return false;
+            int owner = Owner(assignment);
+            if (owner == 0 || N(owner) is not { kind: NodeKind.Function, left: not 0, fourth: not 0 } constructor ||
+                N(constructor.left) is not { kind: NodeKind.Block } body || Parent(Parent(assignment)) != constructor.left)
+                return false;
+            int thisSymbol = N(constructor.fourth).symbol;
+            var field = N(store.left);
+            if (field is not { kind: NodeKind.Property, name: not 0, left: not 0, right: 0, third: 0,
+                    fourth: 0, children: 0 } ||
+                N(field.left) is not { kind: NodeKind.ResolveThis, constant: false, left: not 0 } receiver ||
+                !IsName(receiver.left, thisSymbol)) return false;
+            bool isClassConstructor = nodes.Any(id => N(id) is { kind: NodeKind.ClassValue, right: not 0 } klass &&
+                scalar_field_function(klass.right, c) == owner);
+            if (!isClassConstructor) return false;
+            var writes = nodes.Where(id => Owner(id) == owner && N(id) is { kind: NodeKind.Assign, left: not 0 } write &&
+                N(write.left) is { kind: NodeKind.Property, name: var name, left: not 0 } target && name == field.name &&
+                N(target.left) is { kind: NodeKind.ResolveThis, left: not 0 } self && IsName(self.left, thisSymbol));
+            return writes.Count() == 1 && writes.Single() == assignment;
+        }
+
+        bool WithinFunction(int id, int function)
+        {
+            for (int current = id; current != 0; current = Parent(current))
+                if (current == function) return true;
+            return false;
+        }
+
+        bool UsesThisOrArguments(int function) => nodes.Any(id => WithinFunction(id, function) &&
+            N(id).kind is NodeKind.ResolveThis or NodeKind.Arguments);
 
         foreach (var (factory, directCalls, statements) in candidates) Select(factory, directCalls, statements);
 
@@ -450,6 +486,7 @@ internal sealed partial class MlirPlainClasses
             var comparisons = new HashSet<int>();
             var exposedReads = new Dictionary<int, Field>();
             bool storedInClassField = false;
+            bool storedInConstructorField = false;
             while (uses.TryDequeue(out int use))
             {
                 if (!values.Add(use)) return;
@@ -459,6 +496,12 @@ internal sealed partial class MlirPlainClasses
                 if (consumer.kind == NodeKind.ClassField && consumer.right == use)
                 {
                     storedInClassField = true;
+                    continue;
+                }
+                if (consumer.kind == NodeKind.Assign && consumer.right == use && ConstructorFieldStore(parent, use))
+                {
+                    storedInClassField = true;
+                    storedInConstructorField = true;
                     continue;
                 }
                 if (consumer.kind == NodeKind.Binary && (consumer.left == use || consumer.right == use) &&
@@ -514,7 +557,8 @@ internal sealed partial class MlirPlainClasses
             bool callsMethods = calls.Count != 0 || conditionalCalls.Count != 0;
             if (!callsMethods && !storedInClassField && (exposedReads.Count == 0 ||
                     methodIds.Any(nestedFunctions.Contains)) ||
-                comparisons.Any(id => !values.Contains(N(id).left) || !values.Contains(N(id).right))) return;
+                comparisons.Any(id => !values.Contains(N(id).left) || !values.Contains(N(id).right)) ||
+                storedInConstructorField && methods.Values.Any(method => UsesThisOrArguments(FunctionId(method)))) return;
 
             var live = storedInClassField ? new HashSet<int>(methodIds) : new HashSet<int>(calls.Values.Select(MethodId));
             foreach (var choice in conditionalCalls.Values)

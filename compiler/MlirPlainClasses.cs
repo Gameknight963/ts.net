@@ -516,6 +516,9 @@ internal sealed partial class MlirPlainClasses
         var linkedOptions = linked.Options.ToLookup(option => option.Key.Owner, option => option.Value);
         bool HasClassDefault(Node parameter) => linked.Defaults.ContainsKey(parameter.symbol) ||
             captures.StringDefaultParameters.Contains(parameter.symbol);
+        int ClosureFactorySymbol(int symbol) => captures.ModuleArrows.TryGetValue(symbol, out var arrow)
+            ? arrow.Function.symbol
+            : captures.ModuleFunctionAliases.TryGetValue(symbol, out var alias) ? alias.symbol : symbol;
 
         void SelectMethodStringDefaults(LinkedClassPlan plan)
         {
@@ -1044,7 +1047,7 @@ internal sealed partial class MlirPlainClasses
                 }
                 if (!beforeRegExp && !ownedArrayLayoutsOnly && !hasEval && initializer.kind == NodeKind.Call &&
                     initializer.left != 0 && N(initializer.left) is { kind: NodeKind.Name } closureFactory &&
-                    RecordResults.TryGetValue(closureFactory.symbol, out var closureRecord) &&
+                    RecordResults.TryGetValue(ClosureFactorySymbol(closureFactory.symbol), out var closureRecord) &&
                     closureRecord.Any(member => member.MethodSymbol != 0) && incoming[field.right] == 1 &&
                     Parent(field.right) == fieldId)
                 {
@@ -1264,6 +1267,7 @@ internal sealed partial class MlirPlainClasses
                                 if (nested == null) return;
                                 fields[name] = field with { Nested = nested };
                                 constructorRecordFields.Add(name, write);
+                                uninitializedFields.Remove(name);
                                 continue;
                             }
                         }
@@ -1402,6 +1406,17 @@ internal sealed partial class MlirPlainClasses
                     foreach (int write in ConstructorFieldWrites(name))
                     {
                         var assignment = N(write);
+                        if (assignment.right != 0 && N(assignment.right) is { kind: NodeKind.Call, left: not 0 } closureCall &&
+                            N(closureCall.left) is { kind: NodeKind.Name } closureFactory &&
+                            baseDefinition == null && klass.third == 0 &&
+                            RecordResults.TryGetValue(ClosureFactorySymbol(closureFactory.symbol), out var closureLayout) &&
+                            closureLayout.Any(member => member.MethodSymbol != 0) &&
+                            closureLayout.Where(member => member.MethodSymbol != 0).All(member =>
+                                ClosedClosureObjectMethods.Contains(member.MethodSymbol)))
+                        {
+                            if (closureCall.type == declaredType)
+                                return (closureLayout, write);
+                        }
                         if (N(assignment.right).kind == NodeKind.Object)
                             return (ConstructorPayloadLayout(assignment.right, declaredType, name), write);
                         if (N(assignment.right) is { kind: NodeKind.Name } recordParameter &&
@@ -2516,6 +2531,10 @@ internal sealed partial class MlirPlainClasses
                 }
                 if (field.Nested?.Any(member => member.MethodSymbol != 0) == true)
                 {
+                    if (write is { kind: NodeKind.Assign } store && store.left == propertyId &&
+                        constructorRecordFields.TryGetValue(field.Name, out int constructorStore) &&
+                        constructorStore == writeId)
+                        return writes.TryAdd(writeId, field);
                     if (write is not { kind: NodeKind.Property, right: 0, third: 0, fourth: 0, children: 0 } method ||
                         method.left != propertyId || Parent(writeId) == 0 ||
                         N(Parent(writeId)) is not { kind: NodeKind.Call } invocation || invocation.left != writeId ||
