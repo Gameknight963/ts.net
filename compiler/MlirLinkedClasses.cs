@@ -563,8 +563,22 @@ internal sealed partial class MlirPlainClasses
             else continue;
             if (!declaredFields.TryGetValue((target, destination.name), out var field) ||
                 field.right != 0 && !MlirCapturePlan.IsExplicitUndefined(field.right, c) ||
-                InheritedObjectProperty(destination.name, c) ||
-                plan.Fields.ContainsKey((target, destination.name))) continue;
+                InheritedObjectProperty(destination.name, c)) continue;
+            int assignedClass = ConstructedClass(N(assignment.right));
+            if (owner != 0 && assignedClass != 0)
+            {
+                // A constructor can initialize a field on a child class held
+                // by one of its own proven class fields. Keep this restricted
+                // to the known child and a concrete class construction; the
+                // later class audit still checks every use and write.
+                if (!AddField(target, destination.name, assignedClass)) return new();
+                plan.Classes.Add(owner);
+                plan.Classes.Add(target);
+                plan.Classes.Add(assignedClass);
+                if (!plan.Writes.TryAdd(id, plan.Fields[(target, destination.name)])) return new();
+                continue;
+            }
+            if (plan.Fields.ContainsKey((target, destination.name))) continue;
             if (proposeRegexStores)
             {
                 plan.ExternalRecordCandidates.Add(id, new(target, destination.name));
