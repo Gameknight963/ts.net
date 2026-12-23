@@ -154,6 +154,7 @@ internal sealed partial class MlirPlainClasses
         (field.RawStringArraySlot?.Selected == true) == (other.RawStringArraySlot?.Selected == true) &&
         field.MethodSymbol == other.MethodSymbol &&
         field.CallbackSignatureType == other.CallbackSignatureType &&
+        field.CallbackSignature.type == other.CallbackSignature.type &&
         (field.CallbackSignatureType != 0 || field.CallbackSignature.symbol == other.CallbackSignature.symbol) &&
         field.StoredClosure == other.StoredClosure && field.ArraySlot == other.ArraySlot &&
         field.RecordSnapshot == other.RecordSnapshot && field.OwnKeyFlag == other.OwnKeyFlag &&

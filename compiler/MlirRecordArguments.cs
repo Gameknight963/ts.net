@@ -1413,6 +1413,10 @@ internal sealed partial class MlirPlainClasses
                 { CallbackSignatureType = signatureType };
         }
 
+        bool CallbackReturnsVoid(Node target) => get_type(target.type, c).kind == TypeKind.Void ||
+            get_type(target.type, c).kind == TypeKind.Any &&
+            !MlirPlainClasses.ValueReturningFunctions(c, captures).Contains(get_symbol(target.symbol, c).function);
+
         Node CallbackTarget(int initializer, int signatureType)
         {
             if (initializer == 0) return default;
@@ -1439,9 +1443,11 @@ internal sealed partial class MlirPlainClasses
                 if (signature.kind != TypeKind.CallbackSignature) return default;
                 var declaredReturn = (signature.flags & 1) != 0 ? TypeKind.Void : get_type(signature.element, c).kind;
                 bool hasValueReturn = MlirPlainClasses.ValueReturningFunctions(c, captures).Contains(function);
-                if (declaredReturn == TypeKind.Void
-                    ? returnKind is not (TypeKind.Void or TypeKind.Any) || hasValueReturn
-                    : returnKind != declaredReturn) return default;
+                bool compatibleReturn = declaredReturn == TypeKind.Void
+                    ? returnKind is TypeKind.Void or TypeKind.Number or TypeKind.Boolean or TypeKind.String ||
+                        returnKind == TypeKind.Any && !hasValueReturn
+                    : returnKind == declaredReturn;
+                if (!compatibleReturn) return default;
                 var targetParameters = MlirPlainClasses.CallbackNodes(c, target.children).ToArray();
                 int declaredParameter = signature.fields;
                 for (int index = 0; index < targetParameters.Length; index++)
@@ -2868,6 +2874,11 @@ internal sealed partial class MlirPlainClasses
                  !component.All(ProveOptionalRecordPresence))) continue;
 
             var literals = component.SelectMany(binding => binding.Literals).ToArray();
+            if (literals.SelectMany(literal => literal.Value)
+                .Where(field => field.CallbackSignatureType != 0 && field.CallbackSignature.symbol != 0)
+                .GroupBy(field => field.Name)
+                .Any(group => group.Select(field => (field.CallbackSignatureType, field.CallbackSignature.type)).Distinct().Count() > 1))
+                continue;
             var reads = component.SelectMany(binding => binding.Reads).ToArray();
             var optionalScalarReads = component.SelectMany(binding => binding.OptionalScalarReads).ToArray();
             var optionalListLengthReads = component.SelectMany(binding => binding.OptionalListLengthReads).ToArray();
@@ -4313,9 +4324,7 @@ internal sealed partial class MlirPlainClasses
                         optionalCall = true;
                         arguments = chainInvocation.children;
                     }
-                    bool returnsVoid = field.CallbackSignatureType != 0
-                        ? (get_type(field.CallbackSignatureType, c).flags & 1) != 0
-                        : get_type(target.type, c).kind == TypeKind.Void;
+                    bool returnsVoid = CallbackReturnsVoid(target);
                     if (incoming[call] != 1 || (returnsVoid || field.CallbackSignatureType == 0) &&
                             !IsDiscardedExpression(call, c, captures, incoming) ||
                         Nodes(arguments).Any(argument => N(argument).kind == NodeKind.Spread) ||
@@ -4363,7 +4372,7 @@ internal sealed partial class MlirPlainClasses
                     if (replacement.symbol == 0)
                         throw new MlirTypedRejectionException("Dynamic code is disabled. A callback field needs a compatible delegate.");
                     captures.TypedCallbackTargets.Add(replacement.symbol);
-                    if ((get_type(field.CallbackSignatureType, c).flags & 1) != 0)
+                    if (CallbackReturnsVoid(replacement))
                         captures.VoidCallbackTargets.Add(replacement.symbol);
                 }
                 if (field.Storage == primitiveField) RequirePrimitiveRecordParameter(write.right);
@@ -4713,7 +4722,7 @@ internal sealed partial class MlirPlainClasses
             .Where(field => field.CallbackSignatureType != 0 && field.CallbackSignature.symbol != 0))
         {
             captures.TypedCallbackTargets.Add(callback.CallbackSignature.symbol);
-            if ((get_type(callback.CallbackSignatureType, c).flags & 1) != 0)
+            if (CallbackReturnsVoid(callback.CallbackSignature))
                 captures.VoidCallbackTargets.Add(callback.CallbackSignature.symbol);
         }
 
