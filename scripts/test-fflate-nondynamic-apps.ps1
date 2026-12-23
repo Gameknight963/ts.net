@@ -17,6 +17,7 @@ $cases = @(
     @{ Name = 'binary-zip-roundtrip'; Source = 'artifacts/applications/fflate-browser-audit/binary-zip-roundtrip.ts'; Config = 'artifacts/applications/fflate-browser-audit/binary-zip-roundtrip.tsconfig.json'; IgnoreOutputLine = 1 },
     @{ Name = 'binary-zip-only'; Source = 'artifacts/applications/fflate-browser-audit/binary-zip-zip-only.ts'; Config = 'artifacts/applications/fflate-browser-audit/binary-zip-zip-only.tsconfig.json'; IgnoreOutputLine = 1 },
     @{ Name = 'binary-unzip-only'; Source = 'artifacts/applications/fflate-browser-audit/binary-zip-unzip-only.ts'; Config = 'artifacts/applications/fflate-browser-audit/binary-zip-unzip-only.tsconfig.json'; IgnoreOutputLine = 1 },
+    @{ Name = 'upstream-inflate-only'; Source = 'tests/fflate-nondynamic-upstream-inflate.ts'; Config = 'tests/fflate-nondynamic-upstream-inflate.tsconfig.json'; IgnoreOutputLine = -1 },
     @{ Name = 'gzip-roundtrip'; Source = 'tests/fflate-nondynamic-gzip.ts'; Config = 'tests/fflate-nondynamic-gzip.tsconfig.json'; IgnoreOutputLine = -1 },
     @{ Name = 'nested-zip-roundtrip'; Source = 'artifacts/applications/fflate-browser-audit/nested-zip-roundtrip.ts'; Config = 'artifacts/applications/fflate-browser-audit/nested-zip-roundtrip.tsconfig.json'; IgnoreOutputLine = 1 },
     @{ Name = 'zip-mixed-archive-options'; Source = 'artifacts/applications/fflate-browser-audit/mixed-archive-number.ts'; Config = 'artifacts/applications/fflate-browser-audit/mixed-archive-number.tsconfig.json'; IgnoreOutputLine = -1 },
