@@ -97,7 +97,7 @@ try {
     }
     finally { $ErrorActionPreference = $previousErrorActionPreference }
     if ($strictExitCode -eq 0 -or ($strictOutput -join "`n") -notmatch 'runtime lexical frame') {
-        throw 'The streaming ZIP entry callback should currently reject its returned CRC closure with --no-dynamic.'
+        throw 'The streaming ZIP entry callback should currently reject module bindings that still require a runtime lexical frame.'
     }
     & dotnet $compiler --backend mlir --project $config --emit-mlir (Join-Path $tempRoot ($case.Name + '.default.mlir')) $source $defaultAssembly
     if ($LASTEXITCODE -ne 0) { throw 'The streaming ZIP entry callback failed in compatibility mode.' }
@@ -108,7 +108,7 @@ try {
     if ($LASTEXITCODE -ne 0 -or ($actualLines -join "`n") -ne ($nodeLines -join "`n")) {
         throw 'The streaming ZIP entry callback compatibility output differed from Node.'
     }
-    Write-Output 'streaming-entry-callback: --no-dynamic rejects its returned CRC closure; compatibility matches Node'
+    Write-Output 'streaming-entry-callback: --no-dynamic rejects module bindings that need a runtime lexical frame; compatibility matches Node'
 }
 finally {
     $resolvedTemp = [IO.Path]::GetFullPath($tempRoot)
