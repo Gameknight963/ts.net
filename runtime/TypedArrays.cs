@@ -331,6 +331,10 @@ public static partial class Js
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static int MlirReadByteAt(byte[] bytes, int index) => bytes[index];
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static int MlirReadTypedByteAtUnchecked(byte[] bytes, int index) =>
+        Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(bytes), (nint)(uint)index);
+
     public static int Float64BufferLength(byte[] bytes) => bytes.Length / 8;
     public static byte[] TryFloat64Buffer(object value)
     {

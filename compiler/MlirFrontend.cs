@@ -893,7 +893,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             ["__tsnet_byte_window_position"] = new("Tsnet.Runtime", "", "Js", "MlirByteWindowPosition"),
             ["__tsnet_typed_byte_window_position"] = new("Tsnet.Runtime", "", "Js", "MlirTypedByteWindowPosition"),
             ["__tsnet_read_byte_at"] = new("Tsnet.Runtime", "", "Js", "MlirReadByteAt"),
-            ["__tsnet_read_typed_byte_at"] = new("Tsnet.Runtime", "", "Js", "MlirReadByteAt"),
+            ["__tsnet_read_typed_byte_at"] = new("Tsnet.Runtime", "", "Js", "MlirReadTypedByteAtUnchecked"),
             ["__tsnet_probe_int32_write_buffer"] = new("Tsnet.Runtime", "", "Js", "MlirProbeInt32WriteBuffer"),
             ["__tsnet_write_int32_buffer"] = new("Tsnet.Runtime", "", "Js", "MlirWriteInt32Buffer"),
             ["__tsnet_probe_packed_number_write"] = new("Tsnet.Runtime", "", "Js", "MlirProbePackedNumberWrite"),
