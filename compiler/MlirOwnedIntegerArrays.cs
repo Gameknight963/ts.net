@@ -2150,7 +2150,8 @@ internal sealed partial class MlirCapturePlan
             var reads = new HashSet<int>();
             var writes = new HashSet<int>();
             int owner = FunctionOwner(id);
-            if (borrow) reads.UnionWith(ArrayCaptureCallSites(symbol));
+            bool localArrowCapture = CapturedOnlyByLocalArrows(symbol);
+            if (localArrowCapture) reads.UnionWith(ArrayCaptureCallSites(symbol));
             foreach (int reference in names[symbol])
             {
                 if (incoming[reference] != 1) return false;
@@ -2160,12 +2161,12 @@ internal sealed partial class MlirCapturePlan
                 if (use.left == reference && PlainAssignment(use, c))
                 {
                     if (!Require(use.right, storage)) return false;
-                    if (!borrow || FunctionOwner(reference) == owner) writes.Add(parent);
+                    if (!localArrowCapture || FunctionOwner(reference) == owner) writes.Add(parent);
                 }
                 else
                 {
                     if (!Queue(reference, storage)) return false;
-                    if (!borrow || FunctionOwner(reference) == owner) reads.Add(reference);
+                    if (!localArrowCapture || FunctionOwner(reference) == owner) reads.Add(reference);
                 }
             }
             // Required parameters and parameters with an array default are

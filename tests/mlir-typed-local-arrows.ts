@@ -139,3 +139,24 @@ function collectLineResult(text: string, start: number, limit: number): number {
 }
 
 console.log(collectLineResult("one,two,three", 0, 2), collectLineResult("one", -1, 1));
+
+function writeStableByteArray(): number {
+    let bytes = new Uint8Array(3);
+    let position = 0;
+    const write = (value: number): void => { bytes[position++] = value; };
+    write(7);
+    write(11);
+    return bytes[0] * 100 + bytes[1] * 10 + position;
+}
+
+function writeReassignedByteArray(): number {
+    let bytes = new Uint8Array(3);
+    let position = 0;
+    const write = (value: number): void => { bytes[position++] = value; };
+    bytes = new Uint8Array(2);
+    write(13);
+    write(17);
+    return bytes[0] * 100 + bytes[1] * 10 + position;
+}
+
+console.log(writeStableByteArray(), writeReassignedByteArray());
