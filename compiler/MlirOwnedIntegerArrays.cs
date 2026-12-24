@@ -1868,7 +1868,10 @@ internal sealed partial class MlirCapturePlan
             var reads = new HashSet<int>();
             var writes = new HashSet<int>();
             allowOptionalLength &= !Captured.Contains(symbol);
-            if (CanBorrowCapturedReference(symbol)) reads.UnionWith(ArrayCaptureCallSites(symbol));
+            if (CanBorrowCapturedReference(symbol))
+                foreach (int call in ArrayCaptureCallSites(symbol))
+                    if (!LocalArrayCaptureEnsuresPresent(call, symbol, storage)) reads.Add(call);
+                    else writes.Add(call);
             foreach (int reference in names[symbol])
             {
                 if (incoming[reference] != 1) return false;
@@ -1905,6 +1908,63 @@ internal sealed partial class MlirCapturePlan
             return ReadsHaveValue(0, presentOnEntry, reads, writes, c, incoming, parameterBody: body,
                 presenceOnTrue: condition => PresenceOnTrue(condition, condition),
                 guardRead: Captured.Contains(symbol) ? null : CheckOptionalRead);
+
+            bool LocalArrayCaptureEnsuresPresent(int call, int capturedSymbol, string arrayStorage)
+            {
+                var arrow = localArrowCandidates.Values.SingleOrDefault(candidate =>
+                    candidate.Sites.Calls.Contains(call) && candidate.Captures.Any(capture => capture.symbol == capturedSymbol));
+                if (arrow == null || arrow.Sites.Function.right != 0 || arrow.Sites.Function.internal_continuation) return false;
+                int function = get_symbol(arrow.Sites.Function.symbol, c).function;
+                if (function == 0 || N(function) is not { kind: NodeKind.Function, left: not 0 } declaration) return false;
+
+                var arrowReads = new HashSet<int>();
+                var arrowWrites = new HashSet<int>();
+                foreach (int reference in names[capturedSymbol])
+                {
+                    if (FunctionOwner(reference) != function) continue;
+                    int parent = Parents.at(reference);
+                    var use = N(parent);
+                    if (use.left == reference && PlainAssignment(use, c))
+                    {
+                        int source = use.right;
+                        if (IsMissingOwnedArrayValue(source, c) || !Require(source, arrayStorage) ||
+                            !ProvenPresentArraySource(source, capturedSymbol, arrayStorage, [])) return false;
+                        arrowWrites.Add(parent);
+                    }
+                    else if (incoming[parent] == 1 && PresenceComparison(use) is { } comparison &&
+                        comparison.Operand == reference)
+                        presenceComparisons.TryAdd(parent, comparison);
+                    else if (use.left == reference && OptionalLength(parent))
+                        optionalLengths.Add(parent);
+                    else if (use.left == reference &&
+                        (IsNegation(use) || use.kind is NodeKind.If or NodeKind.Conditional))
+                    {
+                        // The test itself is safe while the array is absent.
+                    }
+                    else
+                    {
+                        if (!Queue(reference, arrayStorage)) return false;
+                        arrowReads.Add(reference);
+                    }
+                }
+
+                return ReadsHaveValue(0, false, arrowReads, arrowWrites, c, incoming,
+                    parameterBody: declaration.left, presenceOnTrue: condition => PresenceOnTrue(condition, condition),
+                    requiredOnExit: true);
+            }
+
+            bool ProvenPresentArraySource(int source, int capturedSymbol, string arrayStorage, HashSet<int> visited)
+            {
+                if (source == 0 || !visited.Add(source) || IsMissingOwnedArrayValue(source, c)) return false;
+                if (constructors.GetValueOrDefault(source) == arrayStorage || byteLiterals.ContainsKey(source)) return true;
+                if (N(source) is not { kind: NodeKind.Name, symbol: not 0 } name || name.symbol == capturedSymbol ||
+                    declarations[name.symbol].Count() != 1) return false;
+                var (_, binding) = declarations[name.symbol].Single();
+                return !binding.IsParameter && !binding.IsVar && binding.Storage.constant &&
+                    binding.Source is { kind: NodeKind.Variable or NodeKind.Binding, left: not 0,
+                        right: 0, third: 0, fourth: 0 } &&
+                    ProvenPresentArraySource(binding.Source.left, capturedSymbol, arrayStorage, visited);
+            }
 
             bool CheckOptionalRead(int reference)
             {
