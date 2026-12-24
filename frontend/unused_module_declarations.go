@@ -2,6 +2,7 @@ package main
 
 import (
 	"slices"
+	"strings"
 
 	"github.com/microsoft/typescript-go/internal/ast"
 )
@@ -368,7 +369,8 @@ func (b *irBuilder) removableModuleConstBindings(statement *ast.Node) []*ast.Nod
 	}
 	for _, declaration := range declarations {
 		initializer := declaration.Initializer()
-		if initializer == nil || !(b.unusedTypedArrayAllocation(initializer) || b.unusedTypedArrayConstructorAlias(initializer)) {
+		if initializer == nil || !(b.unusedTypedArrayAllocation(initializer) ||
+			b.unusedTypedArrayConstructorAlias(initializer) || b.unusedAnnotatedModuleCall(initializer)) {
 			return nil
 		}
 	}
@@ -493,12 +495,48 @@ func (b *irBuilder) removableModuleDeclaration(statement *ast.Node) *ast.Node {
 		if declaration := singleModuleConst(statement); declaration != nil {
 			value := declaration.Initializer()
 			if functionExpression(value) || b.moduleLiteralHasNoEffects(value) ||
-				b.unusedTypedArrayAllocation(value) || b.hoistedNamespaceFunction(value) != nil {
+				b.unusedTypedArrayAllocation(value) || b.hoistedNamespaceFunction(value) != nil ||
+				b.unusedAnnotatedModuleCall(value) {
 				return declaration
 			}
 		}
 	}
 	return nil
+}
+
+// unusedAnnotatedModuleCall honors the standard PURE annotation when module
+// reachability proves that the call result is unused. The annotation is an
+// explicit author assertion that removing the call cannot affect the program.
+func (b *irBuilder) unusedAnnotatedModuleCall(node *ast.Node) bool {
+	if node == nil || node.Kind != ast.KindCallExpression {
+		return false
+	}
+	file := ast.GetSourceFileOfNode(node)
+	if file == nil {
+		return false
+	}
+	text := file.Text()
+	position := node.Pos()
+	for position < len(text) {
+		for position < len(text) && (text[position] == ' ' || text[position] == '\t' ||
+			text[position] == '\r' || text[position] == '\n') {
+			position++
+		}
+		if position+1 >= len(text) || text[position:position+2] != "/*" {
+			return false
+		}
+		end := strings.Index(text[position+2:], "*/")
+		if end < 0 {
+			return false
+		}
+		end += position + 4
+		comment := strings.TrimSpace(text[position+2 : end-2])
+		if comment == "#__PURE__" || comment == "@__PURE__" {
+			return true
+		}
+		position = end
+	}
+	return false
 }
 
 // A real ES module namespace can read a top-level function during a cycle:
@@ -539,6 +577,9 @@ func (b *irBuilder) hoistedNamespaceFunction(node *ast.Node) *ast.Symbol {
 }
 
 func functionExpression(node *ast.Node) bool {
+	for node != nil && node.Kind == ast.KindParenthesizedExpression {
+		node = node.Expression()
+	}
 	return node != nil && (node.Kind == ast.KindArrowFunction || node.Kind == ast.KindFunctionExpression)
 }
 

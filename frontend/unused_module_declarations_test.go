@@ -144,6 +144,55 @@ export function live() { return 5; }
 	}
 }
 
+func TestUnusedAnnotatedModuleCalls(t *testing.T) {
+	for _, test := range []struct {
+		name, library string
+		omitted       bool
+	}{
+		{"standard PURE annotation", `function makeValue() { console.log("ran"); return 1; } const hidden = /*#__PURE__*/ makeValue(); export function live() { return 5; }`, true},
+		{"at PURE annotation", `function makeValue() { return 1; } const hidden = /* @__PURE__ */ makeValue(); export function live() { return 5; }`, true},
+		{"mentions without annotation", `function makeValue() { return 1; } /* this call is not #__PURE__ */ const hidden = makeValue(); export function live() { return 5; }`, false},
+		{"unannotated call", `function makeValue() { return 1; } const hidden = makeValue(); export function live() { return 5; }`, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			dir := t.TempDir()
+			entry := filepath.Join(dir, "main.ts")
+			if err := os.WriteFile(filepath.Join(dir, "library.ts"), []byte(test.library), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(entry, []byte(`import { live } from "./library"; console.log(live());`), 0600); err != nil {
+				t.Fatal(err)
+			}
+			s, report, status := loadProject(entry, false, "")
+			if status != ok {
+				t.Fatalf("TypeScript check: %s", report)
+			}
+			c, release := s.program.GetTypeCheckerForFileExclusive(context.Background(), s.file)
+			release()
+			b := &irBuilder{c: c}
+			files := b.moduleFiles(s)
+			c, release = s.program.GetTypeCheckerForFileExclusive(context.Background(), s.file)
+			defer release()
+			b.c = c
+			unused, _ := b.unusedModuleDeclarations(s.file, files)
+			omitted := false
+			for statement := range unused {
+				if statement.Kind != ast.KindVariableStatement {
+					continue
+				}
+				for _, declaration := range statement.AsVariableStatement().DeclarationList.AsVariableDeclarationList().Declarations.Nodes {
+					if declaration.Name().Text() == "hidden" {
+						omitted = true
+					}
+				}
+			}
+			if omitted != test.omitted {
+				t.Fatalf("hidden omitted = %v, want %v", omitted, test.omitted)
+			}
+		})
+	}
+}
+
 func containsIdentifier(node *ast.Node, name string) bool {
 	if node.Kind == ast.KindIdentifier && node.Text() == name {
 		return true
