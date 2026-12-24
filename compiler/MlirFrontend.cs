@@ -1358,6 +1358,12 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         (Value Value, Value Receiver) OptionalChain(Node node, bool delete = false)
         {
             delete |= node.constant;
+            if (node.left != 0 && owner.captures.AbsentOptionReads.Contains(node.left) &&
+                node.children != 0 && N(node.children).constant)
+            {
+                var absentValue = delete ? Convert(Boolean(true), "!tsnet.value", node) : Undefined();
+                return (absentValue, Undefined());
+            }
             var current = CallableTarget(node.left);
             string missing = Label(), done = Label();
             bool guarded = false;

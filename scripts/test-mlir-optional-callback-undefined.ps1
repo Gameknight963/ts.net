@@ -18,6 +18,7 @@ try {
         foreach ($name in @(
             'mlir-typed-callback-records',
             'mlir-typed-callback-records-missing',
+            'mlir-empty-options-prototype-callback',
             'mlir-shape-callback-signatures',
             'mlir-typed-callback-mixed-omission',
             'mlir-typed-callback-explicit-undefined',
@@ -27,7 +28,8 @@ try {
             'mlir-captured-supplied-list-escape'
         )) {
             $source = "tests/$name.ts"
-            $rejectTyped = $name -in @('mlir-typed-callback-own-key', 'mlir-captured-supplied-list-escape')
+            $rejectTyped = $name -in @('mlir-typed-callback-own-key', 'mlir-captured-supplied-list-escape',
+                'mlir-empty-options-prototype-callback')
             $nodeDirectory = Join-Path $directory "$name-node"
             tsc.cmd $source --strict --target ES2022 --module commonjs --outDir $nodeDirectory
             if ($LASTEXITCODE) { throw "TypeScript failed: $name" }
@@ -78,6 +80,13 @@ try {
                     $method -notmatch '"tsnet.clr_delegate_call"\(' -or
                     $method -notmatch '(?s)cf\.cond_br.*call @argument_f\d+') {
                     throw 'Optional callback did not use a typed delegate with lazy arguments'
+                }
+            }
+            if ($name -eq 'mlir-typed-callback-records-missing') {
+                $typed = [IO.File]::ReadAllText((Join-Path $directory "$name-typed.mlir"))
+                $method = [regex]::Match($typed, '(?ms)^  func.func (?:private )?@visit_f\d+\(.*?^  \}').Value
+                if ($method -match '@__tsnet_(index_get|method|nullish)') {
+                    throw 'An absent optional callback still uses a dynamic property or nullish lookup'
                 }
             }
             Write-Output "$name matches Node"
