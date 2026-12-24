@@ -83,9 +83,16 @@ func TestShapeFieldsExportTypedReferenceCallbackSignatures(t *testing.T) {
 	withReflectionProgram(t, `
 interface DataHandler {
   onData?: (error: Error | null, chunk: Uint8Array, final: boolean) => void;
+  onFlateError?: (error: FlateError | null, chunk: Uint8Array, final: boolean) => void;
+  onFlateErrorValue?: (error: FlateError) => void;
+  onError?: (error: ErrorLookalike | null) => void;
+  onSubclassError?: (error: NativeErrorSubclass | null) => void;
   onWords?: (chunk: Uint16Array) => void;
   lookalike?: (chunk: { readonly length: number; readonly [index: number]: number }) => void;
 }
+interface FlateError extends Error { code: number }
+interface ErrorLookalike { name: string; message: string; code: number }
+class NativeErrorSubclass extends Error { code = 0 }
 class CallbackOwner {
   handler!: (error: Error | null, chunk: Uint8Array, final: boolean) => void;
   send(error: Error | null, chunk: Uint8Array): void { this.handler(error, chunk, true); }
@@ -105,6 +112,37 @@ class CallbackOwner {
 		signatureID := fields["onData"].callbackSignature
 		if signatureID == 0 {
 			t.Fatal("onData has no exported callback signature")
+		}
+		flateErrorSignatureID := fields["onFlateError"].callbackSignature
+		if flateErrorSignatureID == 0 {
+			t.Fatal("an explicit Error subtype has no exported callback signature")
+		}
+		if fields["onError"].callbackSignature != 0 {
+			t.Fatal("a structural Error lookalike received the native Error ABI")
+		}
+		if fields["onSubclassError"].callbackSignature != 0 {
+			t.Fatal("a class extending Error received the native Error ABI")
+		}
+		if flateErrorSignatureID != signatureID {
+			t.Fatal("an explicit Error subtype did not share the native Error callback ABI")
+		}
+		if fields["onFlateErrorValue"].callbackSignature == 0 {
+			t.Fatal("a non-null explicit Error subtype has no callback signature")
+		}
+		flateError := b.c.GetDeclaredTypeOfSymbol(file.Locals["FlateError"])
+		flateErrorID := b.typ(flateError)
+		if b.types[flateErrorID-1].kind == 4 {
+			t.Fatal("an Error subtype was erased to the native Error type outside callback metadata")
+		}
+		foundCode := false
+		for field := b.types[flateErrorID-1].fields; field != 0; field = b.fields[field-1].next {
+			if b.texts[b.fields[field-1].name-1] == "code" {
+				foundCode = true
+				break
+			}
+		}
+		if !foundCode {
+			t.Fatal("an Error subtype lost its code field")
 		}
 		if fields["lookalike"].callbackSignature != 0 {
 			t.Fatal("a typed-array lookalike received a direct array ABI")

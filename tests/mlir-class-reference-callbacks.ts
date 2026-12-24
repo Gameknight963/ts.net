@@ -2,7 +2,8 @@
   p(data: Uint8Array): void;
   d(): number;
 };
-type Handler = (error: Error | null, chunk: Uint8Array, final: boolean) => void;
+interface FlateError extends Error { code: number }
+type Handler = (error: FlateError | null, chunk: Uint8Array, final: boolean) => void;
 
 const crc = (): CRCV => {
   let value = 0;
@@ -16,16 +17,19 @@ class ZipPassThrough {
   ondata!: Handler;
   private c: CRCV;
   constructor() { this.c = crc(); }
-  push(chunk: Uint8Array, error: Error | null): void {
-    this.c.p(chunk);
-    this.ondata(error, chunk, true);
+  protected process(chunk: Uint8Array<ArrayBuffer>, final: boolean): void {
+    this.ondata(null, chunk, final);
+  }
+  push(chunk: Uint8Array, final?: boolean): void {
+    this.c.p(chunk as Uint8Array<ArrayBuffer>);
+    this.process(chunk as Uint8Array<ArrayBuffer>, final || false);
   }
 }
 
 const zip = new ZipPassThrough();
-zip.ondata = (error, chunk, final) => {
+zip.ondata = (error: Error | null, chunk: Uint8Array, final: boolean) => {
   console.log(error === null, chunk.length, final);
   return chunk.length;
 };
-zip.push(new Uint8Array([3, 4]), null);
-zip.push(new Uint8Array([]), new Error("failed"));
+zip.push(new Uint8Array([3, 4]), true);
+zip.push(new Uint8Array([]));

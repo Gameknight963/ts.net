@@ -144,15 +144,9 @@ func (b *irBuilder) typ(t *checker.Type) int {
 		t = b.c.GetAnyType()
 	}
 	if b.typedErrorReference(t) {
-		if id := b.typeIDs[t]; id != 0 {
-			return id
-		}
-		if b.typedErrorType == 0 {
-			b.types = append(b.types, irType{kind: 4, flags: irTypedErrorFlag})
-			b.typedErrorType = len(b.types)
-		}
-		b.typeIDs[t] = b.typedErrorType
-		return b.typedErrorType
+		id := b.typedErrorTypeID()
+		b.typeIDs[t] = id
+		return id
 	}
 	recordUnionView := b.recordUnionView(t)
 	if t.Flags()&(checker.TypeFlagsESSymbolLike|checker.TypeFlagsBigIntLike) != 0 {
@@ -400,6 +394,62 @@ func (b *irBuilder) nativeErrorType(t *checker.Type) bool {
 	return false
 }
 
+func (b *irBuilder) typedErrorTypeID() int {
+	if b.typedErrorType == 0 {
+		b.types = append(b.types, irType{kind: 4, flags: irTypedErrorFlag})
+		b.typedErrorType = len(b.types)
+	}
+	return b.typedErrorType
+}
+
+// callbackErrorReference normalizes an explicit interface that extends the
+// bundled Error type only for callback ABI metadata. Ordinary FlateError
+// values keep their structural type and fields in the IR.
+func (b *irBuilder) callbackErrorReference(t *checker.Type) bool {
+	if b.typedErrorReference(t) {
+		return true
+	}
+	if t == nil || t.Flags()&checker.TypeFlagsUnion == 0 {
+		return b.nativeErrorInterfaceSubtype(t, map[*checker.Type]bool{})
+	}
+	parts := t.Types()
+	if len(parts) != 2 {
+		return false
+	}
+	var errorType *checker.Type
+	nullCount := 0
+	for _, part := range parts {
+		if part.Flags()&checker.TypeFlagsNull != 0 {
+			nullCount++
+		} else if errorType == nil {
+			errorType = part
+		} else {
+			return false
+		}
+	}
+	return nullCount == 1 && b.nativeErrorInterfaceSubtype(errorType, map[*checker.Type]bool{})
+}
+
+func (b *irBuilder) nativeErrorInterfaceSubtype(t *checker.Type, seen map[*checker.Type]bool) bool {
+	if t == nil || seen[t] {
+		return false
+	}
+	seen[t] = true
+	if b.nativeErrorType(t) {
+		return true
+	}
+	symbol := t.Symbol()
+	if symbol == nil || symbol.Flags&ast.SymbolFlagsInterface == 0 {
+		return false
+	}
+	for _, base := range b.c.GetBaseTypes(t) {
+		if b.nativeErrorInterfaceSubtype(base, seen) {
+			return true
+		}
+	}
+	return false
+}
+
 func (b *irBuilder) typeMayBeCallable(t *checker.Type, seen map[*checker.Type]bool) bool {
 	if t == nil || seen[t] {
 		return false
@@ -463,8 +513,14 @@ func (b *irBuilder) callbackSignature(t *checker.Type) int {
 		if declaration := parameter.ValueDeclaration; declaration != nil && declaration.Kind == ast.KindParameter && declaration.Initializer() != nil {
 			return 0
 		}
-		typeID := b.typ(b.c.GetTypeOfSymbol(parameter))
-		arrayFamily := ownedArrayParameterHint(b.c.GetTypeOfSymbol(parameter))
+		parameterType := b.c.GetTypeOfSymbol(parameter)
+		typeID := 0
+		if b.callbackErrorReference(parameterType) {
+			typeID = b.typedErrorTypeID()
+		} else {
+			typeID = b.typ(parameterType)
+		}
+		arrayFamily := ownedArrayParameterHint(parameterType)
 		if arrayFamily != 0 && arrayFamily != 1 {
 			return 0
 		}
@@ -1302,6 +1358,7 @@ func (b *irBuilder) lower(n *ast.Node) int {
 	case ast.KindAsExpression, ast.KindTypeAssertionExpression, ast.KindSatisfiesExpression:
 		id = b.node(9, n, "as")
 		row = b.nodes[id-1]
+		row.arrayParameterHint = ownedArrayParameterHint(b.c.GetTypeAtLocation(n))
 		if ast.IsConstAssertion(n) && n.Expression().Kind == ast.KindArrayLiteralExpression {
 			row.constant = 1
 		}
@@ -1962,6 +2019,16 @@ func exportIR(s *session) (result []byte, err error) {
 	}
 	put(len(hints) / 2)
 	for _, v := range hints {
+		put(v)
+	}
+	arrayAssertions := make([]int, 0)
+	for i, n := range b.nodes {
+		if n.kind == 9 && n.arrayParameterHint > 0 && n.arrayParameterHint <= 3 {
+			arrayAssertions = append(arrayAssertions, i+1, n.arrayParameterHint)
+		}
+	}
+	put(len(arrayAssertions) / 2)
+	for _, v := range arrayAssertions {
 		put(v)
 	}
 	localArrows := b.moduleLocalArrows(files)

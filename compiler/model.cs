@@ -144,6 +144,7 @@ internal sealed class Compiler
 {
     internal bool HasPendingArrayTests;
     internal readonly Dictionary<int, OwnedArrayFamily> ArrayParameterHints = [];
+    internal readonly Dictionary<int, OwnedArrayFamily> TypedArrayAssertionHints = [];
     internal readonly Dictionary<int, OwnedArrayFamily> ClassArrayFieldHints = [];
     internal bool HasOptionalArrayFields;
     internal readonly Dictionary<int, TypeKind> ScalarArrayParameterHints = [];

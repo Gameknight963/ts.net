@@ -881,6 +881,13 @@ internal sealed partial class MlirCapturePlan
                 if (!Queue(parent, storage)) return;
                 LinkArrayValue(storage, id, parent);
             }
+            else if (use.left == id && TypeAssertion(use) &&
+                OwnedArrayStorage(c.TypedArrayAssertionHints.GetValueOrDefault(parent)) == storage)
+            {
+                assertions.Add(parent);
+                if (!Queue(parent, storage)) return;
+                LinkArrayValue(storage, id, parent);
+            }
             else if (use is { kind: NodeKind.Conditional, left: not 0, right: not 0, third: not 0, fourth: 0, children: 0 } &&
                 (use.right == id || use.third == id))
             {

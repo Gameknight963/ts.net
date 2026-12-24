@@ -173,6 +173,18 @@ internal static partial class CompilerFunctions
         previous = 0;
         for (int i = 0; i < count; i++)
         {
+            int node = r.id();
+            int family = r.id();
+            if (node <= previous || node > nodeCount || family is < 1 or > (int)OwnedArrayFamily.Int32 ||
+                get_node(node, c).kind != NodeKind.Assert)
+                throw new CompilationException("invalid frontend typed-array assertion hint");
+            c.TypedArrayAssertionHints.Add(node, (OwnedArrayFamily)family);
+            previous = node;
+        }
+        count = r.id();
+        previous = 0;
+        for (int i = 0; i < count; i++)
+        {
             int binding = r.id();
             if (binding <= previous || binding > c.next_symbol)
                 throw new CompilationException("invalid frontend module-local arrow binding");
