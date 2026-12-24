@@ -91,6 +91,7 @@ internal struct Type
     public int id;
     public int fields;
     public int element;
+    public int numberElement;
     public int flags;
     public bool defined;
     public int next;

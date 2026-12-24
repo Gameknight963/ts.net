@@ -18,7 +18,7 @@ import (
 )
 
 // Versioned, pointer-free typed IR. Display strings are never used as types.
-type irType struct{ kind, name, fields, element, flags int }
+type irType struct{ kind, name, fields, element, numberElement, flags int }
 
 const irNullableStringFlag = 2
 const irOptionalStringFlag = 4
@@ -307,6 +307,12 @@ func (b *irBuilder) typ(t *checker.Type) int {
 			b.types[id-1].element = b.typ(infos[0].ValueType())
 		} else if len(infos) > 1 {
 			b.types[id-1].element = b.typ(b.c.GetAnyType())
+		}
+	}
+	for _, index := range b.c.GetIndexInfosOfType(t) {
+		if index.KeyType().Flags()&checker.TypeFlagsNumberLike != 0 {
+			b.types[id-1].numberElement = b.typ(index.ValueType())
+			break
 		}
 	}
 	if symbol := t.Symbol(); symbol != nil && symbol.Flags&ast.SymbolFlagsClass != 0 {
@@ -1962,6 +1968,7 @@ func exportIR(s *session) (result []byte, err error) {
 		put(t.name)
 		put(t.fields)
 		put(t.element)
+		put(t.numberElement)
 		put(t.flags)
 	}
 	put(len(b.fields))

@@ -46,7 +46,8 @@ internal static partial class CompilerFunctions
         count = r.id(); c.next_type = (int)count; c.types = count == 0 ? 0 : 1;
         for (int i = 1; i <= count; i++)
         {
-            int kind = r.integer(); int name = r.id(); int fields = r.id(); int element = r.id(); int flags = r.integer();
+            int kind = r.integer(); int name = r.id(); int fields = r.id(); int element = r.id(); int numberElement = r.id(); int flags = r.integer();
+            if (numberElement > count) throw new CompilationException("invalid frontend numeric index type");
             if (kind == (int)TypeKind.CallbackSignature && (flags & ~1) != 0 ||
                 kind == (int)TypeKind.Any && (flags & ~(TypeFlags.NullableString | TypeFlags.OptionalString | TypeFlags.TypedError)) != 0 ||
                 kind == (int)TypeKind.Any && (flags & TypeFlags.TypedError) != 0 &&
@@ -54,7 +55,7 @@ internal static partial class CompilerFunctions
                 kind != (int)TypeKind.CallbackSignature && kind != (int)TypeKind.Any && flags != 0)
                 throw new CompilationException("invalid frontend type flags");
             Type record = new Type { kind = (TypeKind)kind, name = name, id = (int)i - 1, fields = fields,
-                element = element, flags = flags, defined = true, next = i == count ? 0 : i + 1 };
+                element = element, numberElement = numberElement, flags = flags, defined = true, next = i == count ? 0 : i + 1 };
             c.type_store.add(record);
         }
         count = r.id();
