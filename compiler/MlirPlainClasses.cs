@@ -1066,6 +1066,23 @@ internal sealed partial class MlirPlainClasses
                             continue;
                         }
                     }
+                    if (declaredField != 0 && !get_field(declaredField, c).optional)
+                    {
+                        var declaredFieldType = get_type(get_field(declaredField, c).type, c);
+                        string undefinedStorage = declaredFieldType.kind switch
+                        {
+                            TypeKind.Number => "!tsnet.number",
+                            TypeKind.Boolean => "!tsnet.optional_boolean",
+                            TypeKind.String => "!tsnet.optional_string",
+                            _ => null
+                        };
+                        if (undefinedStorage != null)
+                        {
+                            if (!IsFieldName(field.name) || !fields.TryAdd(field.name,
+                                new(field.name, field.right, undefinedStorage))) return;
+                            continue;
+                        }
+                    }
                     if (callbackSignature != 0 && !beforeRegExp && (!ownedArrayLayoutsOnly || callbackNeedsOwnedArray) &&
                         get_field(declaredField, c).optional == false)
                     {
@@ -2709,8 +2726,8 @@ internal sealed partial class MlirPlainClasses
                     {
                         "f64" => kind == TypeKind.Number && (hasDefinedNumber(write.right) || typedParameterLength),
                         "i1" => kind == TypeKind.Boolean && scalar_class_literal(write.right, kind, c),
-                        "!tsnet.number" => kind == TypeKind.Number,
-                        "!tsnet.optional_boolean" => kind == TypeKind.Boolean,
+                        "!tsnet.number" => kind == TypeKind.Number || value.kind == NodeKind.Undefined,
+                        "!tsnet.optional_boolean" => kind == TypeKind.Boolean || value.kind == NodeKind.Undefined,
                         "!tsnet.optional_string" => kind == TypeKind.String || value.kind == NodeKind.Undefined,
                         "!tsnet.string" => kind == TypeKind.String && DefinedStringLiteral(write.right, c),
                         MlirCapturePlan.RegExpStorage => IsDiscardedExpression(writeId, c, captures, incoming),

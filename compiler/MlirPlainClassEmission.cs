@@ -392,6 +392,9 @@ internal sealed partial class MlirFrontend
                 if (field.Nested != null || !plan.Assignments.Any(assignment => assignment.Field == field.Name))
                 {
                     if (field.Initializer == 0 && field.CallbackSignatureType != 0) continue;
+                    if (field.Initializer == 0 &&
+                        (field.Storage is "!tsnet.number" or "!tsnet.optional_boolean" or "!tsnet.optional_string"))
+                        continue;
                     if (MlirCapturePlan.IsExplicitUndefined(field.Initializer, C))
                     {
                         // Null nullable numbers and booleans already represent undefined.
@@ -484,7 +487,8 @@ internal sealed partial class MlirFrontend
             void Initialize(MlirPlainClasses.Field field)
             {
                 if (field.MethodSymbol != 0 || owner.captures.PlainClasses.ConstructorInitializedLinkedFields.Contains(field) ||
-                    field.Optional && field.Initializer == 0) return;
+                    field.Optional && field.Initializer == 0 || field.Initializer == 0 &&
+                        (field.Storage is "!tsnet.number" or "!tsnet.optional_boolean" or "!tsnet.optional_string")) return;
                 if (field.Initializer == 0 && field.Storage?.StartsWith("!tsnet.clr_class<", StringComparison.Ordinal) == true) return;
                 if (field.Alternative != null)
                 {
