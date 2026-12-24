@@ -589,7 +589,8 @@ func (b *irBuilder) callbackSignature(t *checker.Type) int {
 			return 0
 		}
 		typedError := typeID != 0 && b.types[typeID-1].kind == 4 && b.types[typeID-1].flags&irTypedErrorFlag != 0
-		if typeID == 0 || b.types[typeID-1].kind > 2 && !typedError && arrayFamily == 0 {
+		anyValue := parameterType.Flags()&checker.TypeFlagsAny != 0
+		if typeID == 0 || b.types[typeID-1].kind > 2 && !anyValue && !typedError && arrayFamily == 0 {
 			return 0
 		}
 		types[index] = typeID

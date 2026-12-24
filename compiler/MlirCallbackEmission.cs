@@ -43,6 +43,7 @@ internal sealed partial class MlirFrontend
             { kind: TypeKind.Number } => "!tsnet.number",
             { kind: TypeKind.Boolean } => "!tsnet.optional_boolean",
             { kind: TypeKind.String } => "!tsnet.optional_string",
+            { kind: TypeKind.Any, flags: 0 } => "!tsnet.value",
             { kind: TypeKind.Any, flags: var flags } when (flags & TypeFlags.TypedError) != 0 => MlirCapturePlan.ErrorStorage,
             _ => throw new MlirTypedRejectionException("Dynamic code is disabled. A delegate field needs scalar values or supported typed references.")
         };
@@ -218,7 +219,8 @@ internal sealed partial class MlirFrontend
                 bool nullError = N(argument).kind == NodeKind.Null &&
                     get_type(signatureParameter.type, C) is { kind: TypeKind.Any, flags: var flags } &&
                     (flags & TypeFlags.TypedError) != 0;
-                if (N(argument).type != signatureParameter.type && !nullError)
+                if (N(argument).type != signatureParameter.type && !nullError &&
+                    get_type(signatureParameter.type, C).kind != TypeKind.Any)
                     throw RejectTyped(N(argument), "A delegate call needs arguments matching its declared signature");
                 string storage = owner.CallbackAbiType(signatureParameter.type, signatureParameter.arrayFamily);
                 var value = Expression(argument);
@@ -235,6 +237,8 @@ internal sealed partial class MlirFrontend
                 else
                 {
                     if (nullError) value = Convert(value, storage, N(argument));
+                    else if (storage == "!tsnet.value" && value.Type != storage)
+                        value = Convert(value, storage, N(argument));
                     else if (value.Type != storage)
                         throw RejectTyped(N(argument), "A delegate argument needs its declared typed-reference storage");
                     operands.Add(value);

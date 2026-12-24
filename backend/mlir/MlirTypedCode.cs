@@ -428,6 +428,15 @@ internal static partial class MlirAssemblyEmitter
         if (binding is not { Assembly: "Tsnet.Runtime", Namespace: "", Type: "Js" }) return false;
         return binding.Method switch
         {
+            // These helpers only box an already typed scalar. They do not
+            // inspect or dispatch on the value, so typed code may call them
+            // when an explicit any boundary needs CLR object storage.
+            "MlirBoxNumber" => Signature(Kind.Value, Kind.Double),
+            "BoxNumber" => Signature(Kind.Value, Kind.Number),
+            "BoxBoolean" => Signature(Kind.Value, Kind.OptionalBoolean),
+            "MlirBoxBoolean" => Signature(Kind.Value, Kind.Boolean),
+            "MlirBoxNullableString" => Signature(Kind.Value, Kind.OptionalString),
+            "MlirBoxString" => Signature(Kind.Value, Kind.String),
             "ToInt32" => Signature(Kind.Int32, Kind.Double),
             "Now" => Signature(Kind.Double),
             "MlirDateNow" => Signature(Kind.Double),

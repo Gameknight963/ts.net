@@ -1469,7 +1469,7 @@ internal sealed partial class MlirPlainClasses
             {
                 var formal = N(parameter);
                 if (formal.constant || formal.third != 0 || !OrdinaryForwardingParameter(formal) ||
-                    formal.type == 0 || get_type(formal.type, c).kind is TypeKind.Any or TypeKind.Unknown or TypeKind.Void)
+                    formal.type == 0 || get_type(formal.type, c).kind is TypeKind.Unknown or TypeKind.Void)
                     return default;
             }
             return target;

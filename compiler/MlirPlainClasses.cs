@@ -4469,10 +4469,12 @@ internal sealed partial class MlirPlainClasses
                 if (parameter == 0 || N(argument).kind == NodeKind.Spread || N(argument).type == 0) return false;
                 var expected = get_field(parameter, c);
                 bool sameType = N(argument).type == expected.type;
+                bool acceptsAny = get_type(expected.type, c) is { kind: TypeKind.Any, flags: var anyFlags } &&
+                    (anyFlags & TypeFlags.TypedError) == 0;
                 bool nullError = N(argument).kind == NodeKind.Null &&
                     get_type(expected.type, c) is { kind: TypeKind.Any, flags: var flags } &&
                     (flags & TypeFlags.TypedError) != 0;
-                if (!sameType && !nullError) return false;
+                if (!sameType && !nullError && !acceptsAny) return false;
                 if (expected.arrayFamily != OwnedArrayFamily.None &&
                     N(argument) is { kind: NodeKind.Name, symbol: not 0 } value &&
                     declarations[value.symbol].Count() == 1 &&

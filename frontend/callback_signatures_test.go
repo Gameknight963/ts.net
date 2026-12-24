@@ -13,6 +13,7 @@ interface Context { value: number }
 interface Visitor {
   value: number;
   onValue?: (value: number) => void;
+  onAny: (value: any) => void;
   read: () => number;
   generic: <T>(value: T) => T;
   overloaded: { (value: number): number; (value: string): string };
@@ -34,7 +35,7 @@ interface OtherVisitor { onValue?: (value: number) => void }
 			entry := b.fields[field-1]
 			fields[b.texts[entry.name-1]] = entry
 		}
-		for _, name := range []string{"onValue", "read", "generic", "overloaded", "rest", "withThis"} {
+		for _, name := range []string{"onValue", "onAny", "read", "generic", "overloaded", "rest", "withThis"} {
 			if fields[name].mayBeCallable == 0 {
 				t.Errorf("%s lost callable type information", name)
 			}
@@ -42,7 +43,7 @@ interface OtherVisitor { onValue?: (value: number) => void }
 		if fields["value"].mayBeCallable != 0 {
 			t.Error("non-callable field marked callable")
 		}
-		for _, name := range []string{"onValue", "read"} {
+		for _, name := range []string{"onValue", "onAny", "read"} {
 			if fields[name].callbackSignature == 0 {
 				t.Errorf("%s has no exported callback signature", name)
 			}
@@ -76,6 +77,11 @@ interface OtherVisitor { onValue?: (value: number) => void }
 			b.types[readSignature.element-1].kind != 0 {
 			t.Errorf("unexpected read signature: %+v", readSignature)
 		}
+		anySignature := b.types[fields["onAny"].callbackSignature-1]
+		if anySignature.kind != 10 || anySignature.flags&1 == 0 || anySignature.fields == 0 ||
+			b.types[b.fields[anySignature.fields-1].typ-1].kind != 4 {
+			t.Errorf("unexpected any callback signature: %+v", anySignature)
+		}
 	})
 }
 
@@ -90,6 +96,7 @@ interface DataHandler {
   onWords?: (chunk: Uint16Array) => void;
   lookalike?: (chunk: { readonly length: number; readonly [index: number]: number }) => void;
 }
+
 interface FlateError extends Error { code: number }
 interface ErrorLookalike { name: string; message: string; code: number }
 class NativeErrorSubclass extends Error { code = 0 }
@@ -97,6 +104,7 @@ class CallbackOwner {
   handler!: (error: Error | null, chunk: Uint8Array, final: boolean) => void;
   send(error: Error | null, chunk: Uint8Array): void { this.handler(error, chunk, true); }
 }
+
 `, func(b *irBuilder, file *ast.SourceFile) {
 		b.textIDs = map[string]int{}
 		b.typeIDs = map[*checker.Type]int{}
@@ -206,5 +214,34 @@ class CallbackOwner {
 				t.Errorf("Error | null parameter read has type flags %d", b.types[node.typ-1].flags)
 			}
 		}
+	})
+}
+
+func TestInferredObjectExportsAnyCallbackSignature(t *testing.T) {
+	withReflectionProgram(t, `
+const visitor = { onValue: (value: any): void => {} };
+`, func(b *irBuilder, file *ast.SourceFile) {
+		b.textIDs = map[string]int{}
+		b.typeIDs = map[*checker.Type]int{}
+		b.primitives = map[int]int{}
+		b.symbolIDs = map[*ast.Symbol]int{}
+
+		id := b.typ(b.c.GetTypeOfSymbol(file.Locals["visitor"]))
+		for field := b.types[id-1].fields; field != 0; field = b.fields[field-1].next {
+			entry := b.fields[field-1]
+			if b.texts[entry.name-1] != "onValue" {
+				continue
+			}
+			if entry.callbackSignature == 0 {
+				t.Fatal("an inferred any callback has no exported signature")
+			}
+			signature := b.types[entry.callbackSignature-1]
+			if signature.kind != 10 || signature.flags&1 == 0 || signature.fields == 0 ||
+				b.types[b.fields[signature.fields-1].typ-1].kind != 4 {
+				t.Fatalf("unexpected inferred any callback signature: %+v", signature)
+			}
+			return
+		}
+		t.Fatal("the inferred callback field was not exported")
 	})
 }

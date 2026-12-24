@@ -18,6 +18,14 @@ interface BooleanReader {
     read: (value: number) => boolean;
 }
 
+interface AnySink {
+    write: (value: any) => void;
+}
+
+interface OptionalAnySink {
+    write?: (value: any) => void;
+}
+
 function invokeFirst(visitor: FirstVisitor): number {
     visitor.run?.(4);
     return 1;
@@ -40,10 +48,46 @@ function readBoolean(reader: BooleanReader): boolean {
     return reader.read(5);
 }
 
+function writeAny(sink: AnySink): number {
+    sink.write(17);
+    sink.write("text");
+    return 2;
+}
+
+function writeOptionalAny(sink: OptionalAnySink): number {
+    sink.write?.(17);
+    sink.write?.("text");
+    return 2;
+}
+
+class AnyCallbackOwner {
+    read: (value: any) => number;
+
+    constructor() {
+        this.read = (value: any): number => 1;
+    }
+
+    readBoth(): number {
+        return this.read(17) + this.read("text");
+    }
+}
+
 console.log(
     invokeFirst({ run: (value: number): void => { console.log("double", value * 2); } }),
     invokeSecond({ run: (value: number): void => { console.log("triple", value * 3); } }),
     readNumber({ read: (value: number): number => value * 4 }),
     readString({ read: (value: number): string => `v${value}` }),
-    readBoolean({ read: (value: number): boolean => value > 2 })
+    readBoolean({ read: (value: number): boolean => value > 2 }),
+    writeAny({ write: (value: any): void => { } }),
+    writeOptionalAny({ write: (value: any): void => { } }),
+    writeOptionalAny({})
 );
+
+const anyCallbackOwner = new AnyCallbackOwner();
+console.log(anyCallbackOwner.readBoth());
+
+let anyCalls = 0;
+const anySink: (value: any) => void = (value: any): void => { anyCalls++; };
+anySink(17);
+anySink("text");
+console.log(anyCalls);
