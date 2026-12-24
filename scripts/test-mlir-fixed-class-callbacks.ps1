@@ -14,6 +14,8 @@ try {
     foreach ($name in @('mlir-typed-fixed-class-callback', 'mlir-typed-multiple-class-callbacks',
         'mlir-typed-class-array-callbacks',
         'mlir-typed-class-array-callback-optional',
+        'mlir-typed-class-optional-callback-field',
+        'mlir-typed-class-optional-callback-identity',
         'mlir-typed-class-delegate-field',
         'mlir-typed-class-callback-local-capture', 'mlir-typed-class-callback-receiver',
         'mlir-class-delegate-field-capture', 'mlir-class-delegate-field-unchecked')) {
@@ -36,6 +38,7 @@ try {
         dotnet $compiler --no-dynamic --emit-mlir "$directory/typed.mlir" $source "$directory/typed.dll" 2> "$directory/rejection.txt"
         $ErrorActionPreference = 'Stop'
         if ($name -in @('mlir-typed-class-array-callback-optional',
+            'mlir-typed-class-optional-callback-identity',
             'mlir-typed-class-callback-local-capture', 'mlir-typed-class-callback-receiver',
             'mlir-class-delegate-field-unchecked')) {
             if (-not $LASTEXITCODE) { throw "An unsupported callback was accepted: $name" }
@@ -55,6 +58,8 @@ try {
             if (-not $delegate) { throw 'A mutable callback field did not use typed delegate dispatch' }
         } elseif ($name -eq 'mlir-typed-fixed-class-callback') {
             if (-not $direct -or $delegate) { throw 'A fixed callback did not use a direct call' }
+        } elseif ($name -eq 'mlir-typed-class-optional-callback-field') {
+            if ($ir.Contains('func.call @__tsnet_call(')) { throw 'An optional typed callback used dynamic call dispatch' }
         } elseif ($direct -or -not $delegate) {
             throw 'Multiple callback targets lost delegate dispatch'
         }

@@ -1051,19 +1051,23 @@ internal sealed partial class MlirPlainClasses
                     if (declaredField != 0 && get_field(declaredField, c).optional)
                     {
                         var declaredFieldType = get_type(get_field(declaredField, c).type, c);
-                        string optionalStorage = declaredFieldType.kind switch
-                        {
-                            TypeKind.Number => "!tsnet.number",
-                            TypeKind.Boolean => "!tsnet.optional_boolean",
-                            TypeKind.String => "!tsnet.optional_string",
-                            TypeKind.Any when (declaredFieldType.flags & TypeFlags.OptionalString) != 0 => "!tsnet.optional_string",
-                            TypeKind.Any or TypeKind.Unknown or TypeKind.Shape or TypeKind.Array or TypeKind.RecordUnion => "!tsnet.value",
-                            _ => null
-                        };
+                        string optionalStorage = callbackSignature != 0 ? "!tsnet.clr_delegate" :
+                            declaredFieldType.kind switch
+                            {
+                                TypeKind.Number => "!tsnet.number",
+                                TypeKind.Boolean => "!tsnet.optional_boolean",
+                                TypeKind.String => "!tsnet.optional_string",
+                                TypeKind.Any when (declaredFieldType.flags & TypeFlags.OptionalString) != 0 => "!tsnet.optional_string",
+                                TypeKind.Any or TypeKind.Unknown or TypeKind.Shape or TypeKind.Array or TypeKind.RecordUnion => "!tsnet.value",
+                                _ => null
+                            };
                         if (optionalStorage != null)
                         {
                             if (!IsFieldName(field.name) || !fields.TryAdd(field.name,
-                                new(field.name, field.right, optionalStorage, Optional: true))) return;
+                                new(field.name, field.right, optionalStorage, Optional: true)
+                                {
+                                    CallbackSignatureType = callbackSignature
+                                })) return;
                             continue;
                         }
                     }
@@ -1241,11 +1245,10 @@ internal sealed partial class MlirPlainClasses
                         if (parameterStorage == "!tsnet.clr_delegate")
                         {
                             if ((!uninitialized && field.CallbackSignatureType == 0) ||
-                                field.CallbackSignatureType != 0 && optionalParameter ||
-                                !callbackFields.TryAdd(name, (argument, 0, 0, false))) return;
+                                !callbackFields.TryAdd(name, (argument, 0, 0, optionalParameter || field.Optional))) return;
                         }
                         else if (!uninitialized && OptionalClassScalar(field.Storage) != parameterStorage) return;
-                        fields[name] = field with { Storage = parameterStorage };
+                        fields[name] = field with { Storage = parameterStorage, Optional = optionalParameter || field.Optional };
                         assignments.Add(new(name, argument));
                     }
                 }
@@ -1262,11 +1265,10 @@ internal sealed partial class MlirPlainClasses
                         if (!names[parameter].Where(read => routing?.Names.Contains(read) != true &&
                             !captures.InDeadBranch(read, c, incoming)).SequenceEqual([copiedRead]) ||
                             captures.Captured.Contains(parameter) || captures.TypedCallbackBindings.ContainsKey(parameter) ||
-                            fields[name].CallbackSignatureType != 0 && optional ||
                             !(uninitializedFields.Remove(name) || fields[name].CallbackSignatureType != 0) ||
                             !callbackFields.TryAdd(name, (argument, store, parameter, optional)))
                             return;
-                        fields[name] = fields[name] with { Storage = storage };
+                        fields[name] = fields[name] with { Storage = storage, Optional = optional || fields[name].Optional };
                     }
                     foreach (var (name, field) in fields.ToArray())
                     {
