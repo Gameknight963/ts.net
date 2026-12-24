@@ -347,7 +347,8 @@ internal sealed partial class MlirCapturePlan
             // the parameter's closed callers can prove its storage.
             result.PlanReturnedClosures(c, byteCapturesOnly: true);
             result.PlanTypedCallbackArrayParameters(c);
-            result.PlanOwnedIntegerArrays(c, deadClassUse);
+            result.PlanOwnedIntegerArrays(c, id => deadClassUse?.Invoke(id) == true ||
+                result.InUnreferencedLocalFunction(id, c));
             result.PlanDirectModuleArrayFactories(c);
             result.ConfirmTupleViewBranches();
             result.PlanStringOrByteViewAliases(c);

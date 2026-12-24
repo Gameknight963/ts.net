@@ -295,7 +295,8 @@ internal sealed partial class MlirCapturePlan
         Node N(int id) => get_node(id, compiler);
         var ids = Enumerable.Range(1, compiler.node_store.count());
         ILookup<int, int> indexedNames = null;
-        ILookup<int, int> Names() => indexedNames ??= ids.Where(id => N(id).kind == NodeKind.Name).ToLookup(id => N(id).symbol);
+        ILookup<int, int> Names() => indexedNames ??= ids.Where(id => N(id).kind == NodeKind.Name &&
+            !InUnreferencedLocalFunction(id, compiler)).ToLookup(id => N(id).symbol);
         int[] indexedIncoming = null;
         int[] Incoming() => indexedIncoming ??= MlirPlainClasses.RecordIncomingEdges(compiler);
         bool? eval = null;
