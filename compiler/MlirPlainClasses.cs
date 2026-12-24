@@ -1057,6 +1057,7 @@ internal sealed partial class MlirPlainClasses
                             TypeKind.Boolean => "!tsnet.optional_boolean",
                             TypeKind.String => "!tsnet.optional_string",
                             TypeKind.Any when (declaredFieldType.flags & TypeFlags.OptionalString) != 0 => "!tsnet.optional_string",
+                            TypeKind.Any or TypeKind.Unknown or TypeKind.Shape or TypeKind.Array or TypeKind.RecordUnion => "!tsnet.value",
                             _ => null
                         };
                         if (optionalStorage != null)

@@ -395,7 +395,10 @@ internal sealed partial class MlirFrontend
                     if (field.Initializer == 0 &&
                         (field.Storage is "!tsnet.number" or "!tsnet.optional_boolean" or "!tsnet.optional_string"))
                         continue;
-                    if (MlirCapturePlan.IsExplicitUndefined(field.Initializer, C))
+                    if (field.Optional && field.Storage == "!tsnet.value" &&
+                        (field.Initializer == 0 || MlirCapturePlan.IsExplicitUndefined(field.Initializer, C)))
+                        WriteClrField(instance, field, Undefined(), node);
+                    else if (MlirCapturePlan.IsExplicitUndefined(field.Initializer, C))
                     {
                         // Null nullable numbers and booleans already represent undefined.
                         if (field.Storage == "!tsnet.optional_string")

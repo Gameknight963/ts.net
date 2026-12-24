@@ -409,7 +409,7 @@ mlir::Type Dialect::parseType(mlir::DialectAsmParser &parser) const {
                     ClrRecordMapType, ClrNumericRecordMapType,
                     StringArrayType, NumericArrayType, BitArrayType, NumberStringArrayType, Uint8ArrayType, Uint16ArrayType, Int32ArrayType,
                     ByteRecordType, ByteViewType, Uint16ViewType, TextDecoderType, StringOrByteViewType, PrimitiveValueType,
-                    ErrorType>(value);
+                    ErrorType, ValueType>(value);
         })) {
             parser.emitError(parser.getNameLoc(), "CLR record requires supported named fields");
             return {};

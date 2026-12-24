@@ -26,6 +26,7 @@ $cases = @(
     @{ Name = 'zip-string-mtime'; Source = 'artifacts/applications/fflate-browser-audit/mixed-archive-string.ts'; Config = 'artifacts/applications/fflate-browser-audit/mixed-archive-string.tsconfig.json'; IgnoreOutputLine = -1 },
     @{ Name = 'filtered-unzip'; Source = 'artifacts/applications/fflate-browser-audit/typed-fflate-unzip-filtered-manifest.ts'; Config = 'artifacts/applications/fflate-browser-audit/typed-fflate-unzip-filtered-manifest.tsconfig.json'; IgnoreOutputLine = -1 },
     @{ Name = 'unzip-entry-snapshot'; Source = 'artifacts/applications/fflate-browser-audit/typed-fflate-unzip-entry-snapshot.ts'; Config = 'artifacts/applications/fflate-browser-audit/typed-fflate-unzip-entry-snapshot.tsconfig.json'; IgnoreOutputLine = -1 },
+    @{ Name = 'streaming-entry-callback'; Source = 'tests/fflate-nondynamic-streaming-zip.ts'; Config = 'tests/fflate-nondynamic-streaming-zip.tsconfig.json'; IgnoreOutputLine = -1 },
     @{ Name = 'stream-dictionary-roundtrip'; Source = 'artifacts/applications/fflate-typed-coverage/fflate-deflate-stream-dictionary.ts'; Config = 'artifacts/applications/fflate-typed-coverage/fflate-deflate-stream-dictionary.tsconfig.json'; IgnoreOutputLine = -1 },
     @{ Name = 'inflate-callback'; Source = 'artifacts/applications/fflate-typed-coverage/fflate-inflate-callback.ts'; Config = 'artifacts/applications/fflate-typed-coverage/fflate-inflate-callback.tsconfig.json'; IgnoreOutputLine = -1 },
     @{ Name = 'gzip-text-roundtrip'; Source = 'artifacts/applications/fflate-typed-coverage/fflate-decode-gzip-typed.ts'; Config = 'artifacts/applications/fflate-typed-coverage/fflate-decode-gzip-typed.tsconfig.json'; IgnoreOutputLine = -1 },
@@ -83,32 +84,6 @@ try {
         Write-Output "$($case.Name): Node output and paired MLIR match"
     }
 
-    $case = @{ Name = 'streaming-entry-callback'; Source = 'tests/fflate-nondynamic-streaming-zip.ts'; Config = 'tests/fflate-nondynamic-streaming-zip.tsconfig.json' }
-    $source = Join-Path $repoRoot $case.Source
-    $config = Join-Path $repoRoot $case.Config
-    $strictAssembly = Join-Path $tempRoot ($case.Name + '.strict.dll')
-    $defaultAssembly = Join-Path $tempRoot ($case.Name + '.default.dll')
-    $previousErrorActionPreference = $ErrorActionPreference
-    try {
-        $ErrorActionPreference = 'Continue'
-        $strictOutput = @(& dotnet $compiler --backend mlir --project $config --no-dynamic $source $strictAssembly 2>&1 |
-            ForEach-Object { $_.ToString() })
-        $strictExitCode = $LASTEXITCODE
-    }
-    finally { $ErrorActionPreference = $previousErrorActionPreference }
-    if ($strictExitCode -eq 0 -or ($strictOutput -join "`n") -notmatch 'runtime lexical frame') {
-        throw 'The streaming ZIP entry callback should currently reject module bindings that still require a runtime lexical frame.'
-    }
-    & dotnet $compiler --backend mlir --project $config --emit-mlir (Join-Path $tempRoot ($case.Name + '.default.mlir')) $source $defaultAssembly
-    if ($LASTEXITCODE -ne 0) { throw 'The streaming ZIP entry callback failed in compatibility mode.' }
-    $nodeLines = @(& node --experimental-strip-types $source 2>&1 | ForEach-Object { $_.ToString() })
-    if ($LASTEXITCODE -ne 0) { throw 'Node failed to run the streaming ZIP entry callback.' }
-    $actualLines = @(& dotnet exec --runtimeconfig $runtimeConfig $defaultAssembly 2>&1 |
-        ForEach-Object { $_.ToString() })
-    if ($LASTEXITCODE -ne 0 -or ($actualLines -join "`n") -ne ($nodeLines -join "`n")) {
-        throw 'The streaming ZIP entry callback compatibility output differed from Node.'
-    }
-    Write-Output 'streaming-entry-callback: --no-dynamic rejects module bindings that need a runtime lexical frame; compatibility matches Node'
 }
 finally {
     $resolvedTemp = [IO.Path]::GetFullPath($tempRoot)
