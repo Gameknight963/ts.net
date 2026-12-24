@@ -18,11 +18,16 @@ import (
 )
 
 // Versioned, pointer-free typed IR. Display strings are never used as types.
-type irType struct{ kind, name, fields, element, numberElement, flags int }
+type irType struct{ kind, name, fields, element, numberElement, numberElementArrayFamily, numberIndexFlags, flags int }
 
 const irNullableStringFlag = 2
 const irOptionalStringFlag = 4
 const irTypedErrorFlag = 8
+
+const (
+	irNumberIndexMayBeUndefined = 1
+	irNumberIndexMayBeNull      = 2
+)
 
 type irField struct{ name, typ, next, optional, arrayFamily, callbackSignature, mayBeCallable int }
 type irToken struct{ text, line, column, file int }
@@ -271,7 +276,8 @@ func (b *irBuilder) typ(t *checker.Type) int {
 			kind = 2
 		}
 	}
-	if kind != 6 && kind != 7 && !stringOrNull && !stringOrUndefined {
+	numberIndexType, numberIndexFlags := b.numericIndexValueType(t)
+	if kind != 6 && kind != 7 && !stringOrNull && !stringOrUndefined && numberIndexType == nil {
 		if id := b.primitives[kind]; id != 0 {
 			b.typeIDs[t] = id
 			return id
@@ -291,7 +297,7 @@ func (b *irBuilder) typ(t *checker.Type) int {
 		b.types[id-1].element = element
 		return id
 	}
-	if kind != 6 && kind != 9 && !stringOrNull && !stringOrUndefined {
+	if kind != 6 && kind != 9 && !stringOrNull && !stringOrUndefined && numberIndexType == nil {
 		b.primitives[kind] = id
 		return id
 	}
@@ -309,11 +315,10 @@ func (b *irBuilder) typ(t *checker.Type) int {
 			b.types[id-1].element = b.typ(b.c.GetAnyType())
 		}
 	}
-	for _, index := range b.c.GetIndexInfosOfType(t) {
-		if index.KeyType().Flags()&checker.TypeFlagsNumberLike != 0 {
-			b.types[id-1].numberElement = b.typ(index.ValueType())
-			break
-		}
+	if numberIndexType != nil {
+		b.types[id-1].numberElement = b.typ(numberIndexType)
+		b.types[id-1].numberElementArrayFamily = ownedArrayParameterHint(numberIndexType)
+		b.types[id-1].numberIndexFlags = numberIndexFlags
 	}
 	if symbol := t.Symbol(); symbol != nil && symbol.Flags&ast.SymbolFlagsClass != 0 {
 		if b.classIDs == nil {
@@ -361,6 +366,59 @@ func (b *irBuilder) typ(t *checker.Type) int {
 		last = fid
 	}
 	return id
+}
+
+// numericIndexValueType keeps a homogeneous numeric index signature visible
+// through nullish unions. Other unions stay on their existing general path.
+func (b *irBuilder) numericIndexValueType(t *checker.Type) (*checker.Type, int) {
+	if t == nil {
+		return nil, 0
+	}
+	if t.Flags()&checker.TypeFlagsUnion == 0 {
+		if t.Flags()&(checker.TypeFlagsObject|checker.TypeFlagsIntersection) == 0 {
+			return nil, 0
+		}
+		if ownedArrayParameterHint(t) != 0 {
+			return nil, 0
+		}
+		for _, index := range b.c.GetIndexInfosOfType(t) {
+			if index.KeyType().Flags()&checker.TypeFlagsNumberLike != 0 {
+				return index.ValueType(), 0
+			}
+		}
+		return nil, 0
+	}
+	var element *checker.Type
+	flags := 0
+	for _, part := range t.Types() {
+		partFlags := part.Flags()
+		if partFlags&checker.TypeFlagsUndefined != 0 {
+			flags |= irNumberIndexMayBeUndefined
+			continue
+		}
+		if partFlags&checker.TypeFlagsNull != 0 {
+			flags |= irNumberIndexMayBeNull
+			continue
+		}
+		if partFlags&(checker.TypeFlagsObject|checker.TypeFlagsIntersection) == 0 {
+			return nil, 0
+		}
+		if ownedArrayParameterHint(part) != 0 {
+			return nil, 0
+		}
+		var indexed *checker.Type
+		for _, index := range b.c.GetIndexInfosOfType(part) {
+			if index.KeyType().Flags()&checker.TypeFlagsNumberLike != 0 {
+				indexed = index.ValueType()
+				break
+			}
+		}
+		if indexed == nil || element != nil && element != indexed {
+			return nil, 0
+		}
+		element = indexed
+	}
+	return element, flags
 }
 
 func (b *irBuilder) typedErrorReference(t *checker.Type) bool {
@@ -1969,6 +2027,8 @@ func exportIR(s *session) (result []byte, err error) {
 		put(t.fields)
 		put(t.element)
 		put(t.numberElement)
+		put(t.numberElementArrayFamily)
+		put(t.numberIndexFlags)
 		put(t.flags)
 	}
 	put(len(b.fields))

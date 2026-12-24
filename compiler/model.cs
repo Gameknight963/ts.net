@@ -92,6 +92,8 @@ internal struct Type
     public int fields;
     public int element;
     public int numberElement;
+    public int numberElementArrayFamily;
+    public int numberIndexFlags;
     public int flags;
     public bool defined;
     public int next;
