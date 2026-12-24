@@ -12,6 +12,8 @@ try {
     $compiler = Join-Path $root 'compiler/bin/Release/net10.0/tsnetc.dll'
     $config = Join-Path $root 'compiler/bin/Release/net10.0/tsnetc.runtimeconfig.json'
     foreach ($name in @('mlir-typed-fixed-class-callback', 'mlir-typed-multiple-class-callbacks',
+        'mlir-typed-class-array-callbacks',
+        'mlir-typed-class-array-callback-optional',
         'mlir-typed-class-delegate-field',
         'mlir-typed-class-callback-local-capture', 'mlir-typed-class-callback-receiver',
         'mlir-class-delegate-field-capture', 'mlir-class-delegate-field-unchecked')) {
@@ -33,7 +35,8 @@ try {
         $ErrorActionPreference = 'Continue'
         dotnet $compiler --no-dynamic --emit-mlir "$directory/typed.mlir" $source "$directory/typed.dll" 2> "$directory/rejection.txt"
         $ErrorActionPreference = 'Stop'
-        if ($name -in @('mlir-typed-class-callback-local-capture', 'mlir-typed-class-callback-receiver',
+        if ($name -in @('mlir-typed-class-array-callback-optional',
+            'mlir-typed-class-callback-local-capture', 'mlir-typed-class-callback-receiver',
             'mlir-class-delegate-field-unchecked')) {
             if (-not $LASTEXITCODE) { throw "An unsupported callback was accepted: $name" }
             continue

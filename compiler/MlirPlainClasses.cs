@@ -1234,13 +1234,15 @@ internal sealed partial class MlirPlainClasses
                     (arrayFields.Count != 0 || recordParameters.Count != 0 || hasOptionalParameters || !onlyCopies)) return;
                 if (arrayFields.Count == 0 && recordParameters.Count == 0 && !hasOptionalParameters && onlyCopies)
                 {
-                    foreach (var (name, argument, parameterStorage, _, _, _) in copies)
+                    foreach (var (name, argument, parameterStorage, _, _, optionalParameter) in copies)
                     {
                         var field = fields[name];
                         bool uninitialized = uninitializedFields.Remove(name);
                         if (parameterStorage == "!tsnet.clr_delegate")
                         {
-                            if (!uninitialized || !callbackFields.TryAdd(name, (argument, 0, 0, false))) return;
+                            if ((!uninitialized && field.CallbackSignatureType == 0) ||
+                                field.CallbackSignatureType != 0 && optionalParameter ||
+                                !callbackFields.TryAdd(name, (argument, 0, 0, false))) return;
                         }
                         else if (!uninitialized && OptionalClassScalar(field.Storage) != parameterStorage) return;
                         fields[name] = field with { Storage = parameterStorage };
@@ -1260,7 +1262,9 @@ internal sealed partial class MlirPlainClasses
                         if (!names[parameter].Where(read => routing?.Names.Contains(read) != true &&
                             !captures.InDeadBranch(read, c, incoming)).SequenceEqual([copiedRead]) ||
                             captures.Captured.Contains(parameter) || captures.TypedCallbackBindings.ContainsKey(parameter) ||
-                            !uninitializedFields.Remove(name) || !callbackFields.TryAdd(name, (argument, store, parameter, optional)))
+                            fields[name].CallbackSignatureType != 0 && optional ||
+                            !(uninitializedFields.Remove(name) || fields[name].CallbackSignatureType != 0) ||
+                            !callbackFields.TryAdd(name, (argument, store, parameter, optional)))
                             return;
                         fields[name] = fields[name] with { Storage = storage };
                     }
@@ -1994,6 +1998,7 @@ internal sealed partial class MlirPlainClasses
                     Node signature = default;
                     (TypeKind Kind, OwnedArrayFamily Family)[] parameterKinds = null;
                     TypeKind? resultKind = null;
+                    int declaredCallbackSignature = fields[field].CallbackSignatureType;
                     var fieldTargets = new List<Node>();
                     var missing = new List<int>();
                     bool hasOmittedArgument = false;
@@ -2012,7 +2017,17 @@ internal sealed partial class MlirPlainClasses
                             missing.Add(actual);
                             continue;
                         }
-                        var target = InlineCallback(actual, c, names, functionValues, incoming);
+                        Node target;
+                        if (declaredCallbackSignature != 0)
+                        {
+                            if (!ClassCallbackTarget(actual, declaredCallbackSignature, out target,
+                                out var ignoredParameterTypes, out var arrayParameterSymbols)) return;
+                            typedCallbackArrayParameters.UnionWith(arrayParameterSymbols);
+                            if (ignoredParameterTypes.Length != 0 &&
+                                (!ignoredCallbackParameterTypes.TryAdd(target.symbol, ignoredParameterTypes) &&
+                                 !ignoredCallbackParameterTypes[target.symbol].SequenceEqual(ignoredParameterTypes))) return;
+                        }
+                        else target = InlineCallback(actual, c, names, functionValues, incoming);
                         if (target is not { kind: NodeKind.Function, left: not 0, right: 0, third: 0, fourth: 0,
                             internal_continuation: false } || target.type == 0 ||
                             captures.TypedCallbackTargets.Contains(target.symbol) ||
@@ -2037,7 +2052,8 @@ internal sealed partial class MlirPlainClasses
                             parameterKinds = kinds;
                             resultKind = output;
                         }
-                        else if (output != resultKind || !kinds.SequenceEqual(parameterKinds)) return;
+                        else if (declaredCallbackSignature == 0 &&
+                            (output != resultKind || !kinds.SequenceEqual(parameterKinds))) return;
                         callbackTargets.Add(target.symbol);
                         if (output == TypeKind.Void) voidCallbackTargets.Add(target.symbol);
                         fieldTargets.Add(target);
@@ -2056,7 +2072,12 @@ internal sealed partial class MlirPlainClasses
                         !captures.VisitorStateCallbacks.Contains(signature.symbol) &&
                         !captures.LoopClosureSnapshots.ContainsKey(signature.symbol))
                         fixedCallbackFields.Add(field, signature);
-                    if (parameterKinds.Any(kind => kind.Family != 0))
+                    bool hasDeclaredArrayParameter = false;
+                    if (declaredCallbackSignature != 0)
+                        for (int parameter = get_type(declaredCallbackSignature, c).fields; parameter != 0;
+                            parameter = get_field(parameter, c).next)
+                            hasDeclaredArrayParameter |= get_field(parameter, c).arrayFamily != OwnedArrayFamily.None;
+                    if (hasDeclaredArrayParameter || parameterKinds.Any(kind => kind.Family != 0))
                         arrayCallbackFields.Add(field, fieldTargets.ToArray());
                 }
                 foreach (var group in assignments.GroupBy(assignment => assignment.Field))

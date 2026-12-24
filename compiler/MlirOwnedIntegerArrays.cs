@@ -183,6 +183,9 @@ internal sealed partial class MlirCapturePlan
                         throw new MlirTypedRejectionException("Dynamic code is disabled. A class callback needs proven typed array arguments.");
                     return actual;
                 }).ToArray();
+                int signatureLength = storage.Length;
+                while (signatureLength != 0 && storage[signatureLength - 1] == null) signatureLength--;
+                if (signatureLength != storage.Length) Array.Resize(ref storage, signatureLength);
                 if (signature != null && !storage.SequenceEqual(signature))
                     throw new MlirTypedRejectionException("Dynamic code is disabled. Class callbacks need matching array representations.");
                 signature = storage;
