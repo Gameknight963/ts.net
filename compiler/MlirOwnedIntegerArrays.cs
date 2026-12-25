@@ -606,11 +606,28 @@ internal sealed partial class MlirCapturePlan
         var functionValues = ids.Where(id => N(id).kind == NodeKind.FunctionValue).ToLookup(id => N(id).symbol);
         var functions = MlirPlainClasses.FindRootCallSites(c, this, names, functionValues, incoming,
                 parameter => CanUseOptionalArray(parameter) || CanUseArrayDefault(parameter), CanUseArrayDefault)
+            .Concat(ModuleArrows.Values)
             .Concat(ClosedMethodCallSites())
             .Concat(PlainClasses.ClosedConstructorCallSites(c, parameter => c.ArrayParameterHints.ContainsKey(parameter) ||
                 PlainClasses.ConstructorRecordParameters.Contains(N(parameter).symbol)))
             .Concat(ArrayCallbackSites())
-            .ToDictionary(group => group.Function.symbol);
+            .GroupBy(group => group.Function.symbol)
+            .ToDictionary(group => group.Key, group =>
+            {
+                var sites = group.ToArray();
+                var function = sites[0].Function;
+                if (sites.Any(site => site.Function.left != function.left || site.Function.children != function.children))
+                    throw new MlirTypedRejectionException("Dynamic code is disabled. A typed array parameter has conflicting call targets.");
+                var calls = sites.SelectMany(site => site.Calls.Select((call, index) =>
+                    (Call: call, Arguments: site.Arguments[index])))
+                    .GroupBy(site => site.Call).ToArray();
+                if (calls.Any(call => call.Skip(1).Any(site =>
+                        !site.Arguments.SequenceEqual(call.First().Arguments))))
+                    throw new MlirTypedRejectionException("Dynamic code is disabled. A typed array call has conflicting arguments.");
+                return new MlirPlainClasses.RootCallSites(function,
+                    calls.Select(call => call.Key).ToArray(),
+                    calls.Select(call => call.First().Arguments).ToArray());
+            });
         var calls = functions.Values
             .SelectMany(group => group.Calls.Select((call, index) => (call, index, group)))
             // A delegate field can hold different targets on different instances.
@@ -1258,8 +1275,11 @@ internal sealed partial class MlirCapturePlan
                 for (int id = group.Function.children; id != 0; id = N(id).next, position++)
                 {
                     var parameter = N(id);
+                    bool capturedByDirectLocalArrow = Captured.Contains(parameter.symbol) &&
+                        CanBorrowCapturedReference(parameter.symbol);
                     if (!c.ArrayParameterHints.TryGetValue(id, out var family) || optional.ContainsKey(parameter.symbol) ||
                         !CanUseOptionalArray(parameter) ||
+                        !capturedByDirectLocalArrow &&
                         !group.Arguments.Any(arguments => OptionalRecordProjectionField(arguments[position]) != 0) &&
                         !OmittedArrayPropertyUses(group, position, parameter.symbol)) continue;
                     string storage = OwnedArrayStorage(family);
