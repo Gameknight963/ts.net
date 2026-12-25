@@ -85,6 +85,40 @@ interface OtherVisitor { onValue?: (value: number) => void }
 	})
 }
 
+func TestNullableCallbackSignatureKeepsNullishStatesDistinct(t *testing.T) {
+	withReflectionProgram(t, `
+interface NullableVisitor {
+  handler: ((value: number) => number) | null;
+  optionalHandler?: ((value: number) => number) | null;
+  maybeUndefined: ((value: number) => number) | undefined;
+  maybeEither: ((value: number) => number) | null | undefined;
+}
+`, func(b *irBuilder, file *ast.SourceFile) {
+		b.textIDs = map[string]int{}
+		b.typeIDs = map[*checker.Type]int{}
+		b.primitives = map[int]int{}
+		b.symbolIDs = map[*ast.Symbol]int{}
+
+		id := b.typ(b.c.GetDeclaredTypeOfSymbol(file.Locals["NullableVisitor"]))
+		fields := map[string]irField{}
+		for field := b.types[id-1].fields; field != 0; field = b.fields[field-1].next {
+			entry := b.fields[field-1]
+			fields[b.texts[entry.name-1]] = entry
+		}
+		if fields["handler"].callbackSignature == 0 {
+			t.Error("a required callback | null field lost its signature")
+		}
+		if fields["maybeUndefined"].callbackSignature == 0 {
+			t.Error("a callback | undefined field lost its signature")
+		}
+		for _, name := range []string{"optionalHandler", "maybeEither"} {
+			if fields[name].callbackSignature != 0 {
+				t.Errorf("%s collapsed distinct nullish states into a nullable delegate", name)
+			}
+		}
+	})
+}
+
 func TestShapeFieldsExportTypedReferenceCallbackSignatures(t *testing.T) {
 	withReflectionProgram(t, `
 interface DataHandler {

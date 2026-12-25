@@ -7,6 +7,30 @@ namespace Tsnet.Compiler;
 
 internal sealed partial class MlirPlainClasses
 {
+    static bool CallbackArgumentMatches(Node value, int expectedType, Compiler compiler)
+    {
+        if (value.type == expectedType) return true;
+        if (get_type(expectedType, compiler) is not { kind: TypeKind.Any, flags: var flags }) return false;
+        if ((flags & TypeFlags.TypedError) != 0) return value.kind == NodeKind.Null;
+        return true;
+    }
+
+    static bool RecordCallbackSignatureMatchesCall(int callId, int signatureType, Compiler compiler)
+    {
+        if (get_node(callId, compiler) is not { kind: NodeKind.Call, right: 0, third: 0, fourth: 0 } call ||
+            get_type(signatureType, compiler) is not { kind: TypeKind.CallbackSignature } signature) return false;
+        int parameter = signature.fields;
+        for (int argument = call.children; argument != 0; argument = get_node(argument, compiler).next)
+        {
+            var value = get_node(argument, compiler);
+            if (parameter == 0 || value.kind == NodeKind.Spread || value.type == 0) return false;
+            var expected = get_field(parameter, compiler);
+            if (!CallbackArgumentMatches(value, expected.type, compiler)) return false;
+            parameter = get_field(parameter, compiler).next;
+        }
+        return parameter == 0;
+    }
+
     internal const string SelfRecordField = "\"self\"";
     internal const string SelfListField = "\"self_list\"";
     const string NestedListField = "!tsnet.clr_record_list";
@@ -1406,6 +1430,8 @@ internal sealed partial class MlirPlainClasses
             int declaredField = literal != 0 && N(literal) is { kind: NodeKind.Object, type: not 0 } objectLiteral
                 ? CompilerFunctions.field(objectLiteral.type, name, c) : 0;
             int signatureType = declaredField == 0 ? 0 : get_field(declaredField, c).callbackSignature;
+            if (signatureType != 0 && N(initializer).kind == NodeKind.Null)
+                return new(name, initializer, "!tsnet.clr_delegate") { CallbackSignatureType = signatureType };
             var target = CallbackTarget(initializer, signatureType);
             if (target.symbol == 0) return null;
             if (signatureType != 0) provisionalCallbackTargets.Add(target.symbol);
@@ -2369,8 +2395,9 @@ internal sealed partial class MlirPlainClasses
             if (NumericRecordFieldUpdate(write))
                 return field.Storage is "f64" or "!tsnet.number";
             if (field.Storage == "!tsnet.clr_delegate")
-                return field.CallbackSignatureType != 0 && N(write.right).kind == NodeKind.FunctionValue &&
-                    CallbackTarget(write.right, field.CallbackSignatureType).symbol != 0;
+                return field.CallbackSignatureType != 0 && (N(write.right).kind == NodeKind.Null ||
+                    N(write.right).kind == NodeKind.FunctionValue &&
+                    CallbackTarget(write.right, field.CallbackSignatureType).symbol != 0);
             if (field.Storage is "!tsnet.string" or "!tsnet.optional_string" &&
                 captures.RegExpReplacementsNeedingStringFields.ContainsKey(write.right)) return true;
             var value = N(write.right);
@@ -4345,6 +4372,20 @@ internal sealed partial class MlirPlainClasses
                     captures.TypedCallbackTargets.Add(target.symbol);
                     if (returnsVoid) captures.VoidCallbackTargets.Add(target.symbol);
                 }
+                else if (field.CallbackSignatureType != 0)
+                {
+                    int call = captures.Parents.at(read);
+                    if (N(call) is { kind: NodeKind.Call, left: var callee } invocation && callee == read)
+                    {
+                        if (incoming[call] != 1 || !RecordCallbackSignatureMatchesCall(call, field.CallbackSignatureType, c))
+                            throw new MlirTypedRejectionException(
+                                "Dynamic code is disabled. A callback field call must match its declared signature.");
+                        if (!captures.TypedCallbackSignatureCalls.TryAdd(call, field.CallbackSignatureType) &&
+                            captures.TypedCallbackSignatureCalls[call] != field.CallbackSignatureType)
+                            throw new MlirTypedRejectionException(
+                                "Dynamic code is disabled. A callback call has conflicting declared signatures.");
+                    }
+                }
                 if (field.Storage is SelfRecordField or NestedRecordField) RecursiveRecordReads.Add(read);
                 if (field.Storage == SelfListField || field.RowLayout != null) RecursiveListFields.Add(read);
                 if (field.Storage == primitiveField)
@@ -4368,6 +4409,7 @@ internal sealed partial class MlirPlainClasses
                 Writes.Add(id, field);
                 if (field.Storage == "!tsnet.clr_delegate")
                 {
+                    if (N(write.right).kind == NodeKind.Null) continue;
                     var replacement = CallbackTarget(write.right, field.CallbackSignatureType);
                     if (replacement.symbol == 0)
                         throw new MlirTypedRejectionException("Dynamic code is disabled. A callback field needs a compatible delegate.");

@@ -542,14 +542,25 @@ func (b *irBuilder) callbackSignature(t *checker.Type) int {
 	}
 	if t.Flags()&checker.TypeFlagsUnion != 0 {
 		var callable *checker.Type
+		nullish := 0
 		for _, part := range t.Types() {
 			if part.Flags()&checker.TypeFlagsUndefined != 0 {
+				nullish |= 1
+				continue
+			}
+			if part.Flags()&checker.TypeFlagsNull != 0 {
+				nullish |= 2
 				continue
 			}
 			if callable != nil {
 				return 0
 			}
 			callable = part
+		}
+		// A nullable delegate represents either null or undefined when that is
+		// the only absent state. It cannot represent both distinctly.
+		if nullish == 3 {
+			return 0
 		}
 		t = callable
 	}

@@ -68,6 +68,18 @@ function writeOptionalAny(sink: OptionalAnySink): number {
     return 2;
 }
 
+type NullableHandler = (value: number) => number;
+type NullableHandlerRecord = { handler: NullableHandler | null };
+
+function invokeNullableHandler(): number {
+    const record: NullableHandlerRecord = { handler: null };
+    let result = record.handler === null ? 100 : 0;
+    record.handler = (value: number): number => value + 3;
+    if (record.handler !== null) result += record.handler(2);
+    record.handler = null;
+    return result + (record.handler === null ? 1000 : 0);
+}
+
 class AnyCallbackOwner {
     read: (value: any) => number;
 
@@ -90,7 +102,8 @@ console.log(
     readRegex({ read: (source: string): RegExp => new RegExp(source) }),
     writeAny({ write: (value: any): void => { } }),
     writeOptionalAny({ write: (value: any): void => { } }),
-    writeOptionalAny({})
+    writeOptionalAny({}),
+    invokeNullableHandler()
 );
 
 const anyCallbackOwner = new AnyCallbackOwner();

@@ -502,6 +502,9 @@ internal sealed partial class MlirFrontend
                 {
                     MlirPlainClasses.DenseStringListStorage => CreateDenseStringList(field.Initializer),
                     PrimitiveValueStorage => PrimitiveArgument(field.Initializer),
+                    { } storage when storage == "!tsnet.clr_delegate" && field.CallbackSignatureType != 0 &&
+                        N(field.Initializer).kind == NodeKind.Null =>
+                        CallbackOption(default, owner.CallbackType(field.CallbackSignatureType)),
                     { } storage when storage.StartsWith("!tsnet.clr_class<", StringComparison.Ordinal) &&
                         (N(field.Initializer).kind == NodeKind.Null || MlirCapturePlan.IsExplicitUndefined(field.Initializer, C)) =>
                         MissingRecord(storage),
@@ -629,6 +632,9 @@ internal sealed partial class MlirFrontend
                 value = (field.Storage == "!tsnet.number" ? Constant(0) : Boolean(false)) with { Defined = Boolean(false).Name };
             else if (field.Storage == PrimitiveValueStorage)
                 value = PrimitiveArgument(node.right);
+            else if (field.Storage == "!tsnet.clr_delegate" && field.CallbackSignatureType != 0 &&
+                N(node.right).kind == NodeKind.Null)
+                value = CallbackOption(default, owner.CallbackType(field.CallbackSignatureType));
             else if (field.Storage == "!tsnet.optional_string")
             {
                 if (N(node.right).kind == NodeKind.Undefined)

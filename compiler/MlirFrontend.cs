@@ -1946,6 +1946,10 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 return Not(Call("__tsnet_error_present", "i1", right));
             if (right.Type == "!tsnet.null" && IsErrorStorage(left.Type))
                 return Not(Call("__tsnet_error_present", "i1", left));
+            if (left.Type == "!tsnet.null" && right.Type.StartsWith("!tsnet.clr_delegate<", StringComparison.Ordinal))
+                return Not(Instruction($"\"tsnet.clr_delegate_present\"({right.Name}) : ({right.Type}) -> i1", "i1"));
+            if (right.Type == "!tsnet.null" && left.Type.StartsWith("!tsnet.clr_delegate<", StringComparison.Ordinal))
+                return Not(Instruction($"\"tsnet.clr_delegate_present\"({left.Name}) : ({left.Type}) -> i1", "i1"));
             if (left.Type == "!tsnet.null" && right.Type is not ("!tsnet.value" or PrimitiveValueStorage)) return Boolean(false);
             if (right.Type == "!tsnet.null" && left.Type is not ("!tsnet.value" or PrimitiveValueStorage)) return Boolean(false);
             if (left.Type == StringOrByteViewStorage) return CompareStringOrByteView(left, right, node);
