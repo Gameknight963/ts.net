@@ -431,10 +431,14 @@ internal sealed partial class MlirPlainClasses
             declarations[binding.Storage.symbol].Count() == 1 && binding.Storage.type != 0 &&
             get_type(binding.Storage.type, c) is { kind: TypeKind.Array, element: not 0 } array &&
             get_type(array.element, c).kind is TypeKind.Shape or TypeKind.Any or TypeKind.RecordUnion).ToArray();
+        bool hasDirectRecordArrayReturn = ids.Any(id => N(id).kind == NodeKind.Array &&
+            N(id).type != 0 && get_type(N(id).type, c) is { kind: TypeKind.Array, element: not 0 } array &&
+            get_type(array.element, c).kind is TypeKind.Shape or TypeKind.RecordUnion &&
+            N(captures.Parents.at(id)) is { kind: NodeKind.Return, left: var value } && value == id);
         if (candidates.Length == 0 && sparseCandidates.Length == 0 && fieldCandidates.Length == 0 && stringArrayRecords.Length == 0 &&
             defaults.Length == 0 && assigned.Length == 0 && captures.SingletonListParameters.Count == 0 &&
             suppliedParameters.Count == 0 && captures.WeakMapListPlans.Count == 0 && classRecordListFlows.Count == 0 &&
-            classChildListArguments.Count == 0) return;
+            classChildListArguments.Count == 0 && !hasDirectRecordArrayReturn) return;
 
         int Parent(int id) => captures.Parents.at(id);
         if (names.SelectMany(group => group).Any(id => is_text(N(id).name, "eval", c))) return;
@@ -575,6 +579,27 @@ internal sealed partial class MlirPlainClasses
                     N(Parent(reference)) is { kind: NodeKind.Return } result && result.left == reference))
                     SelectList(binding, visitorCapture, inferStoredRows: true);
             }
+        }
+        // A closed array literal returned directly from a function has no
+        // lexical binding for the list planner to start from. Seed the same
+        // planner from that return value so its normal caller and use audits
+        // can select a typed list result.
+        var returnSites = ids.Where(id => N(id).kind == NodeKind.Return).ToLookup(FunctionOwner);
+        foreach (var group in ids.Where(id => N(id).kind == NodeKind.Array &&
+                N(Parent(id)) is { kind: NodeKind.Return, left: var value } && value == id)
+            .GroupBy(id => FunctionOwner(Parent(id))))
+        {
+            if (group.Key == 0 || group.Count() != 1) continue;
+            int functionId = get_symbol(N(group.Key).symbol, c).function;
+            var function = N(functionId);
+            int literal = group.Single();
+            if (function is not { kind: NodeKind.Function, right: 0, internal_continuation: false, type: not 0 } ||
+                get_type(function.type, c) is not { kind: TypeKind.Array, element: not 0 } result ||
+                get_type(result.element, c).kind is not (TypeKind.Shape or TypeKind.RecordUnion) ||
+                !AlwaysReturnsOrThrows(function.left, c) ||
+                RecordReturnExpressions(function, c, captures, returnSites, incoming) is not [var exit] || exit != literal)
+                continue;
+            SelectList(null, visitorCapture: false, directReturnLiteral: literal);
         }
         HashSet<int> scheduledHosts = null;
         foreach (var (declaration, binding) in sparseCandidates)
@@ -802,13 +827,13 @@ internal sealed partial class MlirPlainClasses
             int[] suppliedArguments = null, MlirCapturePlan.WeakMapListPlan weakMap = null,
             RecordList classOrigin = null, int[] classMethods = null, IEnumerable<int> classUses = null,
             bool requireLiteralFields = false, bool inferStoredRows = false, int[] fieldArguments = null,
-            RootCallSites defaultSite = default)
+            RootCallSites defaultSite = default, int directReturnLiteral = 0)
         {
             int list = binding?.Storage.symbol ?? 0;
             var attachment = ListAttachments.GetValueOrDefault(list);
             var forwardedResult = binding != null && binding.Source.left != 0 && N(binding.Source.left).kind == NodeKind.Call
                 ? ForwardedListResult(binding.Source.left) : null;
-            int literal = classOrigin?.Literal ?? (weakMap != null ? 0 : initialStore != 0 ? N(initialStore).right : normalization.Assignment != 0
+            int literal = classOrigin?.Literal ?? (directReturnLiteral != 0 ? directReturnLiteral : weakMap != null ? 0 : initialStore != 0 ? N(initialStore).right : normalization.Assignment != 0
                 ? normalization.Literal : attachment?.Literal ?? (forwardedResult is {} forwarded
                     ? forwarded.Literals[0] : binding?.Source.left ?? 0));
             var sourceLiteral = literal == 0 ? default : N(literal);
@@ -850,7 +875,10 @@ internal sealed partial class MlirPlainClasses
             // needs a mergeable scalar layout before the list can stay typed.
             bool declaredUnionRows = binding is { Storage: { type: not 0 } } &&
                 get_type(binding.Storage.type, c) is { kind: TypeKind.Array, element: not 0 } declaredArray &&
-                get_type(declaredArray.element, c).kind == TypeKind.RecordUnion;
+                get_type(declaredArray.element, c).kind == TypeKind.RecordUnion ||
+                directReturnLiteral != 0 && N(directReturnLiteral).type != 0 &&
+                get_type(N(directReturnLiteral).type, c) is { kind: TypeKind.Array, element: not 0 } returnedArray &&
+                get_type(returnedArray.element, c).kind == TypeKind.RecordUnion;
             var requiredClassFields = differentLiteralRows
                 ? layout.Where(field => classOrigin.Records.Values.Concat(classOrigin.ProducerRows ?? [])
                     .All(row => row.Any(item => item.Name == field.Name))).ToArray()
@@ -921,6 +949,7 @@ internal sealed partial class MlirPlainClasses
             int[] mapReads = weakMap?.Calls.Where(call => call.Value == "get").Select(call => call.Key).ToArray() ?? [];
             var pending = fieldArguments != null ? new Queue<int>(fieldArguments) :
                 classOrigin != null ? new Queue<int>(classUses) : weakMap != null ? new Queue<int>(mapReads) :
+                directReturnLiteral != 0 ? new Queue<int>([directReturnLiteral]) :
                 initialStore == 0 ? new Queue<int>(names[list]) : new Queue<int>();
             if (forwardedResult is {} result)
             {
