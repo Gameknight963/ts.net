@@ -13,6 +13,7 @@ internal sealed partial class MlirCapturePlan
     internal readonly Dictionary<int, MlirPlainClasses.Field[]> ErrorLayouts = [];
     internal readonly Dictionary<int, MlirPlainClasses.Field> ErrorFieldReads = [];
     internal readonly Dictionary<int, MlirPlainClasses.Field> ErrorFieldWrites = [];
+    internal bool TypedErrorBuiltinsSafe;
     static readonly string[] ErrorInheritedMembers = ["message", "name", "stack", "cause", "constructor", "__proto__", "toString",
         "toLocaleString", "valueOf", "hasOwnProperty", "isPrototypeOf", "propertyIsEnumerable", "__defineGetter__", "__defineSetter__",
         "__lookupGetter__", "__lookupSetter__"];
@@ -21,7 +22,8 @@ internal sealed partial class MlirCapturePlan
     {
         Node N(int id) => id == 0 ? default : get_node(id, c);
         var ids = Enumerable.Range(1, c.node_store.count());
-        var constructors = ids.Where(id => IsPlainErrorConstruction(N(id), c)).ToArray();
+        bool stableBuiltins = TypedErrorBuiltinsSafe = HasStableErrorBuiltins(ids, N, Parents, IsOmittedStackCaptureProperty, c);
+        var constructors = stableBuiltins ? ids.Where(id => IsPlainErrorConstruction(N(id), c)).ToArray() : [];
         if (constructors.Length == 0) return;
         var names = ids.Where(id => N(id).kind == NodeKind.Name).ToLookup(id => N(id).symbol);
         var functionValues = ids.Where(id => N(id).kind == NodeKind.FunctionValue).ToLookup(id => N(id).symbol);
@@ -105,6 +107,8 @@ internal sealed partial class MlirCapturePlan
                     !is_text(get_token(assignment.token, c).text, "=", c) ||
                     !OwnMember(assignment.left, out var member) ||
                     !origins.TryGetValue(member.left, out int origin)) continue;
+                int constructorName = ErrorConstructorName(N(origin), c);
+                if (constructorName != 0 && !is_text(constructorName, "Error", c)) continue;
                 var value = N(assignment.right);
                 if (value.type == 0 || IsExplicitUndefined(assignment.right, c)) continue;
                 string storage = get_type(value.type, c).kind switch
@@ -150,8 +154,66 @@ internal sealed partial class MlirCapturePlan
     {
         if (node is not { kind: NodeKind.Construct or NodeKind.Call, left: not 0, right: 0, third: 0, fourth: 0 }) return false;
         var target = get_node(node.left, c);
-        return target.kind == NodeKind.BuiltinError && is_text(get_token(target.token, c).text, "Error", c) &&
+        return target.kind == NodeKind.BuiltinError && IsTypedErrorKind(get_token(target.token, c).text, c) &&
             (node.children == 0 || get_node(node.children, c) is { kind: not NodeKind.Spread, next: 0 });
+    }
+
+    internal static int TypedErrorKind(int name, Compiler c)
+    {
+        if (is_text(name, "Error", c)) return 0;
+        if (is_text(name, "TypeError", c)) return 1;
+        if (is_text(name, "RangeError", c)) return 2;
+        if (is_text(name, "ReferenceError", c)) return 3;
+        if (is_text(name, "SyntaxError", c)) return 4;
+        if (is_text(name, "URIError", c)) return 5;
+        if (is_text(name, "EvalError", c)) return 6;
+        return -1;
+    }
+
+    static bool IsTypedErrorKind(int name, Compiler c) => TypedErrorKind(name, c) >= 0;
+
+    static int ErrorConstructorName(Node node, Compiler c) => node.kind == NodeKind.BuiltinError
+        ? get_token(node.token, c).text : 0;
+
+    static bool HasStableErrorBuiltins(IEnumerable<int> ids, Func<int, Node> N, Vector<int> parents,
+        Func<int, bool> isOmittedStackCaptureProperty, Compiler c)
+    {
+        foreach (int id in ids)
+        {
+            var node = N(id);
+            if (node.kind == NodeKind.BuiltinError)
+            {
+                int parent = parents.at(id);
+                var use = N(parent);
+                bool directConstruction = use is { kind: NodeKind.Construct or NodeKind.Call, left: var target } && target == id;
+                bool directInstanceOf = use.kind == NodeKind.Binary && is_text(get_token(use.token, c).text, "instanceof", c) && use.right == id;
+                bool omittedStackCaptureRead = use.kind == NodeKind.Property &&
+                    is_text(use.name, "captureStackTrace", c) && isOmittedStackCaptureProperty(parent);
+                if (!directConstruction && !directInstanceOf && !omittedStackCaptureRead) return false;
+            }
+            if (node.kind == NodeKind.Assign && IsErrorConstructorReference(node.left, N, c)) return false;
+            bool omittedStackCaptureProperty = node.kind == NodeKind.Property &&
+                is_text(node.name, "captureStackTrace", c) && isOmittedStackCaptureProperty(id);
+            if (node.kind is NodeKind.Property or NodeKind.Index &&
+                IsErrorConstructorReference(node.left, N, c) && !omittedStackCaptureProperty) return false;
+        }
+        return true;
+    }
+
+    static bool IsErrorConstructorReference(int id, Func<int, Node> N, Compiler c)
+    {
+        if (id == 0) return false;
+        var node = N(id);
+        if (node.kind is NodeKind.BuiltinError or NodeKind.Name)
+            return IsTypedErrorKind(get_token(node.token, c).text, c);
+        if (node.kind is not (NodeKind.Property or NodeKind.Index) || node.left == 0) return false;
+        if (N(node.left) is { kind: NodeKind.BuiltinNamespace or NodeKind.Name } global &&
+            (is_text(get_token(global.token, c).text, "globalThis", c) ||
+             is_text(get_token(global.token, c).text, "global", c) ||
+             is_text(get_token(global.token, c).text, "self", c) ||
+             is_text(get_token(global.token, c).text, "window", c)) &&
+            IsTypedErrorKind(node.name, c)) return true;
+        return IsErrorConstructorReference(node.left, N, c);
     }
 }
 
@@ -171,9 +233,11 @@ internal sealed partial class MlirFrontend
         if (captures.ObjectThrowTokens.Count != 0)
             module.AppendLine($"  func.func private @__tsnet_object_throw_token() -> {ErrorStorage}");
         if (captures.ErrorValues.Count == 0) return;
-        module.AppendLine($"  func.func private @__tsnet_typed_error(!tsnet.string, i1) -> {ErrorStorage}");
+        module.AppendLine($"  func.func private @__tsnet_typed_error(!tsnet.string, i1, i32) -> {ErrorStorage}");
         module.AppendLine($"  func.func private @__tsnet_error_message({ErrorStorage}) -> !tsnet.string");
+        module.AppendLine($"  func.func private @__tsnet_error_name({ErrorStorage}) -> !tsnet.string");
         module.AppendLine($"  func.func private @__tsnet_error_equal({ErrorStorage}, {ErrorStorage}) -> i1");
+        module.AppendLine($"  func.func private @__tsnet_error_instanceof({ErrorStorage}, i32) -> i1");
     }
 
     static void BindTypedErrors(Dictionary<string, MlirExternalBinding> bindings)
@@ -182,7 +246,9 @@ internal sealed partial class MlirFrontend
         bindings.Add("__tsnet_object_throw_token", new("Tsnet.Runtime", "", "TypedError", "CreateObjectToken"));
         bindings.Add("__tsnet_typed_error", new("Tsnet.Runtime", "", "TypedError", "Create"));
         bindings.Add("__tsnet_error_message", new("Tsnet.Runtime", "", "TypedError", "ReadMessage"));
+        bindings.Add("__tsnet_error_name", new("Tsnet.Runtime", "", "TypedError", "ReadName"));
         bindings.Add("__tsnet_error_equal", new("Tsnet.Runtime", "", "TypedError", "Equal"));
+        bindings.Add("__tsnet_error_instanceof", new("Tsnet.Runtime", "", "TypedError", "IsInstanceOf"));
     }
 
     sealed partial class Body
@@ -205,7 +271,8 @@ internal sealed partial class MlirFrontend
                 present = Defined(message);
             }
             string type = owner.ErrorLayoutType(id);
-            return type == ErrorStorage ? Call("__tsnet_typed_error", type, message, present) :
+            int kind = MlirCapturePlan.TypedErrorKind(get_token(N(construct.left).token, C).text, C);
+            return type == ErrorStorage ? Call("__tsnet_typed_error", type, message, present, Integer(kind)) :
                 Instruction($"\"tsnet.error_new\"({message.Name}, {present.Name}) : (!tsnet.string, i1) -> {type}", type);
         }
 

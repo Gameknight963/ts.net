@@ -535,7 +535,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
     string StorageType(Node node)
     {
         if (get_type(node.type, compiler) is { kind: TypeKind.Any, flags: var typedFlags } &&
-            (typedFlags & TypeFlags.TypedError) != 0) return ErrorStorage;
+            (typedFlags & TypeFlags.TypedError) != 0) return NoDynamic ? ErrorStorage : "!tsnet.value";
         if (get_type(node.type, compiler) is { kind: TypeKind.Any, flags: var typeFlags } &&
             (typeFlags & TypeFlags.OptionalString) != 0) return "!tsnet.string";
         if (captures.StaticRecordBindings.TryGetValue(node.symbol, out var staticRecord))
@@ -1988,6 +1988,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 return payload with { Defined = Boolean(false).Name };
             }
             if (Paired(value.Type) && type == Abi(value.Type)) return Pack(value);
+            if (IsErrorStorage(type) && value.Type == "!tsnet.value")
+                throw RejectTyped(node, "A general Error value needs the compatibility path before typed storage");
             if (type == "!tsnet.string" && value.Type == "!tsnet.value")
             {
                 if (get_type(node.type, C) is { kind: TypeKind.Any, flags: var typeFlags } &&
@@ -2000,6 +2002,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 return Call("__tsnet_checked_string", "!tsnet.optional_string", value);
             if (value.Type == "!tsnet.value" && type is "f64" or "i1")
                 return Unpack(Call("__tsnet_checked_" + ScalarTag(type), Abi(type), value));
+            if (type == "!tsnet.value" && IsErrorStorage(value.Type))
+                throw RejectTyped(node, "A typed Error needs the compatibility path when used as a general value");
             if (type == "!tsnet.value" && value.Type is "!tsnet.number" or "!tsnet.optional_boolean" or "!tsnet.optional_string")
                 return Call(value.Type switch {
                     "!tsnet.number" => "__tsnet_box_nullable",
@@ -3193,7 +3197,23 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         Value Expression(int id, bool discardResult = false) =>
             owner.captures.PlainClasses.ConstructorCallbackFallbacks.Contains(id)
                 ? Expression(N(id).left, discardResult)
+                : IsTypedErrorInstanceOf(id) ? TypedErrorInstanceOf(id)
                 : EagerBinary(N(id), id) ? BinaryExpression(id) : ExpressionCore(id, discardResult);
+        bool IsTypedErrorInstanceOf(int id)
+        {
+            var node = N(id);
+            return owner.captures.TypedErrorBuiltinsSafe && node.kind == NodeKind.Binary && owner.Op(node) == "instanceof" &&
+                N(node.right) is { kind: NodeKind.BuiltinError } builtin &&
+                MlirCapturePlan.TypedErrorKind(get_token(builtin.token, C).text, C) >= 0 &&
+                IsErrorStorage(owner.StorageType(N(node.left)));
+        }
+        Value TypedErrorInstanceOf(int id)
+        {
+            var node = N(id);
+            var left = Expression(node.left);
+            int kind = MlirCapturePlan.TypedErrorKind(get_token(N(node.right).token, C).text, C);
+            return Call("__tsnet_error_instanceof", "i1", AsBaseError(left, node), Integer(kind));
+        }
         Value BinaryExpression(int root)
         {
             var pending = new Stack<(Node Node, Value? Left, int MissingLiteral)>();
@@ -3531,7 +3551,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     return RuntimeMethodCall(BuiltinReference(n), n.children, n);
                 case NodeKind.Construct when owner.captures.ObjectThrowTokens.Contains(id):
                     return Call("__tsnet_object_throw_token", ErrorStorage);
-                case NodeKind.Construct or NodeKind.Call when owner.NoDynamic && MlirCapturePlan.IsPlainErrorConstruction(n, C):
+                case NodeKind.Construct or NodeKind.Call when owner.captures.ErrorValues.Contains(id) && MlirCapturePlan.IsPlainErrorConstruction(n, C):
                     return ConstructTypedError(id, n);
                 case NodeKind.Construct:
                 {
@@ -4190,8 +4210,14 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         return Unpack(CallFunctionBody(target, []));
                     }
                     if (owner.captures.ErrorFieldReads.TryGetValue(id, out var errorField)) return ReadClrField(Expression(n.left), errorField);
-                    if (owner.captures.ErrorValues.Contains(n.left) && owner.Text(n.name) == "message" && n.fourth == 0)
+                    if (owner.captures.TypedErrorBuiltinsSafe &&
+                        (owner.captures.ErrorValues.Contains(n.left) || IsErrorStorage(owner.StorageType(N(n.left)))) &&
+                        owner.Text(n.name) == "message" && n.fourth == 0)
                         return Call("__tsnet_error_message", "!tsnet.string", AsBaseError(Expression(n.left), n));
+                    if (owner.captures.TypedErrorBuiltinsSafe &&
+                        (owner.captures.ErrorValues.Contains(n.left) || IsErrorStorage(owner.StorageType(N(n.left)))) &&
+                        owner.Text(n.name) == "name" && n.fourth == 0)
+                        return Call("__tsnet_error_name", "!tsnet.string", AsBaseError(Expression(n.left), n));
                     if (owner.captures.RegExpMatchReads.TryGetValue(id, out var matchMember)) return ReadTypedRegExpMatch(n, matchMember);
                     if (n.fourth == 0 && owner.Text(n.name) == "length" &&
                         owner.captures.RegExpMatchReads.TryGetValue(n.left, out var matchCapture) &&

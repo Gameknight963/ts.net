@@ -149,6 +149,19 @@ internal static partial class MlirAssemblyEmitter
             return Signature(Kind.Value);
         if (binding is { Assembly: "Tsnet.Runtime", Namespace: "", Type: "Js", Method: "MlirNull" })
             return Signature(Kind.Null);
+        if (binding is { Assembly: "Tsnet.Runtime", Namespace: "", Type: "TypedError" })
+            return binding.Method switch
+            {
+                "IsPresent" => Signature(Kind.Boolean, Kind.Error),
+                "Create" => Signature(Kind.Error, Kind.String, Kind.Boolean, Kind.Int32),
+                "CreateObjectToken" or "CreateBranchStopToken" or "TakePendingStop" => Signature(Kind.Error),
+                "ReadMessage" or "ReadName" => Signature(Kind.String, Kind.Error),
+                "Equal" => Signature(Kind.Boolean, Kind.Error, Kind.Error),
+                "IsInstanceOf" => Signature(Kind.Boolean, Kind.Error, Kind.Int32),
+                "SignalStop" => Signature(Kind.Void, Kind.Error),
+                "HasPendingStop" => Signature(Kind.Boolean),
+                _ => false
+            };
         if (binding is { Assembly: "Tsnet.Runtime", Namespace: "", Type: "StringOrByteView" })
             return binding.Method switch
             {

@@ -5,9 +5,11 @@ namespace Tsnet.Compiler;
 internal sealed partial class MlirCapturePlan
 {
     internal readonly HashSet<int> OmittedStackCaptureGuards = [];
+    internal readonly HashSet<int> OmittedStackCaptureProperties = [];
     readonly HashSet<int> omittedStackCaptureReads = [];
 
     internal bool IsOmittedStackCaptureRead(int id) => omittedStackCaptureReads.Contains(id);
+    internal bool IsOmittedStackCaptureProperty(int id) => OmittedStackCaptureProperties.Contains(id);
 
     void PlanOptionalStackCapture(Compiler c)
     {
@@ -39,6 +41,8 @@ internal sealed partial class MlirCapturePlan
             int constructor = N(target).next;
             if (constructor != 0 && (!SimpleRead(constructor) || N(constructor).next != 0)) continue;
             OmittedStackCaptureGuards.Add(guard);
+            OmittedStackCaptureProperties.Add(N(guard).left);
+            OmittedStackCaptureProperties.Add(call.left);
             omittedStackCaptureReads.Add(target);
             if (constructor != 0) omittedStackCaptureReads.Add(constructor);
         }
