@@ -9,8 +9,8 @@ type moduleFunctionProperty struct {
 	member   *ast.Symbol
 }
 
-// moduleFunctionPropertyWrites finds top-level assignments of function values
-// to statically named properties on a bundle-local function. Such assignments
+// moduleFunctionPropertyWrites finds top-level assignments of values to
+// statically named properties on a bundle-local function. Such assignments
 // are candidates for tree shaking when the property is never read by the
 // retained application.
 func (b *irBuilder) moduleFunctionPropertyWrites(entry *ast.SourceFile, files []*ast.SourceFile) map[moduleFunctionProperty][]*ast.Node {
@@ -74,8 +74,8 @@ func (b *irBuilder) functionPropertyAssignment(expression *ast.Node, file *ast.S
 			return true
 		}
 		if value.Kind == ast.KindIdentifier {
-			function := b.moduleBinding(b.c.GetSymbolAtLocation(value))
-			return b.bundleLocalFunction(function, file)
+			target := b.moduleBinding(b.c.GetSymbolAtLocation(value))
+			return b.bundleLocalFunction(target, file) || target != nil && len(properties) == 1 && b.moduleValueBinding(target)
 		}
 		return false
 	}
@@ -83,6 +83,18 @@ func (b *irBuilder) functionPropertyAssignment(expression *ast.Node, file *ast.S
 		return nil, nil, false
 	}
 	return properties, receiver, true
+}
+
+func (b *irBuilder) moduleValueBinding(symbol *ast.Symbol) bool {
+	if symbol == nil {
+		return false
+	}
+	for _, declaration := range symbol.Declarations {
+		if declaration.Kind == ast.KindVariableDeclaration {
+			return true
+		}
+	}
+	return false
 }
 
 func (b *irBuilder) bundleLocalFunction(symbol *ast.Symbol, file *ast.SourceFile) bool {
@@ -185,9 +197,20 @@ func (b *irBuilder) functionPrototypeUseUnsafe(prototype *ast.Node) bool {
 		return true
 	}
 	if parent.Kind == ast.KindPropertyAccessExpression && parent.Expression() == prototype {
+		if ast.IsWriteAccess(parent) {
+			return true
+		}
+		if parent.Parent != nil && parent.Parent.Kind == ast.KindCallExpression &&
+			parent.Parent.AsCallExpression().Expression == parent &&
+			(parent.Name().Text() == "__defineGetter__" || parent.Name().Text() == "__defineSetter__") {
+			return true
+		}
 		return false
 	}
 	if parent.Kind == ast.KindElementAccessExpression && parent.Expression() == prototype {
+		if ast.IsWriteAccess(parent) {
+			return true
+		}
 		return false
 	}
 	if parent.Kind == ast.KindCallExpression {
@@ -222,6 +245,31 @@ func (b *irBuilder) functionPrototypeUseUnsafe(prototype *ast.Node) bool {
 		return true // An alias could later be used to change the prototype.
 	}
 	return true
+}
+
+// When an unused property write is removed, retain a simple identifier read
+// from its right-hand side. It can throw if the module binding is still in its
+// temporal dead zone, and keeping the read also keeps its initializer live.
+func (b *irBuilder) moduleFunctionPropertyWriteEffects(statement *ast.Node) []*ast.Node {
+	if statement == nil || statement.Kind != ast.KindExpressionStatement || statement.Expression() == nil ||
+		statement.Expression().Kind != ast.KindBinaryExpression {
+		return nil
+	}
+	assignment := statement.Expression().AsBinaryExpression()
+	if assignment.OperatorToken.Kind != ast.KindEqualsToken || assignment.Right == nil {
+		return nil
+	}
+	value := assignment.Right
+	for value.Kind == ast.KindParenthesizedExpression {
+		value = value.Expression()
+	}
+	if value != nil && value.Kind == ast.KindIdentifier {
+		if hasFunctionImplementation(b.moduleBinding(b.c.GetSymbolAtLocation(value))) {
+			return nil
+		}
+		return []*ast.Node{assignment.Right}
+	}
+	return nil
 }
 
 func (b *irBuilder) functionPrototypeOwner(node *ast.Node) bool {

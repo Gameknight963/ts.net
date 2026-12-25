@@ -226,7 +226,7 @@ func (b *irBuilder) unusedModuleDeclarations(entry *ast.SourceFile, files []*ast
 	functionPropertyWrites := b.moduleFunctionPropertyWrites(entry, files)
 	for _, writes := range functionPropertyWrites {
 		for _, statement := range writes {
-			unused[statement] = nil
+			unused[statement] = b.moduleFunctionPropertyWriteEffects(statement)
 		}
 	}
 	if len(functionPropertyWrites) != 0 {
