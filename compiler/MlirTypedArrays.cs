@@ -983,8 +983,8 @@ internal sealed partial class MlirFrontend
             result = default;
             if (node is not { kind: NodeKind.Index, left: not 0, right: not 0, third: 0, fourth: 0, children: 0 })
                 return false;
-            string storage = owner.NoDynamic ? owner.captures.OwnedArrayValueStorage(node.left, C) : null;
-            if (storage == null && owner.NoDynamic && N(node.left) is { kind: NodeKind.Name } array &&
+            string storage = owner.captures.OwnedArrayValueStorage(node.left, C);
+            if (storage == null && N(node.left) is { kind: NodeKind.Name } array &&
                 owner.captures.TypedArrayBindings.GetValueOrDefault(array.symbol) is Uint32ArrayStorage or BitArrayStorage)
                 storage = owner.captures.TypedArrayBindings[array.symbol];
             if (storage != ByteViewStorage && IsTypedByteRead(node, bitwise: true))

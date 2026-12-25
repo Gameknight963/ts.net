@@ -542,6 +542,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             return PlainClassType(staticRecord);
         if (captures.StaticRecordParameters.TryGetValue(node.symbol, out var staticParameterRecord))
             return PlainClassType(staticParameterRecord);
+        if (captures.BitwiseIntegerLocals.Contains(node.symbol)) return "i32";
         if (node.kind == NodeKind.Function && captures.PlainClasses.StaticMethodValueMethods.ContainsKey(node.symbol))
             return get_type(node.type, compiler).kind switch
             {
@@ -1113,7 +1114,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
     }
 
     readonly record struct Value(string Name, string Type, string Defined = null, bool Missing = false,
-        StringOrNaN Addition = null, string Int32Source = null, bool Int32Unsigned = false);
+        StringOrNaN Addition = null, string Int32Source = null, bool Int32Unsigned = false,
+        double? NumberConstant = null);
     // Primitive '+' with an optional string has exactly two result domains:
     // concatenation when a string operand is present, otherwise numeric NaN.
     // Capture operand SSA values once; each consumer chooses a projection.
@@ -1203,7 +1205,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         {
             string name = "%v" + nextValue++; Operation(name + " = " + code); return new(name, type);
         }
-        Value Constant(double value) => Instruction($"arith.constant 0x{BitConverter.DoubleToUInt64Bits(value):X16} : f64", "f64");
+        Value Constant(double value) => Instruction($"arith.constant 0x{BitConverter.DoubleToUInt64Bits(value):X16} : f64", "f64")
+            with { NumberConstant = value };
         Value Boolean(bool value) => Instruction("arith.constant " + (value ? "true" : "false"), "i1");
         Value Integer(int value) => Instruction($"arith.constant {value} : i32", "i32");
         Value Text(string value) => Instruction($"\"tsnet.string_constant\"() {{value = \"{value}\"}} : () -> !tsnet.string", "!tsnet.string");
@@ -2645,6 +2648,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             CheckSwitchBinding(node.symbol);
             string type = owner.StorageType(slots[node.symbol]);
             var value = Instruction($"memref.load %s{node.symbol}[%zero_index] : memref<1x{type}>", type);
+            if (owner.captures.BitwiseIntegerLocals.Contains(node.symbol))
+                return FromInt32(value, unsigned: false);
             if (Paired(type) && !definedLoopLocals.Contains(node.symbol) &&
                 !owner.captures.DefinedStringReadLocals.Contains(node.symbol) &&
                 !owner.captures.InferredNumericLocals.Contains(node.symbol))
@@ -2665,6 +2670,14 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 return value;
             }
             string type = owner.StorageType(binding);
+            if (owner.captures.BitwiseIntegerLocals.Contains(symbol))
+            {
+                var integer = value.Int32Source != null ? new Value(value.Int32Source, "i32") :
+                    value.Type == "i32" ? value : ToInt32(value.Type == "f64" ? value : Convert(value, "f64", binding));
+                if (!initialize) Ready(binding);
+                Line($"memref.store {integer.Name}, %s{symbol}[%zero_index] : memref<1xi32>");
+                return FromInt32(integer, unsigned: false);
+            }
             value = type == PrimitiveValueStorage && owner.captures.MutableNullableStringLocals.Contains(symbol)
                 ? PackPrimitive(value, binding) : Convert(value, type, binding);
             if (owner.captures.FixedViewArrayBindings.ContainsKey(symbol))
@@ -3082,6 +3095,19 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 }
                 return new("", "!tsnet.value", Addition: new(left, right, isString, node));
             }
+            if (op is "&" or "|" or "^" or "<<" or ">>" or ">>>")
+            {
+                var first = ToInt32(left.Type == "i32" || left.Int32Source != null ? left : NumericValue(left, node));
+                var second = ToInt32(right.Type == "i32" || right.Int32Source != null ? right : NumericValue(right, node));
+                if (op is "<<" or ">>" or ">>>")
+                {
+                    var mask = Instruction("arith.constant 31 : i32", "i32");
+                    second = Instruction($"arith.andi {second.Name}, {mask.Name} : i32", "i32");
+                }
+                string operation = op switch { "&" => "andi", "|" => "ori", "^" => "xori", "<<" => "shli", ">>" => "shrsi", _ => "shrui" };
+                var result = Instruction($"arith.{operation} {first.Name}, {second.Name} : i32", "i32");
+                return FromInt32(result, op == ">>>");
+            }
             if (op == "+")
             {
                 if (left.Type == "i1") left = BooleanNumber(left);
@@ -3092,18 +3118,6 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             {
                 string helper = op == "%" ? "__tsnet_remainder" : "__tsnet_power";
                 return Instruction($"func.call @{helper}({left.Name}, {right.Name}) : (f64, f64) -> f64", "f64");
-            }
-            if (op is "&" or "|" or "^" or "<<" or ">>" or ">>>")
-            {
-                var first = ToInt32(left); var second = ToInt32(right);
-                if (op is "<<" or ">>" or ">>>")
-                {
-                    var mask = Instruction("arith.constant 31 : i32", "i32");
-                    second = Instruction($"arith.andi {second.Name}, {mask.Name} : i32", "i32");
-                }
-                string operation = op switch { "&" => "andi", "|" => "ori", "^" => "xori", "<<" => "shli", ">>" => "shrsi", _ => "shrui" };
-                var result = Instruction($"arith.{operation} {first.Name}, {second.Name} : i32", "i32");
-                return FromInt32(result, op == ">>>");
             }
             string instruction = op switch { "+" => "addf", "-" => "subf", "*" => "mulf", "/" => "divf", _ => throw Error(node, "Unsupported arithmetic " + op) };
             return Instruction($"arith.{instruction} {left.Name}, {right.Name} : f64", "f64");
@@ -3123,9 +3137,18 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             var missing = Text("undefined");
             return Instruction($"arith.select {value.Defined}, {text.Name}, {missing.Name} : !tsnet.string", "!tsnet.string");
         }
-        Value ToInt32(Value value) => value.Int32Source != null
-            ? new(value.Int32Source, "i32")
-            : Instruction($"func.call @__tsnet_int32({value.Name}) : (f64) -> i32", "i32");
+        Value ToInt32(Value value)
+        {
+            if (value.Type == "i32") return value;
+            if (value.Int32Source != null) return new(value.Int32Source, "i32");
+            if (value is { Type: "f64", Defined: null, Addition: null, NumberConstant: double constant } &&
+                double.IsFinite(constant))
+            {
+                double truncated = Math.Truncate(constant);
+                if (truncated >= int.MinValue && truncated <= int.MaxValue) return Integer((int)truncated);
+            }
+            return Instruction($"func.call @__tsnet_int32({value.Name}) : (f64) -> i32", "i32");
+        }
         Value FromInt32(Value value, bool unsigned) =>
             Instruction($"arith.{(unsigned ? "uitofp" : "sitofp")} {value.Name} : i32 to f64", "f64") with
             { Int32Source = value.Name, Int32Unsigned = unsigned };
@@ -3625,7 +3648,12 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         }
                         value = NumericValue(value, n);
                         if (op == "+") return value;
-                        if (op == "-") return Instruction($"arith.negf {value.Name} : f64", "f64");
+                        if (op == "-")
+                        {
+                            var negative = Instruction($"arith.negf {value.Name} : f64", "f64");
+                            return value.NumberConstant is double constant
+                                ? negative with { NumberConstant = -constant } : negative;
+                        }
                         var integer = ToInt32(value); var mask = Integer(-1);
                         return FromInt32(Instruction($"arith.xori {integer.Name}, {mask.Name} : i32", "i32"), false);
                     }
@@ -4257,9 +4285,12 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             if (owner.captures.ClosedScalarParameters.GetValueOrDefault(parameter.symbol) == storage &&
                 (argument.Type != storage || argument.Addition != null))
                 throw RejectTyped(call, "The direct call needs a different argument representation");
-            argument = owner.captures.OptionalOwnedArrayParameters.Contains(parameter.symbol) &&
-                MlirCapturePlan.ViewStorageForArray(argument.Type) == storage
-                ? AsOptionalArrayView(argument, storage, call) : Convert(argument, storage, call);
+            if (storage == "i32" && owner.captures.BitwiseIntegerLocals.Contains(parameter.symbol))
+                argument = ToInt32(argument);
+            else
+                argument = owner.captures.OptionalOwnedArrayParameters.Contains(parameter.symbol) &&
+                    MlirCapturePlan.ViewStorageForArray(argument.Type) == storage
+                    ? AsOptionalArrayView(argument, storage, call) : Convert(argument, storage, call);
             return Paired(argument.Type) && !owner.captures.ProjectedCallbackArguments.Contains(parameter.symbol)
                 ? Pack(argument) : argument;
         }
@@ -4413,6 +4444,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     else if (owner.captures.PlainClasses.UninitializedRecordLists.Contains(n.symbol))
                         value = MissingRecord(owner.StorageType(n));
                     else if (owner.captures.NumberResolverBindings.Contains(n.symbol)) value = DeclarePromiseResolver();
+                    else if (owner.captures.BitwiseIntegerLocals.Contains(n.symbol) &&
+                        TryReadBitwiseArrayOperand(initializer, out var bitwiseInitial)) value = bitwiseInitial;
                     else if (initializer.kind == NodeKind.Array && !owner.captures.NumericArrayLiterals.Contains(n.left) &&
                         !owner.captures.BitArrayLiterals.Contains(n.left) &&
                         type.kind == TypeKind.Array && type.element != 0 && get_type(type.element, C).kind == TypeKind.Number) {

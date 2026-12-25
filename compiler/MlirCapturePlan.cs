@@ -583,6 +583,7 @@ internal sealed partial class MlirCapturePlan
                 throw new MlirTypedRejectionException("Dynamic code is disabled. A record list capture requires a runtime lexical frame.");
         }
         if (typedModuleStorage) result.ValidateClosedConstructorProofs();
+        result.PlanBitwiseIntegerLocals(c);
         if (!result.Enabled) return result;
         // All declaration objects are created once per entry run. Even a direct
         // call must become an ordinary lookup if its binding can be replaced.
