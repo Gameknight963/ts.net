@@ -51,7 +51,7 @@ type irBuilder struct {
 
 	moduleObjectInitializers map[*ast.Node][]moduleObjectInitializer
 	moduleObjectReads        map[*ast.Node]int
-	omittedClassMethods      map[*ast.Node]bool
+	omittedClassMembers      map[*ast.Node]bool
 
 	nativeShapeViews      map[*checker.Type]bool
 	sourceTexts           map[int]int
@@ -1970,6 +1970,9 @@ func exportIR(s *session) (result []byte, err error) {
 		var exportAssignment *ast.Node
 		for _, n := range file.Statements.Nodes {
 			if n.Kind == ast.KindFunctionDeclaration {
+				continue
+			}
+			if b.omittedClassMembers[n] {
 				continue
 			}
 			if effects, omitted := unusedDeclarations[n]; omitted {

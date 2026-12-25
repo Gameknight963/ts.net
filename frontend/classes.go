@@ -219,6 +219,9 @@ func (b *irBuilder) classInitializer(n *ast.Node, static bool, phase classFieldP
 		if phase == nativeClassFields {
 			break
 		}
+		if b.omittedClassMembers[member] {
+			continue
+		}
 		flags := ast.GetCombinedModifierFlags(member)
 		if member.Kind == ast.KindClassStaticBlockDeclaration {
 			if static {
@@ -485,7 +488,7 @@ func (b *irBuilder) classValue(n *ast.Node) int {
 	staticFields := b.classInitializer(n, true, allClassFields)
 	last := 0
 	for _, member := range n.Members() {
-		if b.omittedClassMethods[member] {
+		if b.omittedClassMembers[member] {
 			continue
 		}
 		b.superSymbol, b.superStatic = previousSuper, previousStatic

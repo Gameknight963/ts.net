@@ -128,7 +128,12 @@ func (b *irBuilder) bundleLocalFunctions(entry *ast.SourceFile, files []*ast.Sou
 // Imported ES modules keep their initialization order. An omitted binding can
 // still have initializer expressions that must execute at the declaration.
 func (b *irBuilder) unusedModuleDeclarations(entry *ast.SourceFile, files []*ast.SourceFile) (map[*ast.Node][]*ast.Node, map[*ast.Node]bool) {
-	if len(files) < 2 || b.moduleLoader {
+	if b.moduleLoader {
+		return nil, nil
+	}
+	omittedClassMembers := b.unusedClassMembers(entry, files)
+	if len(files) < 2 {
+		b.omittedClassMembers = omittedClassMembers
 		return nil, nil
 	}
 
@@ -218,10 +223,9 @@ func (b *irBuilder) unusedModuleDeclarations(entry *ast.SourceFile, files []*ast
 			}
 		}
 	}
-	if len(unused) == 0 {
+	if len(unused) == 0 && len(omittedClassMembers) == 0 {
 		return nil, nil
 	}
-	omittedClassMethods := b.unusedClassMethods(entry, files)
 
 	var pending []*ast.Node
 	seenSymbols := map[*ast.Symbol]bool{}
@@ -287,7 +291,7 @@ func (b *irBuilder) unusedModuleDeclarations(entry *ast.SourceFile, files []*ast
 	visit = func(node *ast.Node) bool {
 		// A class base or a generic instantiation can refer to a runtime
 		// value even though the checker classifies the node as a type node.
-		if seenNodes[node] || omittedClassMethods[node] ||
+		if seenNodes[node] || omittedClassMembers[node] ||
 			(ast.IsTypeNode(node) && node.Kind != ast.KindExpressionWithTypeArguments) {
 			return false
 		}
@@ -353,7 +357,7 @@ func (b *irBuilder) unusedModuleDeclarations(entry *ast.SourceFile, files []*ast
 		}
 	}
 	b.directNamespaceCalls = directCalls
-	b.omittedClassMethods = omittedClassMethods
+	b.omittedClassMembers = omittedClassMembers
 	b.prepareModuleObjectReads(files, unused, objectFields, projections)
 	return unused, pureNamespaces
 }

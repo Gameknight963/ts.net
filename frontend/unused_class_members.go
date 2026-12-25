@@ -2,16 +2,17 @@ package main
 
 import "github.com/microsoft/typescript-go/internal/ast"
 
-// The module reachability walk and class lowering use the same omission map.
-// Constructor and field initializers always remain roots.
-func (b *irBuilder) unusedClassMethods(entry *ast.SourceFile, files []*ast.SourceFile) map[*ast.Node]bool {
-	if b.assignClassFields {
+// Module reachability and class lowering share the omission map. Constructors
+// and observable field initializers remain roots for the closed-instance walk.
+func (b *irBuilder) unusedClassMembers(entry *ast.SourceFile, files []*ast.SourceFile) map[*ast.Node]bool {
+	if b.assignClassFields || b.moduleLoader {
 		return nil
 	}
 	type closedClass struct {
-		declaration *ast.Node
-		members     map[string]*ast.Node
-		roots       []*ast.Node
+		declaration     *ast.Node
+		members         map[string]*ast.Node
+		fieldCandidates map[*ast.Node]bool
+		roots           []*ast.Node
 	}
 	classes := map[*ast.Symbol]*closedClass{}
 	for _, file := range files {
@@ -25,7 +26,11 @@ func (b *irBuilder) unusedClassMethods(entry *ast.SourceFile, files []*ast.Sourc
 			if symbol == nil || !uniqueModuleImplementation(declaration, symbol.Declarations) {
 				continue
 			}
-			class := &closedClass{declaration: declaration, members: map[string]*ast.Node{}}
+			class := &closedClass{
+				declaration:     declaration,
+				members:         map[string]*ast.Node{},
+				fieldCandidates: map[*ast.Node]bool{},
+			}
 			for _, member := range declaration.Members() {
 				if member.Kind == ast.KindConstructor && member.Body() != nil {
 					class.roots = append(class.roots, member)
@@ -53,7 +58,11 @@ func (b *irBuilder) unusedClassMethods(entry *ast.SourceFile, files []*ast.Sourc
 				}
 				class.members[name] = member
 				if member.Kind == ast.KindPropertyDeclaration && member.Initializer() != nil {
-					class.roots = append(class.roots, member.Initializer())
+					if b.classValueFieldCandidate(member, files) {
+						class.fieldCandidates[member] = true
+					} else {
+						class.roots = append(class.roots, member.Initializer())
+					}
 				}
 			}
 			if class != nil {
@@ -104,6 +113,20 @@ func (b *irBuilder) unusedClassMethods(entry *ast.SourceFile, files []*ast.Sourc
 			return nil
 		}
 	}
+	dependencyExport := func(reference *ast.Node) bool {
+		if ast.GetSourceFileOfNode(reference) == entry {
+			return false
+		}
+		for parent := reference.Parent; parent != nil && parent.Kind != ast.KindSourceFile; parent = parent.Parent {
+			if parent.Kind == ast.KindExportSpecifier {
+				return true
+			}
+			if parent.Kind == ast.KindExportDeclaration {
+				return false
+			}
+		}
+		return false
+	}
 
 	unused := map[*ast.Node]bool{}
 	for symbol, class := range classes {
@@ -120,10 +143,14 @@ func (b *irBuilder) unusedClassMethods(entry *ast.SourceFile, files []*ast.Sourc
 			}
 			consumer := use.Parent
 			if member.Kind == ast.KindPropertyDeclaration {
-				return closedNamespaceMemberRead(use) ||
+				valid := closedNamespaceMemberRead(use) ||
 					allowFieldStore && consumer != nil && consumer.Kind == ast.KindBinaryExpression &&
 						consumer.AsBinaryExpression().Left == use &&
 						consumer.AsBinaryExpression().OperatorToken.Kind == ast.KindEqualsToken
+				if valid {
+					live[member] = true
+				}
+				return valid
 			}
 			if consumer == nil || consumer.Kind != ast.KindCallExpression ||
 				consumer.Expression() != use || chainNode(consumer) {
@@ -139,7 +166,8 @@ func (b *irBuilder) unusedClassMethods(entry *ast.SourceFile, files []*ast.Sourc
 		closed := true
 		for _, reference := range references[symbol] {
 			if reference == class.declaration.Name() || reference.Parent != nil &&
-				(reference.Parent.Kind == ast.KindImportSpecifier || reference.Parent.Kind == ast.KindImportClause) {
+				(reference.Parent.Kind == ast.KindImportSpecifier || reference.Parent.Kind == ast.KindImportClause) ||
+				dependencyExport(reference) {
 				continue
 			}
 			construction := reference.Parent
@@ -159,13 +187,17 @@ func (b *irBuilder) unusedClassMethods(entry *ast.SourceFile, files []*ast.Sourc
 				break
 			}
 			binding := b.moduleBinding(b.c.GetSymbolAtLocation(declaration.Name()))
-			if binding == nil || exported[binding] || binding.ExportSymbol != nil || len(binding.Declarations) != 1 ||
+			if binding == nil || exported[binding] || len(binding.Declarations) != 1 ||
 				binding.Declarations[0] != declaration {
 				closed = false
 				break
 			}
 			for _, use := range references[binding] {
 				// Defined fields are own data properties on the closed instance.
+				if use != declaration.Name() && use.Parent != nil &&
+					(use.Parent.Kind == ast.KindImportSpecifier || use.Parent.Kind == ast.KindImportClause || dependencyExport(use)) {
+					continue
+				}
 				if use != declaration.Name() && !memberUse(use, true) {
 					closed = false
 					break
@@ -201,8 +233,124 @@ func (b *irBuilder) unusedClassMethods(entry *ast.SourceFile, files []*ast.Sourc
 				if member.Kind == ast.KindMethodDeclaration && !live[member] {
 					unused[member] = true
 				}
+				if class.fieldCandidates[member] && !live[member] {
+					unused[member] = true
+				}
 			}
 		}
 	}
+	// A class whose only remaining value reads are in fields just proven dead
+	// is dead too. Keep class declarations with decorators or class-evaluation
+	// effects; dropping their methods alone would not preserve those effects.
+	for symbol, class := range classes {
+		declaration := class.declaration
+		if len(declaration.Decorators()) != 0 || !b.classMembersHaveNoEffects(declaration) {
+			continue
+		}
+		decorated := false
+		for _, member := range declaration.Members() {
+			if len(member.Decorators()) != 0 {
+				decorated = true
+				break
+			}
+		}
+		if decorated {
+			continue
+		}
+		dead := true
+		for _, reference := range references[symbol] {
+			if reference == declaration.Name() || reference.Parent != nil &&
+				(reference.Parent.Kind == ast.KindImportSpecifier || reference.Parent.Kind == ast.KindImportClause) ||
+				insideClassDeclaration(reference, declaration) {
+				continue
+			}
+			if field := reference.Parent; field != nil && field.Kind == ast.KindPropertyDeclaration &&
+				field.Initializer() == reference && unused[field] {
+				continue
+			}
+			dead = false
+			break
+		}
+		if dead {
+			unused[declaration] = true
+		}
+	}
 	return unused
+}
+
+func insideClassDeclaration(node, declaration *ast.Node) bool {
+	for node != nil && node != declaration {
+		node = node.Parent
+	}
+	return node == declaration
+}
+
+// A direct imported class value has no field-initializer effect once the field
+// is proven unobservable. A module cycle keeps the initializer: reading the
+// imported binding during construction could observe it in the temporal dead
+// zone.
+func (b *irBuilder) classValueFieldCandidate(member *ast.Node, files []*ast.SourceFile) bool {
+	if member.Kind != ast.KindPropertyDeclaration || member.Name() == nil ||
+		member.Name().Kind != ast.KindIdentifier || ast.IsStatic(member) ||
+		len(member.Decorators()) != 0 || ast.HasModifier(member, ast.ModifierFlagsAccessor) {
+		return false
+	}
+	initializer := member.Initializer()
+	if initializer == nil || initializer.Kind != ast.KindIdentifier {
+		return false
+	}
+	alias := b.c.GetSymbolAtLocation(initializer)
+	if alias == nil {
+		return false
+	}
+	target := alias
+	if alias.Flags&ast.SymbolFlagsAlias != 0 {
+		target = b.c.GetAliasedSymbol(alias)
+	}
+	if target == nil {
+		return false
+	}
+	var classDeclaration *ast.Node
+	for _, declaration := range target.Declarations {
+		if declaration.Kind == ast.KindClassDeclaration {
+			classDeclaration = declaration
+			break
+		}
+	}
+	if classDeclaration == nil {
+		return false
+	}
+	ownerFile := ast.GetSourceFileOfNode(member)
+	targetFile := ast.GetSourceFileOfNode(classDeclaration)
+	if ownerFile == nil || targetFile == nil {
+		return false
+	}
+	if ownerFile == targetFile {
+		ownerClass := member.Parent
+		return ownerClass != nil && ownerClass.Kind == ast.KindClassDeclaration &&
+			classDeclaration != ownerClass && classDeclaration.End() <= ownerClass.Pos()
+	}
+	seen := map[*ast.SourceFile]bool{}
+	var reachesOwner func(*ast.SourceFile) bool
+	reachesOwner = func(file *ast.SourceFile) bool {
+		if file == ownerFile {
+			return true
+		}
+		if seen[file] {
+			return false
+		}
+		seen[file] = true
+		for _, dependency := range b.moduleDependencies[file] {
+			if reachesOwner(dependency) {
+				return true
+			}
+		}
+		return false
+	}
+	for _, file := range files {
+		if file == targetFile {
+			return !reachesOwner(targetFile)
+		}
+	}
+	return false
 }
