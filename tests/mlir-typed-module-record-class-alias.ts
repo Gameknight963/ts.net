@@ -13,7 +13,8 @@ class Scanner {
 const scanner = new Scanner();
 console.log(scanner.read());
 
-const lineRules = { anyLine: /\n.+\n/ };
+const opaque: any = null;
+const lineRules = { anyLine: /\n.+\n/, opaque };
 
 class RegexScanner {
   rules = { lineRules };

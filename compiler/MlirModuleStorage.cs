@@ -111,7 +111,13 @@ internal sealed partial class MlirCapturePlan
             else if (N(node.left).kind == NodeKind.Object)
             {
                 bool existingLayout = PlainClasses.RecordLiterals.TryGetValue(node.left, out var fields);
-                if (!existingLayout) fields = DescribeStaticRecord(node.left, 16);
+                if (existingLayout)
+                {
+                    var refined = RefineStaticRegExpFields(fields);
+                    if (!ReferenceEquals(refined, fields)) PlainClasses.RecordLiterals[node.left] = refined;
+                    fields = refined;
+                }
+                else fields = DescribeStaticRecord(node.left, 16);
                 if (fields != null && StaticRecordLayout(fields))
                 {
                     if (!existingLayout) candidateStaticRecords.Add(node.symbol, node.left);
@@ -135,16 +141,45 @@ internal sealed partial class MlirCapturePlan
                 : field.Storage is "f64" or "!tsnet.number" or "i1" or "!tsnet.optional_boolean" or
                     "!tsnet.string" or "!tsnet.optional_string" or "!tsnet.value" or RegExpStorage);
 
+        bool IsRegExpInitializer(int syntax)
+        {
+            var value = N(syntax);
+            return (value.kind == NodeKind.Name && RegExpBindings.Contains(value.symbol)) || value.regexp_literal ||
+                RegExpConstructions.Contains(syntax) || value.kind == NodeKind.Construct &&
+                    N(value.left) is { kind: NodeKind.BuiltinNamespace } target &&
+                    is_text(get_token(target.token, compiler).text, "RegExp", compiler);
+        }
+
+        MlirPlainClasses.Field[] RefineStaticRegExpFields(MlirPlainClasses.Field[] fields)
+        {
+            bool changed = false;
+            var refined = fields.Select(field =>
+            {
+                var nested = field.Nested == null ? null : RefineStaticRegExpFields(field.Nested);
+                bool regExp = field.Nested == null && field.Storage == "!tsnet.value" &&
+                    field.MethodSymbol == 0 && field.Alternative == null && IsRegExpInitializer(field.Initializer);
+                changed |= regExp || nested != null && !ReferenceEquals(nested, field.Nested);
+                return regExp ? field with { Storage = RegExpStorage } :
+                    nested != null && !ReferenceEquals(nested, field.Nested) ? field with { Nested = nested } : field;
+            }).ToArray();
+            return changed ? refined : fields;
+        }
+
         MlirPlainClasses.Field[] DescribeStaticRecord(int syntax, int depth)
         {
             if (depth == 0) return null;
-            if (PlainClasses.RecordLiterals.TryGetValue(syntax, out var known)) return known;
+            if (PlainClasses.RecordLiterals.TryGetValue(syntax, out var known))
+            {
+                var refined = RefineStaticRegExpFields(known);
+                if (!ReferenceEquals(refined, known)) PlainClasses.RecordLiterals[syntax] = refined;
+                return refined;
+            }
             var fields = MlirPlainClasses.LiteralFields(syntax, compiler, allowNested: true, budget: depth,
                 leafStorage: value =>
                 {
                     var leaf = N(value);
-                    return leaf.kind == NodeKind.Name && RegExpBindings.Contains(leaf.symbol) ||
-                        leaf.regexp_literal || RegExpConstructions.Contains(value) ? RegExpStorage : "!tsnet.value";
+                    return IsRegExpInitializer(value)
+                            ? RegExpStorage : "!tsnet.value";
                 },
                 recordReference: (reference, remaining) =>
                 {
@@ -258,6 +293,8 @@ internal sealed partial class MlirCapturePlan
 
         for (int id = compiler.statements; id != 0; id = N(id).next) Select(id);
         if (StaticBindings.Count == 0 && StaticRecordBindings.Count == 0) return;
+        foreach (int symbol in StaticRecordBindings.Keys.ToArray())
+            StaticRecordBindings[symbol] = RefineStaticRegExpFields(StaticRecordBindings[symbol]);
         for (int id = 1; id <= compiler.node_store.count(); id++)
         {
             var name = N(id);
@@ -287,7 +324,7 @@ internal sealed partial class MlirCapturePlan
         }
         foreach (var (symbol, literal) in candidateStaticRecords)
             if (StaticRecordBindings.ContainsKey(symbol))
-                PlainClasses.RecordLiterals.TryAdd(literal, StaticRecordBindings[symbol]);
+                PlainClasses.RecordLiterals[literal] = StaticRecordBindings[symbol];
         foreach (var (symbol, literals) in reassignedStaticRecordLiterals)
             if (StaticRecordBindings.TryGetValue(symbol, out var layout))
                 foreach (int literal in literals) PlainClasses.RecordLiterals.TryAdd(literal, layout);
@@ -686,6 +723,8 @@ internal sealed partial class MlirCapturePlan
                 "f64" or "!tsnet.number" => kind == TypeKind.Number,
                 "i1" or "!tsnet.optional_boolean" => kind == TypeKind.Boolean,
                 "!tsnet.string" or "!tsnet.optional_string" => kind == TypeKind.String,
+                "!tsnet.value" => kind is TypeKind.Any or TypeKind.Unknown,
+                RegExpStorage => kind == TypeKind.RegExp,
                 _ => false
             };
         }
