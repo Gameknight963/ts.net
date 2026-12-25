@@ -229,6 +229,30 @@ internal sealed partial class MlirCapturePlan
                 rootCalls, regexResults: true, closureCaptures: captureCandidates)
             .SelectMany(group => group.Targets.Select(target => (target.symbol, group)))
             .ToLookup(entry => entry.symbol, entry => entry.group);
+        var recordCallbackCalls = new Dictionary<int, HashSet<int>>();
+        var recordCallbacks = PlainClasses.RecordLiterals.Values.SelectMany(fields => fields)
+            .Where(field => field.CallbackSignatureType != 0 && field.CallbackSignature.symbol != 0)
+            .GroupBy(field => field.CallbackSignatureType)
+            .ToDictionary(group => group.Key, group => group.Select(field => field.CallbackSignature.symbol).ToHashSet());
+        // A structurally typed callback slot can hold different implementations
+        // at different call sites. The selected field read supplies the exact
+        // signature, while each literal field proves one compatible target.
+        foreach (int call in TypedCallbackCalls.Keys.Where(LiveSyntax))
+        {
+            var invocation = N(call);
+            if (invocation is not { kind: NodeKind.Call, left: not 0 }) continue;
+            int signatureType = PlainClasses.Reads.GetValueOrDefault(invocation.left)?.CallbackSignatureType ?? 0;
+            if (signatureType == 0 ||
+                get_type(signatureType, c) is not { kind: TypeKind.CallbackSignature, flags: 0 } signature ||
+                get_type(signature.element, c).kind != TypeKind.RegExp ||
+                !recordCallbacks.TryGetValue(signatureType, out var targets)) continue;
+            foreach (int target in targets)
+            {
+                if (!recordCallbackCalls.TryGetValue(target, out var calls))
+                    recordCallbackCalls.Add(target, calls = []);
+                calls.Add(call);
+            }
+        }
         var selectedCallbacks = new HashSet<MlirPlainClasses.CallbackGroup>();
         var reads = new Dictionary<int, RegExpMember>();
         var tests = new HashSet<int>();
@@ -1380,6 +1404,11 @@ internal sealed partial class MlirCapturePlan
                 var group = callbackTargets[function.symbol].Single();
                 selectedCallbacks.Add(group);
                 foreach (int call in group.Calls) AddCall(call);
+                return true;
+            }
+            if (recordCallbackCalls.TryGetValue(function.symbol, out var recordCalls))
+            {
+                foreach (int call in recordCalls) AddCall(call);
                 return true;
             }
             int initializer = Parent(owner);

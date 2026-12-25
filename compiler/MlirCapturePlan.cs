@@ -370,9 +370,10 @@ internal sealed partial class MlirCapturePlan
             var provisionalGetters = result.PlainClasses.ProvisionalUnusedStaticGetters;
             bool assumedUnusedGetters = false;
             if (result.RegExpConstructions.Count == 0 && provisionalGetters.Count != 0 &&
-                !provisionalGetters.IsSubsetOf(result.PlainClasses.UnusedStaticMembers))
+                provisionalGetters.IsSubsetOf(result.PlainClasses.UnusedStaticMembers))
             {
-                // Regex fields can be needed to close the class that owns an unused getter.
+                // Only run this proof after class selection has established that
+                // the getter is unused; a provisional use graph cannot erase a live getter.
                 result.PlanTypedRegExp(c, provisionalGetters);
                 assumedUnusedGetters = result.RegExpConstructions.Count != 0;
             }
@@ -482,6 +483,14 @@ internal sealed partial class MlirCapturePlan
             result.PlanPrimitiveLocals(c, nullableStringsOnly: true);
             result.PlanReturnedRecordClosureCaptureCandidates(c);
             result.PlainClasses.SelectRecordArguments(c, result);
+            if (result.TypedCallbackCalls.Keys.Any(call => get_node(call, c) is
+                { kind: NodeKind.Call, left: not 0 } invocation &&
+                result.PlainClasses.Reads.GetValueOrDefault(invocation.left) is
+                    { CallbackSignatureType: not 0 } field &&
+                get_type(field.CallbackSignatureType, c) is
+                    { kind: TypeKind.CallbackSignature, flags: 0, element: not 0 } signature &&
+                get_type(signature.element, c).kind == TypeKind.RegExp))
+                result.PlanTypedRegExp(c);
             result.PlanReturnedRecordClosures(c);
             result.PlainClasses.ValidateClassRecordLists();
             result.PlainClasses.SelectNullPrototypeRecordMaps(c, result);

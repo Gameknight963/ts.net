@@ -18,6 +18,10 @@ interface BooleanReader {
     read: (value: number) => boolean;
 }
 
+interface RegExpReader {
+    read: (source: string) => RegExp;
+}
+
 interface AnySink {
     write: (value: any) => void;
 }
@@ -46,6 +50,10 @@ function readString(reader: StringReader): string {
 
 function readBoolean(reader: BooleanReader): boolean {
     return reader.read(5);
+}
+
+function readRegex(reader: RegExpReader): boolean {
+    return reader.read("^x").test("xyz");
 }
 
 function writeAny(sink: AnySink): number {
@@ -78,6 +86,8 @@ console.log(
     readNumber({ read: (value: number): number => value * 4 }),
     readString({ read: (value: number): string => `v${value}` }),
     readBoolean({ read: (value: number): boolean => value > 2 }),
+    readRegex({ read: (source: string): RegExp => new RegExp("^z") }),
+    readRegex({ read: (source: string): RegExp => new RegExp(source) }),
     writeAny({ write: (value: any): void => { } }),
     writeOptionalAny({ write: (value: any): void => { } }),
     writeOptionalAny({})

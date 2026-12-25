@@ -43,6 +43,7 @@ internal sealed partial class MlirFrontend
             { kind: TypeKind.Number } => "!tsnet.number",
             { kind: TypeKind.Boolean } => "!tsnet.optional_boolean",
             { kind: TypeKind.String } => "!tsnet.optional_string",
+            { kind: TypeKind.RegExp } => MlirCapturePlan.RegExpStorage,
             { kind: TypeKind.Any, flags: 0 } => "!tsnet.value",
             { kind: TypeKind.Any, flags: var flags } when (flags & TypeFlags.TypedError) != 0 => MlirCapturePlan.ErrorStorage,
             _ => throw new MlirTypedRejectionException("Dynamic code is disabled. A delegate field needs scalar values or supported typed references.")
