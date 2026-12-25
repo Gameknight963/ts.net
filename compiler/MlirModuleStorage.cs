@@ -689,7 +689,7 @@ internal sealed partial class MlirCapturePlan
 
         bool StaticRecordMatchesShape(MlirPlainClasses.Field[] fields, int type)
         {
-            if (type == 0 || get_type(type, compiler) is not { kind: TypeKind.Shape } shape) return false;
+            if (type == 0 || get_type(type, compiler) is not { kind: TypeKind.Shape or TypeKind.RecordUnion } shape) return false;
             int count = 0;
             for (int memberId = shape.fields; memberId != 0; memberId = get_field(memberId, compiler).next)
             {

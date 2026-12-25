@@ -14,7 +14,9 @@ const scanner = new Scanner();
 console.log(scanner.read());
 
 const opaque: any = null;
-const lineRules = { anyLine: /\n.+\n/, opaque };
+type PlainLineRules = { anyLine: RegExp; opaque: any; kind: 'plain' };
+type ExtendedLineRules = { anyLine: RegExp; opaque: any; kind: 'extended' };
+const lineRules: PlainLineRules | ExtendedLineRules = { anyLine: /\n.+\n/, opaque, kind: 'plain' };
 
 class RegexScanner {
   rules = { lineRules };
