@@ -495,6 +495,22 @@ internal sealed partial class MlirCapturePlan
                 if (MlirCapturePlan.PlainAssignment(node, compiler) && node.right == reference &&
                     N(node.left) is { kind: NodeKind.Property, name: not 0, right: 0, third: 0, fourth: 0, children: 0 } &&
                     StaticRecordMatchesShape(layout, N(node.left).type)) return true;
+                // Preserve a module record used as the default side of
+                // `argument || record` when the result is stored in a class
+                // field with the same closed layout. Class analysis separately
+                // proves the argument and constructor assignment.
+                if (node is { kind: NodeKind.Binary, right: var fallback, left: not 0 } &&
+                    fallback == child && is_text(get_token(node.token, compiler).text, "||", compiler))
+                {
+                    int storeId = Parents.at(parent);
+                    var store = N(storeId);
+                    if (store is { kind: NodeKind.Assign, right: var value, left: not 0 } && value == parent &&
+                        MlirCapturePlan.PlainAssignment(store, compiler) &&
+                        is_text(get_token(store.token, compiler).text, "=", compiler) &&
+                        N(store.left) is { kind: NodeKind.Property, name: not 0, right: 0,
+                            third: 0, fourth: 0, children: 0 } target &&
+                        StaticRecordMatchesShape(layout, target.type)) return true;
+                }
                 if (node.kind == NodeKind.Object) continue;
                 if (node.kind == NodeKind.Property)
                 {
