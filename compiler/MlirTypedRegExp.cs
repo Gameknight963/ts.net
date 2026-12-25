@@ -1440,10 +1440,12 @@ internal sealed partial class MlirCapturePlan
             int owner = EnclosingFunction(id);
             if (owner == 0) return false;
             int symbol = N(owner).symbol;
-            if (recordResults.TryGetValue(symbol, out var existing)) return MlirPlainClasses.SameFieldLayout(existing, layout);
-            if ((!directCallsByFunction.TryGetValue(symbol, out var sites) &&
-                !PlainClasses.StaticGettersNeedingReturnTypes.Contains(symbol)) || declarations.Contains(symbol) ||
-                PlainClasses.RecordResults.ContainsKey(symbol) || !ReturnedValues(owner, out var expressions)) return false;
+            if (recordResults.TryGetValue(symbol, out var existing)) return SameFields(existing, layout);
+            bool hasStaticGetterSites = staticGetterSites.Contains(symbol);
+            bool returnedValues = ReturnedValues(owner, out var expressions);
+            if ((!directCallsByFunction.TryGetValue(symbol, out var sites) && !hasStaticGetterSites) || declarations.Contains(symbol) ||
+                (PlainClasses.RecordResults.TryGetValue(symbol, out var classLayout) && !SameFields(classLayout, layout)) ||
+                !returnedValues) return false;
             recordResults.Add(symbol, layout);
             foreach (int expression in expressions)
             {

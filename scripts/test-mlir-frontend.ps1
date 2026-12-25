@@ -536,7 +536,7 @@ try {
         'mlir-typed-string-match','mlir-typed-string-match-global','mlir-typed-string-match-hooks',
         'mlir-typed-string-fallback-receiver',
         'mlir-typed-regexp-capture-local',
-        'mlir-typed-regexp-record-rule','mlir-typed-regexp-record-rule-missing-member','mlir-typed-imported-regexp-class-store','mlir-typed-regexp-record-predicate','mlir-typed-class-parameter-link','mlir-typed-class-parameter-link-subclass','mlir-typed-class-parameter-link-structural','mlir-typed-class-parameter-link-mutable','mlir-typed-class-parameter-link-constructor-alias','mlir-typed-class-constructor-reference','mlir-typed-class-constructor-reference-missing-branch','mlir-typed-class-constructor-reference-read-before-write','mlir-typed-class-constructor-reference-escape','mlir-typed-class-uninitialized-record-field','mlir-typed-regexp-callback-results',
+        'mlir-typed-regexp-record-rule','mlir-typed-regexp-record-rule-missing-member','mlir-typed-imported-regexp-class-store','mlir-typed-regexp-record-predicate','mlir-static-regexp-getter-predicate','mlir-typed-class-parameter-link','mlir-typed-class-parameter-link-subclass','mlir-typed-class-parameter-link-structural','mlir-typed-class-parameter-link-mutable','mlir-typed-class-parameter-link-constructor-alias','mlir-typed-class-constructor-reference','mlir-typed-class-constructor-reference-missing-branch','mlir-typed-class-constructor-reference-read-before-write','mlir-typed-class-constructor-reference-escape','mlir-typed-class-uninitialized-record-field','mlir-typed-regexp-callback-results',
         'mlir-typed-regexp-record-choice','mlir-typed-regexp-record-choice-incompatible',
         'mlir-typed-regexp-record-variant','mlir-typed-regexp-record-variant-incompatible',
         'mlir-typed-regexp-record-variant-exec',
@@ -1072,6 +1072,17 @@ try {
             dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
             if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
                 throw 'Default and typed-only compilation emitted different regex predicate code'
+            }
+        }
+        if($fixture -eq 'mlir-static-regexp-getter-predicate'){
+            $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
+            if($typedOutput -notmatch 'func\.call @RuleProvider_get_rules_f\d+\(' -or
+                $typedOutput -notmatch 'func\.call @__tsnet_regexp_test\('){
+                throw 'Expected a typed static getter result feeding the direct regex test'
+            }
+            dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
+            if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
+                throw 'Default and typed-only compilation emitted different static getter regex code'
             }
         }
         if($fixture -eq 'mlir-typed-regexp-callback-results'){
