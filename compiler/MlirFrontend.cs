@@ -3964,6 +3964,9 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     if (collectionMethodCalls.TryGetValue(id, out var collectionMethod))
                         return CollectionMethodCall(n, collectionMethod.Kind, collectionMethod.Receiver);
                     var target = N(n.left);
+                    if (target.kind == NodeKind.BuiltinNamespace && owner.Op(target) == "String" &&
+                        (n.children == 0 || N(n.children).next == 0 && N(n.children).kind != NodeKind.Spread))
+                        return n.children == 0 ? Text("") : StringValue(Expression(n.children), n);
                     if (target.kind == NodeKind.BuiltinNamespace && owner.Op(target) is "__usingStack" or "__usingAdd" or "__usingAddAsync" or "__usingError" or "__usingDispose" or "__usingDisposeAsync")
                     {
                         string helper = owner.Op(target); var resourceArguments = new List<Value>();
