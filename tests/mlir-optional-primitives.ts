@@ -21,12 +21,14 @@ function equal(a: boolean | undefined, b: boolean | undefined): void {
 equal(undefined, undefined); equal(false, undefined); equal(undefined, false);
 equal(false, false); equal(false, true); equal(true, true);
 function stringIdentity(value: string | undefined): string | undefined { return value; }
+function stringForward(value: string | undefined): string | undefined { return stringIdentity(value); }
 function showString(value: string | undefined): void {
     console.log(value); console.log(typeof value);
     console.log(value ?? "fallback");
     console.log(`value: ${value}`);
 }
 showString(stringIdentity("")); showString(stringIdentity("text")); showString(stringIdentity(undefined));
+showString(stringForward("forwarded")); showString(stringForward(undefined));
 function manyReturns(value: number): string {
     if(value < 0) return "negative";
     if(value === 0) return "zero";

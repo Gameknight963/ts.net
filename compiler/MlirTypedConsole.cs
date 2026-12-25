@@ -36,6 +36,7 @@ internal sealed partial class MlirFrontend
         Value ConsoleText(Value value, Node call)
         {
             if (value.Missing || value.Type == "void") return Text("undefined");
+            if (value.Type == "!tsnet.optional_string") value = Unpack(value);
             if (value.Type == PrimitiveValueStorage)
                 return Call("__tsnet_primitive_console_text", "!tsnet.string", value);
             if (value.Addition is {} addition)

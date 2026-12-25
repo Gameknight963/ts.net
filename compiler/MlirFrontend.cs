@@ -537,7 +537,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         if (get_type(node.type, compiler) is { kind: TypeKind.Any, flags: var typedFlags } &&
             (typedFlags & TypeFlags.TypedError) != 0) return ErrorStorage;
         if (get_type(node.type, compiler) is { kind: TypeKind.Any, flags: var typeFlags } &&
-            (typeFlags & TypeFlags.OptionalString) != 0) return "!tsnet.optional_string";
+            (typeFlags & TypeFlags.OptionalString) != 0) return "!tsnet.string";
         if (captures.StaticRecordBindings.TryGetValue(node.symbol, out var staticRecord))
             return PlainClassType(staticRecord);
         if (captures.StaticRecordParameters.TryGetValue(node.symbol, out var staticParameterRecord))
@@ -1987,10 +1987,25 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 var payload = type == "f64" ? Constant(0) : type == "i1" ? Boolean(false) : Text("");
                 return payload with { Defined = Boolean(false).Name };
             }
+            if (Paired(value.Type) && type == Abi(value.Type)) return Pack(value);
             if (type == "!tsnet.string" && value.Type == "!tsnet.value")
-                throw new MlirStringRepresentationException("String storage needs to retain a general TypeScript value");
+            {
+                if (get_type(node.type, C) is { kind: TypeKind.Any, flags: var typeFlags } &&
+                    (typeFlags & TypeFlags.OptionalString) != 0)
+                    return Unpack(Call("__tsnet_checked_string", "!tsnet.optional_string", value));
+                var token = get_token(node.token, C);
+                throw new MlirStringRepresentationException($"String storage needs a general TypeScript value at {token.line}:{token.column} ({node.kind}).");
+            }
+            if (value.Type == "!tsnet.value" && type == "!tsnet.optional_string")
+                return Call("__tsnet_checked_string", "!tsnet.optional_string", value);
             if (value.Type == "!tsnet.value" && type is "f64" or "i1")
                 return Unpack(Call("__tsnet_checked_" + ScalarTag(type), Abi(type), value));
+            if (type == "!tsnet.value" && value.Type is "!tsnet.number" or "!tsnet.optional_boolean" or "!tsnet.optional_string")
+                return Call(value.Type switch {
+                    "!tsnet.number" => "__tsnet_box_nullable",
+                    "!tsnet.optional_boolean" => "__tsnet_box_optional_boolean",
+                    _ => "__tsnet_box_optional_string"
+                }, "!tsnet.value", value);
             if (type != "!tsnet.value") return Expect(value, type, node);
             if (value.Type == "void") return Undefined();
             if (Paired(value.Type) && value.Defined != null)
@@ -3425,6 +3440,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 {
                     if (owner.captures.AbsentOptionReads.Contains(n.left)) return Text("undefined");
                     var value = Expression(n.left);
+                    if (value.Type == "!tsnet.optional_string") value = Unpack(value);
                     if (value.Type == StringOrByteViewStorage)
                         return Call("__tsnet_text_or_bytes_typeof", "!tsnet.string", value);
                     if (value.Type == PrimitiveValueStorage)
@@ -3617,6 +3633,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     if (owner.captures.AbsentOptionReads.Contains(n.left)) return Expression(n.right);
                     if (owner.captures.OwnedArrayFallbacks.Contains(id)) return OwnedArrayFallback(n);
                     var left = Expression(n.left);
+                    if (left.Type == "!tsnet.optional_string") left = Unpack(left);
                     if (left.Type == "!tsnet.null") return Expression(n.right, discardResult: discardResult);
                     if (left.Addition != null) left = Convert(left, "!tsnet.value", n);
                     var isNullish = left.Type == MlirCapturePlan.RegExpMatchStorage ? Not(Truthy(left, n)) :
@@ -4083,6 +4100,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                             Effect(logArguments.Packed ? "__tsnet_log_packed_arguments" : "__tsnet_log_arguments", logArguments.Value); return new("", "void");
                         }
                         var value = Expression(n.children);
+                        if (value.Type == "!tsnet.optional_string") value = Unpack(value);
                         if (value.Type == PrimitiveValueStorage)
                         {
                             Effect("__tsnet_log_string", ConsoleText(value, n));
@@ -4340,7 +4358,10 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             }
             if ((id == 0 || N(id).kind == NodeKind.Undefined) &&
                 (owner.captures.StringDefaultParameters.Contains(parameter.symbol) ||
-                    owner.captures.ClosedScalarParameters.GetValueOrDefault(parameter.symbol) == "!tsnet.string"))
+                    owner.captures.ClosedScalarParameters.GetValueOrDefault(parameter.symbol) == "!tsnet.string" ||
+                    owner.StorageType(parameter) == "!tsnet.string" &&
+                        get_type(parameter.type, C) is { kind: TypeKind.Any, flags: var typeFlags } &&
+                        (typeFlags & TypeFlags.OptionalString) != 0))
                 return StringOperand(id);
             if (owner.captures.StringFallbackParameters.Contains(parameter.symbol))
                 return StringFallbackArgument(id);
