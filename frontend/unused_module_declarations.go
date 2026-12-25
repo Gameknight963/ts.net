@@ -223,6 +223,44 @@ func (b *irBuilder) unusedModuleDeclarations(entry *ast.SourceFile, files []*ast
 			}
 		}
 	}
+	functionPropertyWrites := b.moduleFunctionPropertyWrites(entry, files)
+	for _, writes := range functionPropertyWrites {
+		for _, statement := range writes {
+			unused[statement] = nil
+		}
+	}
+	if len(functionPropertyWrites) != 0 {
+		for _, file := range files {
+			if file == entry {
+				continue
+			}
+			for _, statement := range file.Statements.Nodes {
+				binding := singleModuleConst(statement)
+				if binding == nil || binding.Initializer() == nil || candidates[binding] != nil {
+					continue
+				}
+				if binding.Initializer().Kind == ast.KindIdentifier &&
+					b.bundleLocalFunction(b.moduleBinding(b.c.GetSymbolAtLocation(binding.Initializer())), file) {
+					symbol := b.c.GetSymbolAtLocation(binding.Name())
+					if symbol != nil && uniqueModuleImplementation(binding, symbol.Declarations) {
+						candidates[binding] = statement
+						unused[statement] = nil
+					}
+					continue
+				}
+				key, ok := b.moduleFunctionPropertyRead(binding.Initializer())
+				if !ok || len(functionPropertyWrites[key]) == 0 || !b.moduleFunctionPropertyPrecedes(functionPropertyWrites[key], statement) {
+					continue
+				}
+				symbol := b.c.GetSymbolAtLocation(binding.Name())
+				if symbol == nil || !uniqueModuleImplementation(binding, symbol.Declarations) {
+					continue
+				}
+				candidates[binding] = statement
+				unused[statement] = nil
+			}
+		}
+	}
 	if len(unused) == 0 && len(omittedClassMembers) == 0 {
 		return nil, nil
 	}
@@ -254,9 +292,25 @@ func (b *irBuilder) unusedModuleDeclarations(entry *ast.SourceFile, files []*ast
 		if symbol.Flags&ast.SymbolFlagsAlias != 0 {
 			keepSymbol(b.c.GetImmediateAliasedSymbol(symbol))
 		}
-		if symbol.IsExternalModule() {
+		if symbol.IsExternalModule() && !hasFunctionImplementation(symbol) {
 			for _, export := range b.c.GetExportsOfModule(symbol) {
 				keepSymbol(export)
+			}
+		}
+	}
+	keepFunctionProperty := func(key moduleFunctionProperty) {
+		for _, statement := range functionPropertyWrites[key] {
+			if _, omitted := unused[statement]; !omitted {
+				continue
+			}
+			delete(unused, statement)
+			pending = append(pending, statement)
+		}
+	}
+	keepFunctionProperties := func(receiver *ast.Symbol) {
+		for key := range functionPropertyWrites {
+			if key.receiver == receiver {
+				keepFunctionProperty(key)
 			}
 		}
 	}
@@ -297,6 +351,11 @@ func (b *irBuilder) unusedModuleDeclarations(entry *ast.SourceFile, files []*ast
 		}
 		seenNodes[node] = true
 		if node.Kind == ast.KindPropertyAccessExpression && node.Parent != nil {
+			if key, ok := b.moduleFunctionPropertyRead(node); ok {
+				if !b.isFunctionPropertyWrite(node) {
+					keepFunctionProperty(key)
+				}
+			}
 			if read, ok := b.projectModuleObjectRead(node, candidates, unused, objectFields); ok {
 				projections[node] = read
 				pending = append(pending, read.property.Initializer())
@@ -333,7 +392,18 @@ func (b *irBuilder) unusedModuleDeclarations(entry *ast.SourceFile, files []*ast
 				}
 			}
 		}
+		if node.Kind == ast.KindElementAccessExpression && node.Parent != nil {
+			if key, ok := b.moduleFunctionPropertyRead(node); ok {
+				if !b.isFunctionPropertyWrite(node) {
+					keepFunctionProperty(key)
+				}
+			}
+		}
 		if node.Kind == ast.KindIdentifier {
+			if receiver := b.moduleBinding(b.c.GetSymbolAtLocation(node)); receiver != nil &&
+				b.hasFunctionProperties(receiver, functionPropertyWrites) && !b.closedFunctionReceiverUse(node) {
+				keepFunctionProperties(receiver)
+			}
 			// Direct eval can refer to lexical bindings without AST references.
 			parent := node.Parent
 			propertyName := parent != nil &&
