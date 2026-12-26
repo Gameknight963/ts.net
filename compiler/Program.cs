@@ -23,23 +23,25 @@ internal static class NativeFrontend
         process.StandardOutput.BaseStream.CopyTo(data);
         process.WaitForExit();
         string report = errors.GetAwaiter().GetResult();
-        if (process.ExitCode != 0) throw new CompilationException(FormatReport(report.Trim()));
+        if (process.ExitCode != 0) throw FrontendFailure(report.Trim());
         return data.ToArray();
     }
-    static string FormatReport(string report)
+    static Exception FrontendFailure(string report)
     {
         try
         {
-            using var document = JsonDocument.Parse(report);
-            if (document.RootElement.ValueKind != JsonValueKind.Object) return report;
+            using JsonDocument document = JsonDocument.Parse(report);
+            if (document.RootElement.ValueKind != JsonValueKind.Object) return new CompilationException(report);
             foreach (string key in new[] { "formatted", "error" })
-                if (document.RootElement.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.String &&
-                    value.GetString() is string text && !string.IsNullOrWhiteSpace(text)) return text.TrimEnd();
+                if (document.RootElement.TryGetProperty(key, out JsonElement value) && value.ValueKind == JsonValueKind.String &&
+                    value.GetString() is string text && !string.IsNullOrWhiteSpace(text))
+                    return key == "formatted" ? new TypeScriptDiagnosticsException(text.TrimEnd()) : new CompilationException(text.TrimEnd());
         }
         catch (JsonException) { }
-        return report;
+        return new CompilationException(report);
     }
 }
+internal sealed class TypeScriptDiagnosticsException(string message) : Exception(message);
 internal static class Program
 {
     const string Usage = "Usage: tsnetc [--backend mlir|il] [--no-dynamic] [--no-optimize] [--emit-mlir FILE] [--mlir-pipeline PASSES] [--project TSCONFIG] [--experimentalDecorators] INPUT.ts OUTPUT.dll\n--no-dynamic requires typed MLIR output and rejects dynamic runtime operations. --no-optimize disables MLIR optimization passes.";
@@ -102,6 +104,8 @@ internal static class Program
             else CompilerFunctions.emit_assembly(args[1], compiler);
             return 0;
         }
+        // MSBuild recognizes file(line,column) only at the start of the diagnostic.
+        catch (TypeScriptDiagnosticsException error) { Console.Error.WriteLine(error.Message); return 1; }
         catch (Exception error) { Console.Error.WriteLine("tsnetc: " + error.Message); return 1; }
     }
 }
