@@ -18,7 +18,7 @@ try {
     }
     $destination=Join-Path $root 'artifacts/mlir-native/frontend'
     [IO.Directory]::CreateDirectory($destination) | Out-Null
-    foreach($fixture in @('mlir-numeric','mlir-numeric-edge','mlir-strings','mlir-number-operators','mlir-unary-coercions','ambient-globals','typed-number-stores','array-number-writes','mlir-values','mlir-value-operators','mlir-nullable-numbers','mlir-switch','mlir-optional-primitives','mlir-arrays','mlir-string-fallback','mlir-string-proof-fallback','mlir-parameters','mlir-parameter-strings','mlir-parameter-boundaries','mlir-objects','mlir-scalar-spreads','mlir-keycount-loops','mlir-number-pair-callbacks','mlir-constant-capture-arguments','mlir-unary-array-callbacks','mlir-unary-array-predicates','mlir-packed-numeric-pairs','mlir-string-record-reads','mlir-index-moves','mlir-builtins','mlir-runtime-jobs','mlir-builtin-writes','mlir-builtin-constructor-writes','mlir-generics-assertions','mlir-generic-strings','mlir-assertion-boundaries','mlir-var','mlir-var-strings','mlir-enums','mlir-function-values','mlir-function-strings','mlir-closures','mlir-globals','mlir-arrow-captures','mlir-captured-strings','mlir-closure-boundaries','mlir-namespaces','mlir-receivers','mlir-function-constructors','mlir-direct-arguments','mlir-classes','mlir-class-fields','mlir-literal-records','mlir-class-reference-fields','mlir-class-string-writes','mlir-named-properties','mlir-two-argument-functions','mlir-value-argument-functions','mlir-class-order','mlir-class-descriptors','mlir-class-boundaries','mlir-any-conversions','mlir-any-boundaries','mlir-compatibility-boolean-arguments','mlir-private','mlir-auto-accessors','mlir-private-boundaries','mlir-exceptions','mlir-exception-scalars','mlir-iteration','mlir-iterator-close','mlir-iteration-numbers','mlir-destructuring','mlir-destructuring-parameters','mlir-destructuring-order','mlir-optional-chains','mlir-optional-scalars','mlir-delete','mlir-async','mlir-async-control','mlir-async-boundaries','async-functions','async-binding-initialization','async-numeric-arguments','custom-async-iterables','mlir-generators','mlir-async-generators','generators','async-generators','generator-control-flow','generator-continuation-scopes','generator-iteration-results','async-context-reuse','csharp-backend-async','async-iterator-next','mlir-using','mlir-await-using','mlir-suspended-private','mlir-logical-assignment-strings','mlir-logical-assignment','decorators','decorator-order','decorator-context','decorator-private','mlir-decorator-initializers','tagged-templates','mlir-tagged-async','mlir-call-arity','mlir-one-argument-calls','array-push-single-argument','array-copy-within','regexp-result-arrays','mlir-regexp-match-views','mlir-typed-imported-regexp-class-store','mlir-typed-regexp-record-predicate','mlir-typed-class-constructor-reference','mlir-typed-class-constructor-reference-missing-branch','mlir-typed-class-constructor-reference-read-before-write','mlir-typed-class-constructor-reference-escape','mlir-typed-class-uninitialized-record-field','mlir-typed-regexp-callback-results','mlir-call-arguments','mlir-number0-functions','mlir-number-argument-functions','mlir-typed-forwarded-list-helper-chain','mlir-typed-forwarded-list-helper-chain-reassigned','mlir-typed-forwarded-list-helper-chain-incompatible','mlir-body-cache','mlir-numeric-properties','mlir-numeric-property-boundaries','mlir-numeric-stores','mlir-numeric-store-boundaries','stack-location-initializers','stack-locations','stack-function-names','stack-location-inlined','stack-location-native-errors','stack-location-classes','stack-location-unicode','mlir-loop-return-values','mlir-loop-record-reads','mlir-promise-append-loops','guarded-array-push-fallbacks','guarded-string-constructor-appends','mlir-null-string-assertions','direct-class-construction','class-field-state-isolation','supplied-constructor-defaults','mlir-string-length-values','date-json-null','mlir-string-null-results','mlir-string-null-adapters','mlir-string-null-inline','mlir-string-adapter-proof','mlir-numeric-keys','mlir-byte-array-reads','mlir-numeric-calls','await-expressions','mlir-await-spread','await-loops','mlir-await-loop-tdz','long-arithmetic-chains','mlir-binary-order','local-array-values','mlir-self-initializers','class-initializer-arguments','using-declarations','using-for','using-for-of','await-using','disposable-stacks','async-disposable-stacks','using-namespaces','async-generator-control-flow')) {
+    foreach($fixture in @('mlir-numeric','mlir-numeric-edge','mlir-strings','mlir-number-operators','mlir-unary-coercions','ambient-globals','typed-number-stores','array-number-writes','mlir-values','mlir-value-operators','mlir-nullable-numbers','mlir-switch','mlir-optional-primitives','mlir-arrays','mlir-string-fallback','mlir-string-proof-fallback','mlir-parameters','mlir-parameter-strings','mlir-parameter-boundaries','mlir-objects','mlir-scalar-spreads','mlir-keycount-loops','mlir-number-pair-callbacks','mlir-constant-capture-arguments','mlir-unary-array-callbacks','mlir-unary-array-predicates','mlir-packed-numeric-pairs','mlir-string-record-reads','mlir-index-moves','mlir-builtins','mlir-runtime-jobs','mlir-builtin-writes','mlir-builtin-constructor-writes','mlir-generics-assertions','mlir-generic-strings','mlir-assertion-boundaries','mlir-var','mlir-var-strings','mlir-enums','mlir-function-values','mlir-function-strings','mlir-closures','mlir-globals','mlir-arrow-captures','mlir-captured-strings','mlir-closure-boundaries','mlir-namespaces','mlir-receivers','mlir-function-constructors','mlir-direct-arguments','mlir-classes','mlir-class-fields','mlir-class-string-writes','mlir-literal-records','mlir-class-reference-fields','mlir-infinite-loop-returns','mlir-named-properties','mlir-two-argument-functions','mlir-value-argument-functions','mlir-class-order','mlir-class-descriptors','mlir-class-boundaries','mlir-any-conversions','mlir-any-boundaries','mlir-compatibility-boolean-arguments','mlir-private','mlir-auto-accessors','mlir-private-boundaries','mlir-exceptions','mlir-exception-scalars','mlir-iteration','mlir-iterator-close','mlir-iteration-numbers','mlir-destructuring','mlir-destructuring-parameters','mlir-destructuring-order','mlir-optional-chains','mlir-optional-scalars','mlir-delete','mlir-async','mlir-async-control','mlir-async-boundaries','async-functions','async-binding-initialization','async-numeric-arguments','custom-async-iterables','mlir-generators','mlir-async-generators','generators','async-generators','generator-control-flow','generator-continuation-scopes','generator-iteration-results','async-context-reuse','csharp-backend-async','async-iterator-next','mlir-using','mlir-await-using','mlir-suspended-private','mlir-logical-assignment-strings','mlir-logical-assignment','decorators','decorator-order','decorator-context','decorator-private','mlir-decorator-initializers','tagged-templates','mlir-tagged-async','mlir-call-arity','mlir-one-argument-calls','array-push-single-argument','array-copy-within','regexp-result-arrays','mlir-regexp-match-views','mlir-typed-imported-regexp-class-store','mlir-typed-regexp-record-predicate','mlir-typed-class-constructor-reference','mlir-typed-class-constructor-reference-missing-branch','mlir-typed-class-constructor-reference-read-before-write','mlir-typed-class-constructor-reference-escape','mlir-typed-class-uninitialized-record-field','mlir-typed-regexp-callback-results','mlir-call-arguments','mlir-number0-functions','mlir-number-argument-functions','mlir-typed-forwarded-list-helper-chain','mlir-typed-forwarded-list-helper-chain-reassigned','mlir-typed-forwarded-list-helper-chain-incompatible','mlir-body-cache','mlir-numeric-properties','mlir-numeric-property-boundaries','mlir-numeric-stores','mlir-numeric-store-boundaries','stack-location-initializers','stack-locations','stack-function-names','stack-location-inlined','stack-location-native-errors','stack-location-classes','stack-location-unicode','mlir-loop-return-values','mlir-loop-record-reads','mlir-promise-append-loops','guarded-array-push-fallbacks','guarded-string-constructor-appends','mlir-null-string-assertions','direct-class-construction','class-field-state-isolation','supplied-constructor-defaults','mlir-string-length-values','date-json-null','mlir-string-null-results','mlir-string-null-adapters','mlir-string-null-inline','mlir-string-adapter-proof','mlir-numeric-keys','mlir-byte-array-reads','mlir-numeric-calls','await-expressions','mlir-await-spread','await-loops','mlir-await-loop-tdz','long-arithmetic-chains','mlir-binary-order','local-array-values','mlir-self-initializers','class-initializer-arguments','using-declarations','using-for','using-for-of','await-using','disposable-stacks','async-disposable-stacks','using-namespaces','async-generator-control-flow','mlir-typed-void-fallthrough','mlir-shape-callback-signatures','mlir-typed-callback-void-return-compat','mlir-typed-callback-void-mixed-results','mlir-nested-typed-callback-record-state','mlir-captured-supplied-list-escape')) {
         $directory=Join-Path $destination $fixture
         [IO.Directory]::CreateDirectory($directory) | Out-Null
         $referenceOptions=@(); $nodeOptions=@()
@@ -30,7 +30,7 @@ try {
         dotnet compiler/bin/Release/net10.0/tsnetc.dll --backend mlir --emit-mlir "$directory/input.mlir" "tests/$fixture.ts" "$directory/App.dll"
         if($LASTEXITCODE){throw "MLIR compilation failed: $fixture"}
         $usedFallback=([IO.File]::ReadAllText("$directory/input.mlir")).StartsWith('// General string storage fallback:')
-        if($usedFallback -ne ($fixture -in @('mlir-string-record-reads','mlir-index-moves','mlir-number-pair-callbacks','mlir-promise-append-loops','guarded-string-constructor-appends','stack-locations','stack-function-names','stack-location-inlined','stack-location-native-errors','stack-location-classes','mlir-null-string-assertions','direct-class-construction','class-field-state-isolation','supplied-constructor-defaults','mlir-arrays','mlir-receivers','mlir-classes','mlir-class-fields','mlir-literal-records','mlir-unary-coercions','ambient-globals','mlir-class-boundaries','mlir-optional-chains','async-generators','mlir-logical-assignment','decorator-private','date-json-null','mlir-string-null-results','local-array-values','long-arithmetic-chains','await-loops','await-expressions','mlir-string-fallback','mlir-parameter-strings','mlir-generic-strings','mlir-assertion-boundaries','mlir-var-strings','mlir-function-strings','mlir-captured-strings','mlir-class-order','mlir-private','mlir-auto-accessors','mlir-exceptions','mlir-iteration','mlir-iterator-close','async-numeric-arguments','custom-async-iterables','mlir-async-generators','generators','generator-control-flow','async-context-reuse','csharp-backend-async','async-iterator-next','mlir-using','mlir-await-using','mlir-suspended-private','mlir-logical-assignment-strings','decorators','decorator-order','decorator-context','mlir-decorator-initializers','tagged-templates','mlir-tagged-async','mlir-call-arity','array-push-single-argument','array-copy-within','array-number-writes','mlir-regexp-match-views','mlir-number-argument-functions','using-declarations','using-for','using-for-of','await-using','using-namespaces','async-generator-control-flow'))){throw "Unexpected string storage mode: $fixture"}
+        if($usedFallback -ne ($fixture -in @('mlir-string-record-reads','mlir-index-moves','mlir-builtins','mlir-number-pair-callbacks','mlir-promise-append-loops','guarded-string-constructor-appends','stack-locations','stack-function-names','stack-location-inlined','stack-location-native-errors','stack-location-classes','mlir-null-string-assertions','direct-class-construction','class-field-state-isolation','supplied-constructor-defaults','mlir-arrays','mlir-receivers','mlir-classes','mlir-class-fields','mlir-class-string-writes','mlir-literal-records','mlir-unary-coercions','ambient-globals','mlir-class-boundaries','mlir-optional-chains','async-generators','mlir-logical-assignment','decorator-private','date-json-null','mlir-string-null-results','local-array-values','long-arithmetic-chains','await-loops','await-expressions','mlir-string-fallback','mlir-parameter-strings','mlir-generic-strings','mlir-assertion-boundaries','mlir-var-strings','mlir-function-strings','mlir-captured-strings','mlir-class-order','mlir-private','mlir-auto-accessors','mlir-exceptions','mlir-iteration','mlir-iterator-close','async-numeric-arguments','custom-async-iterables','mlir-async-generators','generators','generator-control-flow','async-context-reuse','csharp-backend-async','async-iterator-next','mlir-using','mlir-await-using','mlir-suspended-private','mlir-logical-assignment-strings','decorators','decorator-order','decorator-context','mlir-decorator-initializers','tagged-templates','mlir-tagged-async','mlir-call-arity','array-push-single-argument','array-copy-within','array-number-writes','mlir-regexp-match-views','mlir-number-argument-functions','using-declarations','using-for','using-for-of','await-using','using-namespaces','async-generator-control-flow'))){throw "Unexpected string storage mode: $fixture"}
         if($fixture -in @('mlir-string-adapter-proof','mlir-string-proof-fallback') -and [IO.File]::ReadAllText("$directory/input.mlir") -notmatch '(?m)^  func.func @kind_f\d+\([^\r\n]+: !tsnet.optional_string\) -> !tsnet.optional_string'){throw 'Expected a typed signature for the possibly undefined string'}
         if($fixture -eq 'mlir-scalar-spreads') {
             dotnet tests/mlir-bridge/bin/Release/net10.0/MlirBridge.Tests.dll --optimize "$directory/input.mlir" "$directory/optimized.mlir"
@@ -268,10 +268,12 @@ try {
             $read=[regex]::Match($optimized,'(?ms)^  func.func @read_f\d+\(.*?^  \}').Value
             $effect=[regex]::Match($optimized,'(?ms)^  func.func @readWithEffect_f\d+\(.*?^  \}').Value
             if([regex]::Matches($read,'call @__tsnet_probe_byte_read_buffer').Count -ne 1 -or
+                [regex]::Matches($read,'call @__tsnet_byte_window_position\(').Count -ne 1 -or
+                [regex]::Matches($read,'call @__tsnet_read_byte_at\(').Count -ne 3 -or
                 [regex]::Matches($read,'call @__tsnet_read_byte_number').Count -ne 3 -or
                 [regex]::Matches($read,'call @__tsnet_index_get_number\(').Count -ne 3 -or
                 !$effect -or $effect.Contains('call @__tsnet_probe_byte_read_buffer')) {
-                throw 'Expected one buffer check, three reads, and the ordinary fallback'
+                throw 'Expected one buffer probe with direct byte reads and both fallback paths'
             }
         }
         if($fixture -eq 'mlir-regexp-match-views') {
@@ -505,6 +507,7 @@ try {
         'mlir-scheduled-sparse-records','mlir-scheduled-sparse-records-escape','mlir-scheduled-sparse-records-tdz',
         'mlir-scheduled-record-results','mlir-scheduled-record-results-escape',
         'mlir-scheduled-record-parameters','mlir-scheduled-record-parameters-escape',
+        'mlir-typed-callback-records','mlir-typed-callback-records-missing','mlir-shape-callback-signatures','mlir-nested-typed-callback-record-state','mlir-default-captured-visitor-list','mlir-captured-supplied-list-escape',
         'mlir-scheduled-list-callback','mlir-scheduled-list-callback-effect','mlir-scheduled-list-callback-multiple',
         'mlir-scheduled-named-callback','mlir-scheduled-named-callback-escape',
         'mlir-scheduled-object-parameters','mlir-scheduled-object-parameters-reassigned',
@@ -536,7 +539,7 @@ try {
         'mlir-typed-string-match','mlir-typed-string-match-global','mlir-typed-string-match-hooks',
         'mlir-typed-string-fallback-receiver',
         'mlir-typed-regexp-capture-local',
-        'mlir-typed-regexp-record-rule','mlir-typed-regexp-record-rule-missing-member','mlir-typed-imported-regexp-class-store','mlir-typed-regexp-record-predicate','mlir-static-regexp-getter-predicate','mlir-typed-class-parameter-link','mlir-typed-class-parameter-link-subclass','mlir-typed-class-parameter-link-structural','mlir-typed-class-parameter-link-mutable','mlir-typed-class-parameter-link-constructor-alias','mlir-typed-class-constructor-reference','mlir-typed-class-constructor-reference-missing-branch','mlir-typed-class-constructor-reference-read-before-write','mlir-typed-class-constructor-reference-escape','mlir-typed-class-uninitialized-record-field','mlir-typed-regexp-callback-results',
+        'mlir-typed-regexp-record-rule','mlir-typed-regexp-record-rule-missing-member','mlir-typed-imported-regexp-class-store','mlir-typed-regexp-record-predicate','mlir-static-regexp-getter-predicate','mlir-typed-class-parameter-link','mlir-typed-generic-class-parameter-link','mlir-typed-generic-class-parameter-link-structural','mlir-typed-generic-class-parameter-link-mismatched-class','mlir-typed-generic-class-parameter-link-widened-write','mlir-typed-class-parameter-link-subclass','mlir-typed-class-parameter-link-structural','mlir-typed-class-parameter-link-mutable','mlir-typed-class-parameter-link-constructor-alias','mlir-typed-class-constructor-reference','mlir-typed-class-constructor-reference-missing-branch','mlir-typed-class-constructor-reference-read-before-write','mlir-typed-class-constructor-reference-escape','mlir-typed-class-uninitialized-record-field','mlir-typed-regexp-callback-results',
         'mlir-typed-regexp-record-choice','mlir-typed-regexp-record-choice-incompatible',
         'mlir-typed-regexp-record-variant','mlir-typed-regexp-record-variant-incompatible',
         'mlir-typed-regexp-record-variant-exec',
@@ -575,6 +578,7 @@ try {
         'mlir-typed-class-regexp-initializer','mlir-typed-regexp-record-properties',
         'mlir-typed-linked-classes','mlir-typed-linked-class-reassignment',
         'mlir-typed-linked-record-fields','mlir-typed-linked-record-fields-escape','mlir-typed-linked-record-fields-incompatible',
+        'mlir-typed-linked-record-forward','mlir-typed-linked-record-forward-incompatible',
         'mlir-typed-linked-rule-groups','mlir-typed-linked-rule-groups-incompatible',
         'mlir-typed-class-prototype-method-comparison','mlir-typed-class-prototype-method-mutation',
         'mlir-typed-class-prototype-method-receiver',
@@ -637,7 +641,11 @@ try {
         'mlir-primitive-tree-object-producer',
         'mlir-typed-callback-optional-behavior',
         'mlir-typed-callback-missing-lazy',
+        'mlir-typed-callback-mixed-omission',
+        'mlir-typed-callback-explicit-undefined',
+        'mlir-typed-callback-own-key',
         'mlir-typed-callback-mixed-origins',
+        'mlir-typed-void-fallthrough',
         'mlir-typed-finally','mlir-typed-finally-replaces-return',
         'mlir-typed-class-list-arguments','mlir-typed-class-list-arguments-other-source',
         'mlir-typed-class-list-record-producers',
@@ -671,7 +679,7 @@ try {
         'mlir-typed-regexp-null-choices','mlir-typed-regexp-null-choices-undefined',
         'mlir-typed-class-method-variants','mlir-typed-class-method-variants-replaced',
         'mlir-typed-recursive-renderer-methods',
-        'mlir-typed-text-decoder','mlir-typed-text-decoder-override','mlir-strings','mlir-typed-module-constants','mlir-typed-module-arrows','mlir-typed-module-arrows-tdz','mlir-typed-local-arrows','mlir-typed-local-arrow-cells','mlir-typed-local-arrow-cells-escape','mlir-typed-local-arrows-reassigned','mlir-typed-local-arrows-tdz','mlir-typed-local-arrows-escape','mlir-typed-local-arrows-loop-snapshot','mlir-typed-module-arrows-escape','mlir-typed-module-writes','mlir-typed-console','mlir-typed-undefined','mlir-typed-switch-catch','csharp-backend-switch','mlir-typed-uint32-arrays','mlir-typed-uint32-missing-key','mlir-typed-owned-integer-arrays','mlir-typed-integer-array-iteration','mlir-typed-integer-array-iteration-custom','mlir-typed-owned-integer-arrays-view','mlir-typed-owned-integer-arrays-missing-key','mlir-typed-owned-integer-arrays-guard-write','mlir-typed-owned-array-destructuring','mlir-typed-owned-array-destructuring-default','mlir-typed-owned-array-destructuring-missing','mlir-typed-array-constructor-aliases','mlir-typed-byte-constructor-alias','mlir-typed-array-constructor-alias-escape','mlir-typed-computed-array-constructor','mlir-typed-mixed-byte-directories','mlir-typed-tuple-record-escape','mlir-typed-live-record-merge','mlir-typed-array-constructor-alias-shadow','mlir-typed-array-arrow-results','mlir-typed-record-initializer-static','mlir-typed-array-assignments','mlir-typed-array-assignments-missing','mlir-typed-array-assignments-mixed','mlir-typed-array-assignments-byte-write','mlir-typed-array-reused-counter','mlir-typed-array-counter-redeclaration','mlir-typed-sized-byte-arrays','mlir-typed-byte-array-missing-key','mlir-typed-byte-window-copies','mlir-typed-byte-window-order','mlir-typed-byte-window-view-escape','mlir-typed-byte-window-prototype','mlir-typed-byte-bitwise-reads','mlir-typed-byte-window-sets','mlir-typed-byte-window-set-order','mlir-typed-byte-window-set-escape','mlir-typed-byte-array-conversions','mlir-typed-array-buffer-views','mlir-typed-optional-array-views','mlir-typed-byte-records','mlir-typed-byte-records-missing-set','mlir-typed-tuple-keys-alias','mlir-typed-tuple-mutable-prototype-key','mlir-typed-byte-records-for-in-prototype','mlir-typed-byte-record-literal-prototype','mlir-typed-array-buffer-view-override','mlir-typed-optional-array-view-unchecked','mlir-typed-guarded-array-observable','mlir-typed-record-list-slices','mlir-typed-record-list-slice-escape','mlir-typed-record-list-slice-species','mlir-typed-byte-array-conversions-escape','mlir-typed-number-arrays','mlir-typed-classes','mlir-typed-class-factories','mlir-typed-class-factories-escape','mlir-typed-class-arrays','mlir-typed-class-escape','mlir-typed-closure-arrays','mlir-typed-closure-escape','mlir-typed-promise-chains','mlir-typed-promise-rejection','mlir-typed-promise-executors','mlir-typed-promise-all','mlir-typed-promise-all-rejection','mlir-typed-promise-resolver-escape','mlir-typed-returned-closures','mlir-typed-returned-closure-escape','mlir-typed-returned-closure-rows','mlir-typed-returned-closure-rows-mixed','mlir-typed-nested-row-factory','mlir-typed-nested-row-factory-early','mlir-typed-sibling-row-factory','mlir-typed-sibling-row-factory-early','mlir-typed-mutable-returned-closures','mlir-typed-mutable-returned-closures-escape','mlir-typed-literal-records','mlir-typed-literal-records-escape','mlir-typed-record-arguments','mlir-typed-record-arguments-escape','mlir-typed-callback-arguments','mlir-typed-callback-arguments-escape','mlir-typed-module-record-arrays','mlir-typed-module-record-arrays-escape','mlir-typed-record-results','mlir-typed-record-results-null','mlir-typed-error','mlir-typed-error-coercion','mlir-typed-fixed-record-arrays','mlir-typed-module-closure-arrays','mlir-typed-module-closure-arrays-escape','mlir-typed-module-closure-arrays-missing','mlir-typed-class-writes','mlir-typed-class-writes-escape','mlir-typed-class-writes-missing','mlir-typed-class-array-returns','mlir-typed-class-array-returns-escape','mlir-typed-class-array-import','mlir-typed-class-reference-fields','mlir-typed-class-reference-fields-escape','mlir-typed-numeric-maps','mlir-typed-numeric-maps-escape','mlir-typed-numeric-sets','mlir-typed-numeric-sets-escape','mlir-typed-byte-array-closures','mlir-typed-byte-array-closures-escape','mlir-typed-numeric-join','mlir-typed-numeric-join-escape','mlir-typed-mutable-class-lists','mlir-typed-mutable-class-lists-escape','mlir-typed-string-arrays','mlir-typed-string-arrays-escape','mlir-typed-string-rows','mlir-typed-string-iteration','mlir-typed-string-iteration-custom','mlir-typed-string-row-iteration','mlir-typed-string-row-iteration-custom','mlir-typed-string-rows-escape','mlir-typed-string-rows-conditional','mlir-typed-string-row-arguments','mlir-typed-string-row-arguments-mixed','mlir-typed-string-rows-missing','mlir-typed-string-concat-missing','mlir-imported-unused-functions','mlir-imported-function-namespace','mlir-typed-closure-objects','mlir-typed-closure-objects-escape','mlir-typed-string-defaults-escape','mlir-typed-regexp','mlir-typed-regexp-escape','mlir-typed-regexp-prototype','mlir-typed-regexp-matches','mlir-typed-regexp-match-escape','mlir-typed-regexp-records','mlir-typed-regexp-optional-concat','mlir-typed-regexp-records-mutation','mlir-typed-regexp-records-escape','mlir-typed-string-replace','mlir-typed-string-replace-prototype','mlir-typed-regexp-returns','mlir-typed-regexp-returns-escape','mlir-typed-string-regexp-union','mlir-typed-string-regexp-union-fake','mlir-typed-string-regexp-union-missing','mlir-typed-regexp-method-arguments','mlir-typed-regexp-method-arguments-fake','mlir-typed-regexp-replacement','mlir-typed-regexp-replacement-hook','mlir-typed-regexp-replacement-callback','mlir-typed-regexp-editor','mlir-typed-regexp-editor-hook','mlir-typed-regexp-rule-tables','mlir-typed-regexp-rule-tables-layout','mlir-typed-regexp-rule-tables-mutation','mlir-typed-regexp-null-read','mlir-typed-regexp-callbacks','mlir-typed-regexp-callbacks-fake','mlir-typed-math-extrema','mlir-typed-math-extrema-mutation','mlir-typed-regexp-arrays','mlir-typed-regexp-arrays-null','mlir-typed-regexp-array-undefined-search','mlir-typed-regexp-closures','mlir-typed-regexp-closures-mutable','mlir-typed-regexp-closures-escape','mlir-typed-regexp-closure-fields','mlir-typed-regexp-closure-fields-write','mlir-typed-regexp-closure-fields-targets','mlir-typed-regexp-shared-records','mlir-typed-regexp-shared-records-import','mlir-typed-regexp-shared-records-write','mlir-typed-regexp-shared-records-write-targets','mlir-typed-regexp-record-spread','mlir-typed-regexp-record-spread-layout','mlir-typed-regexp-record-spread-overwrite-effect','mlir-typed-regexp-record-spread-method','mlir-typed-regexp-record-results','mlir-typed-regexp-record-results-missing','mlir-typed-regexp-record-results-escape','mlir-typed-regexp-record-results-layout')){
+        'mlir-typed-text-decoder','mlir-typed-text-decoder-override','mlir-strings','mlir-typed-module-constants','mlir-typed-module-arrows','mlir-typed-module-arrow-array-capture','mlir-typed-module-arrows-tdz','mlir-typed-local-arrows','mlir-typed-local-arrow-cells','mlir-typed-local-arrow-cells-escape','mlir-typed-local-arrows-reassigned','mlir-typed-local-arrows-tdz','mlir-typed-local-arrows-escape','mlir-typed-local-arrows-loop-snapshot','mlir-typed-module-arrows-escape','mlir-typed-module-writes','mlir-typed-console','mlir-typed-undefined','mlir-typed-switch-catch','csharp-backend-switch','mlir-typed-uint32-arrays','mlir-typed-uint32-missing-key','mlir-typed-owned-integer-arrays','mlir-typed-integer-array-iteration','mlir-typed-integer-array-iteration-custom','mlir-typed-owned-integer-arrays-view','mlir-typed-owned-integer-arrays-missing-key','mlir-typed-owned-integer-arrays-guard-write','mlir-typed-owned-array-destructuring','mlir-typed-owned-array-destructuring-default','mlir-typed-owned-array-destructuring-missing','mlir-typed-array-constructor-aliases','mlir-typed-byte-constructor-alias','mlir-typed-array-constructor-alias-escape','mlir-typed-computed-array-constructor','mlir-typed-mixed-byte-directories','mlir-typed-tuple-record-escape','mlir-typed-live-record-merge','mlir-typed-array-constructor-alias-shadow','mlir-typed-array-arrow-results','mlir-typed-record-initializer-static','mlir-typed-array-assignments','mlir-typed-array-assignments-missing','mlir-typed-array-assignments-mixed','mlir-typed-array-assignments-byte-write','mlir-typed-array-reused-counter','mlir-typed-array-counter-redeclaration','mlir-typed-sized-byte-arrays','mlir-typed-byte-array-missing-key','mlir-typed-byte-window-copies','mlir-typed-byte-window-order','mlir-typed-byte-window-view-escape','mlir-typed-byte-window-prototype','mlir-typed-byte-bitwise-reads','mlir-typed-byte-window-sets','mlir-typed-byte-window-set-order','mlir-typed-byte-window-set-escape','mlir-typed-byte-array-conversions','mlir-typed-array-buffer-views','mlir-typed-optional-array-views','mlir-typed-byte-records','mlir-typed-byte-records-missing-set','mlir-typed-tuple-keys-alias','mlir-typed-tuple-mutable-prototype-key','mlir-typed-byte-records-for-in-prototype','mlir-typed-byte-record-literal-prototype','mlir-typed-array-buffer-view-override','mlir-typed-optional-array-view-unchecked','mlir-typed-guarded-array-observable','mlir-typed-record-list-slices','mlir-typed-record-list-slice-escape','mlir-typed-record-list-slice-species','mlir-typed-byte-array-conversions-escape','mlir-typed-number-arrays','mlir-typed-classes','mlir-typed-class-factories','mlir-typed-class-factories-escape','mlir-typed-class-arrays','mlir-typed-class-escape','mlir-typed-closure-arrays','mlir-typed-closure-escape','mlir-typed-promise-chains','mlir-typed-promise-rejection','mlir-typed-promise-executors','mlir-typed-promise-all','mlir-typed-promise-all-rejection','mlir-typed-promise-resolver-escape','mlir-typed-returned-closures','mlir-typed-returned-closure-escape','mlir-typed-returned-closure-rows','mlir-typed-returned-closure-rows-mixed','mlir-typed-nested-row-factory','mlir-typed-nested-row-factory-early','mlir-typed-sibling-row-factory','mlir-typed-sibling-row-factory-early','mlir-typed-mutable-returned-closures','mlir-typed-mutable-returned-closures-escape','mlir-typed-literal-records','mlir-typed-literal-records-escape','mlir-typed-record-arguments','mlir-typed-record-arguments-escape','mlir-typed-callback-arguments','mlir-typed-callback-arguments-escape','mlir-typed-module-record-arrays','mlir-typed-module-record-arrays-escape','mlir-typed-record-results','mlir-typed-record-results-null','mlir-typed-error','mlir-typed-error-coercion','mlir-typed-fixed-record-arrays','mlir-typed-module-closure-arrays','mlir-typed-module-closure-arrays-escape','mlir-typed-module-closure-arrays-missing','mlir-typed-class-writes','mlir-typed-class-writes-escape','mlir-typed-class-writes-missing','mlir-typed-class-array-returns','mlir-typed-class-array-returns-escape','mlir-typed-class-array-import','mlir-typed-class-reference-fields','mlir-typed-class-reference-fields-escape','mlir-typed-numeric-maps','mlir-typed-numeric-maps-escape','mlir-typed-numeric-sets','mlir-typed-numeric-sets-escape','mlir-typed-byte-array-closures','mlir-typed-byte-array-closures-escape','mlir-typed-numeric-join','mlir-typed-numeric-join-escape','mlir-typed-mutable-class-lists','mlir-typed-mutable-class-lists-escape','mlir-typed-string-arrays','mlir-typed-string-arrays-escape','mlir-typed-string-rows','mlir-typed-string-iteration','mlir-typed-string-iteration-custom','mlir-typed-string-row-iteration','mlir-typed-string-row-iteration-custom','mlir-typed-string-rows-escape','mlir-typed-string-rows-conditional','mlir-typed-string-row-arguments','mlir-typed-string-row-arguments-mixed','mlir-typed-string-rows-missing','mlir-typed-string-concat-missing','mlir-imported-unused-functions','mlir-imported-function-namespace','mlir-typed-closure-objects','mlir-typed-closure-objects-escape','mlir-typed-string-defaults-escape','mlir-typed-regexp','mlir-typed-regexp-escape','mlir-typed-regexp-prototype','mlir-typed-regexp-matches','mlir-typed-regexp-match-escape','mlir-typed-regexp-records','mlir-typed-regexp-optional-concat','mlir-typed-regexp-records-mutation','mlir-typed-regexp-records-escape','mlir-typed-string-replace','mlir-typed-string-replace-prototype','mlir-typed-regexp-returns','mlir-typed-regexp-returns-escape','mlir-typed-string-regexp-union','mlir-typed-string-regexp-union-fake','mlir-typed-string-regexp-union-missing','mlir-typed-regexp-method-arguments','mlir-typed-regexp-method-arguments-fake','mlir-typed-regexp-replacement','mlir-typed-regexp-replacement-hook','mlir-typed-regexp-replacement-callback','mlir-typed-regexp-editor','mlir-typed-regexp-editor-hook','mlir-typed-regexp-rule-tables','mlir-typed-regexp-rule-tables-layout','mlir-typed-regexp-rule-tables-mutation','mlir-typed-regexp-null-read','mlir-typed-regexp-callbacks','mlir-typed-regexp-callbacks-fake','mlir-typed-math-extrema','mlir-typed-math-extrema-mutation','mlir-typed-regexp-arrays','mlir-typed-regexp-arrays-null','mlir-typed-regexp-array-undefined-search','mlir-typed-regexp-closures','mlir-typed-regexp-closures-mutable','mlir-typed-regexp-closures-escape','mlir-typed-regexp-closure-fields','mlir-typed-regexp-closure-fields-write','mlir-typed-regexp-closure-fields-targets','mlir-typed-regexp-shared-records','mlir-typed-regexp-shared-records-import','mlir-typed-regexp-shared-records-write','mlir-typed-regexp-shared-records-write-targets','mlir-typed-regexp-record-spread','mlir-typed-regexp-record-spread-layout','mlir-typed-regexp-record-spread-overwrite-effect','mlir-typed-regexp-record-spread-method','mlir-typed-regexp-record-results','mlir-typed-regexp-record-results-missing','mlir-typed-regexp-record-results-escape','mlir-typed-regexp-record-results-layout')){
         $directory=Join-Path $destination $fixture
         [IO.Directory]::CreateDirectory($directory) | Out-Null
         $source="tests/$fixture.ts"
@@ -685,7 +693,8 @@ try {
             if($LASTEXITCODE -ne $expectedExit){throw "Unexpected Node exit status: $fixture"}
         } finally { $ErrorActionPreference=$previous }
         $options=@('--no-dynamic')
-        if($fixture -in @('mlir-typed-weak-maps-prototype','mlir-typed-weak-map-key-layouts',
+        if($fixture -in @('mlir-typed-callback-void-mixed-results','mlir-captured-supplied-list-escape',
+                'mlir-typed-weak-maps-prototype','mlir-typed-weak-map-key-layouts',
                 'mlir-typed-record-list-pop-override',
                 'mlir-typed-weak-map-record-lists-escape',
                 'mlir-typed-computed-record-writes-escape',
@@ -724,11 +733,15 @@ try {
                 'mlir-typed-numeric-local-skipped-assignment',
                 'mlir-typed-class-helper-mixed-arguments',
                 'mlir-typed-class-instance-field-reassignment','mlir-typed-class-reference-initializer-structural-write',
-                'mlir-typed-class-parameter-link-subclass','mlir-typed-class-parameter-link-structural',
+                'mlir-typed-class-parameter-link-subclass',
+                'mlir-typed-generic-class-parameter-link-structural',
+                'mlir-typed-generic-class-parameter-link-mismatched-class',
+                'mlir-typed-generic-class-parameter-link-widened-write',
                 'mlir-typed-class-parameter-link-mutable','mlir-typed-class-parameter-link-constructor-alias',
                 'mlir-typed-class-constructor-reference-read-before-write','mlir-typed-class-constructor-reference-escape',
                 'mlir-typed-linked-class-reassignment',
                 'mlir-typed-linked-record-fields-escape','mlir-typed-linked-record-fields-incompatible',
+                'mlir-typed-linked-record-forward-incompatible',
                 'mlir-typed-linked-rule-groups-incompatible',
                 'mlir-typed-string-array-map-capture-escape',
                 'mlir-typed-string-spread-custom-iterator','mlir-typed-string-spread-custom-next',
@@ -772,7 +785,6 @@ try {
                 'mlir-typed-nested-list-stores-sparse',
                 'mlir-typed-record-list-filter-prototype','mlir-typed-record-list-filter-sparse',
                 'mlir-typed-record-regexp-predicates-escape','mlir-typed-record-regexp-predicates-getter',
-                'mlir-typed-forwarded-regexp-fields-reassigned',
                 'mlir-typed-mixed-string-record-rows-other-type',
                 'mlir-typed-returned-token-list-own-field',
                 'mlir-typed-returned-token-list-conflicting-store',
@@ -796,6 +808,7 @@ try {
                 'mlir-primitive-tree-object-producer',
                 'mlir-typed-callback-optional-behavior',
                 'mlir-typed-callback-mixed-origins',
+                'mlir-typed-callback-own-key',
                 'mlir-typed-recursive-queue-wrong-result',
                 'mlir-typed-finally-replaces-return',
                 'mlir-typed-guarded-mutable-records-missing',
@@ -893,6 +906,77 @@ try {
                 throw 'Default and no-dynamic compilation emitted different missing-callback code'
             }
         }
+        if($fixture -eq 'mlir-typed-callback-mixed-omission'){
+            $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
+            $method=[regex]::Match($typedOutput,'(?ms)^  func.func (?:private )?@invoke_f\d+\(.*?^  \}').Value
+            if(!$method.Contains('"tsnet.clr_record_read"(') -or
+                !$method.Contains('"tsnet.clr_delegate_present"(') -or
+                !$method.Contains('"tsnet.clr_delegate_call"(') -or
+                $method -notmatch '(?s)cf\.cond_br.*call @argument_f\d+'){
+                throw 'Expected a typed conditional callback with lazy arguments'
+            }
+            dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
+            if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
+                throw 'Default and no-dynamic compilation emitted different optional-callback code'
+            }
+        }
+        if($fixture -in @('mlir-typed-callback-records','mlir-shape-callback-signatures','mlir-typed-callback-void-return-compat')){
+            $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
+            $entryNames=if($fixture -eq 'mlir-shape-callback-signatures'){@('invokeFirst','invokeSecond','readNumber','readString','readBoolean','writeAny','writeOptionalAny')}elseif($fixture -eq 'mlir-typed-callback-void-return-compat'){@('invoke')}else{@('visit')}
+            foreach($entryName in $entryNames){
+                $entry=[regex]::Match($typedOutput,"(?ms)^  func.func (?:private )?@$entryName`_f\d+\(.*?^  \}").Value
+                if(!$entry.Contains('!tsnet.clr_record<') -or
+                    !$entry.Contains('"tsnet.clr_record_read"(') -or
+                    !$entry.Contains('"tsnet.clr_delegate_call"(') -or
+                    $entry.Contains('call @__tsnet_index_get(') -or $entry.Contains('tsnet.make_function')){
+                    throw 'Expected structural callback fields to use a typed record and delegates'
+                }
+            }
+            if($fixture -eq 'mlir-typed-callback-void-return-compat' -and
+                !$typedOutput.Contains('!tsnet.clr_delegate<(!tsnet.number) -> !tsnet.number>')){
+                throw 'Expected a value-returning function to keep its delegate return type in a void callback slot'
+            }
+            if($fixture -eq 'mlir-shape-callback-signatures' -and
+                (!$typedOutput.Contains('!tsnet.clr_delegate<(!tsnet.value) -> !tsnet.number>') -or
+                 !$typedOutput.Contains('!tsnet.clr_delegate<(!tsnet.value) -> ()>'))){
+                throw 'Expected any callbacks to use the CLR value ABI'
+            }
+            dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
+            if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
+                throw 'Default and no-dynamic compilation emitted different callback-record code'
+            }
+        }
+        if($fixture -eq 'mlir-nested-typed-callback-record-state'){
+            $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
+            foreach($name in @('parse','start','report','add','update')){
+                if($typedOutput -notmatch "(?m)^  func.func (?:private )?@$name`_f\d+\("){
+                    throw "Expected typed local method $name"
+                }
+            }
+            if($typedOutput -notmatch '!tsnet.clr_record_list<' -or
+                $typedOutput -notmatch '"tsnet.clr_delegate_call"\(' -or
+                $typedOutput -match 'tsnet.make_function|call @__tsnet_index_get\('){
+                throw 'Expected typed record, list, and callback operations'
+            }
+            dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
+            if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
+                throw 'Default and no-dynamic compilation emitted different visitor code'
+            }
+        }
+        if($fixture -eq 'mlir-default-captured-visitor-list'){
+            $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
+            $method=[regex]::Match($typedOutput,'(?ms)^  func.func @collect_f\d+\(.*?^  \}').Value
+            if(!$method -or $method -notmatch '"tsnet.clr_record_new"\(' -or
+                $method -notmatch '"tsnet.clr_record_write"\(' -or
+                $method -notmatch '"tsnet.clr_record_equal"\(' -or
+                $method -match 'call @__tsnet_frame_'){
+                throw 'Expected a typed visitor state initialized after the array default'
+            }
+            dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
+            if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
+                throw 'Default and no-dynamic compilation emitted different defaulted visitor code'
+            }
+        }
         if($fixture -eq 'mlir-typed-record-predicate-scalar-captures'){
             $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
             dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
@@ -978,6 +1062,17 @@ try {
                 throw 'Default and typed-only compilation emitted different constructor parameter code'
             }
         }
+        if($fixture -eq 'mlir-typed-generic-class-parameter-link'){
+            $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
+            if($typedOutput -notmatch '= !tsnet\.clr_record<\{"[^"\r\n]+" = !tsnet\.clr_class<' -or
+                $typedOutput -match 'call @__tsnet_property_get|call @__tsnet_call'){
+                throw 'Expected a generic class field to use the proven typed class reference'
+            }
+            dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
+            if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
+                throw 'Default and typed-only compilation emitted different generic class field code'
+            }
+        }
         if($fixture -eq 'mlir-typed-class-constructor-reference-missing-branch'){
             $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
             $method=[regex]::Match($typedOutput,'(?ms)^  func.func private @Parent_read_f\d+\(.*?^  \}').Value
@@ -1014,6 +1109,18 @@ try {
             dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
             if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
                 throw 'Default and typed-only compilation emitted different linked record code'
+            }
+        }
+        if($fixture -eq 'mlir-typed-linked-record-forward'){
+            $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
+            if($typedOutput -notmatch '"tsnet\.clr_record_write"[^\r\n]+\(!tsnet\.clr_class<[^\r\n]+!tsnet\.clr_record<' -or
+                $typedOutput.Contains('call @__tsnet_class_field(') -or
+                $typedOutput.Contains('call @__tsnet_index_get(')){
+                throw 'Expected the forwarded Rules record to use a direct CLR class field'
+            }
+            dotnet compiler/bin/Release/net10.0/tsnetc.dll --emit-mlir "$directory/default.mlir" $source "$directory/Default.dll"
+            if($LASTEXITCODE -or [IO.File]::ReadAllText("$directory/default.mlir") -cne $typedOutput){
+                throw 'Default and typed-only compilation emitted different forwarded record code'
             }
         }
         if($fixture -eq 'mlir-typed-linked-rule-groups'){
@@ -3473,6 +3580,15 @@ try {
                 $typedOutput -notmatch 'func.func @sum_f\d+' -or $typedOutput -notmatch 'func.func @importedMatch_f\d+' -or
                 $typedOutput -match 'tsnet.make_function|tsnet.clr_delegate|func.call @__tsnet_(frame_|function_)'){
                 throw 'Expected initialized module const calls to use direct CLR methods'
+            }
+        }
+        if($fixture -eq 'mlir-typed-module-arrow-array-capture'){
+            $typedOutput=[IO.File]::ReadAllText("$directory/selected.mlir")
+            if($typedOutput -notmatch 'func\.func (?:private )?@growBuffer_f\d+\(' -or
+                $typedOutput -notmatch 'func\.func private @ensureSize_f\d+\(%capture\d+: memref<1x!tsnet\.uint8_array, "tsnet\.byref">' -or
+                $typedOutput -notmatch 'func\.call @ensureSize_f\d+\(' -or
+                $typedOutput -match 'func\.call @__tsnet_frame_'){
+                throw 'Expected the nested grow helper to share the direct typed buffer slot.'
             }
         }
         if($fixture -eq 'mlir-typed-record-arguments'){
