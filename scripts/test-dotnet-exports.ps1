@@ -101,6 +101,12 @@ try {
     Set-Content "$root/editor.ts" 'const value: number = 42;'
     dotnet $compiler --emit-reference-types $editor -r "$client/Consumer.dll" "$root/editor.ts" "$root/Editor.dll"
     if ($LASTEXITCODE) { throw 'Failed to emit reference declarations' }
+    $declarations = Get-Content $editor -Raw
+    if ($declarations -notmatch 'Format\(prefix: string, suffix: string\)' -or
+        $declarations -notmatch 'Score\(start: .*?, \.\.\.values:' -or
+        $declarations -notmatch 'Rename\(_default: .*?, arg1:') {
+        throw 'Missing .NET parameter names or duplicate reserved names'
+    }
     tsc.cmd --strict --target es2022 --module commonjs --noEmit frontend/dotnet.d.ts $editor "$source/inheritance.ts"
     if ($LASTEXITCODE) { throw 'Generated declarations failed to typecheck' }
     dotnet $compiler --emit-reference-types $editor "$root/editor.ts" "$root/Editor.dll"

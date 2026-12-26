@@ -129,6 +129,7 @@ namespace Example
 
     public static class Library
     {
+        public static int Rename(int @default, int _default) => @default + _default;
         public class Box(int value) { public int Value => value; }
         public sealed class SpecialBox(int value) : Box(value);
         private sealed class Hidden { public int Value => 0; }

@@ -430,6 +430,19 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                     parameters.Add(new("arg" + i, input));
                 }
                 if (parameters.Count != count || signature.RemainingBytes != 0) continue;
+                // Param rows are optional. Sequence zero describes the return
+                // value, and a compiler can omit names at any position.
+                foreach (ParameterHandle parameterHandle in method.GetParameters())
+                {
+                    Parameter parameter = reader.GetParameter(parameterHandle);
+                    int position = parameter.SequenceNumber - 1;
+                    if (position < 0 || position >= count || parameter.Name.IsNil) continue;
+                    string parameterName = reader.GetString(parameter.Name);
+                    if (!Identifier(parameterName)) continue;
+                    if (ReservedParameter(parameterName)) parameterName = "_" + parameterName;
+                    if (parameters.Where((p, index) => index != position).Any(p => p.Name == parameterName)) continue;
+                    parameters[position] = parameters[position] with { Name = parameterName };
+                }
                 DotnetReference full = new(identity, new(space, owner, name, parameters.ToArray(), result,
                     Enumerable.Range(0, arity).Select(i => "T" + i).ToArray()), member,
                     member == ClrMember.Static ? null : classType, !instance && member != ClrMember.Static, Indexer: indexer)
@@ -541,6 +554,14 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
             _ => null
         };
     }
+
+    static bool ReservedParameter(string name) => name is
+        "arguments" or "await" or "break" or "case" or "catch" or "class" or "const" or "continue" or
+        "debugger" or "default" or "delete" or "do" or "else" or "enum" or "eval" or "export" or
+        "extends" or "false" or "finally" or "for" or "function" or "if" or "implements" or "import" or
+        "in" or "instanceof" or "interface" or "let" or "new" or "null" or "package" or "private" or
+        "protected" or "public" or "return" or "static" or "super" or "switch" or "this" or "throw" or
+        "true" or "try" or "typeof" or "var" or "void" or "while" or "with" or "yield";
 
     static bool Identifier(string name) => name.Length != 0 && !char.IsDigit(name[0]) &&
         name.All(c => c == '_' || char.IsLetterOrDigit(c));

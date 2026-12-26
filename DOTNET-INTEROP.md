@@ -45,7 +45,7 @@ not count as CLR interop.
 
 | Capability | Import | Export | Coverage and remaining work |
 |---|---|---|---|
-| Static methods | Partial | Partial | Direct calls and public synchronous `@dotnet` functions work for supported signatures. Cover visibility, overloads and parameter metadata. |
+| Static methods | Partial | Partial | Direct calls and public synchronous `@dotnet` functions work for supported signatures. Declarations preserve usable parameter names. Cover visibility, exported overloads and parameter attributes. |
 | Explicit void returns | Tested | Tested | [change](tests/dotnet-exports/instances.ts) calls a CLR void method and returns to [C#](tests/dotnet-exports/Consumer.cs). Covers fallthrough, early return and side effects in a return expression. |
 | Constructors and instance methods | Partial | Open | Construction, chaining and direct calls work. Cover inherited members, constructor chaining and access rules. |
 | Instance properties and fields | Partial | Open | Get, set, readonly checks, compound writes and increments work. Cover init-only, required, volatile and ref-return members. |
