@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.VisualStudio.JavaScript.Sdk/1.0.6887863">
+  <PropertyGroup>
+    <TsnetEntryPoint>article.tsx</TsnetEntryPoint>
+  </PropertyGroup>
+  <Import Project="../../build/Tsnet.targets" />
+</Project>
