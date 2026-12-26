@@ -15,7 +15,8 @@ public sealed record MlirClrType(string Assembly, string Namespace, string Name,
         index = 0;
         return type.StartsWith("!clr.e", StringComparison.Ordinal) && int.TryParse(type.AsSpan(6), out index) && index > 0;
     }
-    public static string StackType(string signature) => EnumIndex(signature, out _) ? "i32" : signature;
+    public static string StackType(string signature) =>
+        signature is "byte" or "sbyte" or "short" or "ushort" || EnumIndex(signature, out _) ? "i32" : signature;
     public static int ImportIndex(string? type) =>
         type != null && type.StartsWith(Prefix, StringComparison.Ordinal) && type.EndsWith("\">", StringComparison.Ordinal) &&
         int.TryParse(type.AsSpan(Prefix.Length, type.Length - Prefix.Length - 2), out int index) && index > 0 ? index : 0;
@@ -43,8 +44,9 @@ public sealed record MlirClrCall(MlirMethodExport Definition, string[] Arguments
     ClrMember Member = ClrMember.Static, string? Owner = null)
 {
     public bool HasReceiver => Owner != null && Member != ClrMember.Constructor;
-    public string Result => Member == ClrMember.Constructor ? Owner! : Resolve(Definition.Result);
-    public IEnumerable<string> Inputs()
+    public string Result => Member == ClrMember.Constructor ? Owner! : MlirClrType.StackType(Resolve(Definition.Result));
+    public IEnumerable<string> Inputs() => SignatureInputs().Select(MlirClrType.StackType);
+    public IEnumerable<string> SignatureInputs()
     {
         if (HasReceiver) yield return Owner!;
         foreach (MlirExportParameter p in Definition.Parameters) yield return Resolve(p.Type);
@@ -52,7 +54,7 @@ public sealed record MlirClrCall(MlirMethodExport Definition, string[] Arguments
     public string Resolve(string type)
     {
         if (type.StartsWith("!clr.m", StringComparison.Ordinal)) type = Arguments[int.Parse(type.AsSpan(6))];
-        return MlirClrType.StackType(type);
+        return type;
     }
 }
 
@@ -90,6 +92,7 @@ internal static partial class MlirAssemblyEmitter
     static Storage ClrStorage(string type) => type switch
     {
         "i32" => new(Kind.Int32), "f64" => new(Kind.Double), "i1" => new(Kind.Boolean),
+        "byte" => new(Kind.UInt8), "ushort" => new(Kind.UInt16), "sbyte" => new(Kind.Int8), "short" => new(Kind.Int16),
         "memref<?xi32>" => new(Kind.Array, Element: Kind.Int32),
         "memref<?xf64>" => new(Kind.Array, Element: Kind.Double),
         "memref<?xi1>" => new(Kind.Array, Element: Kind.Boolean),

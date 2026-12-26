@@ -62,7 +62,7 @@ internal sealed partial class MlirFrontend
         }
         return exports;
 
-        string SignatureType(int symbol) => Source.DotnetEnumSignatures.GetValueOrDefault(symbol, Source.DotnetTypes[symbol]);
+        string SignatureType(int symbol) => Source.DotnetExactSignatures.GetValueOrDefault(symbol, Source.DotnetTypes[symbol]);
 
         static bool ValidIdentifier(string name) => name.Length != 0 && !char.IsDigit(name[0]) &&
             name.All(c => c == '_' || char.IsLetterOrDigit(c));
@@ -79,9 +79,25 @@ internal sealed partial class MlirFrontend
             _ => throw new CompilationException("Unsupported CLR constant")
         };
 
-        Value ClrArgument(Value value, string type, Node node) => type switch
+        Value NarrowInteger(Value integer, string signature)
         {
-            "i32" => ToInt32(NumericValue(Convert(value, "f64", node), node)),
+            if (signature is "byte" or "ushort")
+            {
+                Value mask = Integer(signature == "byte" ? byte.MaxValue : ushort.MaxValue);
+                return Instruction($"arith.andi {integer.Name}, {mask.Name} : i32", "i32");
+            }
+            if (signature is "sbyte" or "short")
+            {
+                Value shift = Integer(signature == "sbyte" ? 24 : 16);
+                Value high = Instruction($"arith.shli {integer.Name}, {shift.Name} : i32", "i32");
+                return Instruction($"arith.shrsi {high.Name}, {shift.Name} : i32", "i32");
+            }
+            return integer;
+        }
+
+        Value ClrArgument(Value value, string type, Node node) => MlirClrType.StackType(type) switch
+        {
+            "i32" => NarrowInteger(value.Type == "i32" ? value : ToInt32(NumericValue(Convert(value, "f64", node), node)), type),
             "f64" => NumericValue(Convert(value, "f64", node), node),
             "i1" => Truthy(value, node),
             "!tsnet.string" => StringValue(value, node),
@@ -99,7 +115,7 @@ internal sealed partial class MlirFrontend
             // The setter reuses the receiver and index evaluated by the getter.
             int child = N(node.left).children;
             List<Value> inputs = [];
-            foreach (string type in read.Inputs())
+            foreach (string type in read.SignatureInputs())
             {
                 inputs.Add(ClrArgument(Expression(child), type, node));
                 child = N(child).next;
@@ -131,7 +147,7 @@ internal sealed partial class MlirFrontend
             int id = node.children;
             int i = 0;
             Value assigned = default;
-            foreach (string type in call.Inputs())
+            foreach (string type in call.SignatureInputs())
             {
                 if (i == inputs.Length - 1 && import?.RestElement is string element)
                 {
@@ -168,7 +184,7 @@ internal sealed partial class MlirFrontend
             if (result == "void")
             {
                 Effect(symbol, inputs);
-                if (owner.Op(node) == "=") return assigned;
+                if (owner.Op(node) == "=") return inputs[^1].Type == "i32" ? ExplicitInteger(inputs[^1]) : assigned;
                 return new("", "void");
             }
             Value returned = Call(symbol, result, inputs);

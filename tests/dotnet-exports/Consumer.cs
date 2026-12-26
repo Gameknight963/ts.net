@@ -34,6 +34,15 @@ namespace Contracts
 
 namespace Example
 {
+    public sealed class Narrow
+    {
+        public byte Value { get; set; }
+        public const ushort Maximum = ushort.MaxValue;
+        public static short Sum(sbyte first, ushort second = 32768) => unchecked((short)(first + second));
+        public static int Ambiguous(byte value) => value;
+        public static int Ambiguous(short value) => value;
+    }
+
     public sealed class Batch(params string[] names)
     {
         public string Names => string.Join("/", names);
@@ -183,6 +192,10 @@ internal static class Consumer
         if (args.Length == 1)
         {
             Type operations = System.Reflection.Assembly.LoadFrom(args[0]).GetType("Example.Operations", true);
+            Func<byte, byte> next = operations.GetMethod("next").CreateDelegate<Func<byte, byte>>();
+            Func<ushort, short> signed = operations.GetMethod("signed").CreateDelegate<Func<ushort, short>>();
+            if (next(255) != 0 || next(3) != 4 || signed(65535) != -1)
+                throw new Exception("Narrow integer signatures or wraparound changed");
             Func<Example.Access, Example.Access> allowRead = operations.GetMethod("allowRead").CreateDelegate<Func<Example.Access, Example.Access>>();
             if (allowRead(Example.Access.Write) != (Example.Access.Read | Example.Access.Write))
                 throw new Exception("Enum export lost a flag");

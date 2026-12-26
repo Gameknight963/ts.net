@@ -236,7 +236,7 @@ internal static partial class CompilerFunctions
             if (arity != 0) c.DotnetGenerics.Add(symbol, Enumerable.Range(0, arity).Select(_ => r.id()).ToArray());
             if (symbol == 0 || symbol > c.next_symbol || !c.DotnetTypes.TryAdd(symbol, Tsnet.Mlir.MlirClrType.StackType(type)))
                 throw new CompilationException("Invalid CLR binding");
-            if (Tsnet.Mlir.MlirClrType.EnumIndex(type, out _)) c.DotnetEnumSignatures.Add(symbol, type);
+            if (type != c.DotnetTypes[symbol]) c.DotnetExactSignatures.Add(symbol, type);
             if (owner != 0) c.DotnetOwners.Add(symbol, owner);
         }
         count = r.id();
@@ -253,9 +253,10 @@ internal static partial class CompilerFunctions
         string ClrType(int kind) => kind switch
         {
             1 => "i32", 2 => "f64", 3 => "i1", 4 => "!tsnet.string", 5 => "void",
+            6 => "byte", 7 => "sbyte", 8 => "short", 9 => "ushort",
             int index when index > 65536 && index - 65536 <= c.DotnetClasses.Length =>
                 c.DotnetClasses[index - 65537].SignatureName(index - 65536),
-            int index when index >= 6 && index < 65536 => "!clr.m" + (index - 6),
+            int index when index >= 10 && index < 65536 => "!clr.m" + (index - 10),
             _ => throw new CompilationException("Invalid CLR type")
         };
     }

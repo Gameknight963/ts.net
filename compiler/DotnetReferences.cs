@@ -313,6 +313,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
         return type switch
         {
             "i32" => "import(\"dotnet\").int",
+            "byte" or "sbyte" or "short" or "ushort" => $"import(\"dotnet\").{type}",
             "f64" => "number", "i1" => "boolean", "!tsnet.string" => "string", "void" => "void",
             _ when MlirClrType.EnumIndex(type, out int e) => ClassName(types[e - 1]),
             _ when MlirClrType.ImportIndex(type) is > 0 and int index => ClassName(types[index - 1]),
@@ -566,6 +567,10 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
             return (MlirClrType.StackType(type), constant.TypeCode) switch
             {
                 ("i32", ConstantTypeCode.Int32) => data.ReadInt32(),
+                ("i32", ConstantTypeCode.Byte) => (int)data.ReadByte(),
+                ("i32", ConstantTypeCode.SByte) => (int)data.ReadSByte(),
+                ("i32", ConstantTypeCode.Int16) => (int)data.ReadInt16(),
+                ("i32", ConstantTypeCode.UInt16) => (int)data.ReadUInt16(),
                 ("f64", ConstantTypeCode.Double) => data.ReadDouble(),
                 ("i1", ConstantTypeCode.Boolean) => data.ReadBoolean(),
                 ("!tsnet.string", ConstantTypeCode.String) => data.ReadUTF16(data.Length),
@@ -611,6 +616,8 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
         string ReadType(ref BlobReader signature, int arity) => signature.ReadSignatureTypeCode() switch
         {
             SignatureTypeCode.Int32 => "i32", SignatureTypeCode.Double => "f64", SignatureTypeCode.Boolean => "i1",
+            SignatureTypeCode.Byte => "byte", SignatureTypeCode.SByte => "sbyte",
+            SignatureTypeCode.Int16 => "short", SignatureTypeCode.UInt16 => "ushort",
             SignatureTypeCode.String => "!tsnet.string", SignatureTypeCode.Void => "void",
             SignatureTypeCode.TypeHandle => ClassType(signature.ReadTypeHandle()),
             SignatureTypeCode.GenericMethodParameter when signature.ReadCompressedInteger() is int index && index < arity => "!clr.m" + index,

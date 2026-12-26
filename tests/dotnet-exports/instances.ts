@@ -1,6 +1,6 @@
 import { Access, Counter, Holder, Library, Settings } from "dotnet:Example";
 import * as Example from "dotnet:Example";
-import type { int } from "dotnet";
+import type { int, byte, sbyte, short, ushort } from "dotnet";
 import { Offset as delta } from "dotnet:Example.Library+Nested";
 
 /** @dotnet Example.Operations */
@@ -94,3 +94,21 @@ console.log(Example.Batch.Select("a"));
 console.log(Example.Batch.Select("a", "b"));
 console.log(Example.Batch.Kind("a"));
 console.log(Example.Batch.Kind(1));
+
+/** @dotnet Example.Operations */
+export function next(value: byte): byte { return value + 1; }
+/** @dotnet Example.Operations */
+export function signed(value: ushort): short { return value; }
+let small: byte = 255;
+console.log(small++);
+console.log(small);
+console.log(--small);
+console.log(next(-1));
+console.log(signed(Example.Narrow.Maximum));
+const negative: sbyte = 128;
+console.log(negative);
+console.log(Library.Choose<byte>(true, -1, 0));
+const narrow: Example.Narrow = new Example.Narrow();
+console.log(narrow.Value = -1);
+console.log(++narrow.Value);
+console.log(Example.Narrow.Sum(255));

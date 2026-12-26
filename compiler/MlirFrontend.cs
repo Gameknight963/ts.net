@@ -2758,7 +2758,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             if (C.DotnetTypes.GetValueOrDefault(symbol) == "i32")
             {
                 if (value.Type != "i32") value = NumericValue(Convert(value, "f64", binding), binding);
-                value = ExplicitInteger(value);
+                value = ExplicitInteger(NarrowInteger(ToInt32(value), C.DotnetExactSignatures.GetValueOrDefault(symbol)));
             }
             if (owner.captures.BitwiseIntegerLocals.Contains(symbol) || type == "i32" && value.ExplicitInt)
             {
@@ -2846,7 +2846,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 EmitVoidReturn();
                 return;
             }
-            var value = Convert(returned ?? MissingReturn(fn), owner.StorageType(fn), fn);
+            Value value = Convert(returned ?? MissingReturn(fn), owner.StorageType(fn), fn);
+            if (value.Type == "i32") value = NarrowInteger(value, C.DotnetExactSignatures.GetValueOrDefault(fn.symbol));
             if (owner.captures.DirectStringMapFunctions.Contains(fn.symbol) && (value.Defined != null || value.Missing))
                 throw RejectTyped(fn, "The mapped string may be undefined");
             if (protectedScope != null)
@@ -3914,7 +3915,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     if (op is "&&=" or "||=" or "??=")
                         return LogicalAssignment(op, previous, () => {
                             var value = Expression(n.right); var stored = Store(target.symbol, value);
-                            return value.Addition != null ? stored : value;
+                            return value.Addition != null || stored.ExplicitInt ? stored : value;
                         }, n);
                     if (n.kind == NodeKind.Update && previous.Type == "!tsnet.value")
                     {
@@ -4420,7 +4421,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         {
             string storage = owner.StorageType(parameter);
             if (C.DotnetTypes.ContainsKey(parameter.symbol))
-                return ClrArgument(argument, owner.ParameterType(parameter), call);
+                return ClrArgument(argument, C.DotnetExactSignatures.GetValueOrDefault(parameter.symbol, owner.ParameterType(parameter)), call);
             if (storage == "!tsnet.null" && argument.Type != storage)
                 throw RejectTyped(call, "A null parameter received a value that is not known to be null");
             if (owner.captures.ClosedScalarParameters.GetValueOrDefault(parameter.symbol) == storage &&

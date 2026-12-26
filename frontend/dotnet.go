@@ -297,11 +297,15 @@ const (
 	dotnetBoolean = 3
 	dotnetString  = 4
 	dotnetVoid    = 5
-	dotnetGeneric = 6
+	dotnetByte    = 6
+	dotnetSByte   = 7
+	dotnetShort   = 8
+	dotnetUShort  = 9
+	dotnetGeneric = 10
 	dotnetClass   = 1 << 16
 )
 
-// TypeScript erases both aliases to number. Resolve the declaration rather
+// TypeScript erases numeric aliases to number. Resolve the declaration rather
 // than reserving the spelling "int" in user programs.
 func (b *irBuilder) numericAnnotation(n *ast.Node) int {
 	if n == nil || n.Kind != ast.KindTypeReference {
@@ -324,6 +328,14 @@ func (b *irBuilder) numericAnnotation(n *ast.Node) int {
 		return dotnetInt
 	case "double":
 		return dotnetDouble
+	case "byte":
+		return dotnetByte
+	case "sbyte":
+		return dotnetSByte
+	case "short":
+		return dotnetShort
+	case "ushort":
+		return dotnetUShort
 	}
 	return 0
 }
