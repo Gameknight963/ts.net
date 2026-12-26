@@ -51,3 +51,12 @@ console.log(current.Area());
 console.log(Library.Choose<Shape>(true, current, first) == current);
 console.log(current != null);
 if (current) console.log(current.Scaled());
+
+let shared: Shape = new Square(3);
+function readShared(): Shape { return shared; }
+function replaceShared(): void { shared = new Square(4); }
+const before: Shape = readShared();
+replaceShared();
+console.log(before.Area());
+console.log(shared.Area());
+console.log(readShared() === shared);

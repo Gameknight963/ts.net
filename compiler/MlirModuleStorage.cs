@@ -90,7 +90,9 @@ internal sealed partial class MlirCapturePlan
 
             var kind = get_type(node.type, compiler).kind;
             bool literalConstant = node.constant && scalar_class_literal(node.left, kind, compiler);
-            string type = ErrorBindings.Contains(node.symbol) ? ErrorStorage :
+            string imported = compiler.DotnetTypes.GetValueOrDefault(node.symbol);
+            string type = MlirClrType.ImportIndex(imported) > 0 ? imported :
+                ErrorBindings.Contains(node.symbol) ? ErrorStorage :
                 TextEncoderBindings.Contains(node.symbol) ? "i1" :
                 TextDecoderBindings.Contains(node.symbol) ? TextDecoderStorage :
                 ByteRecordBindings.Contains(node.symbol) ? ByteRecordStorage :

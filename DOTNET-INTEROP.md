@@ -31,7 +31,7 @@ not count as CLR interop.
 | Other scalars | Open | Open | Signed and unsigned widths, native integers, Char, Single, Half, Decimal and exact 64-bit arithmetic |
 | Object, dynamic and nullability | Open | Open | Object identity, boxing, casts, nullable annotations, Nullable<T> and rules for undefined |
 | Reference classes | Partial | Open | Import public non-generic classes, including nested and global types. Export TypeScript classes with real CLR constructors and members. |
-| Imported references in locals and signatures | Partial | Partial | Typed locals and parameters support reassignment, reference equality and aliases. C# can pass a class instance into a TypeScript export and observe mutations. Cover captures and module storage. |
+| Imported references in locals and signatures | Partial | Partial | Typed locals, parameters and initialized module bindings support reassignment, reference equality and aliases. C# can pass a class instance into a TypeScript export and observe mutations. Cover local captures and uninitialized declarations. |
 | Structs and ref structs | Open | Open | Value copies, addressable receivers, readonly members, layout, spans and escape checks |
 | Enums | Open | Open | Underlying types, named constants, flags and conversions |
 | Inheritance and virtual dispatch | Partial | Open | Imported classes support inherited members, upcasts, virtual and abstract dispatch, and inherited overloads. Cover generic bases, base calls and protected access. |
