@@ -1,0 +1,81 @@
+# .NET interop checklist
+
+The goal is to consume public .NET APIs from TypeScript and publish libraries
+that ordinary C# projects can use. Preserve CLR types through signatures,
+storage and calls. Diagnose unsupported signatures and ambiguous overloads.
+
+**Import** means TypeScript uses an existing assembly. **Export** means a .NET
+caller uses a ts.net assembly. **Tested** covers only the specific case named.
+**Partial** means gaps remain. **Open** means there is no supported interop path
+yet. A dash means the direction does not apply. TypeScript-only features do
+not count as CLR interop.
+
+## Assemblies and tools
+
+| Capability | Import | Export | Coverage and remaining work |
+|---|---|---|---|
+| Explicit DLL references | Tested | Tested | Repeated `-r` / `--reference`, C# project referencing a ts.net DLL |
+| Namespace and type names | Partial | Partial | Named, renamed and wildcard imports, dotted namespaces and nested static types work. Cover global and nested instance types, escaped names and collisions. |
+| Assembly resolution | Partial | Partial | Match metadata identities. Handle forwarders, transitive dependencies, version conflicts and aliases. |
+| TypeScript declarations | Partial | Open | Imports generate temporary declarations. Expose them to editors and publish declarations for consumers. |
+| Library initialization | - | Partial | Standalone functions work. Exports needing module initialization are rejected. Define initialization order, cycles and failure behavior. |
+| MSBuild and Visual Studio | Open | Open | Existing .esproj builds and debugging lack automatic CLR references, project dependencies and design-time declarations. |
+| NuGet and deployment | Open | Open | Resolve framework assets, copy dependencies, package libraries and test clean consumer projects. |
+| Diagnostics | Partial | Partial | Explain omitted members and ambiguous signatures with the assembly, member and unsupported type. |
+
+## Types and storage
+
+| Capability | Import | Export | Coverage and remaining work |
+|---|---|---|---|
+| Scalar signatures | Tested | Tested | `int` maps to Int32, `number` and `double` to Double, `boolean` to Boolean and `string` to String. |
+| Other scalars | Open | Open | Signed and unsigned widths, native integers, Char, Single, Half, Decimal and exact 64-bit arithmetic |
+| Object, dynamic and nullability | Open | Open | Object identity, boxing, casts, nullable annotations, Nullable<T> and rules for undefined |
+| Reference classes | Partial | Open | Import public top-level non-generic classes in named namespaces. Export TypeScript classes with real CLR constructors and members. |
+| Imported references in locals and signatures | Partial | Partial | Typed locals, parameters, results and aliases work in selected paths. Cover reassignment, captures, module storage and C# round trips. |
+| Structs and ref structs | Open | Open | Value copies, addressable receivers, readonly members, layout, spans and escape checks |
+| Enums | Open | Open | Underlying types, named constants, flags and conversions |
+| Inheritance and virtual dispatch | Partial | Open | Instance calls use callvirt. Add inherited members, upcasts, overrides, abstract members, base calls and protected access. |
+| Interfaces | Open | Open | Nominal assignability, explicit implementations, default members and static abstract members |
+| Generic methods | Partial | Partial | Unconstrained parameters, multiple type arguments and forwarding work. Cover constraints, inference and generic bodies. |
+| Generic types | Open | Open | Open and constructed classes, structs and interfaces, nested instantiations, constraints and variance |
+| Arrays and tuples | Open | Open | CLR vectors, rectangular and jagged arrays, covariance checks, ValueTuple and element names |
+| Collections and iteration | Open | Open | Generic collections, IEnumerable, enumerator disposal and async enumeration |
+
+## Members and calls
+
+| Capability | Import | Export | Coverage and remaining work |
+|---|---|---|---|
+| Static methods | Partial | Partial | Direct calls and public synchronous `@dotnet` functions work for supported signatures. Cover visibility, overloads and parameter metadata. |
+| Explicit void returns | Tested | Open | Imported calls can discard results. Export public CLR void methods. |
+| Constructors and instance methods | Partial | Open | Construction, chaining and direct calls work. Cover inherited members, constructor chaining and access rules. |
+| Instance properties and fields | Partial | Open | Get, set, readonly checks, compound writes and increments work. Cover init-only, required, volatile and ref-return members. |
+| Static properties, fields and constants | Open | Open | Accessors, literal values, readonly rules and type initialization |
+| Indexers | Open | Open | Single and multiple arguments, overloads and assignment semantics |
+| Overload resolution | Partial | Open | TypeScript selects distinguishable signatures. Int32 and Double both check as number, so ambiguous pairs are omitted. |
+| Parameter conventions | Partial | Partial | Required positional arguments work. Add optional values, named arguments, params arrays and caller information. |
+| Delegates and events | Open | Open | Method groups, callbacks, captured receivers, delegate identity, subscription and removal |
+| Operators and conversions | Open | Open | User-defined operators, checked arithmetic and explicit and implicit conversions |
+| Extension methods | Open | Open | Bind receiver syntax, resolve scope and emit extension metadata. |
+| Managed references | Open | Open | ref, in, out, readonly returns, aliasing and lifetime rules |
+| Unsafe and native APIs | Open | Open | Pointers, function pointers, calling conventions, native imports and marshaling |
+
+## Runtime behavior and metadata
+
+| Capability | Import | Export | Coverage and remaining work |
+|---|---|---|---|
+| Exceptions | Open | Partial | C# observes CLR arithmetic exceptions. Cover typed catch, throw, rethrow, filters, finally and stack locations in both directions. |
+| Async and cancellation | Open | Open | Task, Task<T>, ValueTask, awaiters, cancellation tokens, faults and scheduling |
+| Resource lifetime | Open | Open | IDisposable, IAsyncDisposable, using and cleanup on exceptional exits |
+| Attributes and reflection | Partial | Partial | The compiler reads signatures and C# can inspect emitted names and generic parameters. Cover user attributes, type tokens and reflection APIs. |
+| Binary compatibility | Open | Open | Rebuild a changed library and run an unchanged client. Check signatures, accessibility, identity and versioning. |
+
+## Acceptance checks for each change
+
+Run [the interop suite](scripts/test-dotnet-exports.ps1) and update this list
+alongside the [fixtures](tests/dotnet-exports).
+
+- [ ] Test a C# producer and TypeScript caller, then the reverse where applicable.
+- [ ] Compare default and `--no-dynamic` output and run a debug build.
+- [ ] Inspect CLR signatures and instructions. Check identity, mutation, evaluation order and failure behavior where observable.
+- [ ] Include a rejected example for unsupported or ambiguous declarations.
+- [ ] Exercise a framework or third-party library and a separately built consumer before marking a broad category complete.
