@@ -42,6 +42,15 @@
     </PropertyGroup>
   </Target>
 
+  <!-- The JavaScript SDK reports a directory to referencing projects. -->
+  <Target Name="TsnetTargetPath" BeforeTargets="GetTargetPathWithTargetPlatformMoniker;PrepareForBuild">
+    <PropertyGroup>
+      <TargetPath>$(_TsnetAssembly)</TargetPath>
+      <TargetFileName>$(AssemblyName).dll</TargetFileName>
+      <TargetExt>.dll</TargetExt>
+    </PropertyGroup>
+  </Target>
+
   <!-- The JavaScript SDK disables ResolveAssemblyReferences. Use MSBuild's
        resolver for explicit DLLs and the outputs of managed projects. -->
   <Target Name="TsnetResolveReferences" DependsOnTargets="ResolveProjectReferences">

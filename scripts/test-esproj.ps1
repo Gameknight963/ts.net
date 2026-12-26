@@ -66,6 +66,27 @@ try {
             if (Test-Path "$output/$file") { throw "Clean left $file behind" }
         }
     }
+
+    # A managed consumer needs the assembly path even for GetTargetPath without
+    # a build. The .NET SDK otherwise treats esproj references as build-only.
+    $app = "$directory/Managed App"
+    New-Item -ItemType Directory -Force $app | Out-Null
+    Set-Content "$app/App.csproj" ($sdk + '<PropertyGroup><OutputType>Exe</OutputType></PropertyGroup>
+        <ItemGroup><ProjectReference Include="../Article.esproj" ReferenceOutputAssembly="true" /></ItemGroup></Project>')
+    Set-Content "$app/Program.cs" 'System.Console.WriteLine(Bridge.Operations.add(8));'
+    Set-Content "$directory/article.tsx" @'
+import { Api } from "dotnet:Example";
+import type { int } from "dotnet";
+/** @dotnet Bridge.Operations */
+export function add(value: int): int { return Api.Get().Value + value; }
+'@
+    Set-Content $project ($template.Replace('</Project>', '<ItemGroup><ProjectReference Include="Managed Library/Api.csproj" /></ItemGroup></Project>'))
+    dotnet build "$app/App.csproj" -c Release -p:TsnetNoDynamic=true -v:q
+    if ($LASTEXITCODE) { throw 'C# project could not reference the TypeScript project' }
+    $result = & dotnet "$app/bin/Release/net10.0/App.dll"
+    if ($LASTEXITCODE -or $result -cne '50') { throw "Unexpected cross-project result: $result" }
+    dotnet build "$app/App.csproj" -c Release --no-dependencies --no-restore -v:q
+    if ($LASTEXITCODE) { throw 'C# project could not resolve the existing TypeScript assembly' }
 } finally {
     Pop-Location
 }

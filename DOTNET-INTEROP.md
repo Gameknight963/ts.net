@@ -19,7 +19,7 @@ not count as CLR interop.
 | Assembly resolution | Partial | Partial | Match metadata identities. Handle forwarders, transitive dependencies, version conflicts and aliases. |
 | TypeScript declarations | Partial | Open | Use `--emit-reference-types refs.d.ts` or set `TsnetReferenceTypes` in .esproj. Include the generated file and `frontend/dotnet.d.ts` in tsconfig. Cover published declarations for consumers. |
 | Library initialization | - | Partial | Standalone functions work. Exports needing module initialization are rejected. Define initialization order, cycles and failure behavior. |
-| MSBuild and Visual Studio | Partial | Open | .esproj builds resolve C# ProjectReference outputs, DLL HintPaths and adjacent managed dependencies. Declarations refresh on build. Cover design-time builds and reverse project references. |
+| MSBuild and Visual Studio | Partial | Partial | .esproj builds resolve C# ProjectReference outputs, DLL HintPaths and adjacent managed dependencies. C# can reference an .esproj with `ReferenceOutputAssembly="true"`. Declarations refresh on build. Cover design-time builds. |
 | NuGet and deployment | Partial | Open | .esproj builds copy local managed dependencies and track them for clean. Cover framework assets, NuGet resolution and library packaging. |
 | Diagnostics | Partial | Partial | Explain omitted members and ambiguous signatures with the assembly, member and unsupported type. |
 
