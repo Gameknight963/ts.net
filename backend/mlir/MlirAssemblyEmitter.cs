@@ -10,7 +10,7 @@ public sealed record MlirExternalBinding(string Assembly, string Namespace, stri
     public static readonly MlirExternalBinding Int32Remainder = new("", "", "Int32", "rem");
 }
 public sealed record MlirExportParameter(string Name, string Type);
-public sealed record MlirMethodExport(string Namespace, string Type, string Method, MlirExportParameter[] Parameters, string Result);
+public sealed record MlirMethodExport(string Namespace, string Type, string Method, MlirExportParameter[] Parameters, string Result, string[] GenericParameters);
 public sealed class MlirStringRepresentationException(string message) : Exception(message);
 
 // A deliberately limited IL lowering, not an optimizer. Only verified snapshots
@@ -36,15 +36,16 @@ internal static partial class MlirAssemblyEmitter
     static readonly MlirExternalBinding CollectionViewBlockBinding = new("Tsnet.Runtime", "", "Js", "MlirCollectionViewBlock");
     enum Kind { Double, Boolean, Int32, Int64, Index, Array, ClrArrayReference, ByteReadBuffer, ByteRecord, ByteView, Uint16View, TextDecoder, String, Value, Null, Number, OptionalBoolean, OptionalString,
         CollectionBlock, CollectionView, ClrRecord, ClrRecordList, RecordListResult, ClrRecordMap, ClrNumericRecordMap, ClrOrderedRecordMap, ClrList, ClrWeakMap,
-        ClrRecordSelf, ClrRecordSelfList, ClrRecordSelfOrderedMap, ClrDelegate, ClrNumberDelegate, ClrNumberDelegateList, Error,
+        ClrRecordSelf, ClrRecordSelfList, ClrRecordSelfOrderedMap, ClrDelegate, ClrNumberDelegate, ClrNumberDelegateList, Error, MethodParameter,
         ClrNumberUnaryDelegate, ClrNumberPromise, ClrNumberResolver, ClrNumberExecutor, ClrNumberPromiseList, ClrStringArrayList,
         ClrNumberArrayPromise, ClrNumberArrayDelegate, Uint32Array, Uint16Array, Int32Array, NumericArray, BitArray, StringArray, NumberStringArray, NumericMap, NumericSet, RegExp, RegExpArray, RegExpMatch, StringOrRegExp, StringOrByteView, PrimitiveValue, Void }
     readonly record struct Storage(Kind Kind, long Length = -1, Kind Element = Kind.Double, RecordLayout? Layout = null,
-        DelegateSignature? Signature = null, ListElement? List = null)
+        DelegateSignature? Signature = null, ListElement? List = null, int Parameter = 0)
     {
         public int IlType => Kind switch
         {
             Kind.Double => -3, Kind.Boolean => -2, Kind.Int32 => -6,
+            Kind.MethodParameter => AssemblyPlan.MethodParameter(Parameter),
             Kind.Int64 or Kind.Index => -16,
             Kind.ByteReadBuffer => -13,
             Kind.Array => Element switch { Kind.Boolean => -14, Kind.String => -15, Kind.Value => -7, _ => -12 },
@@ -147,6 +148,7 @@ internal static partial class MlirAssemblyEmitter
             { Kind: "uint8_array" or "uint16_array" or "int32_array" } element =>
             new(Kind.ClrArrayReference, Element: Type(element).Kind),
         "opaque" when Text(t.NamespaceHex) == "poc" && Text(t.DataHex) == "string" => new(Kind.String),
+        "opaque" when Text(t.NamespaceHex) == "clr" => ClrStorage("!clr." + Text(t.DataHex)),
         _ => throw Unsupported($"Unsupported type or memory layout ({t.Kind})")
     };
     static Storage UnborrowedType(MlirType type)
@@ -621,6 +623,7 @@ internal static partial class MlirAssemblyEmitter
                 {
                     int owner = ExportOwner(exported);
                     f.Method = plan.Method(5, owner, exported.Method, IlType(f.Output), f.Inputs.Select(IlType).ToArray(), flags: 0x96);
+                    foreach (string parameter in exported.GenericParameters) plan.GenericParameter(f.Method, parameter);
                     for (int i = 0; i < exported.Parameters.Length; i++)
                         plan.ParameterName(f.Method, i + 1, exported.Parameters[i].Name);
                 }
@@ -2578,6 +2581,7 @@ internal static partial class MlirAssemblyEmitter
         public int DefineType(string name, int parent, int flags = 0x181) => DefineType(ReserveType(), name, parent, flags);
         public void Namespace(int type, string name) { writer.Write(25); writer.Write(type); Text(name); }
         public void NestedType(int type, int enclosing) { writer.Write(27); writer.Write(type); writer.Write(enclosing); }
+        public void GenericParameter(int method, string name) { writer.Write(28); writer.Write(method); Text(name); }
         public void ParameterName(int method, int index, string name) { writer.Write(26); writer.Write(method); writer.Write(index); Text(name); }
         public int DefineType(int id, string name, int parent, int flags)
         {

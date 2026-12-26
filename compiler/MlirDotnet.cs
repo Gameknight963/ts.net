@@ -29,9 +29,10 @@ internal sealed partial class MlirFrontend
                 (space.Length == 0 && (type == "Program" || type.StartsWith("Program+", StringComparison.Ordinal))))
                 throw Error(function, $"Invalid CLR name '{qualified}.{name}'. Specify @dotnet Namespace.Class");
             MlirExportParameter[] inputs = SourceParameters(function).Select(parameter =>
-                new MlirExportParameter(Text(parameter.name), Source.DotnetNumbers[parameter.symbol])).ToArray();
+                new MlirExportParameter(Text(parameter.name), Source.DotnetTypes[parameter.symbol])).ToArray();
             exports.Add(FunctionName(function), new MlirMethodExport(
-                space, type, name, inputs, Source.DotnetNumbers[symbol]));
+                space, type, name, inputs, Source.DotnetTypes[symbol],
+                Source.DotnetGenerics.GetValueOrDefault(symbol, []).Select(Text).ToArray()));
         }
         return exports;
 

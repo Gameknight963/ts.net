@@ -485,7 +485,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         module.AppendLine("  func.func private @__tsnet_template_text(%value: !tsnet.value) -> !tsnet.string");
         module.AppendLine("  func.func private @__tsnet_concat(%left: !tsnet.string, %right: !tsnet.string) -> !tsnet.string");
         module.AppendLine("  func.func private @__tsnet_int32(%value: f64) -> i32");
-        if (compiler.DotnetNumbers.Count != 0)
+        if (compiler.DotnetTypes.Count != 0)
         {
             module.AppendLine("  func.func private @__tsnet_clr_div(i32, i32) -> i32");
             module.AppendLine("  func.func private @__tsnet_clr_rem(i32, i32) -> i32");
@@ -555,8 +555,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
     bool SupportedType(int type) => get_type(type, compiler).kind is TypeKind.Number or TypeKind.Boolean or TypeKind.String or TypeKind.Void or TypeKind.Any or TypeKind.Unknown or TypeKind.Array or TypeKind.Shape or TypeKind.RegExp or TypeKind.RecordUnion or TypeKind.Null;
     string StorageType(Node node)
     {
-        if (compiler.DotnetNumbers.TryGetValue(node.symbol, out string numeric))
-            return captures.StaticBindings.ContainsKey(node.symbol) || captures.Captured.Contains(node.symbol) ? "f64" : numeric;
+        if (compiler.DotnetTypes.TryGetValue(node.symbol, out string numeric))
+            return numeric == "i32" && (captures.StaticBindings.ContainsKey(node.symbol) || captures.Captured.Contains(node.symbol)) ? "f64" : numeric;
         // A dynamic caller can omit a null-typed argument or supply a different
         // value. Preserve it through local copies, forwarded calls and returns.
         if (!NoDynamic && get_type(node.type, compiler).kind == TypeKind.Null) return "!tsnet.value";
@@ -667,7 +667,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         "f64" or "!tsnet.number" => "number", "i1" or "!tsnet.optional_boolean" => "boolean",
         "!tsnet.string" or "!tsnet.optional_string" => "string", _ => throw new InvalidOperationException("Not a scalar representation")
     };
-    string AbiType(Node node) => compiler.DotnetNumbers.TryGetValue(node.symbol, out string type) ? type : Abi(StorageType(node));
+    string AbiType(Node node) => compiler.DotnetTypes.TryGetValue(node.symbol, out string type) ? type : Abi(StorageType(node));
     string ParameterType(Node node) =>
         captures.ProjectedCallbackArguments.Contains(node.symbol) ? StorageType(node) : AbiType(node);
     bool IsStringReceiver(Node node) =>
@@ -1077,7 +1077,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             string candidatePipeline = typed && pipeline == MlirSession.DefaultPipeline
                 ? MlirSession.TypedDefaultPipeline : pipeline;
             return (lowered, session.CompileAssembly(lowered, assemblyName, bindings, frontend.DotnetExports(assemblyName),
-                pipeline: candidatePipeline, entryFunction: "__tsnet_body", useRuntimeEntry: !typed, noDynamic: typed, debug: debug));
+                pipeline: candidatePipeline, allowUnregisteredDialects: compiler.DotnetGenerics.Count != 0,
+                entryFunction: "__tsnet_body", useRuntimeEntry: !typed, noDynamic: typed, debug: debug));
 
             void CheckMethodVariants(MlirCapturePlan plan)
             {
@@ -2008,7 +2009,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         () => Call("__tsnet_box_number", "!tsnet.value", Constant(double.NaN)), addition.Source);
             }
             if (value.Type == type) return value;
-            if (type == "i32" && value.Type == "f64" && C.DotnetNumbers.GetValueOrDefault(node.symbol) == "i32")
+            if (type == "i32" && value.Type == "f64" && C.DotnetTypes.GetValueOrDefault(node.symbol) == "i32")
                 return ToInt32(NumericValue(value, node));
             if (value.Type == "!tsnet.null" && type == "!tsnet.value")
                 return Instruction($"builtin.unrealized_conversion_cast {value.Name} : !tsnet.null to !tsnet.value", "!tsnet.value");
@@ -2452,7 +2453,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             }
             foreach (var slot in slots)
             {
-                if (Captured(slot.Key) || owner.captures.IdentityCatchBindings.Contains(slot.Key) ||
+                if (IsClrTypeParameter(slot.Key) || Captured(slot.Key) || owner.captures.IdentityCatchBindings.Contains(slot.Key) ||
                     owner.captures.StringOrRegExpParameters.Contains(slot.Key) ||
                     IsPrimitiveParameter(slot.Key) && !owner.captures.LocalArrowCells.ContainsKey(slot.Key) ||
                     owner.captures.NumberStringIterationBindings.Contains(slot.Key) ||
@@ -2492,7 +2493,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     var argument = Unpack(new($"%a{p.symbol}", owner.ParameterType(p)));
                     if (owner.captures.RegexCallbackParameters.Contains(p.symbol))
                         argument = argument with { Defined = null };
-                    if (owner.captures.PlainClasses.Receivers.ContainsKey(p.symbol) ||
+                    if (IsClrTypeParameter(p.symbol) || owner.captures.PlainClasses.Receivers.ContainsKey(p.symbol) ||
                         owner.captures.StringOrRegExpParameters.Contains(p.symbol) ||
                         IsPrimitiveParameter(p.symbol) && !owner.captures.LocalArrowCells.ContainsKey(p.symbol))
                     {
@@ -2710,8 +2711,11 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 value = value with { Defined = Instruction($"memref.load %d{node.symbol}[%zero_index] : memref<1xi1>", "i1").Name };
             return value;
         }
+        bool IsClrTypeParameter(int symbol) => C.DotnetTypes.GetValueOrDefault(symbol)?.StartsWith("!clr.m", StringComparison.Ordinal) == true;
+
         Value Store(int symbol, Value value, bool initialize = false)
         {
+            if (IsClrTypeParameter(symbol)) throw new CompilationException("Reassigning a generic @dotnet parameter is unsupported");
             var binding = Binding(symbol);
             if (owner.captures.NumericArrayLocals.Contains(symbol) && (value.Type != "f64" || value.Addition != null))
                 throw RejectTyped(binding, "The numeric array local requires a numeric value");
@@ -2724,7 +2728,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 return value;
             }
             string type = owner.StorageType(binding);
-            if (C.DotnetNumbers.GetValueOrDefault(symbol) == "i32")
+            if (C.DotnetTypes.GetValueOrDefault(symbol) == "i32")
             {
                 if (value.Type != "i32") value = NumericValue(Convert(value, "f64", binding), binding);
                 value = ExplicitInteger(value);
@@ -3529,7 +3533,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     if (owner.captures.NamedRecordCallbacks.TryGetValue(id, out var callback))
                         return CreateTypedCallback(callback);
                     var value = Read(n);
-                    if (C.DotnetNumbers.GetValueOrDefault(n.symbol) == "i32")
+                    if (C.DotnetTypes.GetValueOrDefault(n.symbol) == "i32")
                         return ExplicitInteger(value);
                     if (owner.captures.PlainClasses.ListAttachmentFields.ContainsKey(n.symbol))
                         return UpcastAttachedList(n.symbol, value);
@@ -3875,7 +3879,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         return value.Addition != null && stored.Type == "!tsnet.string" ? stored : value;
                     }
                     var previous = Read(target);
-                    if (C.DotnetNumbers.GetValueOrDefault(target.symbol) == "i32") previous = ExplicitInteger(previous);
+                    if (C.DotnetTypes.GetValueOrDefault(target.symbol) == "i32") previous = ExplicitInteger(previous);
                     if (op is "&&=" or "||=" or "??=")
                         return LogicalAssignment(op, previous, () => {
                             var value = Expression(n.right); var stored = Store(target.symbol, value);
@@ -4366,7 +4370,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 return new("", "void", Missing: voidFunction);
             }
             var result = Unpack(CallFunctionBody(callee, arguments.ToArray(), discardResult));
-            if (result.Type == "i32" && C.DotnetNumbers.ContainsKey(callee.symbol)) return ExplicitInteger(result);
+            if (result.Type == "i32" && C.DotnetTypes.ContainsKey(callee.symbol)) return ExplicitInteger(result);
             if (result.Type != "!tsnet.value") return result;
             // Type parameters use the general ABI. Concrete numeric and
             // boolean instantiations use the ordinary checked boundary.
@@ -4377,7 +4381,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         Value DirectArgument(Value argument, Node parameter, Node call)
         {
             string storage = owner.StorageType(parameter);
-            if (C.DotnetNumbers.ContainsKey(parameter.symbol))
+            if (C.DotnetTypes.GetValueOrDefault(parameter.symbol) is "i32" or "f64")
             {
                 Value number = NumericValue(Convert(argument, "f64", call), call);
                 return owner.ParameterType(parameter) == "i32" ? ToInt32(number) : number;

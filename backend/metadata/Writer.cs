@@ -28,6 +28,7 @@ sealed class AssemblyPlan
         public int[] Parameters = parameters;
         public SortedDictionary<int, int>? ParameterFlags;
         public Dictionary<int, string>? ParameterNames;
+        public List<string> GenericParameters = [];
         public string Name = name;
         public List<ExceptionRegion> ExceptionRegions = [];
         public List<int> Locals = [];
@@ -111,6 +112,7 @@ sealed class AssemblyPlan
                     types.Add(type); typeRows.Add(id, type); break;
                 case 25: typeRows[id].Namespace = Text(reader); break;
                 case 27: typeRows[id].EnclosingType = reader.ReadInt32(); break;
+                case 28: methodRows[id].GenericParameters.Add(Text(reader)); break;
                 case 26:
                     MethodRow named = methodRows[id];
                     int position = reader.ReadInt32();
@@ -164,6 +166,8 @@ sealed class AssemblyPlan
 
     EntityHandle Handle(int id) => id == 0 ? default : handles[id];
     const int FirstTypeParameter = -64;
+    const int FirstMethodParameter = -128;
+    internal static int MethodParameter(int index) => FirstMethodParameter - index;
     internal static int TypeParameter(int index) => FirstTypeParameter - index;
 
     void EncodeType(SignatureTypeEncoder encoder, int type)
@@ -189,6 +193,7 @@ sealed class AssemblyPlan
             case -6: encoder.Int32(); break;
             case -7: encoder.SZArray().Object(); break;
             case -8: encoder.GenericMethodTypeParameter(0); break;
+            case <= FirstMethodParameter: encoder.GenericMethodTypeParameter(FirstMethodParameter - type); break;
             case -9: encoder.IntPtr(); break;
             case -10: encoder.GenericInstantiation(nullableType, 1, isValueType: true).AddArgument().Double(); break;
             case -11: encoder.GenericInstantiation(nullableType, 1, isValueType: true).AddArgument().Boolean(); break;
@@ -211,7 +216,7 @@ sealed class AssemblyPlan
     {
         var signature = new BlobBuilder();
         bool instance = external ? (method.Attributes & 1) != 0 : (method.Attributes & (int)MethodAttributes.Static) == 0;
-        int genericCount = external && (method.Attributes & 2) != 0 ? 1 : 0;
+        int genericCount = external && (method.Attributes & 2) != 0 ? 1 : method.GenericParameters.Count;
         new BlobEncoder(signature).MethodSignature(genericParameterCount: genericCount, isInstanceMethod: instance).Parameters(method.Parameters.Length,
             result => { if (method.Result == -1) result.Void(); else EncodeType(result.Type(), method.Result); },
             parameters => {
@@ -473,8 +478,10 @@ sealed class AssemblyPlan
                     foreach (var annotation in annotations)
                         metadata.AddParameter((ParameterAttributes)annotation.Value,
                             metadata.GetOrAddString(method.ParameterNames?.GetValueOrDefault(annotation.Key) ?? ""), annotation.Key);
-                metadata.AddMethodDefinition((MethodAttributes)method.Attributes, method.Implementation, metadata.GetOrAddString(method.Name),
+                MethodDefinitionHandle methodHandle = metadata.AddMethodDefinition((MethodAttributes)method.Attributes, method.Implementation, metadata.GetOrAddString(method.Name),
                     Signature(method, false), Body(method, bodies), firstParameter);
+                for (int i = 0; i < method.GenericParameters.Count; i++)
+                    metadata.AddGenericParameter(methodHandle, GenericParameterAttributes.None, metadata.GetOrAddString(method.GenericParameters[i]), i);
                 methodIndex++;
             }
         }

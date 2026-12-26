@@ -40,7 +40,7 @@ internal static partial class CompilerFunctions
     internal static void import_frontend(TextBytes path, Compiler c, bool experimentalDecorators = false, string project = null)
     {
         IrReader r = IrReader.create(NativeFrontend.Read(path.Decode(), experimentalDecorators, project));
-        if (r.integer() != 0x41524956) { print("tsnetc: unsupported frontend IR version"); exit(1); }
+        if (r.integer() != 0x41524957) { print("tsnetc: unsupported frontend IR version"); exit(1); }
         int count = r.id();
         for (int i = 0; i < count; i++) { r.text(c); }
         count = r.id(); c.next_type = (int)count; c.types = count == 0 ? 0 : 1;
@@ -217,10 +217,17 @@ internal static partial class CompilerFunctions
         for (int i = 0; i < count; i++)
         {
             int symbol = r.id();
-            string type = r.id() switch { 1 => "i32", 2 => "f64", _ => throw new CompilationException("Invalid CLR numeric type") };
+            string type = r.id() switch
+            {
+                1 => "i32", 2 => "f64", 3 => "i1", 4 => "!tsnet.string",
+                int index when index >= 5 => "!clr.m" + (index - 5),
+                _ => throw new CompilationException("Invalid CLR type")
+            };
             int owner = r.id();
-            if (symbol == 0 || symbol > c.next_symbol || !c.DotnetNumbers.TryAdd(symbol, type))
-                throw new CompilationException("Invalid CLR numeric binding");
+            int arity = r.id();
+            if (arity != 0) c.DotnetGenerics.Add(symbol, Enumerable.Range(0, arity).Select(_ => r.id()).ToArray());
+            if (symbol == 0 || symbol > c.next_symbol || !c.DotnetTypes.TryAdd(symbol, type))
+                throw new CompilationException("Invalid CLR binding");
             if (owner != 0) c.DotnetOwners.Add(symbol, owner);
         }
         if (!r.AtEnd) { print("tsnetc: trailing frontend IR data"); exit(1); }

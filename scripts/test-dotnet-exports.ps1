@@ -49,7 +49,8 @@ try {
 
     $invalid = @{
         '/** @dotnet */ function local(a: number): number { return a; }' = 'exported'
-        '/** @dotnet */ export function missing(a: string): number { return a.length; }' = 'explicit int'
+        '/** @dotnet */ export function missing(a: string[]): number { return a.length; }' = 'explicit int'
+        '/** @dotnet */ export function constrained<T extends number>(x: T): T { return x; }' = 'generic constraints'
         '/** @dotnet */ export function optional(a?: number): number { return a ?? 1; }' = 'required parameters'
         '/** @dotnet */ export function read(): number { return state; }' = 'module initialization'
         '/** @dotnet Lib.A++B */ export function f(): number { return 1; }' = 'Invalid CLR name'

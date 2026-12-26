@@ -26,8 +26,11 @@ func withDotnetDeclarations(files []string) []string {
 }
 
 const (
-	dotnetInt    = 1
-	dotnetDouble = 2
+	dotnetInt     = 1
+	dotnetDouble  = 2
+	dotnetBoolean = 3
+	dotnetString  = 4
+	dotnetGeneric = 5
 )
 
 // TypeScript erases both aliases to number. Resolve the declaration rather
@@ -57,29 +60,46 @@ func (b *irBuilder) numericAnnotation(n *ast.Node) int {
 	return 0
 }
 
-func (b *irBuilder) recordNumericBinding(n *ast.Node, symbol int, exported bool) {
+func (b *irBuilder) recordDotnetBinding(n *ast.Node, symbol int, exported bool) {
 	if symbol == 0 {
 		return
 	}
 	typ := n.Type()
 	kind := b.numericAnnotation(typ)
+	fn := n
 	if n.Kind == ast.KindParameter {
-		_, exported = b.dotnetExports[n.Parent]
+		fn = n.Parent
+		_, exported = b.dotnetExports[fn]
 	}
 	if exported && kind == 0 {
-		if typ == nil || typ.Kind != ast.KindNumberKeyword {
-			panic("@dotnet requires explicit int, double or number parameters and return type")
+		if typ != nil {
+			switch typ.Kind {
+			case ast.KindNumberKeyword:
+				kind = dotnetDouble
+			case ast.KindBooleanKeyword:
+				kind = dotnetBoolean
+			case ast.KindStringKeyword:
+				kind = dotnetString
+			case ast.KindTypeReference:
+				for i, p := range fn.TypeParameters() {
+					if b.c.GetSymbolAtLocation(typ.AsTypeReferenceNode().TypeName) == b.c.GetSymbolAtLocation(p.Name()) {
+						kind = dotnetGeneric + i
+					}
+				}
+			}
 		}
-		kind = dotnetDouble
+		if kind == 0 {
+			panic("@dotnet requires explicit int, double, number, boolean, string or method type parameters and return type")
+		}
 	}
 	if kind != 0 {
-		b.dotnetNumbers[symbol] = kind
+		b.dotnetTypes[symbol] = kind
 	}
 }
 
 func (b *irBuilder) prepareDotnetExports(files []*ast.SourceFile) {
 	b.dotnetExports = map[*ast.Node]string{}
-	b.dotnetNumbers = map[int]int{}
+	b.dotnetTypes = map[int]int{}
 	b.dotnetOwners = map[int]int{}
 	for _, file := range files {
 		for _, n := range file.Statements.Nodes {
@@ -96,9 +116,15 @@ func (b *irBuilder) prepareDotnetExports(files []*ast.SourceFile) {
 						continue
 					}
 					if n.Kind != ast.KindFunctionDeclaration || n.Name() == nil || n.Body() == nil ||
-						!ast.HasModifier(n, ast.ModifierFlagsExport) || len(n.TypeParameters()) != 0 ||
+						!ast.HasModifier(n, ast.ModifierFlagsExport) ||
 						generatorFunction(n) || ast.HasModifier(n, ast.ModifierFlagsAsync) {
-						panic("@dotnet requires an exported, named, non-generic synchronous function")
+						panic("@dotnet requires an exported, named synchronous function")
+					}
+					for _, p := range n.TypeParameters() {
+						t := p.AsTypeParameterDeclaration()
+						if t.Constraint != nil || t.DefaultType != nil {
+							panic("@dotnet does not support generic constraints or defaults")
+						}
 					}
 					if _, found := b.dotnetExports[n]; found {
 						panic("duplicate @dotnet directive")

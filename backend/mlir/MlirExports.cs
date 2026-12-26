@@ -2,6 +2,15 @@ namespace Tsnet.Mlir;
 
 internal static partial class MlirAssemblyEmitter
 {
+    static Storage ClrStorage(string type) => type switch
+    {
+        "i32" => new(Kind.Int32), "f64" => new(Kind.Double), "i1" => new(Kind.Boolean),
+        "!tsnet.string" => new(Kind.String), "void" => new(Kind.Void),
+        _ when type.StartsWith("!clr.m", StringComparison.Ordinal) && int.TryParse(type.AsSpan(6), out int i) && i >= 0 =>
+            new(Kind.MethodParameter, Parameter: i),
+        _ => throw Unsupported($"Unsupported CLR type {type}")
+    };
+
     static void ValidateExports(IReadOnlyDictionary<string, MlirMethodExport> exports, Dictionary<string, Function> functions)
     {
         HashSet<(string, string, string)> names = [];
@@ -12,8 +21,8 @@ internal static partial class MlirAssemblyEmitter
             if (!names.Add((export.Namespace, export.Type, export.Method)))
                 throw Unsupported($"Duplicate @dotnet export {name}");
             if (!functions.TryGetValue(symbol, out Function? function) || function.Source.Blocks.IsEmpty ||
-                function.Source.Visibility != "public" || function.Output.Kind != Primitive(export.Result) ||
-                !function.Inputs.Select(input => input.Kind).SequenceEqual(export.Parameters.Select(parameter => Primitive(parameter.Type))))
+                function.Source.Visibility != "public" || function.Output != ClrStorage(export.Result) ||
+                !function.Inputs.SequenceEqual(export.Parameters.Select(parameter => ClrStorage(parameter.Type))))
                 throw Unsupported($"@dotnet export {name} requires a standalone method without hidden parameters");
             CheckDependencies(function, name);
         }
@@ -27,11 +36,6 @@ internal static partial class MlirAssemblyEmitter
                     throw Unsupported($"Nested type {owner}+{parts[i]} conflicts with an @dotnet method");
             }
         }
-
-        static Kind Primitive(string type) => type switch
-        {
-            "i32" => Kind.Int32, "f64" => Kind.Double, _ => throw Unsupported($"Unsupported CLR export type {type}")
-        };
 
         // A library caller never executes Program.Main. Follow helper calls too.
         void CheckDependencies(Function function, string name)

@@ -5,6 +5,11 @@ internal static class Consumer
 {
     static void Main()
     {
+        object token = new();
+        if (MyLib.Generic.identity(42) != 42 || MyLib.Generic.identity(token) != token ||
+            MyLib.Generic.second(3, "text") != "text" || MyLib.Generic.pick(false, 1, 2) != 2 ||
+            MyLib.Generic.pick(true, token, new object()) != token)
+            throw new Exception("Generic method lost its value");
         Type nested = typeof(MyLib.Calc.Arithmetic.More);
         if (!nested.IsNestedPublic || nested.DeclaringType != typeof(MyLib.Calc.Arithmetic) ||
             nested.FullName != "MyLib.Calc+Arithmetic+More")

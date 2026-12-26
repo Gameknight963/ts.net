@@ -1,5 +1,17 @@
 import type { int, double } from "dotnet";
 
+/** @dotnet MyLib.Generic */
+export function identity<T>(value: T): T { return value; }
+
+/** @dotnet MyLib.Generic */
+export function second<T, U>(first: T, last: U): U { return last; }
+
+/** @dotnet MyLib.Generic */
+export function pick<T>(first: boolean, a: T, b: T): T {
+    if (first) return a;
+    return b;
+}
+
 /** @dotnet */
 export function add(a: int, b: int): int { return a + b; }
 
