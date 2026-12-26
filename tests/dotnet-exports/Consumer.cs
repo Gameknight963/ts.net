@@ -1,0 +1,28 @@
+using System;
+using Numbers = Lib.Math;
+
+internal static class Consumer
+{
+    static void Main()
+    {
+        int sum = Numbers.add(b: 1, a: int.MaxValue);
+        int difference = Numbers.subtract(3, 5);
+        int product = Numbers.multiply(int.MaxValue, int.MaxValue);
+        int quotient = Numbers.quotient(-17, 5);
+        int remainder = Numbers.remainder(-17, 5);
+        double increment = Numbers.increment(int.MaxValue);
+        double local = Numbers.local(int.MaxValue, 0);
+        double mixed = Numbers.mixed(int.MaxValue, 0.5);
+        double scaled = MyLib.Calc.scale(2.5, 1.5);
+        int twice = Lib.Main.twice(11);
+        if (sum != int.MinValue || difference != -2 || product != 1 || quotient != -3 ||
+            remainder != -2 || increment != int.MinValue || local != -2 ||
+            mixed != 2147483647.5 || scaled != 3.75 || twice != 22)
+            throw new Exception("CLR arithmetic differs from C#");
+        try { Numbers.quotient(1, 0); throw new Exception("Expected division by zero"); }
+        catch (DivideByZeroException) { }
+        try { Numbers.quotient(int.MinValue, -1); throw new Exception("Expected division overflow"); }
+        catch (OverflowException) { }
+        Console.WriteLine("PASS C# calls to TypeScript");
+    }
+}

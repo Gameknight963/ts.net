@@ -1,0 +1,16 @@
+import type { int as Int32 } from "dotnet";
+import { add, mixed, multiply, quotient, remainder } from "./math";
+
+/** @dotnet */
+export function twice(a: Int32): Int32 { return add(a, a); }
+
+const limit: Int32 = 2147483647;
+const one: Int32 = 1;
+const ordinary: number = 1;
+const result: number = limit + one;
+console.log(result);
+console.log(limit + ordinary);
+console.log(multiply(limit, limit));
+console.log(quotient(-17, 5));
+console.log(remainder(-17, 5));
+console.log(mixed(limit, 0.5));
