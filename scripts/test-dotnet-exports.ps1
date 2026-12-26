@@ -101,6 +101,10 @@ try {
     Set-Content "$root/editor.ts" 'const value: number = 42;'
     dotnet $compiler --emit-reference-types $editor -r "$client/Consumer.dll" "$root/editor.ts" "$root/Editor.dll"
     if ($LASTEXITCODE) { throw 'Failed to emit reference declarations' }
+    dotnet $compiler --emit-reference-types "$root/standalone.d.ts" -r "$client/Consumer.dll"
+    if ($LASTEXITCODE -or (Get-FileHash $editor).Hash -ne (Get-FileHash "$root/standalone.d.ts").Hash) {
+        throw 'Standalone and compile-time declaration output differ'
+    }
     $declarations = Get-Content $editor -Raw
     if ($declarations -notmatch 'Format\(prefix: string, suffix: string\)' -or
         $declarations -notmatch 'Score\(start: .*?, \.\.\.values:' -or

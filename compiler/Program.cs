@@ -46,7 +46,7 @@ internal static class NativeFrontend
 internal sealed class TypeScriptDiagnosticsException(string message) : Exception(message);
 internal static class Program
 {
-    const string Usage = "Usage: tsnetc [--reference LIB.dll] [--emit-reference-types FILE.d.ts] [--backend mlir|il] [--debug] [--no-dynamic] [--no-optimize] [--emit-mlir FILE] [--mlir-pipeline PASSES] [--project TSCONFIG] [--experimentalDecorators] INPUT.ts OUTPUT.dll\n--debug disables JIT optimization for managed debugging. --no-dynamic requires typed MLIR output and rejects dynamic runtime operations. --no-optimize disables MLIR optimization passes.";
+    const string Usage = "Usage: tsnetc [--reference LIB.dll] [--emit-reference-types FILE.d.ts] [--backend mlir|il] [--debug] [--no-dynamic] [--no-optimize] [--emit-mlir FILE] [--mlir-pipeline PASSES] [--project TSCONFIG] [--experimentalDecorators] INPUT.ts OUTPUT.dll\n       tsnetc [--reference LIB.dll] --emit-reference-types FILE.d.ts\n--debug disables JIT optimization for managed debugging. --no-dynamic requires typed MLIR output and rejects dynamic runtime operations. --no-optimize disables MLIR optimization passes.";
     static int Main(string[] args)
     {
         try
@@ -106,6 +106,18 @@ internal static class Program
                 else positional.Add(args[i]);
             }
             args = positional.ToArray();
+            if (referenceTypes != null && args.Concat(references).Append(mlirOutput).Append(project)
+                .Any(path => path != null && referenceTypes.Equals(Path.GetFullPath(path), StringComparison.OrdinalIgnoreCase)))
+                throw new CompilationException("--emit-reference-types must differ from other inputs and outputs");
+            if (args.Length == 0 && referenceTypes != null)
+            {
+                if (backend != "mlir" || debug || noOptimize || noDynamic || experimentalDecorators ||
+                    mlirOutput != null || mlirPipeline != null || project != null)
+                    throw new CompilationException("Standalone --emit-reference-types accepts only assembly references");
+                DotnetReference[] imports = DotnetReference.Read(references.Distinct(), out Tsnet.Mlir.MlirClrType[] classes);
+                DotnetReference.WriteDeclarations(referenceTypes, imports, classes);
+                return 0;
+            }
             if (args.Length != 2) { Console.Error.WriteLine(Usage); return 2; }
             if (backend != "mlir" && debug) throw new CompilationException("--debug requires --backend mlir");
             if (backend == "il" && noDynamic)
@@ -124,9 +136,7 @@ internal static class Program
                 mlirOutput != null && path.Equals(Path.GetFullPath(mlirOutput), StringComparison.OrdinalIgnoreCase)))
                 throw new CompilationException("Output must differ from referenced assemblies");
             compiler.DotnetReferences = DotnetReference.Read(references.Distinct(), out compiler.DotnetClasses);
-            if (referenceTypes != null && args.Concat(references).Append(mlirOutput).Append(project)
-                .Any(path => path != null && referenceTypes.Equals(Path.GetFullPath(path), StringComparison.OrdinalIgnoreCase)))
-                throw new CompilationException("--emit-reference-types must differ from other inputs and outputs");
+            if (referenceTypes != null) DotnetReference.WriteDeclarations(referenceTypes, compiler.DotnetReferences, compiler.DotnetClasses);
             CompilerFunctions.import_frontend(args[0], compiler, experimentalDecorators, project, referenceTypes);
             if (backend == "il" && compiler.DotnetTypes.Count != 0)
                 throw new CompilationException("CLR numeric types and @dotnet exports require the MLIR backend.");

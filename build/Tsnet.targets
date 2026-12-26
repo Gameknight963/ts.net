@@ -67,6 +67,11 @@
     </ResolveAssemblyReference>
   </Target>
 
+  <Target Name="TsnetGenerateReferenceTypes" DependsOnTargets="TsnetResolveReferences">
+    <Error Condition="'$(TsnetReferenceTypes)' == ''" Text="Set TsnetReferenceTypes to a .d.ts output path." />
+    <Exec Command="dotnet &quot;$(TsnetCompiler)&quot; --emit-reference-types &quot;$(TsnetReferenceTypes)&quot; @(_TsnetReference->'-r &quot;%(FullPath)&quot;', ' ')" />
+  </Target>
+
   <Target Name="TsnetCompile" BeforeTargets="CoreCompile" DependsOnTargets="TsnetResolveReferences" Condition="'$(DesignTimeBuild)' != 'true'">
     <Error Condition="!Exists('$(TsnetCompiler)')" Text="Build Tsnet.Compiler in Release or set TsnetCompiler to the path of tsnetc.dll." />
     <Error Condition="!Exists('$(TsnetRuntime)')" Text="Build Tsnet.Runtime in Release or set TsnetRuntime to the path of Tsnet.Runtime.dll." />

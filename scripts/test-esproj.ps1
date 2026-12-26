@@ -113,6 +113,12 @@ export function add(value: int): int { return Api.Get().Value + value; }
     if ($LASTEXITCODE -or $result -cne '61' -or (Get-FileHash "$client/App.dll").Hash -ne $clientHash) {
         throw "C# caller failed after replacing TypeScript library: $result"
     }
+    Set-Content "$directory/article.tsx" 'const unfinished: number = ;'
+    Set-Content "$library/Api.cs" 'namespace Example; public static class Api { public static int NewMethod() => 1; }'
+    dotnet msbuild $project -t:TsnetGenerateReferenceTypes -p:Configuration=Release -p:UseSharedCompilation=false -v:q
+    if ($LASTEXITCODE -or !(Select-String -Path "$directory/obj/Release/interop types.d.ts" -SimpleMatch 'NewMethod(')) {
+        throw 'Could not refresh .NET declarations independently of TypeScript compilation'
+    }
 } finally {
     Pop-Location
 }
