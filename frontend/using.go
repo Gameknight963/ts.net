@@ -2,9 +2,29 @@ package main
 
 import "github.com/microsoft/typescript-go/internal/ast"
 
+// Even a null await using binding schedules an asynchronous cleanup step.
+func synchronousNullBinding(declaration *ast.Node, flags ast.NodeFlags) bool {
+	value := declaration.Initializer()
+	return flags&ast.NodeFlagsAwaitUsing != ast.NodeFlagsAwaitUsing &&
+		value != nil && ast.SkipOuterExpressions(value, ast.OEKAll).Kind == ast.KindNullKeyword
+}
+
+func needsUsingStack(list *ast.Node) bool {
+	flags := ast.GetCombinedNodeFlags(list)
+	if flags&ast.NodeFlagsUsing == 0 {
+		return false
+	}
+	for _, declaration := range list.AsVariableDeclarationList().Declarations.Nodes {
+		if !synchronousNullBinding(declaration, flags) {
+			return true
+		}
+	}
+	return false
+}
+
 func (b *irBuilder) hasUsingDeclarations(statements []*ast.Node) bool {
 	for _, statement := range statements {
-		if statement.Kind == ast.KindVariableStatement && ast.GetCombinedNodeFlags(statement.AsVariableStatement().DeclarationList)&ast.NodeFlagsUsing != 0 {
+		if statement.Kind == ast.KindVariableStatement && needsUsingStack(statement.AsVariableStatement().DeclarationList) {
 			return true
 		}
 	}
@@ -39,6 +59,10 @@ func (b *irBuilder) registerUsingBinding(n *ast.Node, row *irNode) {
 	}
 
 	parent := n.Parent
+	if synchronousNullBinding(n, flags) {
+		row.constant = 1
+		return
+	}
 	// Iteration binds the value before entering its per-iteration cleanup scope.
 	if parent != nil && parent.Parent != nil && parent.Parent.Kind == ast.KindForOfStatement {
 		row.constant = 1

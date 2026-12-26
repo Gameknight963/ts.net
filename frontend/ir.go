@@ -811,7 +811,7 @@ func (b *irBuilder) lower(n *ast.Node) int {
 	}
 	if n.Kind == ast.KindForStatement && b.usingFor != n {
 		initializer := n.AsForStatement().Initializer
-		if initializer != nil && initializer.Kind == ast.KindVariableDeclarationList && ast.GetCombinedNodeFlags(initializer)&ast.NodeFlagsUsing != 0 {
+		if initializer != nil && initializer.Kind == ast.KindVariableDeclarationList && needsUsingStack(initializer) {
 			return b.lowerUsingFor(n)
 		}
 	}
