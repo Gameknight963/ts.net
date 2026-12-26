@@ -68,7 +68,7 @@ not count as CLR interop.
 | Async and cancellation | Open | Open | Task, Task<T>, ValueTask, awaiters, cancellation tokens, faults and scheduling |
 | Resource lifetime | Partial | Open | Explicit IDisposable.Dispose works. Cover IAsyncDisposable, using and cleanup on exceptional exits. |
 | Attributes and reflection | Partial | Partial | The compiler reads signatures and C# can inspect emitted names and generic parameters. Cover user attributes, type tokens and reflection APIs. |
-| Binary compatibility | Open | Open | Rebuild a changed library and run an unchanged client. Check signatures, accessibility, identity and versioning. |
+| Binary compatibility | Partial | Partial | [Project tests](scripts/test-esproj.ps1) replace C# and TypeScript libraries under unchanged callers. Cover version changes, strong names and incompatible signatures. |
 
 ## Acceptance checks for each change
 

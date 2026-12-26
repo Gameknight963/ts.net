@@ -53,7 +53,7 @@ try {
     foreach ($reference in '<ProjectReference Include="Managed Library/Api.csproj" />',
         '<Reference Include="Api"><HintPath>Managed Library/bin/Release/net10.0/Api.dll</HintPath></Reference>') {
         Set-Content $project ($template.Replace('</Project>', "<ItemGroup>$reference</ItemGroup></Project>"))
-        dotnet build $project -c Release -p:TsnetNoDynamic=true -v:q
+        dotnet build $project -c Release -p:TsnetNoDynamic=true -p:UseSharedCompilation=false -v:q
         if ($LASTEXITCODE) { throw "Failed to build with $reference" }
         tsc.cmd -p $directory --noEmit
         if ($LASTEXITCODE) { throw "TypeScript could not use the generated declarations for $reference" }
@@ -81,12 +81,38 @@ import type { int } from "dotnet";
 export function add(value: int): int { return Api.Get().Value + value; }
 '@
     Set-Content $project ($template.Replace('</Project>', '<ItemGroup><ProjectReference Include="Managed Library/Api.csproj" /></ItemGroup></Project>'))
-    dotnet build "$app/App.csproj" -c Release -p:TsnetNoDynamic=true -v:q
+    dotnet build "$app/App.csproj" -c Release -p:TsnetNoDynamic=true -p:UseSharedCompilation=false -v:q
     if ($LASTEXITCODE) { throw 'C# project could not reference the TypeScript project' }
     $result = & dotnet "$app/bin/Release/net10.0/App.dll"
     if ($LASTEXITCODE -or $result -cne '50') { throw "Unexpected cross-project result: $result" }
     dotnet build "$app/App.csproj" -c Release --no-dependencies --no-restore -v:q
     if ($LASTEXITCODE) { throw 'C# project could not resolve the existing TypeScript assembly' }
+
+    # Replace one library at a time without rebuilding its caller.
+    $client = "$app/bin/Release/net10.0"
+    $clientHash = (Get-FileHash "$client/App.dll").Hash
+    $bridgeHash = (Get-FileHash "$client/Article.dll").Hash
+    Set-Content "$library/Api.cs" 'namespace Example; public static class Api {
+        public static int Added() => 1;
+        public static Values.Data.Result Get() => new();
+    }'
+    Set-Content "$dependency/Values.cs" 'namespace Values; public static class Data { public sealed class Result { public int Value => 52; } }'
+    dotnet build "$library/Api.csproj" -c Release --no-restore -p:UseSharedCompilation=false -v:q
+    if ($LASTEXITCODE) { throw 'Failed to rebuild managed libraries' }
+    Copy-Item "$library/bin/Release/net10.0/Api.dll", "$library/bin/Release/net10.0/Values.dll" $client -Force
+    $result = & dotnet "$client/App.dll"
+    if ($LASTEXITCODE -or $result -cne '60' -or (Get-FileHash "$client/Article.dll").Hash -ne $bridgeHash) {
+        throw "TypeScript caller failed after replacing managed libraries: $result"
+    }
+    $source = Get-Content "$directory/article.tsx" -Raw
+    Set-Content "$directory/article.tsx" ($source.Replace('+ value;', '+ value + Api.Added();'))
+    dotnet build $project -c Release --no-restore -p:TsnetNoDynamic=true -v:q
+    if ($LASTEXITCODE) { throw 'Failed to rebuild TypeScript library' }
+    Copy-Item "$output/Article.dll" $client -Force
+    $result = & dotnet "$client/App.dll"
+    if ($LASTEXITCODE -or $result -cne '61' -or (Get-FileHash "$client/App.dll").Hash -ne $clientHash) {
+        throw "C# caller failed after replacing TypeScript library: $result"
+    }
 } finally {
     Pop-Location
 }
