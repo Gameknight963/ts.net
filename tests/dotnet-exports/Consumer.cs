@@ -61,7 +61,9 @@ namespace Example
 
     [Flags]
     public enum Access { None = 0, Read = 1, Write = 2, All = -1 }
-    public enum Small : byte { Zero }
+    public enum Small : byte { Zero, Max = 255 }
+    public enum Signed : short { Min = -32768 }
+    public enum Wide : long { Zero }
 
     public class Policy
     {
@@ -82,6 +84,8 @@ namespace Example
 
     public sealed class Settings
     {
+        public static Signed Minimum(Signed value = Signed.Min) => value;
+        public static int Number(Small value) => (int)value;
         public Access Mode { get; set; }
         public Access Combine(Access other = Access.Write) => Mode | other;
         public static int Ambiguous(Access mode) => 1;
@@ -192,6 +196,8 @@ internal static class Consumer
         if (args.Length == 1)
         {
             Type operations = System.Reflection.Assembly.LoadFrom(args[0]).GetType("Example.Operations", true);
+            Func<Example.Small, Example.Small> advance = operations.GetMethod("advance").CreateDelegate<Func<Example.Small, Example.Small>>();
+            if (advance(Example.Small.Max) != Example.Small.Zero) throw new Exception("Byte enum did not wrap");
             Func<byte, byte> next = operations.GetMethod("next").CreateDelegate<Func<byte, byte>>();
             Func<ushort, short> signed = operations.GetMethod("signed").CreateDelegate<Func<ushort, short>>();
             if (next(255) != 0 || next(3) != 4 || signed(65535) != -1)

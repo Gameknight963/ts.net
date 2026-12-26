@@ -80,7 +80,7 @@ try {
             '12','12','13','20','-2147483648','true','true','1.25','-8','10.5','14','-14','hello!','10','14',
             '4','1','1','5','10','6','14','12','zero','true','3','-1','2',
             'a/b/c','123','4','true','2.5','one','many','string','number',
-            '255','0','255','0','-1','-128','255','255','0','32767') -join "`n"
+            '255','0','255','0','-1','-128','255','255','0','32767','0','-32768','255') -join "`n"
         if ($LASTEXITCODE -or $actual -cne $expectedInstances) {
             throw "Incorrect instance calls in ${mode}: $actual"
         }
@@ -143,7 +143,7 @@ try {
         'import { NamedPolicy, Policy } from "dotnet:Example"; const p: Policy = new NamedPolicy();' = 'TS2741'
         'import { Batch } from "dotnet:Example"; Batch.Kind();' = 'TS2555'
         'import { Batch } from "dotnet:Example"; Batch.First(1);' = 'TS2345'
-        'import { Small } from "dotnet:Example"; console.log(Small.Zero);' = 'TS2305'
+        'import { Wide } from "dotnet:Example"; console.log(Wide.Zero);' = 'TS2305'
         'import { Settings } from "dotnet:Example"; Settings.Ambiguous(1);' = 'TS2339'
         'import { ReadOnlyTable } from "dotnet:Example"; new ReadOnlyTable()[0] = "bad";' = 'TS2542'
         'import { Hidden } from "dotnet:Example.Library"; new Hidden();' = 'TS2305'

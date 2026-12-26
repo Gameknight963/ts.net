@@ -1,4 +1,4 @@
-import { Access, Counter, Holder, Library, Settings } from "dotnet:Example";
+import { Access, Counter, Holder, Library, Settings, Small } from "dotnet:Example";
 import * as Example from "dotnet:Example";
 import type { int, byte, sbyte, short, ushort } from "dotnet";
 import { Offset as delta } from "dotnet:Example.Library+Nested";
@@ -112,3 +112,9 @@ const narrow: Example.Narrow = new Example.Narrow();
 console.log(narrow.Value = -1);
 console.log(++narrow.Value);
 console.log(Example.Narrow.Sum(255));
+
+/** @dotnet Example.Operations */
+export function advance(value: Small): Small { return value + 1; }
+console.log(advance(Small.Max));
+console.log(Settings.Minimum());
+console.log(Settings.Number(Small.Max));

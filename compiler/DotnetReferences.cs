@@ -22,7 +22,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
         classes = files.SelectMany(Classes).Distinct().GroupBy(t => (t.Namespace, t.Name))
             .Where(g => g.Count() == 1).Select(g => g.Single()).ToArray();
         Dictionary<MlirClrType, int> ids = new();
-        for (int i = 0; i < classes.Length; i++) ids.Add(classes[i] with { IsEnum = false }, i + 1);
+        for (int i = 0; i < classes.Length; i++) ids.Add(classes[i] with { EnumUnderlying = null }, i + 1);
         // int and double both check as number. Omit indistinguishable overloads.
         MlirClrType[] definitions = classes;
         DotnetReference[] methods = files.SelectMany(path => Methods(path, ids, definitions))
@@ -375,8 +375,8 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                     FieldDefinition field = reader.GetFieldDefinition(fieldId);
                     if ((field.Attributes & FieldAttributes.Static) != 0 || reader.GetString(field.Name) != "value__") continue;
                     BlobReader blob = reader.GetBlobReader(field.Signature);
-                    if (blob.ReadSignatureHeader().Kind == SignatureKind.Field && blob.ReadSignatureTypeCode() == SignatureTypeCode.Int32)
-                        yield return new(identity, space, name, IsEnum: true);
+                    if (blob.ReadSignatureHeader().Kind == SignatureKind.Field && IntegerType(blob.ReadSignatureTypeCode()) is string underlying)
+                        yield return new(identity, space, name, EnumUnderlying: underlying);
                 }
                 continue;
             }
@@ -615,15 +615,21 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
 
         string ReadType(ref BlobReader signature, int arity) => signature.ReadSignatureTypeCode() switch
         {
-            SignatureTypeCode.Int32 => "i32", SignatureTypeCode.Double => "f64", SignatureTypeCode.Boolean => "i1",
-            SignatureTypeCode.Byte => "byte", SignatureTypeCode.SByte => "sbyte",
-            SignatureTypeCode.Int16 => "short", SignatureTypeCode.UInt16 => "ushort",
+            SignatureTypeCode.Double => "f64", SignatureTypeCode.Boolean => "i1",
             SignatureTypeCode.String => "!tsnet.string", SignatureTypeCode.Void => "void",
             SignatureTypeCode.TypeHandle => ClassType(signature.ReadTypeHandle()),
             SignatureTypeCode.GenericMethodParameter when signature.ReadCompressedInteger() is int index && index < arity => "!clr.m" + index,
-            _ => null
+            SignatureTypeCode code => IntegerType(code)
         };
     }
+
+    static string IntegerType(SignatureTypeCode code) => code switch
+    {
+        SignatureTypeCode.Int32 => "i32",
+        SignatureTypeCode.Byte => "byte", SignatureTypeCode.SByte => "sbyte",
+        SignatureTypeCode.Int16 => "short", SignatureTypeCode.UInt16 => "ushort",
+        _ => null
+    };
 
     static bool ReservedParameter(string name) => name is
         "arguments" or "await" or "break" or "case" or "catch" or "class" or "const" or "continue" or

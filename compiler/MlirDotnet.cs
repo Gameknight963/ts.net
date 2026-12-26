@@ -81,6 +81,8 @@ internal sealed partial class MlirFrontend
 
         Value NarrowInteger(Value integer, string signature)
         {
+            if (signature != null && MlirClrType.EnumIndex(signature, out int index))
+                signature = C.DotnetClasses[index - 1].EnumUnderlying;
             if (signature is "byte" or "ushort")
             {
                 Value mask = Integer(signature == "byte" ? byte.MaxValue : ushort.MaxValue);

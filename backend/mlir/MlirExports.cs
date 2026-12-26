@@ -2,8 +2,9 @@ namespace Tsnet.Mlir;
 
 public enum ClrMember { Static, Constructor, Method, Getter, Setter, FieldGet, FieldSet }
 public sealed record MlirClrType(string Assembly, string Namespace, string Name, int BaseType = 0,
-    bool IsInterface = false, int[]? Interfaces = null, bool IsEnum = false)
+    bool IsInterface = false, int[]? Interfaces = null, string? EnumUnderlying = null)
 {
+    public bool IsEnum => EnumUnderlying != null;
     // Local classes use compiler-generated names. Imported classes carry the
     // index of their metadata identity in the same MLIR class type.
     internal const string ImportPrefix = "import:";
