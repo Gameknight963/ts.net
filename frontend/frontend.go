@@ -92,6 +92,7 @@ func loadProject(path string, legacy bool, project string) (*session, string, in
 		}
 		options = config.CompilerOptions()
 	}
+	config.ParsedConfig.FileNames = withDotnetDeclarations(config.ParsedConfig.FileNames)
 	// The frontend checks source; assembly output is owned by the IL backend.
 	options.NoEmit = core.TSTrue
 	if legacy {

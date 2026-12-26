@@ -101,6 +101,8 @@ internal static class Program
                 throw new CompilationException("--emit-mlir must differ from the input source and output assembly");
             var compiler = Compiler.create(args[0]);
             CompilerFunctions.import_frontend(args[0], compiler, experimentalDecorators, project);
+            if (backend == "il" && compiler.DotnetNumbers.Count != 0)
+                throw new CompilationException("CLR numeric types and @dotnet exports require the MLIR backend.");
             if (backend == "mlir") MlirFrontend.Compile(args[1], compiler, mlirOutput,
                 noOptimize ? "builtin.module()" : mlirPipeline ?? Tsnet.Mlir.MlirSession.DefaultPipeline, noDynamic, debug);
             else CompilerFunctions.emit_assembly(args[1], compiler);

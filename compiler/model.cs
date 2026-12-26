@@ -145,6 +145,8 @@ internal struct Symbol
 
 internal sealed class Compiler
 {
+    internal readonly Dictionary<int, string> DotnetNumbers = [];
+    internal readonly Dictionary<int, int> DotnetOwners = [];
     internal bool HasPendingArrayTests;
     internal readonly Dictionary<int, OwnedArrayFamily> ArrayParameterHints = [];
     internal readonly Dictionary<int, OwnedArrayFamily> TypedArrayAssertionHints = [];

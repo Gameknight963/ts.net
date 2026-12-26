@@ -113,7 +113,7 @@ func (b *irBuilder) bundleLocalFunctions(entry *ast.SourceFile, files []*ast.Sou
 	}
 	var bindings []int
 	for declaration, body := range functions {
-		if declaration.Name() == nil || exported[declaration] {
+		if _, public := b.dotnetExports[declaration]; public || declaration.Name() == nil || exported[declaration] {
 			continue
 		}
 		symbol := b.c.GetSymbolAtLocation(declaration.Name())
@@ -162,7 +162,7 @@ func (b *irBuilder) unusedModuleDeclarations(entry *ast.SourceFile, files []*ast
 			if statement.Kind == ast.KindExportAssignment && statement.AsExportAssignment().IsExportEquals {
 				return nil, nil
 			}
-			if file == entry {
+			if _, exported := b.dotnetExports[statement]; file == entry || exported {
 				continue
 			}
 			declaration := b.removableModuleDeclaration(statement)

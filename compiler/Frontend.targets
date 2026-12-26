@@ -15,6 +15,7 @@
     <FrontendExeExtension Condition="'$(FrontendOS)' == 'windows'">.exe</FrontendExeExtension>
   </PropertyGroup>
   <ItemGroup>
+    <None Include="$(FrontendDirectory)/dotnet.d.ts" Link="dotnet.d.ts" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <FrontendSource Include="$(FrontendDirectory)/*.go;$(FrontendDirectory)/go.mod;$(FrontendDirectory)/go.sum" />
   </ItemGroup>
   <Target Name="PrepareFrontendSource">

@@ -43,6 +43,9 @@ type irLabel struct {
 	statement *ast.Node
 }
 type irBuilder struct {
+	dotnetNumbers         map[int]int
+	dotnetExports         map[*ast.Node]string
+	dotnetOwners          map[int]int
 	jsxCalls              map[*ast.Node]*ast.CallExpression
 	calleeSummaries       *calleeSummaries
 	mutableNumberMethods  bool
@@ -1847,6 +1850,9 @@ func (b *irBuilder) lower(n *ast.Node) int {
 	if row.kind == 20 {
 		row.typ = b.typ(b.c.GetUndefinedType())
 	}
+	if n.Kind == ast.KindVariableDeclaration || n.Kind == ast.KindParameter {
+		b.recordNumericBinding(n, row.symbol, false)
+	}
 	b.registerUsingBinding(n, &row)
 	b.contextualObject(n, &row)
 	checkedType := row.typ
@@ -1902,6 +1908,7 @@ func exportIR(s *session) (result []byte, err error) {
 	c, release = s.program.GetTypeCheckerForFileExclusive(context.Background(), s.file)
 	defer release()
 	b.c = c
+	b.prepareDotnetExports(files)
 	unusedDeclarations, pureNamespaces := b.unusedModuleDeclarations(s.file, files)
 	b.prepareNativeShapeViews(files, unusedDeclarations)
 	b.prepareJSONModules(files)
@@ -1929,6 +1936,11 @@ func exportIR(s *session) (result []byte, err error) {
 				symbol = b.symbol(n.Name())
 			}
 			id := b.node(19, n, name)
+			owner, exported := b.dotnetExports[n]
+			b.recordNumericBinding(n, symbol, exported)
+			if exported {
+				b.dotnetOwners[symbol] = b.text(owner)
+			}
 			typ := b.functionResultType(n)
 			b.nodes[id-1].name = b.text(name)
 			b.nodes[id-1].symbol = symbol
@@ -2043,7 +2055,7 @@ func exportIR(s *session) (result []byte, err error) {
 	b.normalizeDynamicBindings()
 	var data bytes.Buffer
 	put := func(v int) { _ = binary.Write(&data, binary.LittleEndian, int32(v)) }
-	put(0x41524955)
+	put(0x41524956)
 	put(len(b.texts))
 	for _, text := range b.texts {
 		put(len(text))
@@ -2136,6 +2148,14 @@ func exportIR(s *session) (result []byte, err error) {
 	put(len(localFunctions))
 	for _, binding := range localFunctions {
 		put(binding)
+	}
+	put(len(b.dotnetNumbers))
+	for symbol := 1; symbol <= len(b.symbols); symbol++ {
+		if kind := b.dotnetNumbers[symbol]; kind != 0 {
+			put(symbol)
+			put(kind)
+			put(b.dotnetOwners[symbol])
+		}
 	}
 	return data.Bytes(), nil
 }
