@@ -2167,8 +2167,12 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     throw Error(node, "Unsupported binding redeclaration");
                 string previous = owner.StorageType(existing), current = owner.StorageType(node);
                 if ((previous == "!tsnet.string" && current == "!tsnet.value") || (previous == "!tsnet.value" && current == "!tsnet.string"))
-                    throw new MlirStringRepresentationException("String var and parameter binding need one shared representation");
-                if (previous != current) throw Error(node, "Unsupported binding redeclaration storage");
+                {
+                    // A var redeclaration reuses the parameter's existing slot.
+                    if (!parameterSymbols.Contains(node.symbol))
+                        throw new MlirStringRepresentationException("String var and parameter binding need one shared representation");
+                }
+                else if (previous != current) throw Error(node, "Unsupported binding redeclaration storage");
             }
             else slots.Add(node.symbol, node);
             if (variable) hoistedVars.Add(node.symbol);
