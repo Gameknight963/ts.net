@@ -3,6 +3,11 @@ import { add as sum } from "dotnet:Lib.Math";
 import { cube } from "dotnet:MyLib.Calc+Arithmetic+More";
 import { identity, pick, second } from "dotnet:MyLib.Generic";
 import { Choose, Describe, Print } from "dotnet:Example.Library";
+import { Library as Console } from "dotnet:Example";
+import * as Example from "dotnet:Example";
+import * as Generic from "dotnet:MyLib.Generic";
+import { Calc } from "dotnet:MyLib";
+import * as MyLib from "dotnet:MyLib";
 
 /** @dotnet Sample.Methods */
 export function forward<T>(value: T): T { return identity(value); }
@@ -16,3 +21,9 @@ console.log(pick(false, "left", "right"));
 console.log(second(1, true));
 Print(Describe(Choose(true, "one", "two")));
 Print(Describe(result));
+Console.Print(Example.Library.Describe(Generic.identity("three")));
+Example.Library.Print(Console.Describe(Calc.Arithmetic.More.cube(2)));
+console.log(MyLib.Tools.Calc.Arithmetic.negate(5));
+
+function shadow(Console: number): number { return Console + 1; }
+console.log(shadow(6));

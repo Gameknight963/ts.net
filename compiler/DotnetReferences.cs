@@ -15,13 +15,34 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method)
             .Where(group => group.Count() == 1).Select(group => group.Single()).ToArray();
     }
 
-    public string Declaration(bool includeResult = true)
+    public static IEnumerable<string> Declarations(DotnetReference[] references)
     {
-        string owner = Method.Namespace.Length == 0 ? Method.Type : Method.Namespace + "." + Method.Type;
+        HashSet<string> owners = new(StringComparer.Ordinal);
+        foreach (DotnetReference reference in references)
+        {
+            yield return reference.Declaration();
+            // Re-export the same module so all import forms share the original
+            // overload declarations, including their CLR metadata bindings.
+            string owner = reference.Owner;
+            while (owners.Add(owner))
+            {
+                int split = Math.Max(owner.LastIndexOf('.'), owner.LastIndexOf('+'));
+                if (split < 0) break;
+                string parent = owner[..split];
+                yield return $"declare module \"dotnet:{parent}\" {{ export * as {owner[(split + 1)..]} from \"dotnet:{owner}\"; }}";
+                owner = parent;
+            }
+        }
+    }
+
+    string Owner => Method.Namespace.Length == 0 ? Method.Type : Method.Namespace + "." + Method.Type;
+
+    string Declaration(bool includeResult = true)
+    {
         string generics = Method.GenericParameters.Length == 0 ? "" : "<" + string.Join(", ", Method.GenericParameters) + ">";
         string parameters = string.Join(", ", Method.Parameters.Select(p => $"{p.Name}: {TypeName(p.Type)}"));
         string result = includeResult ? ": " + TypeName(Method.Result) : "";
-        return $"declare module \"dotnet:{owner}\" {{ export function {Method.Method}{generics}({parameters}){result}; }}";
+        return $"declare module \"dotnet:{Owner}\" {{ export function {Method.Method}{generics}({parameters}){result}; }}";
 
         string TypeName(string type) => type switch
         {

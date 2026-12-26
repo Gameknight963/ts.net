@@ -34,8 +34,8 @@ type dotnetCall struct {
 	arguments           []int
 }
 
-// Each generated ambient module contains one overload. Bind the declaration
-// selected by the checker, including renamed imports, to its metadata entry.
+// Namespace re-exports point back to the same overloads. Only the function
+// declarations have entries in the compiler's metadata list.
 func (b *irBuilder) prepareDotnetImports(s *session) {
 	path := os.Getenv("TSNET_REFERENCE_TYPES")
 	if path == "" {
@@ -46,9 +46,12 @@ func (b *irBuilder) prepareDotnetImports(s *session) {
 		panic("missing generated .NET declarations")
 	}
 	b.dotnetImports = map[*ast.Node]int{}
-	for i, module := range file.Statements.Nodes {
+	b.dotnetBindings = map[*ast.Symbol]bool{}
+	for _, module := range file.Statements.Nodes {
 		decl := module.Body().AsModuleBlock().Statements.Nodes[0]
-		b.dotnetImports[decl] = i + 1
+		if decl.Kind == ast.KindFunctionDeclaration {
+			b.dotnetImports[decl] = len(b.dotnetImports) + 1
+		}
 	}
 }
 
@@ -57,18 +60,27 @@ func (b *irBuilder) dotnetCall(n *ast.Node, id int) bool {
 		return false
 	}
 	target := n.Expression()
-	if target.Kind != ast.KindIdentifier {
+	root := target
+	for root.Kind == ast.KindPropertyAccessExpression {
+		root = root.Expression()
+	}
+	if root.Kind != ast.KindIdentifier {
 		return false
 	}
-	symbol := b.c.GetSymbolAtLocation(target)
+	symbol := b.c.GetSymbolAtLocation(root)
 	if symbol == nil {
 		return false
 	}
-	if symbol.Flags&ast.SymbolFlagsAlias != 0 {
-		symbol = b.c.GetAliasedSymbol(symbol)
-	}
-	if symbol == nil || symbol.Flags&ast.SymbolFlagsFunction == 0 {
-		return false
+	if !b.dotnetBindings[symbol] {
+		if root != target || len(b.dotnetExports) == 0 {
+			return false
+		}
+		if symbol.Flags&ast.SymbolFlagsAlias != 0 {
+			symbol = b.c.GetAliasedSymbol(symbol)
+		}
+		if symbol == nil || symbol.Flags&ast.SymbolFlagsFunction == 0 {
+			return false
+		}
 	}
 	signature := b.c.GetResolvedSignature(n)
 	if signature == nil || signature.Declaration() == nil {

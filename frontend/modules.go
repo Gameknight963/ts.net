@@ -90,11 +90,19 @@ func (b *irBuilder) moduleFiles(s *session) []*ast.SourceFile {
 			if (n.Kind == ast.KindImportDeclaration || n.Kind == ast.KindExportDeclaration) && n.ModuleSpecifier() != nil && b.runtimeImport(n) {
 				if b.dotnetImports != nil && strings.HasPrefix(n.ModuleSpecifier().Text(), "dotnet:") {
 					if n.Kind != ast.KindImportDeclaration || n.AsImportDeclaration().ImportClause == nil {
-						panic(".NET methods require named imports")
+						panic(".NET methods require named or namespace imports")
 					}
-					bindings := n.AsImportDeclaration().ImportClause.AsImportClause().NamedBindings
-					if bindings == nil || bindings.Kind != ast.KindNamedImports {
-						panic(".NET methods require named imports")
+					clause := n.AsImportDeclaration().ImportClause
+					bindings := clause.AsImportClause().NamedBindings
+					if bindings == nil || clause.Name() != nil {
+						panic(".NET methods require named or namespace imports")
+					}
+					if bindings.Kind == ast.KindNamespaceImport {
+						b.dotnetBindings[b.c.GetSymbolAtLocation(bindings.Name())] = true
+					} else {
+						for _, binding := range bindings.Elements() {
+							b.dotnetBindings[b.c.GetSymbolAtLocation(binding.Name())] = true
+						}
 					}
 					continue
 				}

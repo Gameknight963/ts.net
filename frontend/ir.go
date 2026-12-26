@@ -48,6 +48,7 @@ type irBuilder struct {
 	dotnetOwners          map[int]int
 	dotnetGenerics        map[int][]int
 	dotnetImports         map[*ast.Node]int
+	dotnetBindings        map[*ast.Symbol]bool
 	dotnetCalls           []dotnetCall
 	jsxCalls              map[*ast.Node]*ast.CallExpression
 	calleeSummaries       *calleeSummaries
@@ -1028,6 +1029,9 @@ func (b *irBuilder) lower(n *ast.Node) int {
 			break
 		}
 		if symbol := b.c.GetSymbolAtLocation(n); symbol != nil && symbol.Flags&ast.SymbolFlagsAlias != 0 {
+			if b.dotnetBindings[symbol] {
+				panic("imported .NET methods must be called directly")
+			}
 			if reference := b.exportAssignmentReference(n, symbol); reference != 0 {
 				return reference
 			}
@@ -1037,14 +1041,6 @@ func (b *irBuilder) lower(n *ast.Node) int {
 			target := b.c.GetAliasedSymbol(symbol)
 			if target.IsExternalModule() {
 				return b.moduleNamespaceReference(n, target)
-			}
-			// Direct calls were bound by dotnetCall before lowering the callee.
-			if b.dotnetImports != nil {
-				for _, decl := range target.Declarations {
-					if b.dotnetImports[decl] != 0 {
-						panic("imported .NET methods must be called directly")
-					}
-				}
 			}
 		}
 		// Enum and namespace bodies capture their object like TypeScript's IIFE

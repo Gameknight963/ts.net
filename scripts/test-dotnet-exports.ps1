@@ -54,7 +54,7 @@ try {
         dotnet $compiler @options --reference "$output/Lib.dll" -r "$output/Consumer.dll" --emit-mlir "$output/Imports.mlir" "$source/imports.ts" "$output/Imports.dll"
         if ($LASTEXITCODE) { throw "Import compilation failed: $mode" }
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/Imports.dll") -join "`n"
-        if ($LASTEXITCODE -or $actual -cne "42`n27`n1.5`n-2147483648`nright`ntrue`ntext one`ninteger 42") {
+        if ($LASTEXITCODE -or $actual -cne "42`n27`n1.5`n-2147483648`nright`ntrue`ntext one`ninteger 42`ntext three`ninteger 8`n-5`n7") {
             throw "Incorrect imported calls in ${mode}: $actual"
         }
     }
@@ -71,6 +71,9 @@ try {
         'import { Describe } from "dotnet:Example.Library"; Describe(false);' = 'TS2769'
         'import { Choose } from "dotnet:Example.Library"; Choose(true, {}, {});' = 'CLR generic arguments'
         'import { Print } from "dotnet:Example.Library"; const p = Print; p("text");' = 'must be called directly'
+        'import * as E from "dotnet:Example"; const p = E.Library.Print; p("text");' = 'must be called directly'
+        'import { Library } from "dotnet:Example"; Library.Describe(false);' = 'TS2769'
+        'import * as E from "dotnet:Example"; E.Library.Missing();' = 'TS2339'
         '/** @dotnet */ export function optional(a?: number): number { return a ?? 1; }' = 'required parameters'
         '/** @dotnet */ export function read(): number { return state; }' = 'module initialization'
         '/** @dotnet Lib.A++B */ export function f(): number { return 1; }' = 'Invalid CLR name'
