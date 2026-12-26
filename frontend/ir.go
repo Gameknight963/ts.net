@@ -1452,6 +1452,9 @@ func (b *irBuilder) lower(n *ast.Node) int {
 		row.name = b.text("scope")
 		row.children = b.blockStatements(n.AsBlock().Statements.Nodes)
 	case ast.KindVariableStatement:
+		if ast.HasAmbientModifier(n) {
+			return 0
+		}
 		return b.lower(n.AsVariableStatement().DeclarationList)
 	case ast.KindVariableDeclarationList:
 		declarations := n.AsVariableDeclarationList().Declarations.Nodes

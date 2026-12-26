@@ -2,8 +2,7 @@ package main
 
 import "github.com/microsoft/typescript-go/internal/ast"
 
-// Only declaration-file globals use the host object environment. Missing local
-// storage must never be mistaken for an ambient binding.
+// Check every declaration so overloads with an implementation stay local.
 func (b *irBuilder) ambientGlobal(n *ast.Node) bool {
 	symbol := b.c.GetSymbolAtLocation(n)
 	if n.Parent != nil && n.Parent.Kind == ast.KindShorthandPropertyAssignment {
@@ -16,7 +15,7 @@ func (b *irBuilder) ambientGlobal(n *ast.Node) bool {
 	value := false
 	for _, declaration := range symbol.Declarations {
 		file := ast.GetSourceFileOfNode(declaration)
-		if file == nil || !file.IsDeclarationFile || file.ExternalModuleIndicator != nil {
+		if file == nil || file.IsDeclarationFile && file.ExternalModuleIndicator != nil {
 			return false
 		}
 		parent := declaration.Parent
@@ -25,9 +24,15 @@ func (b *irBuilder) ambientGlobal(n *ast.Node) bool {
 			if parent == nil || parent.Kind != ast.KindVariableDeclarationList || parent.Parent == nil || parent.Parent.Kind != ast.KindVariableStatement {
 				return false
 			}
+			if !file.IsDeclarationFile && !ast.HasAmbientModifier(parent.Parent) {
+				return false
+			}
 			parent = parent.Parent.Parent
 			value = true
 		case ast.KindFunctionDeclaration:
+			if declaration.Body() != nil || !file.IsDeclarationFile && !ast.HasAmbientModifier(declaration) {
+				return false
+			}
 			value = true
 		case ast.KindInterfaceDeclaration, ast.KindTypeAliasDeclaration:
 			// Type-only declarations may share the global value's name.
@@ -54,10 +59,10 @@ func ambientContext(n *ast.Node) *ast.Node {
 }
 
 func (b *irBuilder) ambientGlobalReference(n *ast.Node) int {
-	if b.file.ExternalModuleIndicator == nil {
-		b.unsupported(n) // Sloppy-script bindings need a separate contract.
-	}
 	context := ambientContext(n)
+	if b.file.ExternalModuleIndicator == nil && identifierWrite(context) {
+		b.unsupported(n) // Sloppy assignment can create a new global.
+	}
 	if context.Parent != nil && context.Parent.Kind == ast.KindDeleteExpression {
 		b.unsupported(n)
 	}

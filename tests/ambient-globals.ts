@@ -1,6 +1,13 @@
 /// <reference path="./fixtures/ambient-host.d.ts" />
 export {};
 const host: any = globalThis;
+declare function __externalCall(value: number): number;
+declare function __externalValue(): unknown;
+console.log(typeof __externalCall, typeof __externalValue);
+try { __externalCall(1); } catch (error) { console.log(error instanceof ReferenceError); }
+try { __externalValue(); } catch (error) { console.log(error instanceof ReferenceError); }
+host.__externalCall = (value: number): number => value + 2;
+console.log(__externalCall(4));
 host.__tsnetHostValue = 3;
 console.log(__tsnetHostValue, ++__tsnetHostValue, __tsnetHostValue++, __tsnetHostValue += 2);
 __tsnetHostValue = undefined;
