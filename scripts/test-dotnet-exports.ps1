@@ -70,7 +70,9 @@ try {
         dotnet $compiler @options -r "$output/Consumer.dll" --emit-mlir "$output/Inheritance.mlir" "$source/inheritance.ts" "$output/Inheritance.dll"
         if ($LASTEXITCODE) { throw "Inheritance compilation failed: $mode" }
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/Inheritance.dll") -join "`n"
-        if ($LASTEXITCODE -or $actual -cne "45`n9`n16`n1`n11`n-1`n21`n42`n20`n23`n24`n25`n26") { throw "Incorrect inherited calls in ${mode}: $actual" }
+        $expectedInheritance = @('45','9','16','1','11','-1','21','42','20','23','24','25','26',
+            'true','2','true','36','9','true','true','18') -join "`n"
+        if ($LASTEXITCODE -or $actual -cne $expectedInheritance) { throw "Incorrect inherited calls in ${mode}: $actual" }
     }
     if ((Get-FileHash "$root/default/Inheritance.mlir").Hash -ne (Get-FileHash "$root/typed/Inheritance.mlir").Hash) {
         throw 'Default and --no-dynamic inheritance output differ'

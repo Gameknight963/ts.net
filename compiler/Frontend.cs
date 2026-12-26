@@ -273,7 +273,7 @@ internal static partial class CompilerFunctions
         static string ClrType(int kind) => kind switch
         {
             1 => "i32", 2 => "f64", 3 => "i1", 4 => "!tsnet.string", 5 => "void",
-            int index when index > 65536 => "!clr.r" + (index - 65536),
+            int index when index > 65536 => Tsnet.Mlir.MlirClrType.StorageName(index - 65536),
             int index when index >= 6 && index < 65536 => "!clr.m" + (index - 6),
             _ => throw new CompilationException("Invalid CLR type")
         };

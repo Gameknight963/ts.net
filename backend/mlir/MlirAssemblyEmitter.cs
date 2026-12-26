@@ -127,6 +127,8 @@ internal static partial class MlirAssemblyEmitter
         "clr_number_array_delegate" => new(Kind.ClrNumberArrayDelegate),
         "clr_list" when t.Element is {} element => new(Kind.ClrList, List: new(UnborrowedType(element))),
         "clr_weak_map" when t.Element is {} element => new(Kind.ClrWeakMap, List: new(UnborrowedType(element))),
+        "clr_class" when Text(t.DataHex).StartsWith(MlirClrType.ImportPrefix, StringComparison.Ordinal) =>
+            new(Kind.ImportedClass, Parameter: int.Parse(Text(t.DataHex).AsSpan(MlirClrType.ImportPrefix.Length))),
         "clr_class" => new(Kind.ClrRecord, Layout: new RecordLayout([], Text(t.DataHex))),
         "clr_record" or "clr_record_list" or "record_list_result" or "clr_record_map" or "clr_numeric_record_map" or "clr_ordered_record_map" => new(t.Kind switch
             { "clr_record_list" => Kind.ClrRecordList, "record_list_result" => Kind.RecordListResult, "clr_record_map" => Kind.ClrRecordMap,
@@ -166,8 +168,8 @@ internal static partial class MlirAssemblyEmitter
         if (type.Shape[0] == -1 && type.Element is { Kind: "integer", Width: 8, Signedness: "signless" })
             return new(Kind.ByteReadBuffer);
         var element = Type(type.Element);
-        if (element.Kind is Kind.RecordListResult or Kind.Int32 && type.Shape[0] == 1)
-            return new(Kind.Array, 1, element.Kind, element.Layout);
+        if (element.Kind is Kind.RecordListResult or Kind.Int32 or Kind.ImportedClass && type.Shape[0] == 1)
+            return new(Kind.Array, 1, element.Kind, element.Layout, Parameter: element.Parameter);
         if (element.Kind is not (Kind.Double or Kind.Boolean or Kind.String or Kind.Value or Kind.Null or Kind.PrimitiveValue or Kind.ClrRecord or Kind.ClrRecordList or Kind.ClrRecordMap or Kind.ClrNumericRecordMap or Kind.ClrOrderedRecordMap or Kind.ClrList or Kind.ClrDelegate or
             Kind.ClrNumberDelegateList or Kind.ClrNumberUnaryDelegate or Kind.ClrNumberPromise or Kind.ClrNumberResolver or Kind.ClrNumberPromiseList or Kind.ClrStringArrayList or
             Kind.ClrNumberArrayPromise or Kind.ByteReadBuffer or Kind.ByteRecord or Kind.ByteView or Kind.Uint16View or Kind.StringOrByteView or Kind.TextDecoder or Kind.Error or Kind.Uint32Array or Kind.Uint16Array or Kind.Int32Array or Kind.NumericArray or Kind.BitArray or Kind.StringArray or Kind.NumberStringArray or Kind.NumericMap or Kind.NumericSet or Kind.RegExp or Kind.RegExpArray or Kind.RegExpMatch or Kind.ClrWeakMap))
@@ -185,7 +187,7 @@ internal static partial class MlirAssemblyEmitter
             if (op.Results.Length != 1) continue;
             var result = op.Results[0];
             if (op.Name == "tsnet.local" && Type(result.Type) is
-                { Kind: Kind.Array, Length: 1, Element: Kind.Double or Kind.Boolean or Kind.Int32 or Kind.String or Kind.RecordListResult })
+                { Kind: Kind.Array, Length: 1, Element: Kind.Double or Kind.Boolean or Kind.Int32 or Kind.String or Kind.RecordListResult or Kind.ImportedClass })
                 slots.Add(result.Id);
             else if (op.Name == "arith.constant" && result.Type.Kind == "index" &&
                 op.Attributes is [{ NameHex: var name, Value: { Kind: "integer" } value }] &&
@@ -1137,7 +1139,9 @@ internal static partial class MlirAssemblyEmitter
                     throw Unsupported("A record list result slot must be a scalar local");
                 if (storage is { Kind: Kind.Array, Element: Kind.Int32 } && !scalar)
                     throw Unsupported("An Int32 slot must be a scalar local");
-                f.Values.Add(value.Id, (storage, Local(scalar ? new(storage.Element, Layout: storage.Layout) : storage)));
+                if (storage is { Kind: Kind.Array, Element: Kind.ImportedClass } && !scalar)
+                    throw Unsupported("An imported class slot must be a scalar local");
+                f.Values.Add(value.Id, (storage, Local(scalar ? new(storage.Element, Layout: storage.Layout, Parameter: storage.Parameter) : storage)));
             }
             void Allocate(IEnumerable<MlirBlock> blocks)
             {
@@ -1740,7 +1744,7 @@ internal static partial class MlirAssemblyEmitter
                             int array = op.Operands[store ? 1 : 0], index = op.Operands[store ? 2 : 1];
                             Expect(index, new(Kind.Index));
                             var storage = f.Values[array].Type;
-                            var element = new Storage(storage.Element, Layout: storage.Layout, Signature: storage.Signature, List: storage.List);
+                            Storage element = new(storage.Element, Layout: storage.Layout, Signature: storage.Signature, List: storage.List, Parameter: storage.Parameter);
                             if (storage.Kind == Kind.ClrArrayReference)
                             {
                                 if (!definitions.TryGetValue(index, out var offset) || offset.Name != "arith.constant" ||
@@ -1972,7 +1976,7 @@ internal static partial class MlirAssemblyEmitter
                         }
                         case "tsnet.clr_record_missing":
                             Arity(0, 1);
-                            if (Result().Kind is not (Kind.ClrRecord or Kind.ClrRecordList or Kind.ClrList or Kind.ByteRecord))
+                            if (Result().Kind is not (Kind.ClrRecord or Kind.ClrRecordList or Kind.ClrList or Kind.ByteRecord or Kind.ImportedClass))
                                 throw Unsupported("Expected CLR record or list type");
                             Ins(0x14);
                             break;
@@ -1980,7 +1984,7 @@ internal static partial class MlirAssemblyEmitter
                         {
                             Arity(2, 1);
                             var type = f.Values[op.Operands[0]].Type;
-                            if (type.Kind is not (Kind.ClrRecord or Kind.ClrRecordList or Kind.ClrList or Kind.ByteRecord))
+                            if (type.Kind is not (Kind.ClrRecord or Kind.ClrRecordList or Kind.ClrList or Kind.ByteRecord or Kind.ImportedClass))
                                 throw Unsupported("Expected CLR record or list operands");
                             Expect(op.Operands[1], type);
                             Expect(op.Results[0].Id, new(Kind.Boolean));

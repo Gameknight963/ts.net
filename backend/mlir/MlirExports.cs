@@ -4,6 +4,15 @@ public enum ClrMember { Static, Constructor, Method, Getter, Setter, FieldGet, F
 public sealed record MlirClrType(string Assembly, string Namespace, string Name, int BaseType = 0,
     bool IsInterface = false, int[]? Interfaces = null)
 {
+    // Local classes use compiler-generated names. Imported classes carry the
+    // index of their metadata identity in the same MLIR class type.
+    internal const string ImportPrefix = "import:";
+    const string Prefix = "!tsnet.clr_class<\"" + ImportPrefix;
+    public static string StorageName(int index) => Prefix + index + "\">";
+    public static int ImportIndex(string? type) =>
+        type != null && type.StartsWith(Prefix, StringComparison.Ordinal) && type.EndsWith("\">", StringComparison.Ordinal) &&
+        int.TryParse(type.AsSpan(Prefix.Length, type.Length - Prefix.Length - 2), out int index) && index > 0 ? index : 0;
+
     public static bool CanUpcast(IReadOnlyList<MlirClrType>? types, int source, int target)
     {
         if (types == null || target <= 0 || target > types.Count) return false;
@@ -75,7 +84,7 @@ internal static partial class MlirAssemblyEmitter
     static Storage ClrStorage(string type) => type switch
     {
         "i32" => new(Kind.Int32), "f64" => new(Kind.Double), "i1" => new(Kind.Boolean),
-        _ when type.StartsWith("!clr.r", StringComparison.Ordinal) && int.TryParse(type.AsSpan(6), out int r) && r > 0 =>
+        _ when MlirClrType.ImportIndex(type) is > 0 and int r =>
             new(Kind.ImportedClass, Parameter: r),
         "!tsnet.string" => new(Kind.String), "void" => new(Kind.Void),
         _ when type.StartsWith("!clr.m", StringComparison.Ordinal) && int.TryParse(type.AsSpan(6), out int i) && i >= 0 =>

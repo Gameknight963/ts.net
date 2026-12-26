@@ -14,7 +14,8 @@ internal sealed partial class MlirFrontend
         foreach ((int id, (int reference, int local, string[] arguments)) in Source.DotnetCalls)
         {
             if (reference != 0 && Source.DotnetReferences[reference - 1].Literal != null) continue;
-            string symbol = $"__clr_{reference}_{local}_" + string.Join("_", arguments.Select(t => t[(t.LastIndexOf('.') + 1)..]));
+            string symbol = $"__clr_{reference}_{local}_" + string.Join("_", arguments.Select(t =>
+                MlirClrType.ImportIndex(t) is > 0 and int index ? "r" + index : t[(t.LastIndexOf('.') + 1)..]));
             clrTargets.Add(id, symbol);
             if (clrBindings.ContainsKey(symbol)) continue;
             string target = local == 0 ? null : FunctionName(functions[local]);
@@ -83,7 +84,7 @@ internal sealed partial class MlirFrontend
             "i1" => Truthy(value, node),
             "!tsnet.string" => StringValue(value, node),
             _ when value.Type == type => value,
-            _ when type.StartsWith("!clr.r", StringComparison.Ordinal) => Convert(value, type, node),
+            _ when MlirClrType.ImportIndex(type) != 0 => Convert(value, type, node),
             _ => throw Error(node, "Unsupported CLR conversion to " + type)
         };
 

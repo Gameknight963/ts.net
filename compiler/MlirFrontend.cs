@@ -1977,6 +1977,17 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         }
         Value StrictEqual(Value left, Value right, Node node)
         {
+            int first = MlirClrType.ImportIndex(left.Type);
+            int second = MlirClrType.ImportIndex(right.Type);
+            if (first > 0 && right.Type == "!tsnet.null") return RecordsEqual(left, MissingRecord(left.Type));
+            if (second > 0 && left.Type == "!tsnet.null") return RecordsEqual(MissingRecord(right.Type), right);
+            if (first > 0 && second > 0)
+            {
+                if (first == second) return RecordsEqual(left, right);
+                if (MlirClrType.CanUpcast(C.DotnetClasses, first, second))
+                    return RecordsEqual(Convert(left, right.Type, node), right);
+                return RecordsEqual(left, Convert(right, left.Type, node));
+            }
             if (left.Type == "!tsnet.null" && right.Type == "!tsnet.null") return Boolean(true);
             if (left.Type == "!tsnet.null" && IsErrorStorage(right.Type))
                 return Not(Call("__tsnet_error_present", "i1", right));
@@ -2014,9 +2025,10 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         () => Call("__tsnet_box_number", "!tsnet.value", Constant(double.NaN)), addition.Source);
             }
             if (value.Type == type) return value;
-            if (type.StartsWith("!clr.r", StringComparison.Ordinal) && value.Type.StartsWith("!clr.r", StringComparison.Ordinal))
+            int targetIndex = MlirClrType.ImportIndex(type);
+            if (targetIndex > 0)
             {
-                if (!MlirClrType.CanUpcast(C.DotnetClasses, int.Parse(value.Type.AsSpan(6)), int.Parse(type.AsSpan(6))))
+                if (!MlirClrType.CanUpcast(C.DotnetClasses, MlirClrType.ImportIndex(value.Type), targetIndex))
                     throw Error(node, "Unsupported conversion between imported CLR classes");
                 return Instruction($"builtin.unrealized_conversion_cast {value.Name} : {value.Type} to {type}", type);
             }
@@ -2464,7 +2476,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             }
             foreach (var slot in slots)
             {
-                if (IsClrTypeParameter(slot.Key) || IsImportedClass(slot.Key) || Captured(slot.Key) || owner.captures.IdentityCatchBindings.Contains(slot.Key) ||
+                if (IsClrTypeParameter(slot.Key) || Captured(slot.Key) || owner.captures.IdentityCatchBindings.Contains(slot.Key) ||
                     owner.captures.StringOrRegExpParameters.Contains(slot.Key) ||
                     IsPrimitiveParameter(slot.Key) && !owner.captures.LocalArrowCells.ContainsKey(slot.Key) ||
                     owner.captures.NumberStringIterationBindings.Contains(slot.Key) ||
@@ -2649,12 +2661,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         }
         Value Read(Node node)
         {
-            if (IsImportedClass(node.symbol))
-            {
-                Ready(node);
-                if (!packedValues.TryGetValue(node.symbol, out Value instance)) throw Error(node, "Unsupported captured CLR instance");
-                return instance;
-            }
+            if (IsImportedClass(node.symbol) && Captured(node.symbol)) throw Error(node, "Unsupported captured CLR instance");
             if (owner.captures.IsOmittedOptionBinding(node.symbol)) return Undefined();
             if (owner.captures.EmptyOptionParameters.Contains(node.symbol) || owner.captures.EmptyOptionLocals.Contains(node.symbol))
                 throw RejectTyped(node, "An empty options object needs a runtime value here");
@@ -2730,20 +2737,13 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             return value;
         }
         bool IsClrTypeParameter(int symbol) => C.DotnetTypes.GetValueOrDefault(symbol)?.StartsWith("!clr.m", StringComparison.Ordinal) == true;
-        bool IsImportedClass(int symbol) => C.DotnetTypes.GetValueOrDefault(symbol)?.StartsWith("!clr.r", StringComparison.Ordinal) == true;
+        bool IsImportedClass(int symbol) => MlirClrType.ImportIndex(C.DotnetTypes.GetValueOrDefault(symbol)) > 0;
 
         Value Store(int symbol, Value value, bool initialize = false)
         {
             if (IsClrTypeParameter(symbol)) throw new CompilationException("Reassigning a generic @dotnet parameter is unsupported");
             var binding = Binding(symbol);
-            if (IsImportedClass(symbol))
-            {
-                if (!initialize || Captured(symbol) || packedValues.ContainsKey(symbol))
-                    throw Error(binding, "Imported CLR references require a single local initialization");
-                value = ClrArgument(value, owner.StorageType(binding), binding);
-                packedValues.Add(symbol, value);
-                return value;
-            }
+            if (IsImportedClass(symbol) && Captured(symbol)) throw Error(binding, "Unsupported captured CLR instance");
             if (owner.captures.NumericArrayLocals.Contains(symbol) && (value.Type != "f64" || value.Addition != null))
                 throw RejectTyped(binding, "The numeric array local requires a numeric value");
             if (owner.captures.PlainClasses.Instances.TryGetValue(symbol, out var record))
@@ -3335,11 +3335,14 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             if (op is "==" or "===" or "!=" or "!==")
             {
                 bool scalarPair = left.Type == right.Type && left.Type is "f64" or "i1" or "!tsnet.string";
+                bool referencePair = MlirClrType.ImportIndex(left.Type) > 0 &&
+                    (MlirClrType.ImportIndex(right.Type) > 0 || right.Type == "!tsnet.null") ||
+                    left.Type == "!tsnet.null" && MlirClrType.ImportIndex(right.Type) > 0;
                 bool primitivePair = left.Type == PrimitiveValueStorage && (right.Type == PrimitiveValueStorage || Paired(right.Type)) ||
                     right.Type == PrimitiveValueStorage && Paired(left.Type);
                 bool typedCoercion = owner.NoDynamic && Paired(left.Type) && Paired(right.Type) &&
                     left.Addition == null && right.Addition == null;
-                var equal = op is "===" or "!==" || scalarPair ? StrictEqual(left, right, n)
+                Value equal = op is "===" or "!==" || scalarPair || referencePair ? StrictEqual(left, right, n)
                     : typedCoercion ? CompareCoercedScalars(left, right)
                     : primitivePair ? Call("__tsnet_primitive_loose_equal", "i1", PackPrimitive(left, n), PackPrimitive(right, n))
                     : Call("__tsnet_loose_equal", "i1", Convert(left, "!tsnet.value", n), Convert(right, "!tsnet.value", n));

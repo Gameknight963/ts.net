@@ -23,7 +23,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
             .GroupBy(m => (m.Owner, m.Member, Signature: m.Signature))
             .Select(group => group.Any(m => m.Defaults == null) ? group.Where(m => m.Defaults == null) : group)
             .Where(group => group.Count() == 1).Select(group => group.Single())
-            .OrderBy(m => m.ClassType == null ? 0 : int.Parse(m.ClassType.AsSpan(6))).ToArray();
+            .OrderBy(m => MlirClrType.ImportIndex(m.ClassType)).ToArray();
         return IncludeInheritedOverloads(methods, definitions).ToArray();
     }
 
@@ -40,7 +40,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
         foreach (DotnetReference method in groups[null]) yield return method;
         for (int i = 0; i < types.Length; i++)
         {
-            string id = "!clr.r" + (i + 1);
+            string id = MlirClrType.StorageName(i + 1);
             foreach (DotnetReference method in groups[id]) yield return method;
             if (types[i].BaseType == 0) continue;
             HashSet<string> names = groups[id].Where(m => m.Member == ClrMember.Method).Select(m => m.Method.Method).ToHashSet();
@@ -48,7 +48,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
             int parent = types[i].BaseType;
             for (int depth = 0; parent != 0 && depth < types.Length; depth++)
             {
-                foreach (DotnetReference method in groups["!clr.r" + parent])
+                foreach (DotnetReference method in groups[MlirClrType.StorageName(parent)])
                 {
                     if (method.Member != ClrMember.Method || !names.Contains(method.Method.Method) || !signatures.Add(method.Signature)) continue;
                     yield return method with { ClassType = id, Method = method.Method with { Namespace = types[i].Namespace, Type = types[i].Name } };
@@ -172,7 +172,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
         {
             "i32" => "import(\"dotnet\").int",
             "f64" => "number", "i1" => "boolean", "!tsnet.string" => "string", "void" => "void",
-            _ when type.StartsWith("!clr.r", StringComparison.Ordinal) => ClassName(types[int.Parse(type.AsSpan(6)) - 1]),
+            _ when MlirClrType.ImportIndex(type) is > 0 and int index => ClassName(types[index - 1]),
             _ => "T" + type[6..]
         };
         static string ClassName(MlirClrType type)
@@ -358,7 +358,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
         string ClassType(EntityHandle handle)
         {
             int index = ClassId(handle);
-            return index == 0 ? null : "!clr.r" + index;
+            return index == 0 ? null : MlirClrType.StorageName(index);
         }
 
         int ClassId(EntityHandle handle)

@@ -32,3 +32,22 @@ const special: Box = new SpecialBox(24);
 console.log(special.Value);
 console.log(Create(25).Value);
 console.log(new Library.Box(26).Value);
+
+function replace(original: Shape, useUnit: boolean): Shape {
+    let selected: Shape = original;
+    if (useUnit) selected = new Unit();
+    original = new Square(6);
+    selected.Scale = original.Area();
+    return selected;
+}
+const first: Square = new Square(2);
+console.log(replace(first, true) !== first);
+console.log(first.Scale);
+console.log(replace(first, false) === first);
+console.log(first.Scale);
+let current: Shape = first;
+for (let i: number = 0; i < 3; i++) current = new Square(i + 1);
+console.log(current.Area());
+console.log(Library.Choose<Shape>(true, current, first) == current);
+console.log(current != null);
+if (current) console.log(current.Scaled());
