@@ -62,7 +62,7 @@ try {
         dotnet "$client/Consumer.dll" "$output/Instances.dll"
         if ($LASTEXITCODE) { throw "C# call to void export failed: $mode" }
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/Instances.dll") -join "`n"
-        if ($LASTEXITCODE -or $actual -cne "9`ntrue`n20`n3`n8`n3`nfalse`n0`n14`n14`n10`n15`n16`n23`n23`n3") {
+        if ($LASTEXITCODE -or $actual -cne "9`ntrue`n20`n3`n8`n3`nfalse`n0`n14`n14`n10`n15`n16`n23`n23`n3`n12`n12`n13`n20") {
             throw "Incorrect instance calls in ${mode}: $actual"
         }
     }
@@ -89,6 +89,7 @@ try {
         'import { Counter } from "dotnet:Example"; new Counter("bad");' = 'TS2345'
         'import { Counter, Holder } from "dotnet:Example"; declare const fake: Pick<Counter, keyof Counter>; new Holder(fake);' = 'TS2741'
         'import { Counter } from "dotnet:Example"; new Counter().Start = 4;' = 'TS2540'
+        'import { Counter } from "dotnet:Example"; Counter.Default = 4;' = 'TS2540'
         'import { Counter } from "dotnet:Example"; new Counter().Changed = false;' = 'TS2540'
         'import { Counter } from "dotnet:Example"; const f = new Counter().Reset; f();' = 'must be called directly'
         '/** @dotnet */ export function optional(a?: number): number { return a ?? 1; }' = 'required parameters'

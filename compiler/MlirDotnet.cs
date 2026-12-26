@@ -20,7 +20,7 @@ internal sealed partial class MlirFrontend
             DotnetReference import = reference == 0 ? null : Source.DotnetReferences[reference - 1];
             MlirMethodExport method = import?.Method ?? clrExports[target];
             if (arguments.Length != method.GenericParameters.Length) throw new CompilationException("Incorrect CLR type argument count");
-            MlirClrCall call = new(method, arguments, target, import?.Member ?? ClrMember.Static, import?.ClassType);
+            MlirClrCall call = new(method, arguments, target, import?.Member ?? ClrMember.Static, import?.StaticAccessor == true ? null : import?.ClassType);
             clrBindings.Add(symbol, new(import?.Assembly ?? "", method.Namespace, method.Type, method.Method) { ClrCall = call });
             string inputs = string.Join(", ", call.Inputs());
             string result = call.Result == "void" ? "" : " -> " + call.Result;
@@ -82,8 +82,8 @@ internal sealed partial class MlirFrontend
                 throw Error(node, "Updating a CLR member requires a getter");
             MlirClrCall read = owner.clrBindings[getter].ClrCall;
             MlirClrCall write = owner.clrBindings[setter].ClrCall;
-            Value receiver = ClrArgument(Expression(N(node.left).children), read.Owner, node);
-            Value previous = Call(getter, read.Result, receiver);
+            Value receiver = read.HasReceiver ? ClrArgument(Expression(N(node.left).children), read.Owner, node) : default;
+            Value previous = read.HasReceiver ? Call(getter, read.Result, receiver) : Call(getter, read.Result);
             if (read.Result == "i32") previous = ExplicitInteger(previous);
             string op = owner.Op(node);
             if (op is "&&=" or "||=" or "??=")
@@ -94,7 +94,8 @@ internal sealed partial class MlirFrontend
             Value StoreMember(Value value)
             {
                 Value input = ClrArgument(value, write.Definition.Parameters[0].Type, node);
-                Effect(setter, receiver, input);
+                if (write.HasReceiver) Effect(setter, receiver, input);
+                else Effect(setter, input);
                 return input.Type == "i32" ? ExplicitInteger(input) : value;
             }
         }

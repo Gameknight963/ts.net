@@ -11,6 +11,8 @@ namespace Example
 
     public sealed class Counter
     {
+        public static int Total { get; set; } = 5;
+        public static readonly int Default = 7;
         public readonly int Start;
         public int Calls;
         public int Value { get; set; }
@@ -24,6 +26,12 @@ namespace Example
 
     public static class Library
     {
+        public static class Nested
+        {
+            public static int Read() => Count;
+        }
+        public static int Count = 10;
+        public static int Current { get => Count; set => Count = value; }
         public static void Print(string text) => Console.WriteLine(text);
         public static string Describe(string value) => "text " + value;
         public static string Describe(int value) => "integer " + value;

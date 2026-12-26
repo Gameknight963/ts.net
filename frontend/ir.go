@@ -1247,8 +1247,8 @@ func (b *irBuilder) lower(n *ast.Node) int {
 		}
 	case ast.KindPropertyAccessExpression:
 		if len(b.dotnetClasses) != 0 {
-			if getter := b.dotnetAccessor(n, ast.KindGetAccessor); getter != 0 {
-				return b.emitDotnetCall(n, dotnetCall{method: getter}, n.Expression(), nil)
+			if getter, receiver := b.dotnetAccessor(n, ast.KindGetAccessor); getter != 0 {
+				return b.emitDotnetCall(n, dotnetCall{method: getter}, receiver, nil)
 			}
 		}
 		symbol := b.moduleObjectReads[n]
@@ -1381,8 +1381,8 @@ func (b *irBuilder) lower(n *ast.Node) int {
 		if expr.OperatorToken.Kind == ast.KindEqualsToken {
 			left := ast.SkipOuterExpressions(expr.Left, ast.OEKParentheses|ast.OEKAssertions)
 			if len(b.dotnetClasses) != 0 && left.Kind == ast.KindPropertyAccessExpression {
-				if setter := b.dotnetAccessor(left, ast.KindSetAccessor); setter != 0 {
-					return b.emitDotnetCall(n, dotnetCall{method: setter}, left.Expression(), []*ast.Node{expr.Right})
+				if setter, receiver := b.dotnetAccessor(left, ast.KindSetAccessor); setter != 0 {
+					return b.emitDotnetCall(n, dotnetCall{method: setter}, receiver, []*ast.Node{expr.Right})
 				}
 			}
 			pattern := assignmentPatternNode(expr.Left)

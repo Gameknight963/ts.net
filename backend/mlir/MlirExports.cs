@@ -6,7 +6,7 @@ public sealed record MlirClrType(string Assembly, string Namespace, string Name)
 public sealed record MlirClrCall(MlirMethodExport Definition, string[] Arguments, string? Local,
     ClrMember Member = ClrMember.Static, string? Owner = null)
 {
-    public bool HasReceiver => Member is not (ClrMember.Static or ClrMember.Constructor);
+    public bool HasReceiver => Owner != null && Member != ClrMember.Constructor;
     public string Result => Member == ClrMember.Constructor ? Owner! : Resolve(Definition.Result);
     public IEnumerable<string> Inputs()
     {
@@ -41,7 +41,7 @@ internal static partial class MlirAssemblyEmitter
                 return plan.FieldReference(owner, signature.Method,
                     ilType(ClrStorage(call.Member == ClrMember.FieldGet ? signature.Result : signature.Parameters[0].Type)));
             method = plan.Method(6, owner, signature.Method, ilType(ClrStorage(signature.Result)),
-                signature.Parameters.Select(p => ilType(ClrStorage(p.Type))).ToArray(), flags: call.Member == ClrMember.Static ? 0 : 1);
+                signature.Parameters.Select(p => ilType(ClrStorage(p.Type))).ToArray(), flags: call.Owner == null ? 0 : 1);
             foreach (string parameter in signature.GenericParameters) plan.GenericParameter(method, parameter);
         }
         return call.Arguments.Length == 0 ? method :

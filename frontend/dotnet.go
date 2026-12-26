@@ -141,10 +141,10 @@ func (b *irBuilder) lowerDotnetCall(n *ast.Node) int {
 	return b.emitDotnetCall(n, call, receiver, args)
 }
 
-func (b *irBuilder) dotnetAccessor(property *ast.Node, kind ast.Kind) int {
+func (b *irBuilder) dotnetAccessor(property *ast.Node, kind ast.Kind) (int, *ast.Node) {
 	symbol := b.c.GetSymbolAtLocation(property.Name())
 	if symbol == nil {
-		return 0
+		return 0, nil
 	}
 	for _, decl := range symbol.Declarations {
 		method := b.dotnetImports[decl]
@@ -152,13 +152,23 @@ func (b *irBuilder) dotnetAccessor(property *ast.Node, kind ast.Kind) int {
 			continue
 		}
 		if decl.Kind == kind {
-			return method
+			if ast.HasModifier(decl, ast.ModifierFlagsStatic) {
+				root := property.Expression()
+				for root.Kind == ast.KindPropertyAccessExpression {
+					root = root.Expression()
+				}
+				if root.Kind != ast.KindIdentifier || !b.dotnetBindings[b.c.GetSymbolAtLocation(root)] {
+					panic("static .NET members must be accessed through the imported type")
+				}
+				return method, nil
+			}
+			return method, property.Expression()
 		}
 		if decl.Kind == ast.KindMethodDeclaration {
 			panic("imported .NET methods must be called directly")
 		}
 	}
-	return 0
+	return 0, nil
 }
 
 // The assignment owns the setter. Its left operand supplies the getter and
@@ -166,7 +176,7 @@ func (b *irBuilder) dotnetAccessor(property *ast.Node, kind ast.Kind) int {
 func (b *irBuilder) lowerUpdateTarget(id int, target *ast.Node) int {
 	target = ast.SkipOuterExpressions(target, ast.OEKParentheses|ast.OEKAssertions)
 	if len(b.dotnetClasses) != 0 && target.Kind == ast.KindPropertyAccessExpression {
-		if setter := b.dotnetAccessor(target, ast.KindSetAccessor); setter != 0 {
+		if setter, _ := b.dotnetAccessor(target, ast.KindSetAccessor); setter != 0 {
 			b.dotnetCalls = append(b.dotnetCalls, dotnetCall{node: id, method: setter})
 		}
 	}

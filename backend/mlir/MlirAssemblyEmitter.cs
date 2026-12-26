@@ -663,8 +663,10 @@ internal static partial class MlirAssemblyEmitter
                 f.Method = BindClrCall(plan, binding, call, byName, IlType);
                 f.CallOpcode = call.Member switch
                 {
-                    ClrMember.Constructor => 0x73, ClrMember.FieldGet => 0x7b, ClrMember.FieldSet => 0x7d,
-                    ClrMember.Static => 0x28, _ => 0x6f
+                    ClrMember.Constructor => 0x73,
+                    ClrMember.FieldGet => call.HasReceiver ? 0x7b : 0x7e,
+                    ClrMember.FieldSet => call.HasReceiver ? 0x7d : 0x80,
+                    _ => call.HasReceiver ? 0x6f : 0x28
                 };
             }
         foreach (var f in functions.Where(f => !f.Source.Blocks.IsEmpty)) EmitFunction(f);
