@@ -34,7 +34,7 @@ not count as CLR interop.
 | Imported references in locals and signatures | Partial | Partial | Typed locals, parameters, results and aliases work in selected paths. C# can pass a class instance into a TypeScript export and observe mutations. Cover reassignment, captures and module storage. |
 | Structs and ref structs | Open | Open | Value copies, addressable receivers, readonly members, layout, spans and escape checks |
 | Enums | Open | Open | Underlying types, named constants, flags and conversions |
-| Inheritance and virtual dispatch | Partial | Open | Instance calls use callvirt. Add inherited members, upcasts, overrides, abstract members, base calls and protected access. |
+| Inheritance and virtual dispatch | Partial | Open | Imported classes support inherited members, upcasts, virtual and abstract dispatch, and inherited overloads. Cover generic bases, base calls and protected access. |
 | Interfaces | Open | Open | Nominal assignability, explicit implementations, default members and static abstract members |
 | Generic methods | Partial | Partial | Unconstrained parameters, multiple type arguments and forwarding work. Cover constraints, inference and generic bodies. |
 | Generic types | Open | Open | Open and constructed classes, structs and interfaces, nested instantiations, constraints and variance |

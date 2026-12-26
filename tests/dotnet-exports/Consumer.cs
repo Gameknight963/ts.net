@@ -1,8 +1,26 @@
 using System;
 using Numbers = Lib.Math;
 
+namespace Contracts
+{
+    public abstract class Shape
+    {
+        public int Scale { get; set; } = 2;
+        public abstract int Area();
+        public int Area(int extra) => Area() + extra;
+        public int Scaled() => Area() * Scale;
+    }
+}
+
 namespace Example
 {
+    public class Square(int side) : Contracts.Shape
+    {
+        public override int Area() => side * side;
+    }
+
+    public sealed class Unit() : Square(1);
+
     public sealed class Holder(Counter counter)
     {
         public Counter Current { get; set; } = counter;

@@ -49,17 +49,18 @@ func (b *irBuilder) prepareDotnetImports(s *session) {
 	b.dotnetBindings = map[*ast.Symbol]bool{}
 	b.dotnetClasses = map[*ast.Node]int{}
 	for _, module := range file.Statements.Nodes {
-		decl := module.Body().AsModuleBlock().Statements.Nodes[0]
-		if decl.Kind == ast.KindFunctionDeclaration {
-			b.dotnetImports[decl] = len(b.dotnetImports) + 1
-		} else if decl.Kind == ast.KindVariableStatement {
-			variable := decl.AsVariableStatement().DeclarationList.AsVariableDeclarationList().Declarations.Nodes[0]
-			b.dotnetImports[variable] = len(b.dotnetImports) + 1
-		} else if decl.Kind == ast.KindClassDeclaration {
-			b.dotnetClasses[decl] = dotnetClass + len(b.dotnetClasses) + 1
-			for _, member := range decl.Members() {
-				if member.Kind != ast.KindPropertyDeclaration && !ast.HasModifier(member, ast.ModifierFlagsPrivate) {
-					b.dotnetImports[member] = len(b.dotnetImports) + 1
+		for _, decl := range module.Body().AsModuleBlock().Statements.Nodes {
+			if decl.Kind == ast.KindFunctionDeclaration {
+				b.dotnetImports[decl] = len(b.dotnetImports) + 1
+			} else if decl.Kind == ast.KindVariableStatement {
+				variable := decl.AsVariableStatement().DeclarationList.AsVariableDeclarationList().Declarations.Nodes[0]
+				b.dotnetImports[variable] = len(b.dotnetImports) + 1
+			} else if decl.Kind == ast.KindClassDeclaration {
+				b.dotnetClasses[decl] = dotnetClass + len(b.dotnetClasses) + 1
+				for _, member := range decl.Members() {
+					if member.Kind != ast.KindPropertyDeclaration && !ast.HasModifier(member, ast.ModifierFlagsProtected) {
+						b.dotnetImports[member] = len(b.dotnetImports) + 1
+					}
 				}
 			}
 		}

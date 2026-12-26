@@ -18,11 +18,41 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
         Dictionary<MlirClrType, int> ids = new();
         for (int i = 0; i < classes.Length; i++) ids.Add(classes[i], i + 1);
         // int and double both check as number. Omit indistinguishable overloads.
-        return files.SelectMany(path => Methods(path, ids))
-            .GroupBy(m => (m.Owner, m.Member, m.Method.Method, m.Method.GenericParameters.Length,
-                Inputs: string.Join(",", m.Method.Parameters.Select(p => p.Type == "i32" ? "f64" : p.Type))))
+        MlirClrType[] definitions = classes;
+        DotnetReference[] methods = files.SelectMany(path => Methods(path, ids, definitions))
+            .GroupBy(m => (m.Owner, m.Member, Signature: m.Signature))
             .Where(group => group.Count() == 1).Select(group => group.Single())
             .OrderBy(m => m.ClassType == null ? 0 : int.Parse(m.ClassType.AsSpan(6))).ToArray();
+        return IncludeInheritedOverloads(methods, definitions).ToArray();
+    }
+
+    (string Name, int Arity, string Inputs) Signature => (Method.Method, Method.GenericParameters.Length,
+        string.Join(",", Method.Parameters.Select(p => p.Type == "i32" ? "f64" : p.Type)));
+
+    // TypeScript replaces the whole overload set when a subclass declares
+    // one method with the same name. Retain the other base signatures.
+    static IEnumerable<DotnetReference> IncludeInheritedOverloads(DotnetReference[] methods, MlirClrType[] types)
+    {
+        ILookup<string, DotnetReference> groups = methods.ToLookup(m => m.ClassType);
+        foreach (DotnetReference method in groups[null]) yield return method;
+        for (int i = 0; i < types.Length; i++)
+        {
+            string id = "!clr.r" + (i + 1);
+            foreach (DotnetReference method in groups[id]) yield return method;
+            if (types[i].BaseType == 0) continue;
+            HashSet<string> names = groups[id].Where(m => m.Member == ClrMember.Method).Select(m => m.Method.Method).ToHashSet();
+            HashSet<(string, int, string)> signatures = groups[id].Select(m => m.Signature).ToHashSet();
+            int parent = types[i].BaseType;
+            for (int depth = 0; parent != 0 && depth < types.Length; depth++)
+            {
+                foreach (DotnetReference method in groups["!clr.r" + parent])
+                {
+                    if (method.Member != ClrMember.Method || !names.Contains(method.Method.Method) || !signatures.Add(method.Signature)) continue;
+                    yield return method with { ClassType = id, Method = method.Method with { Namespace = types[i].Namespace, Type = types[i].Name } };
+                }
+                parent = types[parent - 1].BaseType;
+            }
+        }
     }
 
     public static IEnumerable<string> Declarations(DotnetReference[] references, MlirClrType[] types)
@@ -34,13 +64,27 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
         HashSet<string> classes = new(StringComparer.Ordinal);
         foreach (DotnetReference reference in references.Where(r => r.Member == ClrMember.Static))
             yield return reference.Declaration(types);
-        foreach (MlirClrType type in types)
+        for (int index = 0; index < types.Length; index++)
         {
+            MlirClrType type = types[index];
             string owner = type.Namespace + "." + type.Name;
             classes.Add(owner);
-            yield return $"declare module \"dotnet:{type.Namespace}\" {{ export class {type.Name} {{";
-            yield return "private __tsnetBrand: never;";
-            if (!members[owner].Any(m => m.Member == ClrMember.Constructor)) yield return "private constructor();";
+            yield return $"declare module \"dotnet:{type.Namespace}\" {{";
+            string heritage = "";
+            if (type.BaseType != 0)
+            {
+                MlirClrType parent = types[type.BaseType - 1];
+                string baseName = parent.Name;
+                if (parent.Namespace != type.Namespace)
+                {
+                    baseName = "__tsnetBase" + index;
+                    yield return $"import {{ {parent.Name} as {baseName} }} from \"dotnet:{parent.Namespace}\";";
+                }
+                heritage = " extends " + baseName;
+            }
+            yield return $"export class {type.Name}{heritage} {{";
+            yield return $"private __tsnetBrand{index}: never;";
+            if (!members[owner].Any(m => m.Member == ClrMember.Constructor)) yield return "protected constructor();";
             foreach (DotnetReference member in members[owner]) yield return (member.StaticAccessor ? "static " : "") + member.Declaration(types);
             foreach (string name in statics[owner].Select(s => s.Method.Method).Distinct())
                 yield return $"static readonly {name}: typeof import(\"dotnet:{owner}\").{name};";
@@ -122,7 +166,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
         }
     }
 
-    static IEnumerable<DotnetReference> Methods(string path, Dictionary<MlirClrType, int> ids)
+    static IEnumerable<DotnetReference> Methods(string path, Dictionary<MlirClrType, int> ids, MlirClrType[] types)
     {
         using FileStream stream = File.OpenRead(path);
         using PEReader pe = new(stream);
@@ -133,6 +177,11 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
             TypeDefinition type = reader.GetTypeDefinition(handle);
             if (!PublicType(type, out string space, out string owner)) continue;
             string classType = ClassType(handle);
+            if (classType != null)
+            {
+                int index = ClassId(handle) - 1;
+                types[index] = types[index] with { BaseType = ClassId(type.BaseType) };
+            }
             // Literal fields have no storage. Read the Constant table even for
             // owners such as Int32 whose instances we cannot import.
             foreach (FieldDefinitionHandle fieldId in type.GetFields())
@@ -194,7 +243,8 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                 if (instance && name == ".ctor" && (type.Attributes & TypeAttributes.Abstract) == 0) member = ClrMember.Constructor;
                 else if (accessors.TryGetValue(id, out ClrMember accessor) && name.StartsWith(accessor == ClrMember.Getter ? "get_" : "set_", StringComparison.Ordinal))
                     member = accessor;
-                else if ((method.Attributes & (MethodAttributes.SpecialName | MethodAttributes.Abstract)) != 0) continue;
+                else if ((method.Attributes & MethodAttributes.SpecialName) != 0 ||
+                    !instance && (method.Attributes & MethodAttributes.Abstract) != 0) continue;
                 if (member != ClrMember.Constructor && !Identifier(name) || method.GetGenericParameters().Select(reader.GetGenericParameter)
                     .Any(p => p.Attributes != 0 || p.GetConstraints().Count != 0)) continue;
                 BlobReader signature = reader.GetBlobReader(method.Signature);
@@ -222,6 +272,12 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
 
         string ClassType(EntityHandle handle)
         {
+            int index = ClassId(handle);
+            return index == 0 ? null : "!clr.r" + index;
+        }
+
+        int ClassId(EntityHandle handle)
+        {
             MlirClrType type;
             if (handle.Kind == HandleKind.TypeDefinition)
             {
@@ -231,12 +287,12 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
             else if (handle.Kind == HandleKind.TypeReference)
             {
                 TypeReference external = reader.GetTypeReference((TypeReferenceHandle)handle);
-                if (external.ResolutionScope.Kind != HandleKind.AssemblyReference) return null;
+                if (external.ResolutionScope.Kind != HandleKind.AssemblyReference) return 0;
                 AssemblyReference assembly = reader.GetAssemblyReference((AssemblyReferenceHandle)external.ResolutionScope);
                 type = new(assembly.GetAssemblyName().FullName, reader.GetString(external.Namespace), reader.GetString(external.Name));
             }
-            else return null;
-            return ids.TryGetValue(type, out int index) ? "!clr.r" + index : null;
+            else return 0;
+            return ids.GetValueOrDefault(type);
         }
 
         bool PublicType(TypeDefinition type, out string space, out string owner)

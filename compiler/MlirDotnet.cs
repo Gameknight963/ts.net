@@ -83,6 +83,7 @@ internal sealed partial class MlirFrontend
             "i1" => Truthy(value, node),
             "!tsnet.string" => StringValue(value, node),
             _ when value.Type == type => value,
+            _ when type.StartsWith("!clr.r", StringComparison.Ordinal) => Convert(value, type, node),
             _ => throw Error(node, "Unsupported CLR conversion to " + type)
         };
 

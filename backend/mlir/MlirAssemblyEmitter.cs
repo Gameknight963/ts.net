@@ -264,7 +264,7 @@ internal static partial class MlirAssemblyEmitter
                 if (!function.Source.Blocks.IsEmpty)
                     function.Source = new ClrStorageLowering(function, byName, bindings).Lower(noDynamic);
         if (noDynamic)
-            functions = ValidateTypedCode(functions, byName, bindings, useRuntimeEntry, classLayouts, classListBases);
+            functions = ValidateTypedCode(functions, byName, bindings, useRuntimeEntry, classLayouts, classListBases, importedTypes);
         var stopFlow = noDynamic && optimizeStops ? FindStopFlow(functions, entryFunction, bindings) : null;
         using var plan = new Plan(assemblyName);
         int obj = plan.Ref("System.Runtime", "System", "Object");
@@ -1452,9 +1452,9 @@ internal static partial class MlirAssemblyEmitter
                             break;
                         }
                         case "builtin.unrealized_conversion_cast":
-                            Arity(1, 1); Expect(op.Operands[0], new(Kind.Null));
-                            if (Result().Kind is not (Kind.Value or Kind.Error))
-                                throw Unsupported("Unsupported null reference conversion");
+                            Arity(1, 1);
+                            if (!ValidReferenceConversion(f.Values[op.Operands[0]].Type, Result(), importedTypes))
+                                throw Unsupported("Unsupported reference conversion");
                             Load(op.Operands[0]);
                             break;
                         case "poc.string": case "tsnet.string_constant":

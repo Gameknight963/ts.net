@@ -67,6 +67,13 @@ try {
         if ($LASTEXITCODE -or $actual -cne $expectedInstances) {
             throw "Incorrect instance calls in ${mode}: $actual"
         }
+        dotnet $compiler @options -r "$output/Consumer.dll" --emit-mlir "$output/Inheritance.mlir" "$source/inheritance.ts" "$output/Inheritance.dll"
+        if ($LASTEXITCODE) { throw "Inheritance compilation failed: $mode" }
+        $actual = (& dotnet exec --runtimeconfig $runtime "$output/Inheritance.dll") -join "`n"
+        if ($LASTEXITCODE -or $actual -cne "45`n9`n16`n1`n11") { throw "Incorrect inherited calls in ${mode}: $actual" }
+    }
+    if ((Get-FileHash "$root/default/Inheritance.mlir").Hash -ne (Get-FileHash "$root/typed/Inheritance.mlir").Hash) {
+        throw 'Default and --no-dynamic inheritance output differ'
     }
     if ((Get-FileHash "$root/default/Instances.mlir").Hash -ne (Get-FileHash "$root/typed/Instances.mlir").Hash) {
         throw 'Default and --no-dynamic instance output differ'
@@ -93,6 +100,8 @@ try {
         'import { Counter } from "dotnet:Example"; new Counter().Start = 4;' = 'TS2540'
         'import { Counter } from "dotnet:Example"; Counter.Default = 4;' = 'TS2540'
         'import { Counter } from "dotnet:Example"; Counter.Limit = 4;' = 'TS2540'
+        'import { Shape } from "dotnet:Contracts"; new Shape();' = 'TS2674'
+        'import { Square, Unit } from "dotnet:Example"; const wrong: Unit = new Square(2);' = 'TS2741'
         'import { Counter } from "dotnet:Example"; new Counter().Changed = false;' = 'TS2540'
         'import { Counter } from "dotnet:Example"; const f = new Counter().Reset; f();' = 'must be called directly'
         '/** @dotnet */ export function optional(a?: number): number { return a ?? 1; }' = 'required parameters'

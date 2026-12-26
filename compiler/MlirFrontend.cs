@@ -2014,6 +2014,12 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         () => Call("__tsnet_box_number", "!tsnet.value", Constant(double.NaN)), addition.Source);
             }
             if (value.Type == type) return value;
+            if (type.StartsWith("!clr.r", StringComparison.Ordinal) && value.Type.StartsWith("!clr.r", StringComparison.Ordinal))
+            {
+                if (!MlirClrType.CanUpcast(C.DotnetClasses, int.Parse(value.Type.AsSpan(6)), int.Parse(type.AsSpan(6))))
+                    throw Error(node, "Unsupported conversion between imported CLR classes");
+                return Instruction($"builtin.unrealized_conversion_cast {value.Name} : {value.Type} to {type}", type);
+            }
             if (type == "i32" && value.Type == "f64" && C.DotnetTypes.GetValueOrDefault(node.symbol) == "i32")
                 return ToInt32(NumericValue(value, node));
             if (value.Type == "!tsnet.null" && type == "!tsnet.value")
@@ -2734,7 +2740,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             {
                 if (!initialize || Captured(symbol) || packedValues.ContainsKey(symbol))
                     throw Error(binding, "Imported CLR references require a single local initialization");
-                if (value.Type != owner.StorageType(binding)) throw Error(binding, "Expected an instance of the declared CLR class");
+                value = ClrArgument(value, owner.StorageType(binding), binding);
                 packedValues.Add(symbol, value);
                 return value;
             }

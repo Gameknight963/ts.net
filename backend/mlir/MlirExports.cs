@@ -1,7 +1,19 @@
 namespace Tsnet.Mlir;
 
 public enum ClrMember { Static, Constructor, Method, Getter, Setter, FieldGet, FieldSet }
-public sealed record MlirClrType(string Assembly, string Namespace, string Name);
+public sealed record MlirClrType(string Assembly, string Namespace, string Name, int BaseType = 0)
+{
+    public static bool CanUpcast(IReadOnlyList<MlirClrType>? types, int source, int target)
+    {
+        if (types == null || target <= 0 || target > types.Count) return false;
+        for (int i = 0; i < types.Count && source > 0 && source <= types.Count; i++)
+        {
+            if (source == target) return true;
+            source = types[source - 1].BaseType;
+        }
+        return false;
+    }
+}
 
 public sealed record MlirClrCall(MlirMethodExport Definition, string[] Arguments, string? Local,
     ClrMember Member = ClrMember.Static, string? Owner = null)
@@ -23,6 +35,10 @@ public sealed record MlirClrCall(MlirMethodExport Definition, string[] Arguments
 
 internal static partial class MlirAssemblyEmitter
 {
+    static bool ValidReferenceConversion(Storage from, Storage to, IReadOnlyList<MlirClrType>? types) =>
+        from.Kind == Kind.Null && to.Kind is Kind.Value or Kind.Error ||
+        from.Kind == Kind.ImportedClass && to.Kind == Kind.ImportedClass && MlirClrType.CanUpcast(types, from.Parameter, to.Parameter);
+
     static bool MatchesClrCall(Function function, MlirClrCall call) =>
         call.Arguments.Length == call.Definition.GenericParameters.Length &&
         function.Output == ClrStorage(call.Result) &&

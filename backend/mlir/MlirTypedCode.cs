@@ -9,7 +9,8 @@ internal static partial class MlirAssemblyEmitter
 {
     static Function[] ValidateTypedCode(Function[] functions, Dictionary<string, Function> byName,
         IReadOnlyDictionary<string, MlirExternalBinding>? bindings, bool useRuntimeEntry,
-        IReadOnlyDictionary<string, MlirType> classLayouts, IReadOnlyDictionary<string, MlirType> classListBases)
+        IReadOnlyDictionary<string, MlirType> classLayouts, IReadOnlyDictionary<string, MlirType> classListBases,
+        IReadOnlyList<MlirClrType>? importedTypes)
     {
         if (useRuntimeEntry) throw new MlirTypedRejectionException("Dynamic code is disabled. The JavaScript runtime entry is unavailable.");
 
@@ -59,8 +60,7 @@ internal static partial class MlirAssemblyEmitter
                     {
                         if (operation.Operands.Length != 1 || operation.Results.Length != 1 ||
                             !valueTypes.TryGetValue(operation.Operands[0], out var inputType) ||
-                            Type(inputType).Kind != Kind.Null ||
-                            Type(operation.Results[0].Type).Kind is not (Kind.Value or Kind.Error))
+                            !ValidReferenceConversion(Type(inputType), Type(operation.Results[0].Type), importedTypes))
                             throw Disabled(function, operation.Source, "unsupported typed conversion");
                     }
                     else if (operation.Name == "tsnet.throw")
