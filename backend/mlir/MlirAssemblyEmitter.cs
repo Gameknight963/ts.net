@@ -4,7 +4,13 @@ using System.Text;
 
 namespace Tsnet.Mlir;
 
-public sealed record MlirExternalBinding(string Assembly, string Namespace, string Type, string Method);
+public sealed record MlirExternalBinding(string Assembly, string Namespace, string Type, string Method)
+{
+    public static readonly MlirExternalBinding Int32Division = new("", "", "Int32", "div");
+    public static readonly MlirExternalBinding Int32Remainder = new("", "", "Int32", "rem");
+}
+public sealed record MlirExportParameter(string Name, string Type);
+public sealed record MlirMethodExport(string Namespace, string Type, string Method, MlirExportParameter[] Parameters, string Result);
 public sealed class MlirStringRepresentationException(string message) : Exception(message);
 
 // A deliberately limited IL lowering, not an optimizer. Only verified snapshots
@@ -157,7 +163,7 @@ internal static partial class MlirAssemblyEmitter
         if (type.Shape[0] == -1 && type.Element is { Kind: "integer", Width: 8, Signedness: "signless" })
             return new(Kind.ByteReadBuffer);
         var element = Type(type.Element);
-        if (element.Kind == Kind.RecordListResult && type.Shape[0] == 1)
+        if (element.Kind is Kind.RecordListResult or Kind.Int32 && type.Shape[0] == 1)
             return new(Kind.Array, 1, element.Kind, element.Layout);
         if (element.Kind is not (Kind.Double or Kind.Boolean or Kind.String or Kind.Value or Kind.Null or Kind.PrimitiveValue or Kind.ClrRecord or Kind.ClrRecordList or Kind.ClrRecordMap or Kind.ClrNumericRecordMap or Kind.ClrOrderedRecordMap or Kind.ClrList or Kind.ClrDelegate or
             Kind.ClrNumberDelegateList or Kind.ClrNumberUnaryDelegate or Kind.ClrNumberPromise or Kind.ClrNumberResolver or Kind.ClrNumberPromiseList or Kind.ClrStringArrayList or
@@ -229,7 +235,7 @@ internal static partial class MlirAssemblyEmitter
 
     internal static byte[] Emit(MlirModuleSnapshot module, string assemblyName,
         IReadOnlyDictionary<string, MlirExternalBinding>? bindings, string? entryFunction, bool useRuntimeEntry, bool noDynamic,
-        bool optimizeStops = false, bool debug = false)
+        bool optimizeStops = false, bool debug = false, IReadOnlyDictionary<string, MlirMethodExport>? exports = null)
     {
         if (module.Version != 3 || module.IndexBits != 64 || IntPtr.Size != 8)
             throw Unsupported("Requires snapshot version 3 and the 64-bit index target");
@@ -552,6 +558,8 @@ internal static partial class MlirAssemblyEmitter
             stringQueries.Add(name, method); return method;
         }
         int program = plan.DefineType("Program", obj);
+        Dictionary<(string Namespace, string Type), int> owners = [];
+        if (exports != null) ValidateExports(exports, byName);
         var staticFlags = new Dictionary<string, int>(StringComparer.Ordinal);
         var staticValues = new Dictionary<string, (Storage Type, int Field)>(StringComparer.Ordinal);
         int checkInitialized = 0;
@@ -573,6 +581,12 @@ internal static partial class MlirAssemblyEmitter
             {
                 if (bindings == null || !bindings.TryGetValue(f.Name, out var binding))
                     throw Unsupported("Unbound external function " + f.Name);
+                if (binding == MlirExternalBinding.Int32Division || binding == MlirExternalBinding.Int32Remainder)
+                {
+                    if (f.Inputs is not [{ Kind: Kind.Int32 }, { Kind: Kind.Int32 }] || f.Output.Kind != Kind.Int32)
+                        throw Unsupported("Expected (i32, i32) -> i32 for CLR integer division");
+                    continue;
+                }
                 if (binding == NullBinding)
                 {
                     f.Method = 0;
@@ -586,7 +600,20 @@ internal static partial class MlirAssemblyEmitter
             else
             {
                 if (f.Source.Visibility is not ("public" or "private")) throw Unsupported("Nested symbol visibility");
-                if (f.Source.Visibility == "private" && instanceCaptureTargets.Contains(f.Name) &&
+                if (exports != null && exports.TryGetValue(f.Name, out MlirMethodExport? exported))
+                {
+                    (string, string) key = (exported.Namespace, exported.Type);
+                    if (!owners.TryGetValue(key, out int owner))
+                    {
+                        owner = plan.DefineType(exported.Type, obj);
+                        plan.Namespace(owner, exported.Namespace);
+                        owners.Add(key, owner);
+                    }
+                    f.Method = plan.Method(5, owner, exported.Method, IlType(f.Output), f.Inputs.Select(IlType).ToArray(), flags: 0x96);
+                    for (int i = 0; i < exported.Parameters.Length; i++)
+                        plan.ParameterName(f.Method, i + 1, exported.Parameters[i].Name);
+                }
+                else if (f.Source.Visibility == "private" && instanceCaptureTargets.Contains(f.Name) &&
                     f.Inputs.Length != 0 && f.Inputs[0].Kind == Kind.ClrRecord)
                 {
                     // The first MLIR input remains CLR argument zero as the receiver.
@@ -1064,6 +1091,8 @@ internal static partial class MlirAssemblyEmitter
                 bool scalar = scalarLocals.Contains(value.Id);
                 if (storage is { Kind: Kind.Array, Element: Kind.RecordListResult } && !scalar)
                     throw Unsupported("A record list result slot must be a scalar local");
+                if (storage is { Kind: Kind.Array, Element: Kind.Int32 } && !scalar)
+                    throw Unsupported("An Int32 slot must be a scalar local");
                 f.Values.Add(value.Id, (storage, Local(scalar ? new(storage.Element, Layout: storage.Layout) : storage)));
             }
             void Allocate(IEnumerable<MlirBlock> blocks)
@@ -1503,11 +1532,11 @@ internal static partial class MlirAssemblyEmitter
                             Load(op.Operands[0]); Ins(0x39, no); Load(op.Operands[1]); Ins(0x38, done);
                             Ins(-1, no); Load(op.Operands[2]); Ins(-1, done); break;
                         }
-                        case "arith.addi": case "arith.subi":
+                        case "arith.addi": case "arith.subi": case "arith.muli":
                             Arity(2, 1); Flag("overflowFlags");
                             if (Result().Kind is not (Kind.Int32 or Kind.Int64 or Kind.Index)) throw Unsupported("Integer arithmetic type");
                             foreach (int operand in op.Operands) { Expect(operand, Result()); Load(operand); }
-                            Ins(op.Name == "arith.addi" ? 0x58 : 0x59); break;
+                            Ins(op.Name switch { "arith.addi" => 0x58, "arith.subi" => 0x59, _ => 0x5a }); break;
                         case "arith.cmpf": case "arith.cmpi":
                         {
                             Arity(2, 1); Expect(op.Results[0].Id, new(Kind.Boolean));
@@ -1711,6 +1740,12 @@ internal static partial class MlirAssemblyEmitter
                             Arity(callee.Inputs.Length, callee.Output.Kind == Kind.Void ? 0 : 1);
                             for (int i = 0; i < op.Operands.Length; i++) Expect(op.Operands[i], callee.Inputs[i]);
                             if (op.Results.Length != 0) Expect(op.Results[0].Id, callee.Output);
+                            if (Binds(callee, MlirExternalBinding.Int32Division) || Binds(callee, MlirExternalBinding.Int32Remainder))
+                            {
+                                Load(op.Operands[0]); Load(op.Operands[1]);
+                                Ins(Binds(callee, MlirExternalBinding.Int32Division) ? 0x5b : 0x5d);
+                                break;
+                            }
                             if (callee.Inputs.Length == 0 && callee.Output.Kind == Kind.Null && Binds(callee, NullBinding))
                             {
                                 // CLR null is the existing representation of TypeScript null.
@@ -2530,6 +2565,8 @@ internal static partial class MlirAssemblyEmitter
         }
         public int ReserveType() => next++;
         public int DefineType(string name, int parent, int flags = 0x181) => DefineType(ReserveType(), name, parent, flags);
+        public void Namespace(int type, string name) { writer.Write(25); writer.Write(type); Text(name); }
+        public void ParameterName(int method, int index, string name) { writer.Write(26); writer.Write(method); writer.Write(index); Text(name); }
         public int DefineType(int id, string name, int parent, int flags)
         {
             writer.Write(2); writer.Write(id); writer.Write(flags); Text(name); writer.Write(parent);

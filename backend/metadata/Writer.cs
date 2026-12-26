@@ -10,6 +10,7 @@ sealed class AssemblyPlan
     sealed record ExternalType(int Id, string Assembly, string Namespace, string Name);
     sealed class TypeRow(int id, int attributes, string name, int parent)
     {
+        public string Namespace = "";
         public int Id = id, Attributes = attributes, Parent = parent;
         public string Name = name;
         public List<int> Interfaces = [];
@@ -25,6 +26,7 @@ sealed class AssemblyPlan
         public int Id = id, Owner = owner, Attributes = attributes, Result = result;
         public int[] Parameters = parameters;
         public SortedDictionary<int, int>? ParameterFlags;
+        public Dictionary<int, string>? ParameterNames;
         public string Name = name;
         public List<ExceptionRegion> ExceptionRegions = [];
         public List<int> Locals = [];
@@ -106,6 +108,14 @@ sealed class AssemblyPlan
                 case 2:
                     var type = new TypeRow(id, reader.ReadInt32(), Text(reader), reader.ReadInt32());
                     types.Add(type); typeRows.Add(id, type); break;
+                case 25: typeRows[id].Namespace = Text(reader); break;
+                case 26:
+                    MethodRow named = methodRows[id];
+                    int position = reader.ReadInt32();
+                    if (position < 1 || position > named.Parameters.Length) throw new InvalidDataException("Invalid parameter position");
+                    (named.ParameterNames ??= []).Add(position, Text(reader));
+                    (named.ParameterFlags ??= []).TryAdd(position, 0);
+                    break;
                 case 3: typeRows[id].Interfaces.Add(reader.ReadInt32()); break;
                 case 4:
                     int owner = reader.ReadInt32();
@@ -443,7 +453,7 @@ sealed class AssemblyPlan
         fieldIndex = methodIndex = 1;
         foreach (var type in types)
         {
-            metadata.AddTypeDefinition((TypeAttributes)type.Attributes, default, metadata.GetOrAddString(type.Name), Handle(type.Parent),
+            metadata.AddTypeDefinition((TypeAttributes)type.Attributes, metadata.GetOrAddString(type.Namespace), metadata.GetOrAddString(type.Name), Handle(type.Parent),
                 MetadataTokens.FieldDefinitionHandle(fieldIndex), MetadataTokens.MethodDefinitionHandle(methodIndex));
             foreach (int implemented in type.Interfaces) metadata.AddInterfaceImplementation((TypeDefinitionHandle)Handle(type.Id), Handle(implemented));
             foreach (var field in type.Fields)
@@ -458,7 +468,8 @@ sealed class AssemblyPlan
                 var firstParameter = MetadataTokens.ParameterHandle(metadata.GetRowCount(TableIndex.Param) + 1);
                 if (method.ParameterFlags is { } annotations)
                     foreach (var annotation in annotations)
-                        metadata.AddParameter((ParameterAttributes)annotation.Value, default, annotation.Key);
+                        metadata.AddParameter((ParameterAttributes)annotation.Value,
+                            metadata.GetOrAddString(method.ParameterNames?.GetValueOrDefault(annotation.Key) ?? ""), annotation.Key);
                 metadata.AddMethodDefinition((MethodAttributes)method.Attributes, method.Implementation, metadata.GetOrAddString(method.Name),
                     Signature(method, false), Body(method, bodies), firstParameter);
                 methodIndex++;
