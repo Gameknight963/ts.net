@@ -11,6 +11,8 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
     // A signature may need to appear on a derived declaration while the
     // actual MemberRef still belongs to its base class or interface.
     string DeclarationOwner { get; init; }
+    internal string RestElement { get; init; }
+    bool RequireRestArgument { get; init; }
 
     public static DotnetReference[] Read(IEnumerable<string> paths, out MlirClrType[] classes)
     {
@@ -27,15 +29,32 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
             .GroupBy(m => (m.Owner, m.Member, Signature: m.Signature))
             .Select(group => group.Any(m => m.Defaults == null) ? group.Where(m => m.Defaults == null) : group)
             .Where(group => group.Count() == 1).Select(group => group.Single())
-            .OrderBy(m => MlirClrType.ImportIndex(m.ClassType)).ToArray();
+            .OrderBy(m => MlirClrType.ImportIndex(m.ClassType))
+            // Later ambient module declarations have priority. Class overloads
+            // within a single declaration are resolved in source order.
+            .ThenBy(m => m.Member == ClrMember.Static ? m.RestElement == null : m.RestElement != null).ToArray();
+        // With no trailing values, two rest overloads with the same fixed
+        // prefix cannot be distinguished by their element type.
+        foreach (IGrouping<(string, ClrMember, MethodSignature), int> group in Enumerable.Range(0, methods.Length)
+            .Where(i => methods[i].RestElement != null)
+            .GroupBy(i => (methods[i].Owner, methods[i].Member, methods[i].FixedSignature)))
+        {
+            if (group.Count() < 2) continue;
+            foreach (int index in group) methods[index] = methods[index] with { RequireRestArgument = true };
+        }
         return IncludeInheritedOverloads(methods, definitions).ToArray();
     }
 
     IEnumerable<MlirExportParameter> VisibleParameters => Method.Parameters.Take(Method.Parameters.Length - (Defaults?.Length ?? 0));
 
     readonly record struct MethodSignature(string Name, int Arity, string Inputs);
-    MethodSignature Signature => new(Method.Method, Method.GenericParameters.Length,
-        string.Join(",", VisibleParameters.Select(p => MlirClrType.StackType(p.Type) == "i32" ? "f64" : p.Type)));
+    MethodSignature FixedSignature => SignatureOf(VisibleParameters.SkipLast(1));
+    MethodSignature Signature => SignatureOf(VisibleParameters);
+    MethodSignature SignatureOf(IEnumerable<MlirExportParameter> parameters) => new(Method.Method, Method.GenericParameters.Length,
+        string.Join(",", parameters.Select(p => MlirClrType.StackType(p.Type) switch
+        {
+            "i32" => "f64", "memref<?xi32>" => "memref<?xf64>", _ => p.Type
+        })));
 
     // TypeScript replaces the whole overload set when a subclass declares
     // one method with the same name. Retain the other base signatures.
@@ -204,7 +223,14 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
     string Declaration(MlirClrType[] types)
     {
         string generics = Method.GenericParameters.Length == 0 ? "" : "<" + string.Join(", ", Method.GenericParameters) + ">";
-        string parameters = string.Join(", ", VisibleParameters.Select(p => $"{p.Name}: {TypeName(p.Type, types)}"));
+        string parameters = string.Join(", ", VisibleParameters.Select(Parameter));
+        string Parameter(MlirExportParameter parameter)
+        {
+            if (RestElement == null || parameter != Method.Parameters[^1])
+                return $"{parameter.Name}: {TypeName(parameter.Type, types)}";
+            string element = TypeName(RestElement, types);
+            return RequireRestArgument ? $"...{parameter.Name}: [{element}, ...{element}[]]" : $"...{parameter.Name}: {element}[]";
+        }
         string result = ": " + TypeName(Method.Result, types);
         string name = Member is ClrMember.Getter or ClrMember.Setter ? Method.Method[4..] : Method.Method;
         return Member switch
@@ -386,8 +412,19 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                 string result = ReadType(ref signature, arity);
                 if (result == null) continue;
                 List<MlirExportParameter> parameters = [];
+                string rest = null;
                 for (int i = 0; i < count; i++)
                 {
+                    if (i == count - 1 && !indexer && member is ClrMember.Method or ClrMember.Static or ClrMember.Constructor &&
+                        IsVector(signature) &&
+                        HasParamArray(method, count))
+                    {
+                        signature.ReadSignatureTypeCode();
+                        rest = ReadType(ref signature, arity);
+                        if (rest is not ("i32" or "f64" or "i1" or "!tsnet.string")) break;
+                        parameters.Add(new("args", $"memref<?x{rest}>"));
+                        continue;
+                    }
                     string input = ReadType(ref signature, arity);
                     if (input is null or "void") break;
                     parameters.Add(new("arg" + i, input));
@@ -395,7 +432,8 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                 if (parameters.Count != count || signature.RemainingBytes != 0) continue;
                 DotnetReference full = new(identity, new(space, owner, name, parameters.ToArray(), result,
                     Enumerable.Range(0, arity).Select(i => "T" + i).ToArray()), member,
-                    member == ClrMember.Static ? null : classType, !instance && member != ClrMember.Static, Indexer: indexer);
+                    member == ClrMember.Static ? null : classType, !instance && member != ClrMember.Static, Indexer: indexer)
+                    { RestElement = rest };
                 yield return full;
                 if (count == 0 || indexer || member is ClrMember.Getter or ClrMember.Setter) continue;
                 // Short overloads allow omission without permitting explicit undefined.
@@ -413,6 +451,35 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                     yield return full with { Defaults = defaults };
                 }
             }
+        }
+
+        static bool IsVector(BlobReader signature) => signature.ReadSignatureTypeCode() == SignatureTypeCode.SZArray;
+
+        bool HasParamArray(MethodDefinition method, int count)
+        {
+            foreach (ParameterHandle id in method.GetParameters())
+            {
+                Parameter parameter = reader.GetParameter(id);
+                if (parameter.SequenceNumber != count) continue;
+                foreach (CustomAttributeHandle attr in parameter.GetCustomAttributes())
+                {
+                    EntityHandle ctor = reader.GetCustomAttribute(attr).Constructor;
+                    if (ctor.Kind == HandleKind.MethodDefinition)
+                    {
+                        TypeDefinition local = reader.GetTypeDefinition(reader.GetMethodDefinition((MethodDefinitionHandle)ctor).GetDeclaringType());
+                        if (reader.StringComparer.Equals(local.Namespace, "System") &&
+                            reader.StringComparer.Equals(local.Name, "ParamArrayAttribute")) return true;
+                        continue;
+                    }
+                    if (ctor.Kind != HandleKind.MemberReference) continue;
+                    EntityHandle parent = reader.GetMemberReference((MemberReferenceHandle)ctor).Parent;
+                    if (parent.Kind != HandleKind.TypeReference) continue;
+                    TypeReference type = reader.GetTypeReference((TypeReferenceHandle)parent);
+                    if (reader.StringComparer.Equals(type.Namespace, "System") &&
+                        reader.StringComparer.Equals(type.Name, "ParamArrayAttribute")) return true;
+                }
+            }
+            return false;
         }
 
         object ReadConstant(ConstantHandle handle, string type)

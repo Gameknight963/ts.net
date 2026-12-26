@@ -90,6 +90,10 @@ internal static partial class MlirAssemblyEmitter
     static Storage ClrStorage(string type) => type switch
     {
         "i32" => new(Kind.Int32), "f64" => new(Kind.Double), "i1" => new(Kind.Boolean),
+        "memref<?xi32>" => new(Kind.Array, Element: Kind.Int32),
+        "memref<?xf64>" => new(Kind.Array, Element: Kind.Double),
+        "memref<?xi1>" => new(Kind.Array, Element: Kind.Boolean),
+        "memref<?x!tsnet.string>" => new(Kind.Array, Element: Kind.String),
         _ when MlirClrType.EnumIndex(type, out int e) => new(Kind.ImportedEnum, Parameter: e),
         _ when MlirClrType.ImportIndex(type) is > 0 and int r =>
             new(Kind.ImportedClass, Parameter: r),

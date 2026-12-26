@@ -124,7 +124,8 @@ internal sealed partial class MlirFrontend
         {
             MlirClrCall call = owner.clrBindings[symbol].ClrCall;
             int reference = C.DotnetCalls[callId].Reference;
-            object[] defaults = reference == 0 ? null : C.DotnetReferences[reference - 1].Defaults;
+            DotnetReference import = reference == 0 ? null : C.DotnetReferences[reference - 1];
+            object[] defaults = import?.Defaults;
             Value[] inputs = new Value[call.Definition.Parameters.Length + (call.HasReceiver ? 1 : 0)];
             int supplied = inputs.Length - (defaults?.Length ?? 0);
             int id = node.children;
@@ -132,6 +133,24 @@ internal sealed partial class MlirFrontend
             Value assigned = default;
             foreach (string type in call.Inputs())
             {
+                if (i == inputs.Length - 1 && import?.RestElement is string element)
+                {
+                    List<Value> values = [];
+                    for (; id != 0; id = N(id).next)
+                    {
+                        if (N(id).kind == NodeKind.Spread) throw Error(node, "Spreading into a CLR params array is unsupported");
+                        values.Add(ClrArgument(Expression(id), element, node));
+                    }
+                    Value count = Instruction($"arith.constant {values.Count} : index", "index");
+                    Value array = Instruction($"memref.alloc({count.Name}) : {type}", type);
+                    for (int j = 0; j < values.Count; j++)
+                    {
+                        Value index = Instruction($"arith.constant {j} : index", "index");
+                        Line($"memref.store {values[j].Name}, {array.Name}[{index.Name}] : {type}");
+                    }
+                    inputs[i] = array;
+                    break;
+                }
                 if (i >= supplied)
                 {
                     inputs[i] = ClrArgument(ClrConstant(defaults[i - supplied]), type, node);

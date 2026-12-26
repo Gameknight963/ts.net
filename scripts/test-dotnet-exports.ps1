@@ -64,7 +64,8 @@ try {
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/Instances.dll") -join "`n"
         $expectedInstances = @('9','true','20','3','8','3','false','0','14','14','10','15','16','23','23','3',
             '12','12','13','20','-2147483648','true','true','1.25','-8','10.5','14','-14','hello!','10','14',
-            '4','1','1','5','10','6','14','12','zero','true','3','-1','2') -join "`n"
+            '4','1','1','5','10','6','14','12','zero','true','3','-1','2',
+            'a/b/c','123','4','true','2.5','one','many','string','number') -join "`n"
         if ($LASTEXITCODE -or $actual -cne $expectedInstances) {
             throw "Incorrect instance calls in ${mode}: $actual"
         }
@@ -106,6 +107,8 @@ try {
     }
 
     $invalid = @{
+        'import { Batch } from "dotnet:Example"; Batch.Kind();' = 'TS2555'
+        'import { Batch } from "dotnet:Example"; Batch.First(1);' = 'TS2345'
         'import { Small } from "dotnet:Example"; console.log(Small.Zero);' = 'TS2305'
         'import { Settings } from "dotnet:Example"; Settings.Ambiguous(1);' = 'TS2339'
         'import { ReadOnlyTable } from "dotnet:Example"; new ReadOnlyTable()[0] = "bad";' = 'TS2542'

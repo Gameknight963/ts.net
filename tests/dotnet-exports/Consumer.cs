@@ -34,6 +34,22 @@ namespace Contracts
 
 namespace Example
 {
+    public sealed class Batch(params string[] names)
+    {
+        public string Names => string.Join("/", names);
+        public int Score(int start, params int[] values)
+        {
+            foreach (int value in values) start = start * 10 + value;
+            return start;
+        }
+        public static bool First(params bool[] values) => values[0];
+        public static double Last(params double[] values) => values[^1];
+        public static string Select(params string[] values) => "many";
+        public static string Select(string value) => "one";
+        public static string Kind(params int[] numbers) => "number";
+        public static string Kind(params string[] names) => "string";
+    }
+
     [Flags]
     public enum Access { None = 0, Read = 1, Write = 2, All = -1 }
     public enum Small : byte { Zero }

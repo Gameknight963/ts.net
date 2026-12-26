@@ -53,7 +53,7 @@ not count as CLR interop.
 | Literal constants | Partial | Open | Inline public Int32, Int32-backed enum, Double, Boolean and non-null String constants from metadata. Cover null and other numeric types. |
 | Indexers | Partial | Open | Use brackets for numeric Item indexers, including assignments and increments. Use accessor methods for string keys, named indexers and multiple arguments. Cover ambiguous numeric overloads. |
 | Overload resolution | Partial | Open | TypeScript selects distinguishable signatures. Int32 and Double both check as number, so ambiguous pairs are omitted. |
-| Parameter conventions | Partial | Partial | Imported calls can omit trailing Int32, Double, Boolean and String defaults without custom attributes. Cover null defaults, caller information, named arguments, params arrays and exported defaults. |
+| Parameter conventions | Partial | Partial | Imported calls support trailing defaults without custom attributes and expanded params arrays of Int32, Double, Boolean and String. Cover null defaults, caller information, named arguments, spread and exported defaults. |
 | Delegates and events | Open | Open | Method groups, callbacks, captured receivers, delegate identity, subscription and removal |
 | Operators and conversions | Open | Open | User-defined operators, checked arithmetic and explicit and implicit conversions |
 | Extension methods | Open | Open | Bind receiver syntax, resolve scope and emit extension metadata. |
