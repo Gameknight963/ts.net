@@ -176,7 +176,7 @@ internal static partial class MlirAssemblyEmitter
             if (op.Results.Length != 1) continue;
             var result = op.Results[0];
             if (op.Name == "tsnet.local" && Type(result.Type) is
-                { Kind: Kind.Array, Length: 1, Element: Kind.Double or Kind.Boolean or Kind.String or Kind.RecordListResult })
+                { Kind: Kind.Array, Length: 1, Element: Kind.Double or Kind.Boolean or Kind.Int32 or Kind.String or Kind.RecordListResult })
                 slots.Add(result.Id);
             else if (op.Name == "arith.constant" && result.Type.Kind == "index" &&
                 op.Attributes is [{ NameHex: var name, Value: { Kind: "integer" } value }] &&
