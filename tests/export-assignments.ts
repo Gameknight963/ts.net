@@ -1,4 +1,6 @@
 import type Hidden = require("./export-assignment/unused");
+import "./export-assignment/type-only";
+import "./export-assignment/type-only-default";
 import expression = require("./export-assignment/expression");
 import secondExpression = require("./export-assignment/expression");
 import {value as namedValue} from "./export-assignment/literal";

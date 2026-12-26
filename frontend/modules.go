@@ -48,6 +48,7 @@ func (b *irBuilder) moduleFiles(s *session) []*ast.SourceFile {
 	visited := map[*ast.SourceFile]bool{}
 	b.moduleDependencies = map[*ast.SourceFile][]*ast.SourceFile{}
 	b.moduleAliases = map[*ast.SourceFile]map[string]*ast.SourceFile{}
+	b.typeOnlyAssignments = map[*ast.Node]bool{}
 	var visit func(*ast.SourceFile)
 	visit = func(file *ast.SourceFile) {
 		if visited[file] {
@@ -81,6 +82,10 @@ func (b *irBuilder) moduleFiles(s *session) []*ast.SourceFile {
 			b.file = file
 		}
 		for _, n := range file.Statements.Nodes {
+			if n.Kind == ast.KindExportAssignment && !s.program.Options().VerbatimModuleSyntax.IsTrue() &&
+				!b.c.GetEmitResolver().IsValueAliasDeclaration(n) {
+				b.typeOnlyAssignments[n] = true
+			}
 			if (n.Kind == ast.KindImportDeclaration || n.Kind == ast.KindExportDeclaration) && n.ModuleSpecifier() != nil && b.runtimeImport(n) {
 				dependency(n.ModuleSpecifier(), true)
 			}

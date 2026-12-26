@@ -113,6 +113,7 @@ type irBuilder struct {
 	directNamespaceCalls  map[*ast.Node]bool
 	moduleNamespaceOrder  []*ast.Symbol
 	moduleAssignments     map[*ast.SourceFile]int
+	typeOnlyAssignments   map[*ast.Node]bool
 	thisSymbol            int
 	thisScope             bool
 	newTargetUsed         bool
@@ -1996,7 +1997,7 @@ func exportIR(s *session) (result []byte, err error) {
 			if n.Kind == ast.KindFunctionDeclaration {
 				continue
 			}
-			if b.omittedClassMembers[n] {
+			if b.omittedClassMembers[n] || b.typeOnlyAssignments[n] {
 				continue
 			}
 			if effects, omitted := unusedDeclarations[n]; omitted {

@@ -10,7 +10,7 @@ func (b *irBuilder) prepareExportAssignments(files []*ast.SourceFile) {
 			continue
 		}
 		for _, statement := range file.Statements.Nodes {
-			if statement.Kind != ast.KindExportAssignment || !statement.AsExportAssignment().IsExportEquals {
+			if statement.Kind != ast.KindExportAssignment || !statement.AsExportAssignment().IsExportEquals || b.typeOnlyAssignments[statement] {
 				continue
 			}
 			export := file.AsNode().Symbol().Exports[ast.InternalSymbolNameExportEquals]
