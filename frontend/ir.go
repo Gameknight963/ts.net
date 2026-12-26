@@ -23,6 +23,7 @@ type irType struct{ kind, name, fields, element, numberElement, numberElementArr
 const irNullableStringFlag = 2
 const irOptionalStringFlag = 4
 const irTypedErrorFlag = 8
+const irRegExpTypeKind = 8
 
 const (
 	irNumberIndexMayBeUndefined = 1
@@ -610,7 +611,8 @@ func (b *irBuilder) callbackSignature(t *checker.Type) int {
 	result := b.c.GetReturnTypeOfSignature(signature)
 	voidResult := result.Flags()&checker.TypeFlagsVoid != 0
 	resultType := b.typ(result)
-	if !voidResult && (resultType == 0 || b.types[resultType-1].kind > 2) {
+	if !voidResult && (resultType == 0 ||
+		b.types[resultType-1].kind > 2 && b.types[resultType-1].kind != irRegExpTypeKind) {
 		return 0
 	}
 	keyParts := make([]string, 0, len(types)+2)

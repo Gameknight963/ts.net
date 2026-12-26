@@ -15,6 +15,7 @@ interface Visitor {
   onValue?: (value: number) => void;
   onAny: (value: any) => void;
   read: () => number;
+  createRegex: (source: string) => RegExp;
   generic: <T>(value: T) => T;
   overloaded: { (value: number): number; (value: string): string };
   rest: (...values: number[]) => number;
@@ -35,7 +36,7 @@ interface OtherVisitor { onValue?: (value: number) => void }
 			entry := b.fields[field-1]
 			fields[b.texts[entry.name-1]] = entry
 		}
-		for _, name := range []string{"onValue", "onAny", "read", "generic", "overloaded", "rest", "withThis"} {
+		for _, name := range []string{"onValue", "onAny", "read", "createRegex", "generic", "overloaded", "rest", "withThis"} {
 			if fields[name].mayBeCallable == 0 {
 				t.Errorf("%s lost callable type information", name)
 			}
@@ -43,7 +44,7 @@ interface OtherVisitor { onValue?: (value: number) => void }
 		if fields["value"].mayBeCallable != 0 {
 			t.Error("non-callable field marked callable")
 		}
-		for _, name := range []string{"onValue", "onAny", "read"} {
+		for _, name := range []string{"onValue", "onAny", "read", "createRegex"} {
 			if fields[name].callbackSignature == 0 {
 				t.Errorf("%s has no exported callback signature", name)
 			}
@@ -76,6 +77,11 @@ interface OtherVisitor { onValue?: (value: number) => void }
 		if readSignature.kind != 10 || readSignature.flags != 0 || readSignature.fields != 0 ||
 			b.types[readSignature.element-1].kind != 0 {
 			t.Errorf("unexpected read signature: %+v", readSignature)
+		}
+		regexSignature := b.types[fields["createRegex"].callbackSignature-1]
+		if regexSignature.kind != 10 || regexSignature.flags != 0 || regexSignature.fields == 0 ||
+			b.types[regexSignature.element-1].kind != irRegExpTypeKind {
+			t.Errorf("unexpected RegExp callback signature: %+v", regexSignature)
 		}
 		anySignature := b.types[fields["onAny"].callbackSignature-1]
 		if anySignature.kind != 10 || anySignature.flags&1 == 0 || anySignature.fields == 0 ||
