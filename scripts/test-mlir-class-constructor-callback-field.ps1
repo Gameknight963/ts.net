@@ -83,7 +83,60 @@ try {
     if ($LASTEXITCODE -ne 0 -or $sharedActual -cne $sharedExpected) {
         throw "Shared callback arity output differed from Node.`nExpected:`n$sharedExpected`nActual:`n$sharedActual"
     }
-    Write-Output 'Constructor callback fields: shorter inline callbacks match Node; unguarded calls and shared callback targets reject under --no-dynamic.'
+
+    $constructorSource = Join-Path $repoRoot 'tests/mlir-class-constructor-callback-parameter.ts'
+    $constructorExpected = @(& node --experimental-strip-types $constructorSource 2>&1 |
+        ForEach-Object { $_.ToString() }) -join "`n"
+    if ($LASTEXITCODE -ne 0) { throw 'Node failed to run the constructor callback parameter fixture.' }
+    $constructorStrictIr = Join-Path $tempRoot 'constructor-parameter.strict.mlir'
+    $constructorDefaultIr = Join-Path $tempRoot 'constructor-parameter.default.mlir'
+    $constructorStrict = Join-Path $tempRoot 'constructor-parameter.strict.dll'
+    $constructorDefault = Join-Path $tempRoot 'constructor-parameter.default.dll'
+    & dotnet $compiler --backend mlir --no-dynamic --emit-mlir $constructorStrictIr $constructorSource $constructorStrict
+    if ($LASTEXITCODE -ne 0) { throw 'The constructor callback parameter fixture failed with --no-dynamic.' }
+    & dotnet $compiler --backend mlir --emit-mlir $constructorDefaultIr $constructorSource $constructorDefault
+    if ($LASTEXITCODE -ne 0) { throw 'The constructor callback parameter fixture failed in default mode.' }
+    if ((Get-FileHash -LiteralPath $constructorStrictIr -Algorithm SHA256).Hash -ne
+        (Get-FileHash -LiteralPath $constructorDefaultIr -Algorithm SHA256).Hash) {
+        throw 'Default and --no-dynamic compilation emitted different MLIR for the constructor callback parameter.'
+    }
+    $constructorIr = [IO.File]::ReadAllText($constructorStrictIr)
+    if ($constructorIr -notmatch '!tsnet\.clr_delegate<\(!tsnet\.error, !tsnet\.number\) -> \(\)>' -or
+        $constructorIr -match 'call @__tsnet_(?:resolve_this|property_get|call_value|call_argument)\(') {
+        throw 'The constructor callback parameter was not emitted through a typed delegate field with the Error ABI.'
+    }
+    foreach ($assembly in @($constructorStrict, $constructorDefault)) {
+        $actual = @(& dotnet exec --runtimeconfig $runtimeConfig $assembly 2>&1 |
+            ForEach-Object { $_.ToString() }) -join "`n"
+        if ($LASTEXITCODE -ne 0 -or $actual -cne $constructorExpected) {
+            throw "Constructor callback parameter output differed from Node for $assembly.`nExpected:`n$constructorExpected`nActual:`n$actual"
+        }
+    }
+    $anyCallbackSource = Join-Path $repoRoot 'tests/mlir-class-error-callback-any.ts'
+    $anyCallbackExpected = @(& node --experimental-strip-types $anyCallbackSource 2>&1 |
+        ForEach-Object { $_.ToString() }) -join "`n"
+    if ($LASTEXITCODE -ne 0) { throw 'Node failed to run the broad error callback fixture.' }
+    $previousErrorActionPreference = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = 'Continue'
+        $anyCallbackDiagnostic = @(& dotnet $compiler --backend mlir --no-dynamic $anyCallbackSource `
+            (Join-Path $tempRoot 'any-callback-strict.dll') 2>&1 | ForEach-Object { $_.ToString() })
+        $anyCallbackStrictExitCode = $LASTEXITCODE
+    }
+    finally { $ErrorActionPreference = $previousErrorActionPreference }
+    if ($anyCallbackStrictExitCode -eq 0 -or
+        ($anyCallbackDiagnostic -join "`n") -notmatch 'Dynamic code is disabled') {
+        throw 'A broad any callback must retain the compatibility fallback for an Error | null delegate.'
+    }
+    $anyCallbackDefault = Join-Path $tempRoot 'any-callback-default.dll'
+    & dotnet $compiler --backend mlir $anyCallbackSource $anyCallbackDefault
+    if ($LASTEXITCODE -ne 0) { throw 'The broad error callback fixture failed in default mode.' }
+    $anyCallbackActual = @(& dotnet exec --runtimeconfig $runtimeConfig $anyCallbackDefault 2>&1 |
+        ForEach-Object { $_.ToString() }) -join "`n"
+    if ($LASTEXITCODE -ne 0 -or $anyCallbackActual -cne $anyCallbackExpected) {
+        throw "Broad error callback output differed from Node.`nExpected:`n$anyCallbackExpected`nActual:`n$anyCallbackActual"
+    }
+    Write-Output 'Constructor callback fields and parameters: typed delegates match Node; broad callbacks retain compatibility fallback.'
 }
 finally {
     $resolvedTemp = [IO.Path]::GetFullPath($tempRoot)

@@ -68,6 +68,7 @@ internal sealed partial class MlirPlainClasses
     int nextPayloadSlot;
     internal readonly Dictionary<int, int> ClassDeclarations = [];
     internal readonly Dictionary<int, FactoryArgument[]> ClassFactoryArguments = [];
+    internal readonly Dictionary<int, int> CallbackParameterSignatures = [];
     internal readonly Dictionary<int, Construction> Constructions = [];
     readonly HashSet<int> unclaimedClassFieldConstructions = [];
     readonly Dictionary<int, Dictionary<int, int>> publicInstanceMethods = [];
@@ -1092,14 +1093,6 @@ internal sealed partial class MlirPlainClasses
                         continue;
                     int declaredField = declaredInstanceType == 0 ? 0 : CompilerFunctions.field(declaredInstanceType, field.name, c);
                     int callbackSignature = declaredField == 0 ? 0 : get_field(declaredField, c).callbackSignature;
-                    bool callbackNeedsOwnedArray = false;
-                    if (callbackSignature != 0)
-                        for (int parameter = get_type(callbackSignature, c).fields; parameter != 0; parameter = get_field(parameter, c).next)
-                            if (get_field(parameter, c).arrayFamily == OwnedArrayFamily.Uint8)
-                            {
-                                callbackNeedsOwnedArray = true;
-                                break;
-                            }
                     if (declaredField != 0 && get_field(declaredField, c).optional)
                     {
                         var declaredFieldType = get_type(get_field(declaredField, c).type, c);
@@ -1140,8 +1133,7 @@ internal sealed partial class MlirPlainClasses
                             continue;
                         }
                     }
-                    if (callbackSignature != 0 && !beforeRegExp && (!ownedArrayLayoutsOnly || callbackNeedsOwnedArray) &&
-                        get_field(declaredField, c).optional == false)
+                    if (callbackSignature != 0 && get_field(declaredField, c).optional == false)
                     {
                         if (!IsFieldName(field.name) || !fields.TryAdd(field.name,
                             new(field.name, 0, "!tsnet.clr_delegate") { CallbackSignatureType = callbackSignature })) return;
@@ -1341,8 +1333,7 @@ internal sealed partial class MlirPlainClasses
                                     { kind: TypeKind.Array, element: not 0 } declaredArray &&
                                     ConstructorFieldWrites(name).ToArray() is [int arrayWrite] &&
                                     constructorStatements.Length != 0 &&
-                                    Parent(arrayWrite) == constructorStatements.FirstOrDefault(statement =>
-                                        !captures.ConstructorGuardStatements.Contains(statement)) &&
+                                    ConstructorOnlyHasSafeWritesBefore(arrayWrite, name) &&
                                     N(arrayWrite).right is int arrayLiteral and not 0 &&
                                     N(arrayLiteral) is { kind: NodeKind.Array, left: 0, right: 0,
                                         third: 0, fourth: 0, children: 0, constant: false } &&
@@ -1397,7 +1388,6 @@ internal sealed partial class MlirPlainClasses
                     !callbackFields.Values.Any(callback => callback.Argument == parameter.Position))) return;
                 if (routing is {} route && (!recordParameters.Contains(route.OptionsParameter) ||
                     !callbackFields.Values.Any(callback => callback.Parameter == route.CallbackParameter))) return;
-
                 bool FindCopy(int statement)
                 {
                     var expression = N(statement);
@@ -1420,12 +1410,14 @@ internal sealed partial class MlirPlainClasses
                     var staticTarget = StaticMethodValueTarget(copiedRead);
                     int staticSignature = CompilerFunctions.field(declaredInstanceType, left.name, c) is var staticMember &&
                         staticMember != 0 ? get_field(staticMember, c).callbackSignature : 0;
+                    bool staticFieldLayoutMatches = staticSignature != 0 &&
+                        (uninitializedFields.Contains(left.name) || fields[left.name].CallbackSignatureType == staticSignature);
                     if (staticTarget.symbol != 0 && staticSignature != 0 &&
                         StaticDelegateSignature(staticTarget, staticSignature) &&
                         staticMethodValues.TryAdd(copiedRead, (nominalSymbol, staticTarget)) &&
                         staticCallbackFields.TryAdd(left.name, (copiedRead, staticTarget, staticSignature)) &&
                         callbackFields.TryAdd(left.name, (-1, expression.left, 0, false)) &&
-                        uninitializedFields.Contains(left.name) &&
+                        staticFieldLayoutMatches &&
                         N(left.left) is { kind: NodeKind.ResolveThis, constant: false, left: not 0 } methodValueReceiver &&
                         IsName(methodValueReceiver.left, thisSymbol))
                     {
@@ -1446,7 +1438,7 @@ internal sealed partial class MlirPlainClasses
                         CompilerFunctions.field(declaredInstanceType, left.name, c) is var declaredField && declaredField != 0 &&
                         get_field(declaredField, c).callbackSignature is var signature &&
                         StaticDelegateSignature(staticValue.Method, signature) &&
-                        uninitializedFields.Contains(left.name) &&
+                        (uninitializedFields.Contains(left.name) || fields[left.name].CallbackSignatureType == signature) &&
                         staticCallbackFields.TryAdd(left.name, (copiedRead, staticValue.Method, signature)) &&
                         callbackFields.TryAdd(left.name, (-1, expression.left, 0, false)))
                     {
@@ -1484,6 +1476,34 @@ internal sealed partial class MlirPlainClasses
                             !IsName(receiver.left, thisSymbol)) continue;
                         yield return expression.left;
                     }
+                }
+
+                bool ConstructorOnlyHasSafeWritesBefore(int write, int fieldName)
+                {
+                    int position = Array.IndexOf(constructorStatements, Parent(write));
+                    if (position < 0) return false;
+                    return constructorStatements.Take(position).All(statement =>
+                    {
+                        if (captures.ConstructorGuardStatements.Contains(statement)) return true;
+                        Node expression = N(statement);
+                        if (expression.kind != NodeKind.Expression || expression.left == 0) return false;
+                        Node assignment = N(expression.left);
+                        if (!MlirCapturePlan.PlainAssignment(assignment, c) || !HasOp(assignment, "=") ||
+                            assignment.left == 0 || assignment.right == 0 ||
+                            N(assignment.left) is not { kind: NodeKind.Property, left: not 0,
+                                right: 0, third: 0, fourth: 0, children: 0 } target ||
+                            target.name == fieldName || !fields.ContainsKey(target.name) ||
+                            N(target.left) is not { kind: NodeKind.ResolveThis, constant: false } receiver ||
+                            !IsName(receiver.left, thisSymbol)) return false;
+                        if (copies.Any(copy => copy.Store == expression.left)) return true;
+                        Node value = N(assignment.right);
+                        if (value is { kind: NodeKind.Array, left: 0, right: 0, third: 0,
+                            fourth: 0, children: 0 }) return true;
+                        if (value.type == 0) return false;
+                        TypeKind literalKind = get_type(value.type, c).kind;
+                        return literalKind is (TypeKind.Number or TypeKind.Boolean or TypeKind.String) &&
+                            scalar_class_literal(assignment.right, literalKind, c);
+                    });
                 }
 
                 bool DefinedConstructorScalar(int name, string storage)
@@ -2050,7 +2070,7 @@ internal sealed partial class MlirPlainClasses
                         continue;
                     }
                     Node signature = default;
-                    (TypeKind Kind, OwnedArrayFamily Family)[] parameterKinds = null;
+                    (int Type, OwnedArrayFamily Family)[] parameterKinds = null;
                     TypeKind? resultKind = null;
                     int declaredCallbackSignature = fields[field].CallbackSignatureType;
                     var fieldTargets = new List<Node>();
@@ -2075,7 +2095,7 @@ internal sealed partial class MlirPlainClasses
                         if (declaredCallbackSignature != 0)
                         {
                             if (!ClassCallbackTarget(actual, declaredCallbackSignature, out target,
-                                out var ignoredParameterTypes, out var arrayParameterSymbols)) return;
+                                out int[] ignoredParameterTypes, out int[] arrayParameterSymbols)) return;
                             typedCallbackArrayParameters.UnionWith(arrayParameterSymbols);
                             if (ignoredParameterTypes.Length != 0 &&
                                 (!ignoredCallbackParameterTypes.TryAdd(target.symbol, ignoredParameterTypes) &&
@@ -2091,15 +2111,19 @@ internal sealed partial class MlirPlainClasses
                         if (output is TypeKind.Void or TypeKind.Any)
                         {
                             valueReturningFunctions ??= ValueReturningFunctions(c, captures);
-                            if (valueReturningFunctions.Contains(get_symbol(target.symbol, c).function)) return;
+                            bool declaredVoidCallback = declaredCallbackSignature != 0 &&
+                                (get_type(declaredCallbackSignature, c).flags & 1) != 0;
+                            if (valueReturningFunctions.Contains(get_symbol(target.symbol, c).function) &&
+                                !declaredVoidCallback) return;
                             output = TypeKind.Void;
                         }
                         else if (!ScalarCallbackKind(target)) return;
-                        var parameters = List(target.children).ToArray();
+                        int[] parameters = List(target.children).ToArray();
                         if (parameters.Length > 16 ||
                             parameters.Any(id => N(id).constant || !OrdinaryForwardingParameter(N(id)) ||
-                                !c.ArrayParameterHints.ContainsKey(id) && !ScalarCallbackKind(N(id)))) return;
-                        var kinds = parameters.Select(id => (get_type(N(id).type, c).kind, c.ArrayParameterHints.GetValueOrDefault(id))).ToArray();
+                                !SupportedCallbackParameter(id))) return;
+                        (int Type, OwnedArrayFamily Family)[] kinds = parameters.Select(id =>
+                            (N(id).type, c.ArrayParameterHints.GetValueOrDefault(id))).ToArray();
                         if (signature.symbol == 0)
                         {
                             signature = target;
@@ -2112,7 +2136,15 @@ internal sealed partial class MlirPlainClasses
                         if (output == TypeKind.Void) voidCallbackTargets.Add(target.symbol);
                         fieldTargets.Add(target);
                     }
-                    if (signature.symbol == 0) return;
+                    if (signature.symbol == 0)
+                    {
+                        // An optional callback may be absent at every construction
+                        // site. Its declared signature is enough to type the nullable
+                        // delegate field; any invocation still needs a presence proof.
+                        if (declaredCallbackSignature == 0 || !callback.Optional ||
+                            !hasOmittedArgument && missing.Count == 0) return;
+                        continue;
+                    }
                     if (!hasOmittedArgument && missing.Count == 0) presentCallbackFields.Add(field);
                     foreach (int absent in missing)
                         if (!missingCallbackValues.TryAdd(absent, signature)) return;
@@ -2694,12 +2726,16 @@ internal sealed partial class MlirPlainClasses
                         return writes.TryAdd(writeId, field);
                     if (IsCallbackPresenceUse(propertyId, write))
                         return reads.TryAdd(propertyId, field);
-                    var signature = field.CallbackSignature;
+                    Node signature = field.CallbackSignature;
+                    int[] callArguments = List(write.children).ToArray();
+                    int[] signatureParameters = List(signature.children).ToArray();
                     bool valid = property is { third: 0, children: 0 } &&
                         write is { kind: NodeKind.Call, right: 0, third: 0, fourth: 0 } &&
                         write.left == propertyId && incoming[writeId] <= 1 &&
-                        List(write.children).Count() == List(signature.children).Count() &&
-                        List(write.children).All(arg => N(arg).kind != NodeKind.Spread) &&
+                        callArguments.Length == signatureParameters.Length &&
+                        callArguments.All(argument => N(argument).kind != NodeKind.Spread) &&
+                        Enumerable.Range(0, callArguments.Length).All(index => CallbackArgumentMatches(
+                            N(callArguments[index]), N(signatureParameters[index]).type, c)) &&
                         (!voidCallbackTargets.Contains(signature.symbol) ||
                             IsDiscardedExpression(writeId, c, captures, incoming)) &&
                         !captures.TypedCallbackCalls.ContainsKey(writeId) &&
@@ -2718,6 +2754,9 @@ internal sealed partial class MlirPlainClasses
                     {
                         if (incoming[writeId] > 1 || property.third != 0 || property.children != 0 ||
                             write.right == 0 || !HasOp(write, "=")) return false;
+                        if (callbackFields.TryGetValue(field.Name, out (int Argument, int Store, int Parameter, bool Optional) constructorCallback) &&
+                            constructorCallback.Store == writeId)
+                            return writes.TryAdd(writeId, field);
                         if (!ClassCallbackTarget(write.right, field.CallbackSignatureType, out var target,
                             out var ignoredParameterTypes, out var arrayParameterSymbols))
                             throw new MlirTypedRejectionException("Dynamic code is disabled. A class callback assignment needs a compatible static delegate.");
@@ -3000,7 +3039,6 @@ internal sealed partial class MlirPlainClasses
                     return position < parameters.Length &&
                         LinkedClassParameters.GetValueOrDefault(N(parameters[position]).symbol) == nominalSymbol;
                 }
-
                 void MarkNullableReceiver()
                 {
                     if (N(source).kind != NodeKind.Index) return;
@@ -4401,6 +4439,9 @@ internal sealed partial class MlirPlainClasses
             ArrayReplacementReads.UnionWith(arrayReplacementReads);
             ArrayLengthParameters.UnionWith(arrayLengthParameters);
             foreach (var (parameter, signature) in callbackParameters) captures.TypedCallbackBindings.Add(parameter, signature);
+            foreach ((int fieldName, (int Argument, int Store, int Parameter, bool Optional) callback) in callbackFields)
+                if (callback.Parameter != 0 && fields[fieldName].CallbackSignatureType != 0)
+                    CallbackParameterSignatures.TryAdd(callback.Parameter, fields[fieldName].CallbackSignatureType);
             foreach (var (value, signature) in missingCallbackValues)
                 captures.ProjectedCallbackOptionValues.Add(value, (signature, default));
             captures.Captured.ExceptWith(instanceSymbols);
@@ -4457,6 +4498,13 @@ internal sealed partial class MlirPlainClasses
 
         bool ScalarCallbackKind(Node node) => node.type != 0 &&
             get_type(node.type, c).kind is TypeKind.Number or TypeKind.Boolean or TypeKind.String;
+
+        bool TypedErrorCallbackKind(Node node) => node.type != 0 &&
+            get_type(node.type, c) is { kind: TypeKind.Any, flags: var flags } &&
+            (flags & TypeFlags.TypedError) != 0;
+
+        bool SupportedCallbackParameter(int id) => ScalarCallbackKind(N(id)) || TypedErrorCallbackKind(N(id)) ||
+            c.ArrayParameterHints.ContainsKey(id);
 
         bool RecordParameter(int symbol) => names[symbol].Any(read =>
         {

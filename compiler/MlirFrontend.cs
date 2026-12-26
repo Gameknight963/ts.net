@@ -599,6 +599,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             return arrayResult;
         if (captures.ProjectedCallbackBindings.Contains(node.symbol)) return "i1";
         if (captures.TypedCallbackBindings.TryGetValue(node.symbol, out var callback)) return CallbackType(callback);
+        if (captures.PlainClasses.CallbackParameterSignatures.TryGetValue(node.symbol, out int callbackSignature))
+            return CallbackType(callbackSignature);
         if (captures.FixedViewArrayBindings.TryGetValue(node.symbol, out var viewArray)) return viewArray.Storage;
         if (captures.RawStringArrayBindings.Contains(node.symbol)) return MlirCapturePlan.RawStringArrayStorage;
         if (captures.StringOrByteViewLocals.Contains(node.symbol)) return StringOrByteViewStorage;

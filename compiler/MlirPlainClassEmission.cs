@@ -386,6 +386,16 @@ internal sealed partial class MlirFrontend
                         plan.Fields.Any(field => field.Name == assignment.Field && field.Storage == "!tsnet.optional_string"));
                 arguments.Add(optionalString ? StringOperand(argument) : Expression(argument));
             }
+            if (plan.Body != 0)
+            {
+                if (callbackFirstOptions != 0)
+                {
+                    arguments.Add(PlainClassArgument(callbackFirstOptions, parameters[0]));
+                    arguments.Add(firstCallback);
+                }
+                while (arguments.Count < parameters.Length)
+                    arguments.Add(PlainClassArgument(0, parameters[arguments.Count]));
+            }
             string type = owner.PlainClassType(plan.Fields);
             var instance = Instruction($"\"tsnet.clr_record_new\"() : () -> {type}", type);
             foreach (var field in plan.Fields)
@@ -412,17 +422,11 @@ internal sealed partial class MlirFrontend
                     arguments[assignment.Argument], node);
             if (plan.Body != 0)
             {
-                if (callbackFirstOptions != 0)
-                {
-                    arguments.Add(PlainClassArgument(callbackFirstOptions, parameters[0]));
-                    arguments.Add(firstCallback);
-                }
                 var inputs = new Value[parameters.Length + 1];
                 inputs[0] = instance;
                 for (int i = 0; i < parameters.Length; i++)
                 {
-                    var argument = i < arguments.Count ? arguments[i] : PlainClassArgument(0, parameters[i]);
-                    inputs[i + 1] = DirectArgument(argument, parameters[i], node);
+                    inputs[i + 1] = DirectArgument(arguments[i], parameters[i], node);
                 }
                 Effect(owner.FunctionName(constructor), inputs);
             }
