@@ -76,6 +76,29 @@ internal sealed partial class MlirFrontend
             _ => throw Error(node, "Unsupported CLR conversion to " + type)
         };
 
+        Value UpdateClrMember(Node node, string setter)
+        {
+            if (!owner.clrTargets.TryGetValue(node.left, out string getter))
+                throw Error(node, "Updating a CLR member requires a getter");
+            MlirClrCall read = owner.clrBindings[getter].ClrCall;
+            MlirClrCall write = owner.clrBindings[setter].ClrCall;
+            Value receiver = ClrArgument(Expression(N(node.left).children), read.Owner, node);
+            Value previous = Call(getter, read.Result, receiver);
+            if (read.Result == "i32") previous = ExplicitInteger(previous);
+            string op = owner.Op(node);
+            if (op is "&&=" or "||=" or "??=")
+                return LogicalAssignment(op, previous, () => StoreMember(Expression(node.right)), node);
+            Value next = StoreMember(UpdatedValue(node, op, previous));
+            return node.kind == NodeKind.Update && !node.constant ? previous : next;
+
+            Value StoreMember(Value value)
+            {
+                Value input = ClrArgument(value, write.Definition.Parameters[0].Type, node);
+                Effect(setter, receiver, input);
+                return input.Type == "i32" ? ExplicitInteger(input) : value;
+            }
+        }
+
         Value ClrCall(Node node, string symbol)
         {
             MlirClrCall call = owner.clrBindings[symbol].ClrCall;

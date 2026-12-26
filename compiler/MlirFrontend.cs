@@ -3863,6 +3863,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         : Expression(arm);
                 case NodeKind.Assign: case NodeKind.Update:
                 {
+                    if (owner.clrTargets.TryGetValue(id, out string setter)) return UpdateClrMember(n, setter);
                     if (owner.captures.PlainClasses.SingletonListWrites.Contains(id))
                     {
                         var list = Expression(n.right);
@@ -3912,14 +3913,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         return n.constant ? updated : oldNumber;
                     }
                     if (n.kind == NodeKind.Update && previous.Type == "f64") previous = NumericValue(previous, n);
-                    string arithmetic = op switch
-                    {
-                        "++" or "+=" => "+", "--" or "-=" => "-", "*=" => "*", "/=" => "/", "%=" => "%", "**=" => "**",
-                        "&=" => "&", "|=" => "|", "^=" => "^", "<<=" => "<<", ">>=" => ">>", ">>>=" => ">>>", _ => throw Error(n, "Unsupported assignment " + op)
-                    };
-                    var rhs = n.kind == NodeKind.Update ? Constant(1) :
-                        ArithmeticOperand(n.right, arithmetic);
-                    var next = Arithmetic(arithmetic, previous, rhs, n); var storedNext = Store(target.symbol, next);
+                    Value next = UpdatedValue(n, op, previous);
+                    Value storedNext = Store(target.symbol, next);
                     if (storedNext.ExplicitInt) next = storedNext;
                     if (next.Addition != null && storedNext.Type == "!tsnet.string") next = storedNext;
                     return n.kind == NodeKind.Update && !n.constant ? previous : next;
@@ -4336,6 +4331,16 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     return PropertyRead(PropertyReference(n), n);
                 default: throw Error(n, "Unsupported expression " + n.kind);
             }
+        }
+        Value UpdatedValue(Node node, string op, Value previous)
+        {
+            string arithmetic = op switch
+            {
+                "++" or "+=" => "+", "--" or "-=" => "-", "*=" => "*", "/=" => "/", "%=" => "%", "**=" => "**",
+                "&=" => "&", "|=" => "|", "^=" => "^", "<<=" => "<<", ">>=" => ">>", ">>>=" => ">>>", _ => throw Error(node, "Unsupported assignment " + op)
+            };
+            Value rhs = node.kind == NodeKind.Update ? Constant(1) : ArithmeticOperand(node.right, arithmetic);
+            return Arithmetic(arithmetic, previous, rhs, node);
         }
         Value EmitDirectCall(Node n, Node callee, bool discardResult = false, Value? closure = null)
         {

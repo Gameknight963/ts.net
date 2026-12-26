@@ -22,3 +22,7 @@ console.log(counter.Start);
 alias.Reset();
 console.log(counter.Changed);
 console.log(new Counter().Value);
+console.log(counter.Add(2).Value += counter.Calls);
+console.log(alias.Value++);
+console.log(++alias.Calls);
+console.log(counter.Value);

@@ -141,7 +141,7 @@ func (b *irBuilder) lowerDotnetCall(n *ast.Node) int {
 	return b.emitDotnetCall(n, call, receiver, args)
 }
 
-func (b *irBuilder) dotnetProperty(n, property, value *ast.Node) int {
+func (b *irBuilder) dotnetAccessor(property *ast.Node, kind ast.Kind) int {
 	symbol := b.c.GetSymbolAtLocation(property.Name())
 	if symbol == nil {
 		return 0
@@ -151,17 +151,26 @@ func (b *irBuilder) dotnetProperty(n, property, value *ast.Node) int {
 		if method == 0 {
 			continue
 		}
-		if decl.Kind == ast.KindGetAccessor && value == nil {
-			return b.emitDotnetCall(n, dotnetCall{method: method}, property.Expression(), nil)
-		}
-		if decl.Kind == ast.KindSetAccessor && value != nil {
-			return b.emitDotnetCall(n, dotnetCall{method: method}, property.Expression(), []*ast.Node{value})
+		if decl.Kind == kind {
+			return method
 		}
 		if decl.Kind == ast.KindMethodDeclaration {
 			panic("imported .NET methods must be called directly")
 		}
 	}
 	return 0
+}
+
+// The assignment owns the setter. Its left operand supplies the getter and
+// receiver, which the emitter must evaluate only once.
+func (b *irBuilder) lowerUpdateTarget(id int, target *ast.Node) int {
+	target = ast.SkipOuterExpressions(target, ast.OEKParentheses|ast.OEKAssertions)
+	if len(b.dotnetClasses) != 0 && target.Kind == ast.KindPropertyAccessExpression {
+		if setter := b.dotnetAccessor(target, ast.KindSetAccessor); setter != 0 {
+			b.dotnetCalls = append(b.dotnetCalls, dotnetCall{node: id, method: setter})
+		}
+	}
+	return b.lower(target)
 }
 
 func (b *irBuilder) emitDotnetCall(n *ast.Node, call dotnetCall, receiver *ast.Node, args []*ast.Node) int {

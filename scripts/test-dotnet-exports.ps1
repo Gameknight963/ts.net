@@ -60,7 +60,7 @@ try {
         dotnet $compiler @options -r "$output/Consumer.dll" --emit-mlir "$output/Instances.mlir" "$source/instances.ts" "$output/Instances.dll"
         if ($LASTEXITCODE) { throw "Instance compilation failed: $mode" }
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/Instances.dll") -join "`n"
-        if ($LASTEXITCODE -or $actual -cne "9`ntrue`n20`n3`n8`n3`nfalse`n0") {
+        if ($LASTEXITCODE -or $actual -cne "9`ntrue`n20`n3`n8`n3`nfalse`n0`n14`n14`n10`n15") {
             throw "Incorrect instance calls in ${mode}: $actual"
         }
     }

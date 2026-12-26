@@ -1247,8 +1247,8 @@ func (b *irBuilder) lower(n *ast.Node) int {
 		}
 	case ast.KindPropertyAccessExpression:
 		if len(b.dotnetClasses) != 0 {
-			if id := b.dotnetProperty(n, n, nil); id != 0 {
-				return id
+			if getter := b.dotnetAccessor(n, ast.KindGetAccessor); getter != 0 {
+				return b.emitDotnetCall(n, dotnetCall{method: getter}, n.Expression(), nil)
 			}
 		}
 		symbol := b.moduleObjectReads[n]
@@ -1379,9 +1379,10 @@ func (b *irBuilder) lower(n *ast.Node) int {
 	case ast.KindBinaryExpression:
 		expr := n.AsBinaryExpression()
 		if expr.OperatorToken.Kind == ast.KindEqualsToken {
-			if len(b.dotnetClasses) != 0 && expr.Left.Kind == ast.KindPropertyAccessExpression {
-				if id := b.dotnetProperty(n, expr.Left, expr.Right); id != 0 {
-					return id
+			left := ast.SkipOuterExpressions(expr.Left, ast.OEKParentheses|ast.OEKAssertions)
+			if len(b.dotnetClasses) != 0 && left.Kind == ast.KindPropertyAccessExpression {
+				if setter := b.dotnetAccessor(left, ast.KindSetAccessor); setter != 0 {
+					return b.emitDotnetCall(n, dotnetCall{method: setter}, left.Expression(), []*ast.Node{expr.Right})
 				}
 			}
 			pattern := assignmentPatternNode(expr.Left)
@@ -1436,11 +1437,11 @@ func (b *irBuilder) lower(n *ast.Node) int {
 		}
 		id = b.node(kind, n, op)
 		row = b.nodes[id-1]
-		left := expr.Left
 		if kind == 10 {
-			left = ast.SkipOuterExpressions(left, ast.OEKParentheses|ast.OEKAssertions)
+			row.left = b.lowerUpdateTarget(id, expr.Left)
+		} else {
+			row.left = b.lower(expr.Left)
 		}
-		row.left = b.lower(left)
 		row.right = b.lower(expr.Right)
 	case ast.KindPrefixUnaryExpression:
 		expr := n.AsPrefixUnaryExpression()
@@ -1454,7 +1455,7 @@ func (b *irBuilder) lower(n *ast.Node) int {
 			}
 			id = b.node(11, n, op)
 			row = b.nodes[id-1]
-			row.left = b.lower(ast.SkipOuterExpressions(expr.Operand, ast.OEKParentheses|ast.OEKAssertions))
+			row.left = b.lowerUpdateTarget(id, expr.Operand)
 			row.constant = 1
 			break
 		}
@@ -1468,7 +1469,7 @@ func (b *irBuilder) lower(n *ast.Node) int {
 		}
 		id = b.node(11, n, operators[expr.Operator])
 		row = b.nodes[id-1]
-		row.left = b.lower(ast.SkipOuterExpressions(expr.Operand, ast.OEKParentheses|ast.OEKAssertions))
+		row.left = b.lowerUpdateTarget(id, expr.Operand)
 	case ast.KindNonNullExpression:
 		id = b.node(9, n, "non-null assertion")
 		row = b.nodes[id-1]
