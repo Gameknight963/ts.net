@@ -1,5 +1,5 @@
 import { Shape, IMeasurement, IValue, ICaption } from "dotnet:Contracts";
-import { Square, Unit, DerivedMeter, Reader } from "dotnet:Example";
+import { Square, Unit, DerivedMeter, Reader, NamedPolicy, ScaledPolicy } from "dotnet:Example";
 import type { int } from "dotnet";
 import { GlobalContainer } from "dotnet:";
 import { Box as GlobalBox } from "dotnet:GlobalContainer";
@@ -66,3 +66,8 @@ const amount: int = reader.Read();
 const text: string = caption.Read();
 console.log(amount);
 console.log(text);
+const policy: NamedPolicy = new NamedPolicy();
+console.log(policy.Mode);
+console.log(policy.Count);
+console.log(ScaledPolicy.Scale("a"));
+console.log(ScaledPolicy.Scale(21));

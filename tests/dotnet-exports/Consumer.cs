@@ -54,6 +54,23 @@ namespace Example
     public enum Access { None = 0, Read = 1, Write = 2, All = -1 }
     public enum Small : byte { Zero }
 
+    public class Policy
+    {
+        public Access Mode => Access.Read;
+        public int Count => 12;
+        public static int Scale(int input) => input * 2;
+    }
+
+    public sealed class NamedPolicy : Policy
+    {
+        public new string Mode => "read";
+    }
+
+    public sealed class ScaledPolicy : Policy
+    {
+        public static string Scale(string input) => input + input;
+    }
+
     public sealed class Settings
     {
         public Access Mode { get; set; }

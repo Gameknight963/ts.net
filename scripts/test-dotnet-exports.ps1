@@ -45,6 +45,16 @@ try {
     if ($LASTEXITCODE) { throw 'Failed to locate the .NET reference assemblies' }
     $pack = $packs.Items.TargetingPack | Where-Object Identity -eq 'Microsoft.NETCore.App'
     $framework = "$($pack.Path)/ref/$($pack.TargetFramework)"
+    # Checking all assemblies together catches inheritance conflicts that are
+    # invisible when a base type or interface is in a different assembly.
+    $frameworkReferences = foreach ($file in Get-ChildItem $framework -Filter '*.dll') {
+        '-r'
+        $file.FullName
+    }
+    dotnet $compiler @frameworkReferences --emit-reference-types "$root/framework.d.ts"
+    if ($LASTEXITCODE) { throw 'Could not import the .NET reference pack' }
+    tsc.cmd --noEmit --strict --target es2022 --module commonjs frontend/dotnet.d.ts "$root/framework.d.ts" "$source/framework.ts"
+    if ($LASTEXITCODE) { throw 'Invalid declarations in the .NET reference pack' }
     foreach ($mode in 'default', 'typed', 'debug') {
         Copy-Item "$root/$mode/Lib.dll" $client -Force
         dotnet "$client/Consumer.dll"
@@ -77,9 +87,9 @@ try {
         if ($LASTEXITCODE) { throw "Inheritance compilation failed: $mode" }
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/Inheritance.dll") -join "`n"
         $expectedInheritance = @('45','9','16','1','11','-1','21','42','20','23','24','25','26',
-            'true','2','true','36','9','true','true','18','9','16','true','17','seventeen') -join "`n"
+            'true','2','true','36','9','true','true','18','9','16','true','17','seventeen','read','12','aa','42') -join "`n"
         if ($LASTEXITCODE -or $actual -cne $expectedInheritance) { throw "Incorrect inherited calls in ${mode}: $actual" }
-        dotnet $compiler @options -r "$framework/System.Runtime.dll" -r "$framework/System.Collections.Specialized.dll" --emit-mlir "$output/Framework.mlir" "$source/framework.ts" "$output/Framework.dll"
+        dotnet $compiler @options @frameworkReferences --emit-mlir "$output/Framework.mlir" "$source/framework.ts" "$output/Framework.dll"
         if ($LASTEXITCODE) { throw "Framework compilation failed: $mode" }
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/Framework.dll") -join "`n"
         if ($LASTEXITCODE -or $actual -cne "one/three`n0`ntrue`none`ntrue`nfalse") { throw "Unexpected framework calls in ${mode}: $actual" }
@@ -128,6 +138,7 @@ try {
     }
 
     $invalid = @{
+        'import { NamedPolicy, Policy } from "dotnet:Example"; const p: Policy = new NamedPolicy();' = 'TS2741'
         'import { Batch } from "dotnet:Example"; Batch.Kind();' = 'TS2555'
         'import { Batch } from "dotnet:Example"; Batch.First(1);' = 'TS2345'
         'import { Small } from "dotnet:Example"; console.log(Small.Zero);' = 'TS2305'
