@@ -4,6 +4,15 @@ import type { int, double } from "dotnet";
 export function identity<T>(value: T): T { return value; }
 
 /** @dotnet MyLib.Generic */
+export function relay<T>(value: T): T { return identity(value); }
+
+/** @dotnet MyLib.Generic */
+export function echo(value: string): string { return value; }
+
+/** @dotnet MyLib.Generic */
+export function invert(value: boolean): boolean { return !value; }
+
+/** @dotnet MyLib.Generic */
 export function second<T, U>(first: T, last: U): U { return last; }
 
 /** @dotnet MyLib.Generic */

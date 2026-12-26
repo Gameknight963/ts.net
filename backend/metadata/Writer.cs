@@ -46,7 +46,7 @@ sealed class AssemblyPlan
     readonly Dictionary<int, int> arrayTypes = [];
     readonly List<TypeRow> types = [];
     readonly List<MethodRow> members = [];
-    readonly List<(int Id, int Method, int Type)> specifications = [];
+    readonly List<(int Id, int Method, int[] Types)> specifications = [];
     readonly Dictionary<int, TypeRow> typeRows = [];
     readonly Dictionary<int, MethodRow> methodRows = [];
     readonly Dictionary<int, EntityHandle> handles = [];
@@ -158,7 +158,8 @@ sealed class AssemblyPlan
                 case 14: functionSources.Add((id,reader.ReadInt32(),Text(reader))); break;
                 case 13: methodRows[id].ExceptionRegions.Add(new(reader.ReadInt32(),reader.ReadInt32(),reader.ReadInt32(),reader.ReadInt32(),reader.ReadInt32())); break;
                 case 24: methodRows[id].ExceptionRegions.Add(new(reader.ReadInt32(),reader.ReadInt32(),reader.ReadInt32(),reader.ReadInt32(),null)); break;
-                case 12: specifications.Add((id, reader.ReadInt32(), reader.ReadInt32())); break;
+                case 12: specifications.Add((id, reader.ReadInt32(), [reader.ReadInt32()])); break;
+                case 29: specifications.Add((id, reader.ReadInt32(), Parameters(reader))); break;
                 default: throw new InvalidDataException("Unknown IL plan command");
             }
         }
@@ -425,13 +426,22 @@ sealed class AssemblyPlan
         {
             if (!assemblies.TryGetValue(reference.Assembly, out var assembly))
             {
-                bool framework = reference.Assembly.StartsWith("System.", StringComparison.Ordinal);
-                var key = framework ? metadata.GetOrAddBlob(new byte[] { 0xb0, 0x3f, 0x5f, 0x7f, 0x11, 0xd5, 0x0a, 0x3a }) : default;
-                assembly = metadata.AddAssemblyReference(metadata.GetOrAddString(reference.Assembly),
-                    framework ? new Version(10, 0, 0, 0) : new Version(1, 0, 0, 0), default, key, 0, default);
+                AssemblyName identity = new(reference.Assembly);
+                bool framework = identity.Version == null && reference.Assembly.StartsWith("System.", StringComparison.Ordinal);
+                byte[]? token = framework ? [0xb0, 0x3f, 0x5f, 0x7f, 0x11, 0xd5, 0x0a, 0x3a] : identity.GetPublicKeyToken();
+                assembly = metadata.AddAssemblyReference(metadata.GetOrAddString(identity.Name!),
+                    identity.Version ?? (framework ? new Version(10, 0, 0, 0) : new Version(1, 0, 0, 0)),
+                    metadata.GetOrAddString(identity.CultureName ?? ""), token is { Length: > 0 } ? metadata.GetOrAddBlob(token) : default, 0, default);
                 assemblies.Add(reference.Assembly, assembly);
             }
-            handles.Add(reference.Id, metadata.AddTypeReference(assembly, metadata.GetOrAddString(reference.Namespace), metadata.GetOrAddString(reference.Name)));
+            EntityHandle scope = assembly;
+            StringHandle space = metadata.GetOrAddString(reference.Namespace);
+            foreach (string part in reference.Name.Split('+'))
+            {
+                scope = metadata.AddTypeReference(scope, space, metadata.GetOrAddString(part));
+                space = default;
+            }
+            handles.Add(reference.Id, scope);
         }
         metadata.AddTypeDefinition(0, default, metadata.GetOrAddString("<Module>"), default, MetadataTokens.FieldDefinitionHandle(1), MetadataTokens.MethodDefinitionHandle(1));
         nullableType = metadata.AddTypeReference(assemblies["System.Runtime"], metadata.GetOrAddString("System"), metadata.GetOrAddString("Nullable`1"));
@@ -452,7 +462,8 @@ sealed class AssemblyPlan
         foreach (var specification in specifications)
         {
             var signature = new BlobBuilder();
-            EncodeType(new BlobEncoder(signature).MethodSpecificationSignature(1).AddArgument(), specification.Type);
+            GenericTypeArgumentsEncoder arguments = new BlobEncoder(signature).MethodSpecificationSignature(specification.Types.Length);
+            foreach (int type in specification.Types) EncodeType(arguments.AddArgument(), type);
             handles.Add(specification.Id, metadata.AddMethodSpecification(Handle(specification.Method), metadata.GetOrAddBlob(signature)));
         }
         var il = new BlobBuilder();

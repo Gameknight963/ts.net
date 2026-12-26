@@ -1,12 +1,27 @@
 using System;
 using Numbers = Lib.Math;
 
+namespace Example
+{
+    public static class Library
+    {
+        public static void Print(string text) => Console.WriteLine(text);
+        public static string Describe(string value) => "text " + value;
+        public static string Describe(int value) => "integer " + value;
+        public static T Choose<T>(bool first, T a, T b) => first ? a : b;
+        public static int Ambiguous(int value) => value;
+        public static double Ambiguous(double value) => value;
+        public static T Restricted<T>(T value) where T : struct => value;
+    }
+}
+
 internal static class Consumer
 {
     static void Main()
     {
         object token = new();
         if (MyLib.Generic.identity(42) != 42 || MyLib.Generic.identity(token) != token ||
+            MyLib.Generic.relay(token) != token || MyLib.Generic.echo("test") != "test" || MyLib.Generic.invert(true) ||
             MyLib.Generic.second(3, "text") != "text" || MyLib.Generic.pick(false, 1, 2) != 2 ||
             MyLib.Generic.pick(true, token, new object()) != token)
             throw new Exception("Generic method lost its value");

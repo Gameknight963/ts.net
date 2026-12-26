@@ -148,6 +148,8 @@ internal sealed class Compiler
     internal readonly Dictionary<int, string> DotnetTypes = [];
     internal readonly Dictionary<int, int> DotnetOwners = [];
     internal readonly Dictionary<int, int[]> DotnetGenerics = [];
+    internal DotnetReference[] DotnetReferences = [];
+    internal readonly Dictionary<int, (int Reference, int Local, string[] Arguments)> DotnetCalls = [];
     internal bool HasPendingArrayTests;
     internal readonly Dictionary<int, OwnedArrayFamily> ArrayParameterHints = [];
     internal readonly Dictionary<int, OwnedArrayFamily> TypedArrayAssertionHints = [];

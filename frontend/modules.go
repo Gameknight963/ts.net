@@ -2,6 +2,7 @@ package main
 
 import (
 	"github.com/microsoft/typescript-go/internal/ast"
+	"strings"
 )
 
 // Let the frontend decide which imports survive TypeScript's type erasure.
@@ -87,6 +88,16 @@ func (b *irBuilder) moduleFiles(s *session) []*ast.SourceFile {
 				b.typeOnlyAssignments[n] = true
 			}
 			if (n.Kind == ast.KindImportDeclaration || n.Kind == ast.KindExportDeclaration) && n.ModuleSpecifier() != nil && b.runtimeImport(n) {
+				if b.dotnetImports != nil && strings.HasPrefix(n.ModuleSpecifier().Text(), "dotnet:") {
+					if n.Kind != ast.KindImportDeclaration || n.AsImportDeclaration().ImportClause == nil {
+						panic(".NET methods require named imports")
+					}
+					bindings := n.AsImportDeclaration().ImportClause.AsImportClause().NamedBindings
+					if bindings == nil || bindings.Kind != ast.KindNamedImports {
+						panic(".NET methods require named imports")
+					}
+					continue
+				}
 				dependency(n.ModuleSpecifier(), true)
 			}
 			if n.Kind == ast.KindImportEqualsDeclaration && !n.AsImportEqualsDeclaration().IsTypeOnly && b.c.GetEmitResolver().IsReferencedAliasDeclaration(n) {

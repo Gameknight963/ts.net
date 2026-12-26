@@ -18,7 +18,7 @@ try {
     if ($LASTEXITCODE) { throw 'TypeScript declarations failed to check' }
 
     # Node has no CLR int type. Spell out its 32-bit arithmetic for comparison.
-    $expected = (& node -e 'const max = 2147483647; for (const n of [(max+1)|0, max+1, Math.imul(max,max), Math.trunc(-17/5), -17%5, max+0.5]) console.log(n)') -join "`n"
+    $expected = (& node -e 'const max = 2147483647; for (const n of [(max+1)|0, max+1, Math.imul(max,max), Math.trunc(-17/5), -17%5, max+0.5, `hello`, false]) console.log(n)') -join "`n"
     if ($LASTEXITCODE) { throw 'Node reference failed' }
 
     foreach ($mode in 'default', 'typed', 'debug') {
@@ -45,12 +45,32 @@ try {
         Copy-Item "$root/$mode/Lib.dll" $client -Force
         dotnet "$client/Consumer.dll"
         if ($LASTEXITCODE) { throw "C# call failed: $mode" }
+
+        $output = "$root/$mode"
+        Copy-Item "$client/Consumer.dll" $output -Force
+        $options = @()
+        if ($mode -eq 'typed') { $options += '--no-dynamic' }
+        if ($mode -eq 'debug') { $options += '--debug', '--no-optimize' }
+        dotnet $compiler @options --reference "$output/Lib.dll" -r "$output/Consumer.dll" --emit-mlir "$output/Imports.mlir" "$source/imports.ts" "$output/Imports.dll"
+        if ($LASTEXITCODE) { throw "Import compilation failed: $mode" }
+        $actual = (& dotnet exec --runtimeconfig $runtime "$output/Imports.dll") -join "`n"
+        if ($LASTEXITCODE -or $actual -cne "42`n27`n1.5`n-2147483648`nright`ntrue`ntext one`ninteger 42") {
+            throw "Incorrect imported calls in ${mode}: $actual"
+        }
+    }
+    if ((Get-FileHash "$root/default/Imports.mlir").Hash -ne (Get-FileHash "$root/typed/Imports.mlir").Hash) {
+        throw 'Default and --no-dynamic import output differ'
     }
 
     $invalid = @{
         '/** @dotnet */ function local(a: number): number { return a; }' = 'exported'
         '/** @dotnet */ export function missing(a: string[]): number { return a.length; }' = 'explicit int'
         '/** @dotnet */ export function constrained<T extends number>(x: T): T { return x; }' = 'generic constraints'
+        'import { Ambiguous } from "dotnet:Example.Library"; Ambiguous(1);' = 'TS2305'
+        'import { Restricted } from "dotnet:Example.Library"; Restricted(1);' = 'TS2305'
+        'import { Describe } from "dotnet:Example.Library"; Describe(false);' = 'TS2769'
+        'import { Choose } from "dotnet:Example.Library"; Choose(true, {}, {});' = 'CLR generic arguments'
+        'import { Print } from "dotnet:Example.Library"; const p = Print; p("text");' = 'must be called directly'
         '/** @dotnet */ export function optional(a?: number): number { return a ?? 1; }' = 'required parameters'
         '/** @dotnet */ export function read(): number { return state; }' = 'module initialization'
         '/** @dotnet Lib.A++B */ export function f(): number { return 1; }' = 'Invalid CLR name'
@@ -62,7 +82,7 @@ try {
         Set-Content "$root/invalid.ts" "const state: number = 42;`n$($entry.Key)"
         try {
             $ErrorActionPreference = 'Continue'
-            $diagnostic = (& dotnet $compiler "$root/invalid.ts" "$root/Invalid.dll" 2>&1) -join "`n"
+            $diagnostic = (& dotnet $compiler -r "$client/Consumer.dll" "$root/invalid.ts" "$root/Invalid.dll" 2>&1) -join "`n"
         } finally {
             $ErrorActionPreference = 'Stop'
         }

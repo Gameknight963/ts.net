@@ -4,7 +4,7 @@ namespace Tsnet.Compiler;
 
 internal static class NativeFrontend
 {
-    internal static byte[] Read(string path, bool experimentalDecorators = false, string project = null)
+    internal static byte[] Read(string path, bool experimentalDecorators = false, string project = null, string declarations = null)
     {
         string executable = Path.Combine(AppContext.BaseDirectory, OperatingSystem.IsWindows() ? "tsnet-frontend.exe" : "tsnet-frontend");
         var start = new System.Diagnostics.ProcessStartInfo(executable)
@@ -15,6 +15,8 @@ internal static class NativeFrontend
             CreateNoWindow = true
         };
         if (experimentalDecorators) start.ArgumentList.Add("--experimentalDecorators");
+        start.Environment.Remove("TSNET_REFERENCE_TYPES");
+        if (declarations != null) start.Environment["TSNET_REFERENCE_TYPES"] = declarations;
         if (project != null) { start.ArgumentList.Add("--project"); start.ArgumentList.Add(project); }
         start.ArgumentList.Add(path);
         using var process = System.Diagnostics.Process.Start(start) ?? throw new CompilationException("Cannot start TypeScript frontend");
@@ -44,7 +46,7 @@ internal static class NativeFrontend
 internal sealed class TypeScriptDiagnosticsException(string message) : Exception(message);
 internal static class Program
 {
-    const string Usage = "Usage: tsnetc [--backend mlir|il] [--debug] [--no-dynamic] [--no-optimize] [--emit-mlir FILE] [--mlir-pipeline PASSES] [--project TSCONFIG] [--experimentalDecorators] INPUT.ts OUTPUT.dll\n--debug disables JIT optimization for managed debugging. --no-dynamic requires typed MLIR output and rejects dynamic runtime operations. --no-optimize disables MLIR optimization passes.";
+    const string Usage = "Usage: tsnetc [--reference LIB.dll] [--backend mlir|il] [--debug] [--no-dynamic] [--no-optimize] [--emit-mlir FILE] [--mlir-pipeline PASSES] [--project TSCONFIG] [--experimentalDecorators] INPUT.ts OUTPUT.dll\n--debug disables JIT optimization for managed debugging. --no-dynamic requires typed MLIR output and rejects dynamic runtime operations. --no-optimize disables MLIR optimization passes.";
     static int Main(string[] args)
     {
         try
@@ -53,6 +55,7 @@ internal static class Program
             bool experimentalDecorators = args.Contains("--experimentalDecorators");
             args = args.Where(arg => arg != "--experimentalDecorators").ToArray();
             string project = null;
+            List<string> references = [];
             string backend = "mlir", mlirOutput = null, mlirPipeline = null;
             bool noOptimize = false, noDynamic = false, debug = false;
             var positional = new List<string>();
@@ -75,6 +78,12 @@ internal static class Program
                     if (mlirPipeline != null || ++i == args.Length || args[i].Length == 0 || args[i].StartsWith('-'))
                         throw new CompilationException("--mlir-pipeline requires one pass pipeline");
                     mlirPipeline = args[i];
+                }
+                else if (args[i] is "--reference" or "-r")
+                {
+                    if (++i == args.Length || args[i].Length == 0 || args[i].StartsWith('-'))
+                        throw new CompilationException("--reference requires an assembly path");
+                    references.Add(Path.GetFullPath(args[i]));
                 }
                 else if (args[i] == "--debug") debug = true;
                 else if (args[i] == "--no-optimize") noOptimize = true;
@@ -100,6 +109,12 @@ internal static class Program
                 Path.GetFullPath(mlirOutput).Equals(Path.GetFullPath(args[1]), OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)))
                 throw new CompilationException("--emit-mlir must differ from the input source and output assembly");
             var compiler = Compiler.create(args[0]);
+            if (references.Count != 0 && backend != "mlir")
+                throw new CompilationException("--reference requires the MLIR backend");
+            if (references.Any(path => path.Equals(Path.GetFullPath(args[1]), StringComparison.OrdinalIgnoreCase) ||
+                mlirOutput != null && path.Equals(Path.GetFullPath(mlirOutput), StringComparison.OrdinalIgnoreCase)))
+                throw new CompilationException("Output must differ from referenced assemblies");
+            compiler.DotnetReferences = DotnetReference.Read(references.Distinct());
             CompilerFunctions.import_frontend(args[0], compiler, experimentalDecorators, project);
             if (backend == "il" && compiler.DotnetTypes.Count != 0)
                 throw new CompilationException("CLR numeric types and @dotnet exports require the MLIR backend.");

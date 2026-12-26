@@ -6,11 +6,15 @@ import (
 	"strings"
 
 	"github.com/microsoft/typescript-go/internal/ast"
+	"github.com/microsoft/typescript-go/internal/checker"
 )
 
 // A project's tsconfig can include the declarations for editor support.
 // Avoid loading a second copy from the compiler installation in that case.
 func withDotnetDeclarations(files []string) []string {
+	if path := os.Getenv("TSNET_REFERENCE_TYPES"); path != "" {
+		files = append(files, filepath.ToSlash(path))
+	}
 	for _, file := range files {
 		if filepath.Base(file) == "dotnet.d.ts" {
 			return files
@@ -23,6 +27,113 @@ func withDotnetDeclarations(files []string) []string {
 		}
 	}
 	return files
+}
+
+type dotnetCall struct {
+	node, method, local int
+	arguments           []int
+}
+
+// Each generated ambient module contains one overload. Bind the declaration
+// selected by the checker, including renamed imports, to its metadata entry.
+func (b *irBuilder) prepareDotnetImports(s *session) {
+	path := os.Getenv("TSNET_REFERENCE_TYPES")
+	if path == "" {
+		return
+	}
+	file := s.program.GetSourceFile(filepath.ToSlash(path))
+	if file == nil {
+		panic("missing generated .NET declarations")
+	}
+	b.dotnetImports = map[*ast.Node]int{}
+	for i, module := range file.Statements.Nodes {
+		decl := module.Body().AsModuleBlock().Statements.Nodes[0]
+		b.dotnetImports[decl] = i + 1
+	}
+}
+
+func (b *irBuilder) dotnetCall(n *ast.Node, id int) bool {
+	if len(b.dotnetImports) == 0 && len(b.dotnetExports) == 0 {
+		return false
+	}
+	target := n.Expression()
+	if target.Kind != ast.KindIdentifier {
+		return false
+	}
+	symbol := b.c.GetSymbolAtLocation(target)
+	if symbol == nil {
+		return false
+	}
+	if symbol.Flags&ast.SymbolFlagsAlias != 0 {
+		symbol = b.c.GetAliasedSymbol(symbol)
+	}
+	if symbol == nil || symbol.Flags&ast.SymbolFlagsFunction == 0 {
+		return false
+	}
+	signature := b.c.GetResolvedSignature(n)
+	if signature == nil || signature.Declaration() == nil {
+		return false
+	}
+	decl := signature.Declaration()
+	call := dotnetCall{node: id, method: b.dotnetImports[decl]}
+	if call.method == 0 {
+		if _, ok := b.dotnetExports[decl]; !ok || len(decl.TypeParameters()) == 0 {
+			return false
+		}
+		call.local = b.symbol(decl.Name())
+	}
+	for i, t := range decl.TypeParameters() {
+		kind := 0
+		if args := n.TypeArguments(); i < len(args) {
+			kind = b.numericAnnotation(args[i])
+			if kind == 0 {
+				kind = b.clrArgument(b.c.GetTypeFromTypeNode(args[i]))
+			}
+		} else {
+			for j, p := range decl.Parameters() {
+				if p.Type().Kind == ast.KindTypeReference && p.Type().AsTypeReferenceNode().TypeName.Text() == t.Name().Text() {
+					kind = b.clrArgument(b.c.GetTypeOfSymbol(signature.Parameters()[j]))
+					break
+				}
+			}
+		}
+		if kind == 0 {
+			panic("CLR generic arguments must be int, double, number, boolean or string")
+		}
+		call.arguments = append(call.arguments, kind)
+	}
+	b.dotnetCalls = append(b.dotnetCalls, call)
+	return true
+}
+
+func (b *irBuilder) clrArgument(t *checker.Type) int {
+	switch {
+	case t.Flags()&checker.TypeFlagsTypeParameter != 0 && t.Symbol() != nil:
+		for _, decl := range t.Symbol().Declarations {
+			if _, ok := b.dotnetExports[decl.Parent]; ok {
+				for i, p := range decl.Parent.TypeParameters() {
+					if decl == p {
+						return dotnetGeneric + i
+					}
+				}
+			}
+		}
+	case t.Flags()&checker.TypeFlagsNumberLike != 0:
+		return dotnetDouble
+	case t.Flags()&checker.TypeFlagsBooleanLike != 0:
+		return dotnetBoolean
+	case t.Flags()&checker.TypeFlagsStringLike != 0:
+		return dotnetString
+	case t.Flags()&checker.TypeFlagsUnion != 0:
+		kind := b.clrArgument(t.Types()[0])
+		for _, part := range t.Types()[1:] {
+			if b.clrArgument(part) != kind {
+				return 0
+			}
+		}
+		return kind
+	}
+	return 0
 }
 
 const (

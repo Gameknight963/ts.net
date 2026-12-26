@@ -43,10 +43,12 @@ type irLabel struct {
 	statement *ast.Node
 }
 type irBuilder struct {
-	dotnetTypes         map[int]int
+	dotnetTypes           map[int]int
 	dotnetExports         map[*ast.Node]string
 	dotnetOwners          map[int]int
 	dotnetGenerics        map[int][]int
+	dotnetImports         map[*ast.Node]int
+	dotnetCalls           []dotnetCall
 	jsxCalls              map[*ast.Node]*ast.CallExpression
 	calleeSummaries       *calleeSummaries
 	mutableNumberMethods  bool
@@ -1032,8 +1034,17 @@ func (b *irBuilder) lower(n *ast.Node) int {
 			if module := b.jsonNamespaceAlias(symbol); module != nil {
 				return b.moduleNamespaceReference(n, module.AsNode().Symbol())
 			}
-			if target := b.c.GetAliasedSymbol(symbol); target.IsExternalModule() {
+			target := b.c.GetAliasedSymbol(symbol)
+			if target.IsExternalModule() {
 				return b.moduleNamespaceReference(n, target)
+			}
+			// Direct calls were bound by dotnetCall before lowering the callee.
+			if b.dotnetImports != nil {
+				for _, decl := range target.Declarations {
+					if b.dotnetImports[decl] != 0 {
+						panic("imported .NET methods must be called directly")
+					}
+				}
 			}
 		}
 		// Enum and namespace bodies capture their object like TypeScript's IIFE
@@ -1331,6 +1342,12 @@ func (b *irBuilder) lower(n *ast.Node) int {
 		}
 		id = b.node(6, n, "(")
 		row = b.nodes[id-1]
+		if b.dotnetCall(n, id) {
+			row.left = b.node(66, call.Expression, "__dotnet")
+			b.nodes[row.left-1].typ = b.typ(b.c.GetAnyType())
+			row.children = b.list(call.Arguments.Nodes)
+			break
+		}
 		own := b.isBuiltinHasOwn(call.Expression)
 		if call.Expression.Kind == ast.KindPropertyAccessExpression && call.Expression.Expression().Kind == ast.KindIdentifier &&
 			(own || b.isBuiltinIdentifier(call.Expression.Expression()) && (!b.mutableConsoleLog && call.Expression.Expression().Text() == "console" && call.Expression.Name().Text() == "log" || !b.mutablePerformanceNow && call.Expression.Expression().Text() == "performance" && call.Expression.Name().Text() == "now")) {
@@ -1903,6 +1920,7 @@ func exportIR(s *session) (result []byte, err error) {
 	b.nativeClassFields = s.program.Options().GetEmitScriptTarget() >= core.ScriptTargetES2022
 	b.controlIDs = map[*ast.Node]int{}
 	b.labels = map[string]irLabel{}
+	b.prepareDotnetImports(s)
 	files := b.moduleFiles(s)
 	b.prepareJSX(files, s.program.Options())
 	b.prepareEnums(files)
@@ -2060,7 +2078,7 @@ func exportIR(s *session) (result []byte, err error) {
 	b.normalizeDynamicBindings()
 	var data bytes.Buffer
 	put := func(v int) { _ = binary.Write(&data, binary.LittleEndian, int32(v)) }
-	put(0x41524957)
+	put(0x41524958)
 	put(len(b.texts))
 	for _, text := range b.texts {
 		put(len(text))
@@ -2164,6 +2182,16 @@ func exportIR(s *session) (result []byte, err error) {
 			for _, name := range b.dotnetGenerics[symbol] {
 				put(name)
 			}
+		}
+	}
+	put(len(b.dotnetCalls))
+	for _, call := range b.dotnetCalls {
+		put(call.node)
+		put(call.method)
+		put(call.local)
+		put(len(call.arguments))
+		for _, arg := range call.arguments {
+			put(arg)
 		}
 	}
 	return data.Bytes(), nil

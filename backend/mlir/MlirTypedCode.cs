@@ -146,6 +146,7 @@ internal static partial class MlirAssemblyEmitter
 
     static bool IsTypedExternal(Function function, MlirExternalBinding binding)
     {
+        if (binding.ClrCall is {} call) return MatchesClrCall(function, call);
         if (binding == MlirExternalBinding.Int32Division || binding == MlirExternalBinding.Int32Remainder)
             return Signature(Kind.Int32, Kind.Int32, Kind.Int32);
         if (binding is { Assembly: "Tsnet.Runtime", Namespace: "", Type: "Js", Method: "GetUndefined" })

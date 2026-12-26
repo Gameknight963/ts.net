@@ -47,7 +47,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             }
         }
     }
-    internal string Lower()
+    internal string Lower(string assemblyName = "Program")
     {
         // A lexical frame is a general value in every function signature and in module initialization.
         // Reject before emitting typed delegates whose signatures cannot carry that frame.
@@ -172,6 +172,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             }
             module.AppendLine("} } {");
         }
+        DeclareClrCalls(assemblyName);
         if (captures.NumberPromiseResolves.Count != 0 || captures.NumberPromiseConstructors.Count != 0 || captures.NumberPromiseAll.Count != 0)
         {
             module.AppendLine($"  func.func private @__tsnet_typed_promise_resolve(!tsnet.number) -> {NumberPromiseType}");
@@ -485,7 +486,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         module.AppendLine("  func.func private @__tsnet_template_text(%value: !tsnet.value) -> !tsnet.string");
         module.AppendLine("  func.func private @__tsnet_concat(%left: !tsnet.string, %right: !tsnet.string) -> !tsnet.string");
         module.AppendLine("  func.func private @__tsnet_int32(%value: f64) -> i32");
-        if (compiler.DotnetTypes.Count != 0)
+        if (compiler.DotnetTypes.Count != 0 || compiler.DotnetCalls.Count != 0)
         {
             module.AppendLine("  func.func private @__tsnet_clr_div(i32, i32) -> i32");
             module.AppendLine("  func.func private @__tsnet_clr_rem(i32, i32) -> i32");
@@ -1062,7 +1063,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 recordListPatterns: patterns, classVariants: candidates);
             CheckMethodVariants(frontend.captures);
             string lowered;
-            try { lowered = frontend.Lower(); }
+            try { lowered = frontend.Lower(assemblyName); }
             catch (MlirTypedRejectionException) when (typed && patterns == null)
             {
                 using var routing = MlirCallbackOptionsLowering.TryCreate(compiler, frontend.captures);
@@ -1070,13 +1071,15 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 var normalized = new MlirFrontend(compiler, noDynamic: true);
                 if (!routing.PreservesCalls(normalized.captures)) throw;
                 CheckMethodVariants(normalized.captures);
-                lowered = normalized.Lower();
+                lowered = normalized.Lower(assemblyName);
+                frontend = normalized;
             }
             if (reason != null)
                 lowered = "// General string storage fallback: " + reason.Replace('\r', ' ').Replace('\n', ' ') + "\n" + lowered;
             string candidatePipeline = typed && pipeline == MlirSession.DefaultPipeline
                 ? MlirSession.TypedDefaultPipeline : pipeline;
-            return (lowered, session.CompileAssembly(lowered, assemblyName, bindings, frontend.DotnetExports(assemblyName),
+            foreach ((string name, MlirExternalBinding binding) in frontend.clrBindings) bindings[name] = binding;
+            return (lowered, session.CompileAssembly(lowered, assemblyName, bindings, frontend.clrExports,
                 pipeline: candidatePipeline, allowUnregisteredDialects: compiler.DotnetGenerics.Count != 0,
                 entryFunction: "__tsnet_body", useRuntimeEntry: !typed, noDynamic: typed, debug: debug));
 
@@ -2575,7 +2578,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 if (returned.Defined != null) owner.module.Append(", ").Append(returned.Defined).Append(": i1");
                 owner.module.AppendLine("):");
                 if (returned.Defined != null)
-                    returned = owner.AbiType(fn) == "f64" ? NumericValue(returned, fn) : Pack(returned);
+                    returned = owner.AbiType(fn) is "f64" or "i1" or "!tsnet.string"
+                        ? ClrArgument(returned, owner.AbiType(fn), fn) : Pack(returned);
                 Line($"return {returned.Name} : {returned.Type}"); terminated = true;
             }
             else
@@ -3907,6 +3911,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 }
                 case NodeKind.Call:
                 {
+                    if (owner.clrTargets.TryGetValue(id, out string targetSymbol)) return ClrCall(n, targetSymbol);
                     if (owner.captures.InlinedPrivateArrowCalls.TryGetValue(id, out int inlineExpression))
                         return Expression(inlineExpression);
                     if (owner.captures.PlainClasses.RecordListAtReads.TryGetValue(id, out var listAt))
@@ -4381,11 +4386,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         Value DirectArgument(Value argument, Node parameter, Node call)
         {
             string storage = owner.StorageType(parameter);
-            if (C.DotnetTypes.GetValueOrDefault(parameter.symbol) is "i32" or "f64")
-            {
-                Value number = NumericValue(Convert(argument, "f64", call), call);
-                return owner.ParameterType(parameter) == "i32" ? ToInt32(number) : number;
-            }
+            if (C.DotnetTypes.ContainsKey(parameter.symbol))
+                return ClrArgument(argument, owner.ParameterType(parameter), call);
             if (storage == "!tsnet.null" && argument.Type != storage)
                 throw RejectTyped(call, "A null parameter received a value that is not known to be null");
             if (owner.captures.ClosedScalarParameters.GetValueOrDefault(parameter.symbol) == storage &&

@@ -6,6 +6,7 @@ namespace Tsnet.Mlir;
 
 public sealed record MlirExternalBinding(string Assembly, string Namespace, string Type, string Method)
 {
+    public MlirClrCall? ClrCall { get; init; }
     public static readonly MlirExternalBinding Int32Division = new("", "", "Int32", "div");
     public static readonly MlirExternalBinding Int32Remainder = new("", "", "Int32", "rem");
 }
@@ -600,6 +601,11 @@ internal static partial class MlirAssemblyEmitter
             {
                 if (bindings == null || !bindings.TryGetValue(f.Name, out var binding))
                     throw Unsupported("Unbound external function " + f.Name);
+                if (binding.ClrCall is {} call)
+                {
+                    if (!MatchesClrCall(f, call)) throw Unsupported("Invalid CLR signature for " + f.Name);
+                    continue;
+                }
                 if (binding == MlirExternalBinding.Int32Division || binding == MlirExternalBinding.Int32Remainder)
                 {
                     if (f.Inputs is not [{ Kind: Kind.Int32 }, { Kind: Kind.Int32 }] || f.Output.Kind != Kind.Int32)
@@ -639,6 +645,10 @@ internal static partial class MlirAssemblyEmitter
                         f.Source.Visibility == "private" ? (numericCallbackAdapters.Contains(f.Name) ? 0x93 : 0x91) : 0x96);
             }
         }
+        // Local MethodSpecs require their target MethodDef to have an ID first.
+        foreach (Function f in functions)
+            if (f.Source.Blocks.IsEmpty && bindings![f.Name] is { ClrCall: {} call } binding)
+                f.Method = BindClrCall(plan, binding, call, byName);
         foreach (var f in functions.Where(f => !f.Source.Blocks.IsEmpty)) EmitFunction(f);
         // The caller chooses which generated function to run. Entry has no hidden
         // fixture initialization or benchmark behavior.
@@ -2596,6 +2606,14 @@ internal static partial class MlirAssemblyEmitter
         {
             int id = Command(code); writer.Write(owner); writer.Write(code == 6 ? (flags & 1) | (generic ? 2 : 0) : flags); writer.Write(result);
             writer.Write(args.Length); foreach (int type in args) writer.Write(type); Text(name); return id;
+        }
+        public int SpecializeMethod(int method, int[] types)
+        {
+            int id = Command(29);
+            writer.Write(method);
+            writer.Write(types.Length);
+            foreach (int type in types) writer.Write(type);
+            return id;
         }
         public int SpecializeMethod(int method, int type)
         {

@@ -1,5 +1,5 @@
 import type { int as Int32 } from "dotnet";
-import { add, mixed, multiply, quotient, remainder } from "./math";
+import { add, identity, mixed, multiply, quotient, remainder, second } from "./math";
 
 /** @dotnet */
 export function twice(a: Int32): Int32 { return add(a, a); }
@@ -14,3 +14,5 @@ console.log(multiply(limit, limit));
 console.log(quotient(-17, 5));
 console.log(remainder(-17, 5));
 console.log(mixed(limit, 0.5));
+console.log(identity("hello"));
+console.log(second(1, false));

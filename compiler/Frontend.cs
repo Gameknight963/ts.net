@@ -39,8 +39,19 @@ internal static partial class CompilerFunctions
 {
     internal static void import_frontend(TextBytes path, Compiler c, bool experimentalDecorators = false, string project = null)
     {
-        IrReader r = IrReader.create(NativeFrontend.Read(path.Decode(), experimentalDecorators, project));
-        if (r.integer() != 0x41524957) { print("tsnetc: unsupported frontend IR version"); exit(1); }
+        string declarations = null;
+        IrReader r;
+        try
+        {
+            if (c.DotnetReferences.Length != 0)
+            {
+                declarations = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName() + ".d.ts");
+                File.WriteAllLines(declarations, c.DotnetReferences.Select(reference => reference.Declaration()));
+            }
+            r = IrReader.create(NativeFrontend.Read(path.Decode(), experimentalDecorators, project, declarations));
+        }
+        finally { if (declarations != null) File.Delete(declarations); }
+        if (r.integer() != 0x41524958) { print("tsnetc: unsupported frontend IR version"); exit(1); }
         int count = r.id();
         for (int i = 0; i < count; i++) { r.text(c); }
         count = r.id(); c.next_type = (int)count; c.types = count == 0 ? 0 : 1;
@@ -217,12 +228,7 @@ internal static partial class CompilerFunctions
         for (int i = 0; i < count; i++)
         {
             int symbol = r.id();
-            string type = r.id() switch
-            {
-                1 => "i32", 2 => "f64", 3 => "i1", 4 => "!tsnet.string",
-                int index when index >= 5 => "!clr.m" + (index - 5),
-                _ => throw new CompilationException("Invalid CLR type")
-            };
+            string type = ClrType(r.id());
             int owner = r.id();
             int arity = r.id();
             if (arity != 0) c.DotnetGenerics.Add(symbol, Enumerable.Range(0, arity).Select(_ => r.id()).ToArray());
@@ -230,7 +236,23 @@ internal static partial class CompilerFunctions
                 throw new CompilationException("Invalid CLR binding");
             if (owner != 0) c.DotnetOwners.Add(symbol, owner);
         }
+        count = r.id();
+        for (int i = 0; i < count; i++)
+        {
+            int node = r.id(), reference = r.id(), local = r.id(), arity = r.id();
+            if (reference > c.DotnetReferences.Length || (reference == 0) != (local != 0) ||
+                local != 0 && !c.DotnetGenerics.ContainsKey(local))
+                throw new CompilationException("Invalid CLR call");
+            c.DotnetCalls.Add(node, (reference, local, Enumerable.Range(0, arity).Select(_ => ClrType(r.id())).ToArray()));
+        }
         if (!r.AtEnd) { print("tsnetc: trailing frontend IR data"); exit(1); }
+
+        static string ClrType(int kind) => kind switch
+        {
+            1 => "i32", 2 => "f64", 3 => "i1", 4 => "!tsnet.string",
+            int index when index >= 5 => "!clr.m" + (index - 5),
+            _ => throw new CompilationException("Invalid CLR type")
+        };
     }
 
     static bool SignatureHasArrayFamily(int first, int fieldId, Compiler c)

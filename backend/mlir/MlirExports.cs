@@ -1,7 +1,38 @@
 namespace Tsnet.Mlir;
 
+public sealed record MlirClrCall(MlirMethodExport Definition, string[] Arguments, string? Local)
+{
+    public string Resolve(string type)
+    {
+        if (!type.StartsWith("!clr.m", StringComparison.Ordinal)) return type;
+        int index = int.Parse(type.AsSpan(6));
+        return Arguments[index];
+    }
+}
+
 internal static partial class MlirAssemblyEmitter
 {
+    static bool MatchesClrCall(Function function, MlirClrCall call) =>
+        call.Arguments.Length == call.Definition.GenericParameters.Length &&
+        function.Output == ClrStorage(call.Resolve(call.Definition.Result)) &&
+        function.Inputs.SequenceEqual(call.Definition.Parameters.Select(p => ClrStorage(call.Resolve(p.Type))));
+
+    static int BindClrCall(Plan plan, MlirExternalBinding binding, MlirClrCall call, Dictionary<string, Function> functions)
+    {
+        MlirMethodExport signature = call.Definition;
+        int method;
+        if (call.Local != null) method = functions[call.Local].Method;
+        else
+        {
+            int owner = plan.Ref(binding.Assembly, signature.Namespace, signature.Type);
+            method = plan.Method(6, owner, signature.Method, ClrStorage(signature.Result).IlType,
+                signature.Parameters.Select(p => ClrStorage(p.Type).IlType).ToArray());
+            foreach (string parameter in signature.GenericParameters) plan.GenericParameter(method, parameter);
+        }
+        return call.Arguments.Length == 0 ? method :
+            plan.SpecializeMethod(method, call.Arguments.Select(t => ClrStorage(t).IlType).ToArray());
+    }
+
     static Storage ClrStorage(string type) => type switch
     {
         "i32" => new(Kind.Int32), "f64" => new(Kind.Double), "i1" => new(Kind.Boolean),

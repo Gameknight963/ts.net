@@ -4,6 +4,30 @@ namespace Tsnet.Compiler;
 
 internal sealed partial class MlirFrontend
 {
+    readonly Dictionary<string, MlirExternalBinding> clrBindings = [];
+    readonly Dictionary<int, string> clrTargets = [];
+    IReadOnlyDictionary<string, MlirMethodExport> clrExports;
+
+    void DeclareClrCalls(string assemblyName)
+    {
+        clrExports = DotnetExports(assemblyName);
+        foreach ((int id, (int reference, int local, string[] arguments)) in Source.DotnetCalls)
+        {
+            string symbol = $"__clr_{reference}_{local}_" + string.Join("_", arguments.Select(t => t[(t.LastIndexOf('.') + 1)..]));
+            clrTargets.Add(id, symbol);
+            if (clrBindings.ContainsKey(symbol)) continue;
+            string target = local == 0 ? null : FunctionName(functions[local]);
+            DotnetReference import = reference == 0 ? null : Source.DotnetReferences[reference - 1];
+            MlirMethodExport method = import?.Method ?? clrExports[target];
+            if (arguments.Length != method.GenericParameters.Length) throw new CompilationException("Incorrect CLR type argument count");
+            MlirClrCall call = new(method, arguments, target);
+            clrBindings.Add(symbol, new(import?.Assembly ?? "", method.Namespace, method.Type, method.Method) { ClrCall = call });
+            string inputs = string.Join(", ", method.Parameters.Select(p => call.Resolve(p.Type)));
+            string result = method.Result == "void" ? "" : " -> " + call.Resolve(method.Result);
+            module.AppendLine($"  func.func private @{symbol}({inputs}){result}");
+        }
+    }
+
     IReadOnlyDictionary<string, MlirMethodExport> DotnetExports(string assemblyName)
     {
         if (Source.DotnetOwners.Count == 0) return null;
@@ -42,6 +66,40 @@ internal sealed partial class MlirFrontend
 
     sealed partial class Body
     {
+        Value ClrArgument(Value value, string type, Node node) => type switch
+        {
+            "i32" => ToInt32(NumericValue(Convert(value, "f64", node), node)),
+            "f64" => NumericValue(Convert(value, "f64", node), node),
+            "i1" => Truthy(value, node),
+            "!tsnet.string" => StringValue(value, node),
+            _ when value.Type == type => value,
+            _ => throw Error(node, "Unsupported CLR conversion to " + type)
+        };
+
+        Value ClrCall(Node node, string symbol)
+        {
+            MlirClrCall call = owner.clrBindings[symbol].ClrCall;
+            Value[] inputs = new Value[call.Definition.Parameters.Length];
+            int id = node.children;
+            for (int i = 0; i < inputs.Length; i++)
+            {
+                if (id == 0 || N(id).kind == NodeKind.Spread) throw Error(node, "CLR calls require positional arguments");
+                Value value = Expression(id);
+                string type = call.Resolve(call.Definition.Parameters[i].Type);
+                inputs[i] = ClrArgument(value, type, node);
+                id = N(id).next;
+            }
+            if (id != 0) throw Error(node, "Too many CLR arguments");
+            string result = call.Resolve(call.Definition.Result);
+            if (result == "void")
+            {
+                Effect(symbol, inputs);
+                return new("", "void");
+            }
+            Value returned = Call(symbol, result, inputs);
+            return result == "i32" ? ExplicitInteger(returned) : returned;
+        }
+
         Value ExplicitInteger(Value value) => FromInt32(ToInt32(value), false) with { ExplicitInt = true };
 
         // A literal fitting Int32 may participate in integer arithmetic. An ordinary
