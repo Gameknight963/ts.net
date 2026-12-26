@@ -94,8 +94,15 @@ internal sealed partial class MlirFrontend
                 throw Error(node, "Updating a CLR member requires a getter");
             MlirClrCall read = owner.clrBindings[getter].ClrCall;
             MlirClrCall write = owner.clrBindings[setter].ClrCall;
-            Value receiver = read.HasReceiver ? ClrArgument(Expression(N(node.left).children), read.Owner, node) : default;
-            Value previous = read.HasReceiver ? Call(getter, read.Result, receiver) : Call(getter, read.Result);
+            // The setter reuses the receiver and index evaluated by the getter.
+            int child = N(node.left).children;
+            List<Value> inputs = [];
+            foreach (string type in read.Inputs())
+            {
+                inputs.Add(ClrArgument(Expression(child), type, node));
+                child = N(child).next;
+            }
+            Value previous = Call(getter, read.Result, inputs.ToArray());
             if (read.Result == "i32") previous = ExplicitInteger(previous);
             string op = owner.Op(node);
             if (op is "&&=" or "||=" or "??=")
@@ -105,9 +112,8 @@ internal sealed partial class MlirFrontend
 
             Value StoreMember(Value value)
             {
-                Value input = ClrArgument(value, write.Definition.Parameters[0].Type, node);
-                if (write.HasReceiver) Effect(setter, receiver, input);
-                else Effect(setter, input);
+                Value input = ClrArgument(value, write.Definition.Parameters[^1].Type, node);
+                Effect(setter, [.. inputs, input]);
                 return input.Type == "i32" ? ExplicitInteger(input) : value;
             }
         }
@@ -141,7 +147,7 @@ internal sealed partial class MlirFrontend
             if (result == "void")
             {
                 Effect(symbol, inputs);
-                if (call.Member is ClrMember.Setter or ClrMember.FieldSet) return assigned;
+                if (owner.Op(node) == "=") return assigned;
                 return new("", "void");
             }
             Value returned = Call(symbol, result, inputs);

@@ -6,7 +6,7 @@ using Tsnet.Mlir;
 namespace Tsnet.Compiler;
 
 internal sealed record DotnetReference(string Assembly, MlirMethodExport Method, ClrMember Member, string ClassType = null,
-    bool StaticAccessor = false, object Literal = null, object[] Defaults = null)
+    bool StaticAccessor = false, object Literal = null, object[] Defaults = null, bool Indexer = false)
 {
     public static DotnetReference[] Read(IEnumerable<string> paths, out MlirClrType[] classes)
     {
@@ -115,6 +115,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                 yield return $"export interface {leaf}{contracts} {{";
                 yield return $"readonly __tsnetBrand{index}: never;";
                 foreach (DotnetReference member in members[owner]) yield return member.Declaration(types);
+                if (NumericIndex(members[owner], types) is string indexer) yield return indexer;
                 yield return "} }";
                 continue;
             }
@@ -123,6 +124,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
             yield return $"private __tsnetBrand{index}: never;";
             if (!members[owner].Any(m => m.Member == ClrMember.Constructor)) yield return "protected constructor();";
             foreach (DotnetReference member in members[owner]) yield return (member.StaticAccessor ? "static " : "") + member.Declaration(types);
+            if (NumericIndex(members[owner], types) is string indexSignature) yield return indexSignature;
             foreach (string name in statics[owner].Select(s => s.Method.Method).Distinct())
                 yield return $"static readonly {name}: typeof import(\"dotnet:{owner}\").{name};";
             foreach (string child in nested[owner])
@@ -152,11 +154,24 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
         return split < 0 ? (type.Namespace, type.Name) : (Qualify(type.Namespace, type.Name[..split]), type.Name[(split + 1)..]);
     }
 
+    static string NumericIndex(IEnumerable<DotnetReference> members, MlirClrType[] types)
+    {
+        // String index signatures would also constrain every named member.
+        // Keep those and multi-argument indexers available as accessor methods.
+        DotnetReference getter = members.FirstOrDefault(m => m.Indexer && m.Method.Method == "get_Item" &&
+            m.Method.Parameters is [{ Type: "i32" or "f64" }]);
+        if (getter == null) return null;
+        bool writable = members.Any(m => m.Indexer && m.Method.Method == "set_Item" &&
+            m.Method.Parameters is [MlirExportParameter key, MlirExportParameter value] &&
+            key.Type == getter.Method.Parameters[0].Type && value.Type == getter.Method.Result);
+        return (writable ? "" : "readonly ") + $"[index: number]: {TypeName(getter.Method.Result, types)};";
+    }
+
     string Declaration(MlirClrType[] types)
     {
         string generics = Method.GenericParameters.Length == 0 ? "" : "<" + string.Join(", ", Method.GenericParameters) + ">";
-        string parameters = string.Join(", ", VisibleParameters.Select(p => $"{p.Name}: {TypeName(p.Type)}"));
-        string result = ": " + TypeName(Method.Result);
+        string parameters = string.Join(", ", VisibleParameters.Select(p => $"{p.Name}: {TypeName(p.Type, types)}"));
+        string result = ": " + TypeName(Method.Result, types);
         string name = Member is ClrMember.Getter or ClrMember.Setter ? Method.Method[4..] : Method.Method;
         return Member switch
         {
@@ -168,7 +183,11 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
             _ => $"declare module \"dotnet:{Owner}\" {{ export function {name}{generics}({parameters}){result}; }}"
         };
 
-        string TypeName(string type) => type switch
+    }
+
+    static string TypeName(string type, MlirClrType[] types)
+    {
+        return type switch
         {
             "i32" => "import(\"dotnet\").int",
             "f64" => "number", "i1" => "boolean", "!tsnet.string" => "string", "void" => "void",
@@ -308,7 +327,9 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                 int arity = header.IsGeneric ? signature.ReadCompressedInteger() : 0;
                 int count = signature.ReadCompressedInteger();
                 if (arity != method.GetGenericParameters().Count || count >= signature.RemainingBytes) continue;
-                if (member == ClrMember.Getter && count != 0 || member == ClrMember.Setter && count != 1) continue;
+                bool indexer = member == ClrMember.Getter && count > 0 || member == ClrMember.Setter && count > 1;
+                if (indexer && instance) member = ClrMember.Method;
+                else if (indexer || member == ClrMember.Setter && count == 0) continue;
                 string result = ReadType(ref signature, arity);
                 if (result == null) continue;
                 List<MlirExportParameter> parameters = [];
@@ -321,9 +342,9 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                 if (parameters.Count != count || signature.RemainingBytes != 0) continue;
                 DotnetReference full = new(identity, new(space, owner, name, parameters.ToArray(), result,
                     Enumerable.Range(0, arity).Select(i => "T" + i).ToArray()), member,
-                    member == ClrMember.Static ? null : classType, !instance && member != ClrMember.Static);
+                    member == ClrMember.Static ? null : classType, !instance && member != ClrMember.Static, Indexer: indexer);
                 yield return full;
-                if (count == 0 || member is ClrMember.Getter or ClrMember.Setter) continue;
+                if (count == 0 || indexer || member is ClrMember.Getter or ClrMember.Setter) continue;
                 // Short overloads allow omission without permitting explicit undefined.
                 // Custom attributes can change the default (e.g. CallerMemberName).
                 object[] defaults = [];

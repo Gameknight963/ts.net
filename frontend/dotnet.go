@@ -59,6 +59,9 @@ func (b *irBuilder) prepareDotnetImports(s *session) {
 			} else if decl.Kind == ast.KindClassDeclaration || decl.Kind == ast.KindInterfaceDeclaration && len(decl.Members()) != 0 {
 				b.dotnetClasses[decl] = dotnetClass + len(b.dotnetClasses) + 1
 				for _, member := range decl.Members() {
+					if member.Kind == ast.KindIndexSignature {
+						continue // Alias for get_Item and set_Item, not another CLR member.
+					}
 					if member.Kind != ast.KindPropertyDeclaration && member.Kind != ast.KindPropertySignature && !ast.HasModifier(member, ast.ModifierFlagsProtected) {
 						b.dotnetImports[member] = len(b.dotnetImports) + 1
 					}
@@ -176,10 +179,49 @@ func (b *irBuilder) dotnetAccessor(property *ast.Node, kind ast.Kind) (int, *ast
 	return 0, nil
 }
 
+func (b *irBuilder) dotnetIndexer(n *ast.Node, write bool) int {
+	if len(b.dotnetClasses) == 0 || n.Kind != ast.KindElementAccessExpression {
+		return 0
+	}
+	expr := n.AsElementAccessExpression()
+	receiver := b.c.GetTypeAtLocation(expr.Expression)
+	if b.dotnetClassType(receiver) == 0 {
+		return 0
+	}
+	index := b.c.GetIndexInfoOfType(receiver, b.c.GetNumberType())
+	if index == nil || index.Declaration() == nil || b.dotnetClasses[index.Declaration().Parent] == 0 {
+		return 0
+	}
+	if b.c.GetTypeAtLocation(expr.ArgumentExpression).Flags()&checker.TypeFlagsNumberLike == 0 {
+		return 0
+	}
+	if expr.QuestionDotToken != nil || write && index.IsReadonly() {
+		b.unsupported(n)
+	}
+	name, count := "get_Item", 1
+	if write {
+		name, count = "set_Item", 2
+	}
+	for _, member := range index.Declaration().Parent.Members() {
+		if member.Kind != ast.KindMethodDeclaration && member.Kind != ast.KindMethodSignature ||
+			member.Name().Text() != name || len(member.Parameters()) != count {
+			continue
+		}
+		key := b.c.GetTypeFromTypeNode(member.Parameters()[0].Type())
+		if key.Flags()&checker.TypeFlagsNumberLike != 0 {
+			return b.dotnetImports[member]
+		}
+	}
+	return 0
+}
+
 // The assignment owns the setter. Its left operand supplies the getter and
 // receiver, which the emitter must evaluate only once.
 func (b *irBuilder) lowerUpdateTarget(id int, target *ast.Node) int {
 	target = ast.SkipOuterExpressions(target, ast.OEKParentheses|ast.OEKAssertions)
+	if setter := b.dotnetIndexer(target, true); setter != 0 {
+		b.dotnetCalls = append(b.dotnetCalls, dotnetCall{node: id, method: setter})
+	}
 	if len(b.dotnetClasses) != 0 && target.Kind == ast.KindPropertyAccessExpression {
 		if setter, _ := b.dotnetAccessor(target, ast.KindSetAccessor); setter != 0 {
 			b.dotnetCalls = append(b.dotnetCalls, dotnetCall{node: id, method: setter})
@@ -189,7 +231,11 @@ func (b *irBuilder) lowerUpdateTarget(id int, target *ast.Node) int {
 }
 
 func (b *irBuilder) emitDotnetCall(n *ast.Node, call dotnetCall, receiver *ast.Node, args []*ast.Node) int {
-	call.node = b.node(6, n, "(")
+	token := "("
+	if n.Kind == ast.KindBinaryExpression && n.AsBinaryExpression().OperatorToken.Kind == ast.KindEqualsToken {
+		token = "="
+	}
+	call.node = b.node(6, n, token)
 	b.dotnetCalls = append(b.dotnetCalls, call)
 	helper := b.node(66, n, "__dotnet")
 	b.nodes[helper-1].typ = b.typ(b.c.GetAnyType())

@@ -31,6 +31,21 @@ namespace Contracts
 
 namespace Example
 {
+    public sealed class Table
+    {
+        readonly int[] values = [3, 5, 7];
+        public int this[int key] { get => values[key]; set => values[key] = value; }
+        public int this[string key] => values[key.Length];
+        public int this[int left, int right] => values[left] + values[right];
+        public int Visits { get; private set; }
+        public Table Visit() { Visits++; return this; }
+    }
+
+    public sealed class ReadOnlyTable
+    {
+        public string this[int key] => key == 0 ? "zero" : "other";
+    }
+
     public class Meter : Contracts.IMeasurement
     {
         public int Value { get; set; }

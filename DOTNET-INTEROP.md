@@ -51,7 +51,7 @@ not count as CLR interop.
 | Instance properties and fields | Partial | Open | Get, set, readonly checks, compound writes and increments work. Cover init-only, required, volatile and ref-return members. |
 | Static properties and fields | Partial | Open | Named and wildcard namespace imports support static accessors, mutable fields, readonly reads and compound updates. Cover static interface members and generic types. |
 | Literal constants | Partial | Open | Inline public Int32, Double, Boolean and non-null String constants from metadata. Cover null, enums and other numeric types. |
-| Indexers | Open | Open | Single and multiple arguments, overloads and assignment semantics |
+| Indexers | Partial | Open | Use brackets for numeric Item indexers, including assignments and increments. Use accessor methods for string keys, named indexers and multiple arguments. Cover ambiguous numeric overloads. |
 | Overload resolution | Partial | Open | TypeScript selects distinguishable signatures. Int32 and Double both check as number, so ambiguous pairs are omitted. |
 | Parameter conventions | Partial | Partial | Imported calls can omit trailing Int32, Double, Boolean and String defaults without custom attributes. Cover null defaults, caller information, named arguments, params arrays and exported defaults. |
 | Delegates and events | Open | Open | Method groups, callbacks, captured receivers, delegate identity, subscription and removal |

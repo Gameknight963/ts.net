@@ -1171,6 +1171,10 @@ func (b *irBuilder) lower(n *ast.Node) int {
 		row = b.nodes[id-1]
 		row.left = b.lower(n.Expression())
 	case ast.KindElementAccessExpression:
+		if getter := b.dotnetIndexer(n, false); getter != 0 {
+			expr := n.AsElementAccessExpression()
+			return b.emitDotnetCall(n, dotnetCall{method: getter}, expr.Expression, []*ast.Node{expr.ArgumentExpression})
+		}
 		if enumeration := b.objectEnumeration(n); enumeration >= 0 {
 			if identifierWrite(n) {
 				b.unsupported(n)
@@ -1387,6 +1391,10 @@ func (b *irBuilder) lower(n *ast.Node) int {
 		expr := n.AsBinaryExpression()
 		if expr.OperatorToken.Kind == ast.KindEqualsToken {
 			left := ast.SkipOuterExpressions(expr.Left, ast.OEKParentheses|ast.OEKAssertions)
+			if setter := b.dotnetIndexer(left, true); setter != 0 {
+				index := left.AsElementAccessExpression()
+				return b.emitDotnetCall(n, dotnetCall{method: setter}, index.Expression, []*ast.Node{index.ArgumentExpression, expr.Right})
+			}
 			if len(b.dotnetClasses) != 0 && left.Kind == ast.KindPropertyAccessExpression {
 				if setter, receiver := b.dotnetAccessor(left, ast.KindSetAccessor); setter != 0 {
 					return b.emitDotnetCall(n, dotnetCall{method: setter}, receiver, []*ast.Node{expr.Right})
