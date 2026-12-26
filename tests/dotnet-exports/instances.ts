@@ -1,4 +1,4 @@
-import { Counter, Holder, Library } from "dotnet:Example";
+import { Access, Counter, Holder, Library, Settings } from "dotnet:Example";
 import * as Example from "dotnet:Example";
 import type { int } from "dotnet";
 import { Offset as delta } from "dotnet:Example.Library+Nested";
@@ -72,3 +72,14 @@ console.log(table.get_Item(0, 2));
 table.set_Item(1, 12);
 console.log(table[1]);
 console.log(new Example.ReadOnlyTable()[0]);
+
+/** @dotnet Example.Operations */
+export function allowRead(mode: Access): Access { return mode | Access.Read; }
+
+const settings: Settings = new Settings();
+settings.Mode = Access.Read;
+console.log(settings.Mode === Access.Read);
+const joined: Access = settings.Combine();
+console.log(joined);
+console.log(allowRead(Access.All));
+console.log(Library.Choose<Access>(true, Access.Write, Access.None));

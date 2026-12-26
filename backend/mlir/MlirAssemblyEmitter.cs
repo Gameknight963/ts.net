@@ -37,7 +37,7 @@ internal static partial class MlirAssemblyEmitter
     static readonly MlirExternalBinding CollectionViewBlockBinding = new("Tsnet.Runtime", "", "Js", "MlirCollectionViewBlock");
     enum Kind { Double, Boolean, Int32, Int64, Index, Array, ClrArrayReference, ByteReadBuffer, ByteRecord, ByteView, Uint16View, TextDecoder, String, Value, Null, Number, OptionalBoolean, OptionalString,
         CollectionBlock, CollectionView, ClrRecord, ClrRecordList, RecordListResult, ClrRecordMap, ClrNumericRecordMap, ClrOrderedRecordMap, ClrList, ClrWeakMap,
-        ClrRecordSelf, ClrRecordSelfList, ClrRecordSelfOrderedMap, ClrDelegate, ClrNumberDelegate, ClrNumberDelegateList, Error, MethodParameter, ImportedClass,
+        ClrRecordSelf, ClrRecordSelfList, ClrRecordSelfOrderedMap, ClrDelegate, ClrNumberDelegate, ClrNumberDelegateList, Error, MethodParameter, ImportedClass, ImportedEnum,
         ClrNumberUnaryDelegate, ClrNumberPromise, ClrNumberResolver, ClrNumberExecutor, ClrNumberPromiseList, ClrStringArrayList,
         ClrNumberArrayPromise, ClrNumberArrayDelegate, Uint32Array, Uint16Array, Int32Array, NumericArray, BitArray, StringArray, NumberStringArray, NumericMap, NumericSet, RegExp, RegExpArray, RegExpMatch, StringOrRegExp, StringOrByteView, PrimitiveValue, Void }
     readonly record struct Storage(Kind Kind, long Length = -1, Kind Element = Kind.Double, RecordLayout? Layout = null,
@@ -362,16 +362,17 @@ internal static partial class MlirAssemblyEmitter
             return type;
         }
         Dictionary<int, int> importedHandles = [];
-        int ImportedType(int index)
+        int ImportedType(int index, bool isEnum)
         {
-            if (importedHandles.TryGetValue(index, out int handle)) return handle;
             if (importedTypes == null || index < 1 || index > importedTypes.Count) throw Unsupported("Unknown imported CLR type");
             MlirClrType type = importedTypes[index - 1];
-            return importedHandles[index] = plan.Ref(type.Assembly, type.Namespace, type.Name);
+            if (type.IsEnum != isEnum) throw Unsupported("Incorrect CLR enum signature");
+            if (importedHandles.TryGetValue(index, out int handle)) return handle;
+            return importedHandles[index] = plan.Ref(type.Assembly, type.Namespace, type.Name, isEnum);
         }
         int IlType(Storage storage) => storage.Kind switch
         {
-            Kind.ImportedClass => ImportedType(storage.Parameter),
+            Kind.ImportedClass or Kind.ImportedEnum => ImportedType(storage.Parameter, storage.Kind == Kind.ImportedEnum),
             Kind.ClrArrayReference => ArrayReferenceType(storage.Element),
             Kind.CollectionBlock => collectionBlock != 0 ? collectionBlock : collectionBlock = plan.Ref("Tsnet.Runtime", "", "CollectionNumberBlock", valueType: true),
             Kind.CollectionView => collectionView != 0 ? collectionView : collectionView = plan.Ref("Tsnet.Runtime", "", "CollectionNumberView", valueType: true),
@@ -641,7 +642,8 @@ internal static partial class MlirAssemblyEmitter
                 if (exports != null && exports.TryGetValue(f.Name, out MlirMethodExport? exported))
                 {
                     int owner = ExportOwner(exported);
-                    f.Method = plan.Method(5, owner, exported.Method, IlType(f.Output), f.Inputs.Select(IlType).ToArray(), flags: 0x96);
+                    f.Method = plan.Method(5, owner, exported.Method, IlType(ClrStorage(exported.Result)),
+                        exported.Parameters.Select(p => IlType(ClrStorage(p.Type))).ToArray(), flags: 0x96);
                     foreach (string parameter in exported.GenericParameters) plan.GenericParameter(f.Method, parameter);
                     for (int i = 0; i < exported.Parameters.Length; i++)
                         plan.ParameterName(f.Method, i + 1, exported.Parameters[i].Name);

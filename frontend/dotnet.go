@@ -56,6 +56,11 @@ func (b *irBuilder) prepareDotnetImports(s *session) {
 			} else if decl.Kind == ast.KindVariableStatement {
 				variable := decl.AsVariableStatement().DeclarationList.AsVariableDeclarationList().Declarations.Nodes[0]
 				b.dotnetImports[variable] = len(b.dotnetImports) + 1
+			} else if decl.Kind == ast.KindEnumDeclaration {
+				b.dotnetClasses[decl] = dotnetClass + len(b.dotnetClasses) + 1
+				for _, member := range decl.AsEnumDeclaration().Members.Nodes {
+					b.dotnetImports[member] = len(b.dotnetImports) + 1
+				}
 			} else if decl.Kind == ast.KindClassDeclaration || decl.Kind == ast.KindInterfaceDeclaration && len(decl.Members()) != 0 {
 				b.dotnetClasses[decl] = dotnetClass + len(b.dotnetClasses) + 1
 				for _, member := range decl.Members() {
@@ -74,6 +79,9 @@ func (b *irBuilder) prepareDotnetImports(s *session) {
 func (b *irBuilder) dotnetClassType(t *checker.Type) int {
 	if t != nil && t.Symbol() != nil {
 		for _, decl := range t.Symbol().Declarations {
+			if decl.Kind == ast.KindEnumMember {
+				decl = decl.Parent
+			}
 			if id := b.dotnetClasses[decl]; id != 0 {
 				return id
 			}
@@ -159,8 +167,9 @@ func (b *irBuilder) dotnetAccessor(property *ast.Node, kind ast.Kind) (int, *ast
 		if method == 0 {
 			continue
 		}
-		if decl.Kind == kind || decl.Kind == ast.KindVariableDeclaration && kind == ast.KindGetAccessor {
-			if decl.Kind == ast.KindVariableDeclaration || ast.HasModifier(decl, ast.ModifierFlagsStatic) {
+		literal := decl.Kind == ast.KindVariableDeclaration || decl.Kind == ast.KindEnumMember
+		if decl.Kind == kind || literal && kind == ast.KindGetAccessor {
+			if literal || ast.HasModifier(decl, ast.ModifierFlagsStatic) {
 				root := property.Expression()
 				for root.Kind == ast.KindPropertyAccessExpression {
 					root = root.Expression()
@@ -250,6 +259,9 @@ func (b *irBuilder) emitDotnetCall(n *ast.Node, call dotnetCall, receiver *ast.N
 }
 
 func (b *irBuilder) clrArgument(t *checker.Type) int {
+	if id := b.dotnetClassType(t); id != 0 {
+		return id
+	}
 	switch {
 	case t.Flags()&checker.TypeFlagsTypeParameter != 0 && t.Symbol() != nil:
 		for _, decl := range t.Symbol().Declarations {
@@ -276,7 +288,7 @@ func (b *irBuilder) clrArgument(t *checker.Type) int {
 		}
 		return kind
 	}
-	return b.dotnetClassType(t)
+	return 0
 }
 
 const (

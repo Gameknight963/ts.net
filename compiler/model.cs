@@ -146,6 +146,7 @@ internal struct Symbol
 internal sealed class Compiler
 {
     internal readonly Dictionary<int, string> DotnetTypes = [];
+    internal readonly Dictionary<int, string> DotnetEnumSignatures = [];
     internal readonly Dictionary<int, int> DotnetOwners = [];
     internal readonly Dictionary<int, int[]> DotnetGenerics = [];
     internal DotnetReference[] DotnetReferences = [];

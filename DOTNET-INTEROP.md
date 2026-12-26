@@ -33,7 +33,7 @@ not count as CLR interop.
 | Reference classes | Partial | Open | Import public non-generic classes, including nested and global types. Export TypeScript classes with real CLR constructors and members. |
 | Imported references in locals and signatures | Partial | Partial | Typed locals, parameters and initialized module bindings support reassignment, reference equality and aliases. C# can pass a class instance into a TypeScript export and observe mutations. Cover local captures and uninitialized declarations. |
 | Structs and ref structs | Open | Open | Value copies, addressable receivers, readonly members, layout, spans and escape checks |
-| Enums | Open | Open | Underlying types, named constants, flags and conversions |
+| Enums | Partial | Partial | Int32-backed .NET enum constants, flags, optional arguments, properties, generic calls and exported signatures work. Cover other widths and publishing TypeScript enum definitions. |
 | Inheritance and virtual dispatch | Partial | Open | Imported classes support inherited members, upcasts, virtual and abstract dispatch, and inherited overloads. Cover generic bases, base calls and protected access. |
 | Interfaces | Partial | Open | Non-generic imported interfaces support inheritance, upcasts, properties, explicit implementations and default methods. Public and explicit methods can return different types. Cover explicit member visibility, property conflicts, generic interfaces and static abstract members. |
 | Generic methods | Partial | Partial | Unconstrained parameters, multiple type arguments and forwarding work. Cover constraints, inference and generic bodies. |
@@ -50,7 +50,7 @@ not count as CLR interop.
 | Constructors and instance methods | Partial | Open | Construction, chaining and direct calls work. Cover inherited members, constructor chaining and access rules. |
 | Instance properties and fields | Partial | Open | Get, set, readonly checks, compound writes and increments work. Cover init-only, required, volatile and ref-return members. |
 | Static properties and fields | Partial | Open | Named and wildcard namespace imports support static accessors, mutable fields, readonly reads and compound updates. Cover static interface members and generic types. |
-| Literal constants | Partial | Open | Inline public Int32, Double, Boolean and non-null String constants from metadata. Cover null, enums and other numeric types. |
+| Literal constants | Partial | Open | Inline public Int32, Int32-backed enum, Double, Boolean and non-null String constants from metadata. Cover null and other numeric types. |
 | Indexers | Partial | Open | Use brackets for numeric Item indexers, including assignments and increments. Use accessor methods for string keys, named indexers and multiple arguments. Cover ambiguous numeric overloads. |
 | Overload resolution | Partial | Open | TypeScript selects distinguishable signatures. Int32 and Double both check as number, so ambiguous pairs are omitted. |
 | Parameter conventions | Partial | Partial | Imported calls can omit trailing Int32, Double, Boolean and String defaults without custom attributes. Cover null defaults, caller information, named arguments, params arrays and exported defaults. |

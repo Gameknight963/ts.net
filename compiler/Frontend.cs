@@ -255,8 +255,9 @@ internal static partial class CompilerFunctions
             int owner = r.id();
             int arity = r.id();
             if (arity != 0) c.DotnetGenerics.Add(symbol, Enumerable.Range(0, arity).Select(_ => r.id()).ToArray());
-            if (symbol == 0 || symbol > c.next_symbol || !c.DotnetTypes.TryAdd(symbol, type))
+            if (symbol == 0 || symbol > c.next_symbol || !c.DotnetTypes.TryAdd(symbol, Tsnet.Mlir.MlirClrType.StackType(type)))
                 throw new CompilationException("Invalid CLR binding");
+            if (Tsnet.Mlir.MlirClrType.EnumIndex(type, out _)) c.DotnetEnumSignatures.Add(symbol, type);
             if (owner != 0) c.DotnetOwners.Add(symbol, owner);
         }
         count = r.id();
@@ -270,10 +271,11 @@ internal static partial class CompilerFunctions
         }
         if (!r.AtEnd) { print("tsnetc: trailing frontend IR data"); exit(1); }
 
-        static string ClrType(int kind) => kind switch
+        string ClrType(int kind) => kind switch
         {
             1 => "i32", 2 => "f64", 3 => "i1", 4 => "!tsnet.string", 5 => "void",
-            int index when index > 65536 => Tsnet.Mlir.MlirClrType.StorageName(index - 65536),
+            int index when index > 65536 && index - 65536 <= c.DotnetClasses.Length =>
+                c.DotnetClasses[index - 65537].SignatureName(index - 65536),
             int index when index >= 6 && index < 65536 => "!clr.m" + (index - 6),
             _ => throw new CompilationException("Invalid CLR type")
         };

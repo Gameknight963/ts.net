@@ -55,12 +55,14 @@ internal sealed partial class MlirFrontend
                 (space.Length == 0 && (type == "Program" || type.StartsWith("Program+", StringComparison.Ordinal))))
                 throw Error(function, $"Invalid CLR name '{qualified}.{name}'. Specify @dotnet Namespace.Class");
             MlirExportParameter[] inputs = SourceParameters(function).Select(parameter =>
-                new MlirExportParameter(Text(parameter.name), Source.DotnetTypes[parameter.symbol])).ToArray();
+                new MlirExportParameter(Text(parameter.name), SignatureType(parameter.symbol))).ToArray();
             exports.Add(FunctionName(function), new MlirMethodExport(
-                space, type, name, inputs, Source.DotnetTypes[symbol],
+                space, type, name, inputs, SignatureType(symbol),
                 Source.DotnetGenerics.GetValueOrDefault(symbol, []).Select(Text).ToArray()));
         }
         return exports;
+
+        string SignatureType(int symbol) => Source.DotnetEnumSignatures.GetValueOrDefault(symbol, Source.DotnetTypes[symbol]);
 
         static bool ValidIdentifier(string name) => name.Length != 0 && !char.IsDigit(name[0]) &&
             name.All(c => c == '_' || char.IsLetterOrDigit(c));
@@ -112,7 +114,7 @@ internal sealed partial class MlirFrontend
 
             Value StoreMember(Value value)
             {
-                Value input = ClrArgument(value, write.Definition.Parameters[^1].Type, node);
+                Value input = ClrArgument(value, write.Resolve(write.Definition.Parameters[^1].Type), node);
                 Effect(setter, [.. inputs, input]);
                 return input.Type == "i32" ? ExplicitInteger(input) : value;
             }

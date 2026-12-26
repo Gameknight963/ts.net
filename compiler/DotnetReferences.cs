@@ -20,7 +20,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
         classes = files.SelectMany(Classes).Distinct().GroupBy(t => (t.Namespace, t.Name))
             .Where(g => g.Count() == 1).Select(g => g.Single()).ToArray();
         Dictionary<MlirClrType, int> ids = new();
-        for (int i = 0; i < classes.Length; i++) ids.Add(classes[i], i + 1);
+        for (int i = 0; i < classes.Length; i++) ids.Add(classes[i] with { IsEnum = false }, i + 1);
         // int and double both check as number. Omit indistinguishable overloads.
         MlirClrType[] definitions = classes;
         DotnetReference[] methods = files.SelectMany(path => Methods(path, ids, definitions))
@@ -35,7 +35,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
 
     readonly record struct MethodSignature(string Name, int Arity, string Inputs);
     MethodSignature Signature => new(Method.Method, Method.GenericParameters.Length,
-        string.Join(",", VisibleParameters.Select(p => p.Type == "i32" ? "f64" : p.Type)));
+        string.Join(",", VisibleParameters.Select(p => MlirClrType.StackType(p.Type) == "i32" ? "f64" : p.Type)));
 
     // TypeScript replaces the whole overload set when a subclass declares
     // one method with the same name. Retain the other base signatures.
@@ -109,6 +109,14 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
             string owner = Qualify(type.Namespace, type.Name);
             (string module, string leaf) = ImportName(type);
             yield return $"declare module \"dotnet:{module}\" {{";
+            if (type.IsEnum)
+            {
+                yield return $"export enum {leaf} {{";
+                foreach (DotnetReference member in members[owner])
+                    yield return $"{member.Method.Method} = {member.Literal},";
+                yield return "} }";
+                continue;
+            }
             string heritage = "";
             if (type.BaseType != 0)
             {
@@ -217,6 +225,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
         {
             "i32" => "import(\"dotnet\").int",
             "f64" => "number", "i1" => "boolean", "!tsnet.string" => "string", "void" => "void",
+            _ when MlirClrType.EnumIndex(type, out int e) => ClassName(types[e - 1]),
             _ when MlirClrType.ImportIndex(type) is > 0 and int index => ClassName(types[index - 1]),
             _ => "T" + type[6..]
         };
@@ -265,7 +274,23 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                 HandleKind.TypeDefinition => reader.GetTypeDefinition((TypeDefinitionHandle)type.BaseType).Name,
                 _ => default
             };
-            if (reader.GetString(parent) is "ValueType" or "Enum" or "MulticastDelegate" or "Delegate") continue;
+            if (reader.GetString(parent) == "Enum")
+            {
+                StringHandle parentNamespace = type.BaseType.Kind == HandleKind.TypeReference
+                    ? reader.GetTypeReference((TypeReferenceHandle)type.BaseType).Namespace
+                    : reader.GetTypeDefinition((TypeDefinitionHandle)type.BaseType).Namespace;
+                if (reader.GetString(parentNamespace) != "System") continue;
+                foreach (FieldDefinitionHandle fieldId in type.GetFields())
+                {
+                    FieldDefinition field = reader.GetFieldDefinition(fieldId);
+                    if ((field.Attributes & FieldAttributes.Static) != 0 || reader.GetString(field.Name) != "value__") continue;
+                    BlobReader blob = reader.GetBlobReader(field.Signature);
+                    if (blob.ReadSignatureHeader().Kind == SignatureKind.Field && blob.ReadSignatureTypeCode() == SignatureTypeCode.Int32)
+                        yield return new(identity, space, name, IsEnum: true);
+                }
+                continue;
+            }
+            if (reader.GetString(parent) is "ValueType" or "MulticastDelegate" or "Delegate") continue;
             yield return new(identity, space, name);
         }
     }
@@ -280,11 +305,12 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
         {
             TypeDefinition type = reader.GetTypeDefinition(handle);
             if (!PublicType(reader, type, out string space, out string owner)) continue;
-            string classType = ClassType(handle);
+            int typeId = ClassId(handle);
+            string classType = typeId == 0 ? null : MlirClrType.StorageName(typeId);
             bool isInterface = (type.Attributes & TypeAttributes.Interface) != 0;
             if (classType != null)
             {
-                int index = ClassId(handle) - 1;
+                int index = typeId - 1;
                 int[] interfaces = type.GetInterfaceImplementations()
                     .Select(i => ClassId(reader.GetInterfaceImplementation(i).Interface)).Where(id => id != 0).Distinct().ToArray();
                 types[index] = types[index] with { BaseType = ClassId(type.BaseType), IsInterface = isInterface, Interfaces = interfaces };
@@ -306,6 +332,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                     yield return new(identity, new(space, owner, name, [], fieldType, []),
                         classType == null || isInterface ? ClrMember.Static : ClrMember.FieldGet, isInterface ? null : classType, true, literal);
             }
+            if (typeId > 0 && types[typeId - 1].IsEnum) continue;
             Dictionary<MethodDefinitionHandle, ClrMember> accessors = [];
             if (classType != null)
             {
@@ -392,7 +419,8 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
         {
             Constant constant = reader.GetConstant(handle);
             BlobReader data = reader.GetBlobReader(constant.Value);
-            return (type, constant.TypeCode) switch
+            if (type == null) return null;
+            return (MlirClrType.StackType(type), constant.TypeCode) switch
             {
                 ("i32", ConstantTypeCode.Int32) => data.ReadInt32(),
                 ("f64", ConstantTypeCode.Double) => data.ReadDouble(),
@@ -405,7 +433,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
         string ClassType(EntityHandle handle)
         {
             int index = ClassId(handle);
-            return index == 0 ? null : MlirClrType.StorageName(index);
+            return index == 0 ? null : types[index - 1].SignatureName(index);
         }
 
         int ClassId(EntityHandle handle)

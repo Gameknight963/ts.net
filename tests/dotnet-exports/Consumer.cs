@@ -34,6 +34,18 @@ namespace Contracts
 
 namespace Example
 {
+    [Flags]
+    public enum Access { None = 0, Read = 1, Write = 2, All = -1 }
+    public enum Small : byte { Zero }
+
+    public sealed class Settings
+    {
+        public Access Mode { get; set; }
+        public Access Combine(Access other = Access.Write) => Mode | other;
+        public static int Ambiguous(Access mode) => 1;
+        public static int Ambiguous(int number) => 2;
+    }
+
     public class NumericReader { public int Read() => 17; }
     public sealed class Reader : NumericReader, Contracts.ICaption
     {
@@ -137,6 +149,9 @@ internal static class Consumer
         if (args.Length == 1)
         {
             Type operations = System.Reflection.Assembly.LoadFrom(args[0]).GetType("Example.Operations", true);
+            Func<Example.Access, Example.Access> allowRead = operations.GetMethod("allowRead").CreateDelegate<Func<Example.Access, Example.Access>>();
+            if (allowRead(Example.Access.Write) != (Example.Access.Read | Example.Access.Write))
+                throw new Exception("Enum export lost a flag");
             Action<Example.Counter, bool> change = operations.GetMethod("change").CreateDelegate<Action<Example.Counter, bool>>();
             Example.Counter counter = new(7);
             change(counter, false);

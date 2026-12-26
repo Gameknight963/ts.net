@@ -2,13 +2,20 @@ namespace Tsnet.Mlir;
 
 public enum ClrMember { Static, Constructor, Method, Getter, Setter, FieldGet, FieldSet }
 public sealed record MlirClrType(string Assembly, string Namespace, string Name, int BaseType = 0,
-    bool IsInterface = false, int[]? Interfaces = null)
+    bool IsInterface = false, int[]? Interfaces = null, bool IsEnum = false)
 {
     // Local classes use compiler-generated names. Imported classes carry the
     // index of their metadata identity in the same MLIR class type.
     internal const string ImportPrefix = "import:";
     const string Prefix = "!tsnet.clr_class<\"" + ImportPrefix;
     public static string StorageName(int index) => Prefix + index + "\">";
+    public string SignatureName(int index) => IsEnum ? "!clr.e" + index : StorageName(index);
+    public static bool EnumIndex(string type, out int index)
+    {
+        index = 0;
+        return type.StartsWith("!clr.e", StringComparison.Ordinal) && int.TryParse(type.AsSpan(6), out index) && index > 0;
+    }
+    public static string StackType(string signature) => EnumIndex(signature, out _) ? "i32" : signature;
     public static int ImportIndex(string? type) =>
         type != null && type.StartsWith(Prefix, StringComparison.Ordinal) && type.EndsWith("\">", StringComparison.Ordinal) &&
         int.TryParse(type.AsSpan(Prefix.Length, type.Length - Prefix.Length - 2), out int index) && index > 0 ? index : 0;
@@ -44,9 +51,8 @@ public sealed record MlirClrCall(MlirMethodExport Definition, string[] Arguments
     }
     public string Resolve(string type)
     {
-        if (!type.StartsWith("!clr.m", StringComparison.Ordinal)) return type;
-        int index = int.Parse(type.AsSpan(6));
-        return Arguments[index];
+        if (type.StartsWith("!clr.m", StringComparison.Ordinal)) type = Arguments[int.Parse(type.AsSpan(6))];
+        return MlirClrType.StackType(type);
     }
 }
 
@@ -84,6 +90,7 @@ internal static partial class MlirAssemblyEmitter
     static Storage ClrStorage(string type) => type switch
     {
         "i32" => new(Kind.Int32), "f64" => new(Kind.Double), "i1" => new(Kind.Boolean),
+        _ when MlirClrType.EnumIndex(type, out int e) => new(Kind.ImportedEnum, Parameter: e),
         _ when MlirClrType.ImportIndex(type) is > 0 and int r =>
             new(Kind.ImportedClass, Parameter: r),
         "!tsnet.string" => new(Kind.String), "void" => new(Kind.Void),
@@ -102,8 +109,8 @@ internal static partial class MlirAssemblyEmitter
             if (!names.Add((export.Namespace, export.Type, export.Method)))
                 throw Unsupported($"Duplicate @dotnet export {name}");
             if (!functions.TryGetValue(symbol, out Function? function) || function.Source.Blocks.IsEmpty ||
-                function.Source.Visibility != "public" || function.Output != ClrStorage(export.Result) ||
-                !function.Inputs.SequenceEqual(export.Parameters.Select(parameter => ClrStorage(parameter.Type))))
+                function.Source.Visibility != "public" || function.Output != ClrStorage(MlirClrType.StackType(export.Result)) ||
+                !function.Inputs.SequenceEqual(export.Parameters.Select(parameter => ClrStorage(MlirClrType.StackType(parameter.Type)))))
                 throw Unsupported($"@dotnet export {name} requires a standalone method without hidden parameters");
             CheckDependencies(function, name);
         }
