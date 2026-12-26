@@ -11,6 +11,8 @@ namespace Example
 
     public sealed class Counter
     {
+        public const int Limit = int.MaxValue;
+        public const bool Enabled = true;
         public static int Total { get; set; } = 5;
         public static readonly int Default = 7;
         public readonly int Start;
@@ -26,8 +28,11 @@ namespace Example
 
     public static class Library
     {
+        public const string Label = "a\"b\\c\u03bb";
+        public const double Ratio = 1.25;
         public static class Nested
         {
+            public const int Offset = -4;
             public static int Read() => Count;
         }
         public static int Count = 10;

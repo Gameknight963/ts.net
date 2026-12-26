@@ -13,6 +13,7 @@ internal sealed partial class MlirFrontend
         clrExports = DotnetExports(assemblyName);
         foreach ((int id, (int reference, int local, string[] arguments)) in Source.DotnetCalls)
         {
+            if (reference != 0 && Source.DotnetReferences[reference - 1].Literal != null) continue;
             string symbol = $"__clr_{reference}_{local}_" + string.Join("_", arguments.Select(t => t[(t.LastIndexOf('.') + 1)..]));
             clrTargets.Add(id, symbol);
             if (clrBindings.ContainsKey(symbol)) continue;
@@ -66,6 +67,15 @@ internal sealed partial class MlirFrontend
 
     sealed partial class Body
     {
+        Value ClrConstant(object literal) => literal switch
+        {
+            int number => ExplicitInteger(Integer(number)),
+            double number => Constant(number),
+            bool flag => Boolean(flag),
+            string text => Text(string.Concat(System.Text.Encoding.UTF8.GetBytes(text).Select(b => "\\" + b.ToString("X2")))),
+            _ => throw new CompilationException("Unsupported CLR constant")
+        };
+
         Value ClrArgument(Value value, string type, Node node) => type switch
         {
             "i32" => ToInt32(NumericValue(Convert(value, "f64", node), node)),

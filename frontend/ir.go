@@ -1031,6 +1031,13 @@ func (b *irBuilder) lower(n *ast.Node) int {
 		}
 		if symbol := b.c.GetSymbolAtLocation(n); symbol != nil && symbol.Flags&ast.SymbolFlagsAlias != 0 {
 			if b.dotnetBindings[symbol] {
+				if target := b.c.GetAliasedSymbol(symbol); target != nil {
+					for _, decl := range target.Declarations {
+						if method := b.dotnetImports[decl]; method != 0 && decl.Kind == ast.KindVariableDeclaration {
+							return b.emitDotnetCall(n, dotnetCall{method: method}, nil, nil)
+						}
+					}
+				}
 				panic("imported .NET methods must be called directly")
 			}
 			if reference := b.exportAssignmentReference(n, symbol); reference != 0 {
@@ -1246,7 +1253,7 @@ func (b *irBuilder) lower(n *ast.Node) int {
 			row.left = b.lower(n.Name())
 		}
 	case ast.KindPropertyAccessExpression:
-		if len(b.dotnetClasses) != 0 {
+		if len(b.dotnetImports) != 0 {
 			if getter, receiver := b.dotnetAccessor(n, ast.KindGetAccessor); getter != 0 {
 				return b.emitDotnetCall(n, dotnetCall{method: getter}, receiver, nil)
 			}

@@ -5,7 +5,8 @@ using Tsnet.Mlir;
 
 namespace Tsnet.Compiler;
 
-internal sealed record DotnetReference(string Assembly, MlirMethodExport Method, ClrMember Member, string ClassType = null, bool StaticAccessor = false)
+internal sealed record DotnetReference(string Assembly, MlirMethodExport Method, ClrMember Member, string ClassType = null,
+    bool StaticAccessor = false, object Literal = null)
 {
     public static DotnetReference[] Read(IEnumerable<string> paths, out MlirClrType[] classes)
     {
@@ -75,6 +76,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
         string name = Member is ClrMember.Getter or ClrMember.Setter ? Method.Method[4..] : Method.Method;
         return Member switch
         {
+            ClrMember.Static when Literal != null => $"declare module \"dotnet:{Owner}\" {{ export const {name}{result}; }}",
             ClrMember.Constructor => $"constructor({parameters});",
             ClrMember.Method => $"{name}{generics}({parameters}){result};",
             ClrMember.Getter or ClrMember.FieldGet => $"get {name}(){result};",
@@ -131,6 +133,32 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
             TypeDefinition type = reader.GetTypeDefinition(handle);
             if (!PublicType(type, out string space, out string owner)) continue;
             string classType = ClassType(handle);
+            // Literal fields have no storage. Read the Constant table even for
+            // owners such as Int32 whose instances we cannot import.
+            foreach (FieldDefinitionHandle fieldId in type.GetFields())
+            {
+                FieldDefinition field = reader.GetFieldDefinition(fieldId);
+                const FieldAttributes mask = FieldAttributes.FieldAccessMask | FieldAttributes.Literal;
+                if ((field.Attributes & mask) != (FieldAttributes.Public | FieldAttributes.Literal) ||
+                    field.GetDefaultValue().IsNil) continue;
+                string name = reader.GetString(field.Name);
+                BlobReader signature = reader.GetBlobReader(field.Signature);
+                if (!Identifier(name) || signature.ReadSignatureHeader().Kind != SignatureKind.Field) continue;
+                string fieldType = ReadType(ref signature, 0);
+                Constant constant = reader.GetConstant(field.GetDefaultValue());
+                BlobReader data = reader.GetBlobReader(constant.Value);
+                object literal = (fieldType, constant.TypeCode) switch
+                {
+                    ("i32", ConstantTypeCode.Int32) => data.ReadInt32(),
+                    ("f64", ConstantTypeCode.Double) => data.ReadDouble(),
+                    ("i1", ConstantTypeCode.Boolean) => data.ReadBoolean(),
+                    ("!tsnet.string", ConstantTypeCode.String) => data.ReadUTF16(data.Length),
+                    _ => null
+                };
+                if (literal != null)
+                    yield return new(identity, new(space, owner, name, [], fieldType, []),
+                        classType == null ? ClrMember.Static : ClrMember.FieldGet, classType, true, literal);
+            }
             Dictionary<MethodDefinitionHandle, ClrMember> accessors = [];
             if (classType != null)
             {

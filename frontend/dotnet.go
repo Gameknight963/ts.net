@@ -52,6 +52,9 @@ func (b *irBuilder) prepareDotnetImports(s *session) {
 		decl := module.Body().AsModuleBlock().Statements.Nodes[0]
 		if decl.Kind == ast.KindFunctionDeclaration {
 			b.dotnetImports[decl] = len(b.dotnetImports) + 1
+		} else if decl.Kind == ast.KindVariableStatement {
+			variable := decl.AsVariableStatement().DeclarationList.AsVariableDeclarationList().Declarations.Nodes[0]
+			b.dotnetImports[variable] = len(b.dotnetImports) + 1
 		} else if decl.Kind == ast.KindClassDeclaration {
 			b.dotnetClasses[decl] = dotnetClass + len(b.dotnetClasses) + 1
 			for _, member := range decl.Members() {
@@ -151,8 +154,8 @@ func (b *irBuilder) dotnetAccessor(property *ast.Node, kind ast.Kind) (int, *ast
 		if method == 0 {
 			continue
 		}
-		if decl.Kind == kind {
-			if ast.HasModifier(decl, ast.ModifierFlagsStatic) {
+		if decl.Kind == kind || decl.Kind == ast.KindVariableDeclaration && kind == ast.KindGetAccessor {
+			if decl.Kind == ast.KindVariableDeclaration || ast.HasModifier(decl, ast.ModifierFlagsStatic) {
 				root := property.Expression()
 				for root.Kind == ast.KindPropertyAccessExpression {
 					root = root.Expression()

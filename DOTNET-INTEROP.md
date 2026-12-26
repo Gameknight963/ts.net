@@ -49,7 +49,8 @@ not count as CLR interop.
 | Explicit void returns | Tested | Tested | [change](tests/dotnet-exports/instances.ts) calls a CLR void method and returns to [C#](tests/dotnet-exports/Consumer.cs). Covers fallthrough, early return and side effects in a return expression. |
 | Constructors and instance methods | Partial | Open | Construction, chaining and direct calls work. Cover inherited members, constructor chaining and access rules. |
 | Instance properties and fields | Partial | Open | Get, set, readonly checks, compound writes and increments work. Cover init-only, required, volatile and ref-return members. |
-| Static properties, fields and constants | Partial | Open | Named and wildcard namespace imports support static accessors, mutable fields, readonly reads and compound updates on top-level reference and static classes. Literal constants and static fields and properties on nested types remain open. |
+| Static properties and fields | Partial | Open | Named and wildcard namespace imports support static accessors, mutable fields, readonly reads and compound updates on top-level reference and static classes. Cover nested types. |
+| Literal constants | Partial | Open | Inline public Int32, Double, Boolean and non-null String constants from metadata. Cover null, enums and other numeric types. |
 | Indexers | Open | Open | Single and multiple arguments, overloads and assignment semantics |
 | Overload resolution | Partial | Open | TypeScript selects distinguishable signatures. Int32 and Double both check as number, so ambiguous pairs are omitted. |
 | Parameter conventions | Partial | Partial | Required positional arguments work. Add optional values, named arguments, params arrays and caller information. |

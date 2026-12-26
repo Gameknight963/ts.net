@@ -1,6 +1,7 @@
 import { Counter, Holder, Library } from "dotnet:Example";
 import * as Example from "dotnet:Example";
 import type { int } from "dotnet";
+import { Offset as delta } from "dotnet:Example.Library+Nested";
 
 /** @dotnet Example.Operations */
 export function change(counter: Counter, reset: boolean): void {
@@ -47,3 +48,8 @@ console.log(Example.Library.Current++);
 console.log(Library.Count);
 Library.Current = 20;
 console.log(Example.Library.Nested.Read());
+console.log(Counter.Limit + 1);
+console.log(Example.Counter.Enabled);
+console.log(Library.Label === 'a"b\\c\u03bb');
+console.log(Library.Ratio);
+console.log(delta + Example.Library.Nested.Offset);
