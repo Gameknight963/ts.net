@@ -1434,7 +1434,7 @@ internal sealed partial class MlirPlainClasses
                 return new(name, initializer, "!tsnet.clr_delegate") { CallbackSignatureType = signatureType };
             var target = CallbackTarget(initializer, signatureType);
             if (target.symbol == 0) return null;
-            if (signatureType != 0) provisionalCallbackTargets.Add(target.symbol);
+            provisionalCallbackTargets.Add(target.symbol);
             return new(name, initializer, "!tsnet.clr_delegate", CallbackSignature: target)
                 { CallbackSignatureType = signatureType };
         }
@@ -4760,8 +4760,10 @@ internal sealed partial class MlirPlainClasses
             !RecordPatterns.TryGetValue(entry.Value, out var fields) || !fields.Any(field => field.Symbol == entry.Key)))
             throw new MlirTypedRejectionException("Dynamic code is disabled. A forwarded tuple record needs a proven tuple layout.");
 
-        foreach (var callback in RecordLiterals.Values.SelectMany(fields => fields)
-            .Where(field => field.CallbackSignatureType != 0 && field.CallbackSignature.symbol != 0))
+        // A delegate is constructed even when no call reads the field. The
+        // initializer can supply its signature when the declaration cannot.
+        foreach (Field callback in RecordLiterals.Values.SelectMany(fields => fields)
+            .Where(field => field.CallbackSignature.symbol != 0))
         {
             captures.TypedCallbackTargets.Add(callback.CallbackSignature.symbol);
             if (CallbackReturnsVoid(callback.CallbackSignature))

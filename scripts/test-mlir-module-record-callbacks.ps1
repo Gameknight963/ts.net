@@ -13,7 +13,7 @@ try {
     $source = 'tests/mlir-module-record-callbacks.ts'
     $nodeDirectory = Join-Path $directory 'node'
 
-    tsc.cmd $source --strict --target ES2022 --module commonjs --outDir $nodeDirectory
+    tsc.cmd $source --strict --target ES2022 --module ES2022 --outDir $nodeDirectory
     if ($LASTEXITCODE) { throw 'Node reference compilation failed' }
     $expected = (& node (Join-Path $nodeDirectory 'mlir-module-record-callbacks.js')) -join "`n"
     if ($LASTEXITCODE) { throw 'Node reference execution failed' }
@@ -35,6 +35,12 @@ try {
         $typedMlir -notmatch 'tsnet\.clr_record_read' -or $typedMlir -notmatch 'tsnet\.clr_record_write' -or
         $typedMlir -match 'func\.call @__tsnet_frame_') {
         throw 'Expected a typed delegate field, live field reads and writes, and no lexical frame'
+    }
+
+    foreach ($method in 'start', 'stop', 'update') {
+        if ($typedMlir -notmatch ('"tsnet\.clr_delegate".*callee = @' + $method + '_f')) {
+            throw "Missing delegate for uncalled method $method"
+        }
     }
 
     Copy-Item runtime/bin/Release/net10.0/Tsnet.Runtime.dll $directory -Force
