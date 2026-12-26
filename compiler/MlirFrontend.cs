@@ -550,6 +550,9 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
     bool SupportedType(int type) => get_type(type, compiler).kind is TypeKind.Number or TypeKind.Boolean or TypeKind.String or TypeKind.Void or TypeKind.Any or TypeKind.Unknown or TypeKind.Array or TypeKind.Shape or TypeKind.RegExp or TypeKind.RecordUnion or TypeKind.Null;
     string StorageType(Node node)
     {
+        // A dynamic caller can omit a null-typed argument or supply a different
+        // value. Preserve it through local copies, forwarded calls and returns.
+        if (!NoDynamic && get_type(node.type, compiler).kind == TypeKind.Null) return "!tsnet.value";
         if (get_type(node.type, compiler) is { kind: TypeKind.Any, flags: var typedFlags } &&
             (typedFlags & TypeFlags.TypedError) != 0) return NoDynamic ? ErrorStorage : "!tsnet.value";
         if (get_type(node.type, compiler) is { kind: TypeKind.Any, flags: var typeFlags } &&
@@ -2202,14 +2205,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     if (owner.UsesArguments(fn)) receiver = Call("__tsnet_arguments_receiver", "!tsnet.value", receiver, new("%arguments", "!tsnet.value"));
                     args.Add(receiver); continue;
                 }
-                var value = Call(p.third != 0 ? "__tsnet_function_rest" : "__tsnet_function_argument", "!tsnet.value", new("%arguments", "!tsnet.value"), Integer(index++));
-                string type = owner.ParameterType(p);
-                // An erased caller can pass null or another value that the
-                // optional string ABI cannot carry through to the body.
-                if (!owner.NoDynamic && type == "!tsnet.optional_string")
-                    throw new MlirStringRepresentationException("Callable string parameters need general value storage");
-                if (type != "!tsnet.value") value = Call("__tsnet_checked_" + ScalarTag(type), type, value);
-                args.Add(value);
+                Value value = Call(p.third != 0 ? "__tsnet_function_rest" : "__tsnet_function_argument", "!tsnet.value", new("%arguments", "!tsnet.value"), Integer(index++));
+                args.Add(CheckedArgument(value, p));
             }
             string resultType = owner.AbiType(fn);
             var result = CallFunctionBody(fn, args.ToArray());
@@ -3504,7 +3501,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         var defined = Text(ScalarTag(value.Type)); var missing = Text("undefined");
                         return Instruction($"arith.select {value.Defined}, {defined.Name}, {missing.Name} : !tsnet.string", "!tsnet.string");
                     }
-                    string type = value.Type switch { "f64" => "number", "i1" => "boolean", "!tsnet.string" => "string", "void" => "undefined", _ => throw Error(n, "Unsupported typeof operand") };
+                    string type = value.Type switch { "f64" => "number", "i1" => "boolean", "!tsnet.string" => "string", "!tsnet.null" => "object", "void" => "undefined", _ => throw Error(n, "Unsupported typeof operand") };
                     return Instruction($"\"tsnet.string_constant\"() {{value = \"{type}\"}} : () -> !tsnet.string", "!tsnet.string");
                 }
                 case NodeKind.Boolean: return Boolean(owner.Op(n) == "true");
@@ -4328,7 +4325,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 }
                 else if (spread) argument = PropertyRead(new(captured, Pack(Constant(i)), true), parameter);
                 else if (i < inputs.Length) argument = inputs[i];
-                else if (parameter.constant || parameter.left != 0) argument = DirectSourceArgument(0, parameter);
+                else if (parameter.constant || parameter.left != 0 || get_type(parameter.type, C).kind == TypeKind.Null)
+                    argument = DirectSourceArgument(0, parameter);
                 else throw Error(n, "Missing required argument");
                 arguments.Add(DirectArgument(argument, parameter, n));
             }
@@ -4352,6 +4350,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         Value DirectArgument(Value argument, Node parameter, Node call)
         {
             string storage = owner.StorageType(parameter);
+            if (storage == "!tsnet.null" && argument.Type != storage)
+                throw RejectTyped(call, "A null parameter received a value that is not known to be null");
             if (owner.captures.ClosedScalarParameters.GetValueOrDefault(parameter.symbol) == storage &&
                 (argument.Type != storage || argument.Addition != null))
                 throw RejectTyped(call, "The direct call needs a different argument representation");
@@ -4423,6 +4423,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         Value CheckedArgument(Value argument, Node parameter)
         {
             string type = owner.ParameterType(parameter);
+            if (type == "!tsnet.null")
+                throw RejectTyped(parameter, "A runtime callback cannot guarantee a null argument");
             // An erased caller can pass null or another value that the
             // optional string ABI cannot carry through to the body.
             if (!owner.NoDynamic && type == "!tsnet.optional_string")

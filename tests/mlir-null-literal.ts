@@ -8,3 +8,4 @@ function acceptsNull(value: null): boolean {
 }
 
 console.log(acceptsNull(createNull("item")));
+console.log(typeof createNull("item"));
