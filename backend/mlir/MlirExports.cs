@@ -1,15 +1,23 @@
 namespace Tsnet.Mlir;
 
 public enum ClrMember { Static, Constructor, Method, Getter, Setter, FieldGet, FieldSet }
-public sealed record MlirClrType(string Assembly, string Namespace, string Name, int BaseType = 0)
+public sealed record MlirClrType(string Assembly, string Namespace, string Name, int BaseType = 0,
+    bool IsInterface = false, int[]? Interfaces = null)
 {
     public static bool CanUpcast(IReadOnlyList<MlirClrType>? types, int source, int target)
     {
         if (types == null || target <= 0 || target > types.Count) return false;
-        for (int i = 0; i < types.Count && source > 0 && source <= types.Count; i++)
+        Stack<int> pending = new();
+        HashSet<int> visited = [];
+        pending.Push(source);
+        while (pending.TryPop(out int current))
         {
-            if (source == target) return true;
-            source = types[source - 1].BaseType;
+            if (current == target) return true;
+            if (current <= 0 || current > types.Count || !visited.Add(current)) continue;
+            MlirClrType type = types[current - 1];
+            if (type.BaseType != 0) pending.Push(type.BaseType);
+            if (types[target - 1].IsInterface && type.Interfaces != null)
+                foreach (int implemented in type.Interfaces) pending.Push(implemented);
         }
         return false;
     }

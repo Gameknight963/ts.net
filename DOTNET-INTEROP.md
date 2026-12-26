@@ -35,7 +35,7 @@ not count as CLR interop.
 | Structs and ref structs | Open | Open | Value copies, addressable receivers, readonly members, layout, spans and escape checks |
 | Enums | Open | Open | Underlying types, named constants, flags and conversions |
 | Inheritance and virtual dispatch | Partial | Open | Imported classes support inherited members, upcasts, virtual and abstract dispatch, and inherited overloads. Cover generic bases, base calls and protected access. |
-| Interfaces | Open | Open | Nominal assignability, explicit implementations, default members and static abstract members |
+| Interfaces | Partial | Open | Non-generic imported interfaces support inherited contracts, upcasts, properties, explicit implementations and default methods. Cover conflicting signatures, explicit member visibility, generic interfaces and static abstract members. |
 | Generic methods | Partial | Partial | Unconstrained parameters, multiple type arguments and forwarding work. Cover constraints, inference and generic bodies. |
 | Generic types | Open | Open | Open and constructed classes, structs and interfaces, nested instantiations, constraints and variance |
 | Arrays and tuples | Open | Open | CLR vectors, rectangular and jagged arrays, covariance checks, ValueTuple and element names |
@@ -66,7 +66,7 @@ not count as CLR interop.
 |---|---|---|---|
 | Exceptions | Open | Partial | C# observes CLR arithmetic exceptions. Cover typed catch, throw, rethrow, filters, finally and stack locations in both directions. |
 | Async and cancellation | Open | Open | Task, Task<T>, ValueTask, awaiters, cancellation tokens, faults and scheduling |
-| Resource lifetime | Open | Open | IDisposable, IAsyncDisposable, using and cleanup on exceptional exits |
+| Resource lifetime | Partial | Open | Explicit IDisposable.Dispose works. Cover IAsyncDisposable, using and cleanup on exceptional exits. |
 | Attributes and reflection | Partial | Partial | The compiler reads signatures and C# can inspect emitted names and generic parameters. Cover user attributes, type tokens and reflection APIs. |
 | Binary compatibility | Open | Open | Rebuild a changed library and run an unchanged client. Check signatures, accessibility, identity and versioning. |
 

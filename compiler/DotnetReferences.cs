@@ -82,6 +82,28 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                 }
                 heritage = " extends " + baseName;
             }
+            List<string> interfaces = [];
+            foreach (int id in type.Interfaces ?? [])
+            {
+                MlirClrType contract = types[id - 1];
+                string alias = $"__tsnetInterface{index}_{id}";
+                if (contract.Namespace == type.Namespace) interfaces.Add(contract.Name);
+                else
+                {
+                    yield return $"import {{ {contract.Name} as {alias} }} from \"dotnet:{contract.Namespace}\";";
+                    interfaces.Add(alias);
+                }
+            }
+            string contracts = interfaces.Count == 0 ? "" : " extends " + string.Join(", ", interfaces);
+            if (type.IsInterface)
+            {
+                yield return $"export interface {type.Name}{contracts} {{";
+                yield return $"readonly __tsnetBrand{index}: never;";
+                foreach (DotnetReference member in members[owner]) yield return member.Declaration(types);
+                yield return "} }";
+                continue;
+            }
+            if (interfaces.Count != 0) yield return $"export interface {type.Name}{contracts} {{}}";
             yield return $"export class {type.Name}{heritage} {{";
             yield return $"private __tsnetBrand{index}: never;";
             if (!members[owner].Any(m => m.Member == ClrMember.Constructor)) yield return "protected constructor();";
@@ -149,12 +171,11 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
             TypeDefinition type = reader.GetTypeDefinition(handle);
             const TypeAttributes staticClass = TypeAttributes.Abstract | TypeAttributes.Sealed;
             if ((type.Attributes & TypeAttributes.VisibilityMask) != TypeAttributes.Public ||
-                (type.Attributes & TypeAttributes.Interface) != 0 ||
-                type.BaseType.IsNil || type.GetGenericParameters().Count != 0) continue;
+                (type.BaseType.IsNil && (type.Attributes & TypeAttributes.Interface) == 0) || type.GetGenericParameters().Count != 0) continue;
             if ((type.Attributes & staticClass) == staticClass && type.GetProperties().Count == 0 &&
                 !type.GetFields().Select(reader.GetFieldDefinition).Any(f =>
                     (f.Attributes & (FieldAttributes.FieldAccessMask | FieldAttributes.Literal)) == FieldAttributes.Public)) continue;
-            StringHandle parent = type.BaseType.Kind switch
+            StringHandle parent = type.BaseType.IsNil ? default : type.BaseType.Kind switch
             {
                 HandleKind.TypeReference => reader.GetTypeReference((TypeReferenceHandle)type.BaseType).Name,
                 HandleKind.TypeDefinition => reader.GetTypeDefinition((TypeDefinitionHandle)type.BaseType).Name,
@@ -177,10 +198,13 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
             TypeDefinition type = reader.GetTypeDefinition(handle);
             if (!PublicType(type, out string space, out string owner)) continue;
             string classType = ClassType(handle);
+            bool isInterface = (type.Attributes & TypeAttributes.Interface) != 0;
             if (classType != null)
             {
                 int index = ClassId(handle) - 1;
-                types[index] = types[index] with { BaseType = ClassId(type.BaseType) };
+                int[] interfaces = type.GetInterfaceImplementations()
+                    .Select(i => ClassId(reader.GetInterfaceImplementation(i).Interface)).Where(id => id != 0).Distinct().ToArray();
+                types[index] = types[index] with { BaseType = ClassId(type.BaseType), IsInterface = isInterface, Interfaces = interfaces };
             }
             // Literal fields have no storage. Read the Constant table even for
             // owners such as Int32 whose instances we cannot import.
@@ -206,7 +230,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                 };
                 if (literal != null)
                     yield return new(identity, new(space, owner, name, [], fieldType, []),
-                        classType == null ? ClrMember.Static : ClrMember.FieldGet, classType, true, literal);
+                        classType == null || isInterface ? ClrMember.Static : ClrMember.FieldGet, isInterface ? null : classType, true, literal);
             }
             Dictionary<MethodDefinitionHandle, ClrMember> accessors = [];
             if (classType != null)
@@ -219,6 +243,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                 }
                 foreach (FieldDefinitionHandle fieldId in type.GetFields())
                 {
+                    if (isInterface) continue;
                     FieldDefinition field = reader.GetFieldDefinition(fieldId);
                     if ((field.Attributes & (FieldAttributes.FieldAccessMask | FieldAttributes.Literal)) != FieldAttributes.Public) continue;
                     bool shared = (field.Attributes & FieldAttributes.Static) != 0;
@@ -237,6 +262,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                 MethodDefinition method = reader.GetMethodDefinition(id);
                 if ((method.Attributes & MethodAttributes.MemberAccessMask) != MethodAttributes.Public) continue;
                 bool instance = (method.Attributes & MethodAttributes.Static) == 0;
+                if (isInterface && !instance && accessors.ContainsKey(id)) continue;
                 if (instance && classType == null) continue;
                 string name = reader.GetString(method.Name);
                 ClrMember member = instance ? ClrMember.Method : ClrMember.Static;
@@ -278,6 +304,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
 
         int ClassId(EntityHandle handle)
         {
+            if (handle.IsNil) return 0;
             MlirClrType type;
             if (handle.Kind == HandleKind.TypeDefinition)
             {

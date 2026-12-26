@@ -3,6 +3,17 @@ using Numbers = Lib.Math;
 
 namespace Contracts
 {
+    public interface IValue
+    {
+        int Value { get; set; }
+    }
+
+    public interface IMeasurement : IValue
+    {
+        int Read();
+        int Double() => Read() * 2;
+    }
+
     public abstract class Shape
     {
         public int Scale { get; set; } = 2;
@@ -14,6 +25,15 @@ namespace Contracts
 
 namespace Example
 {
+    public class Meter : Contracts.IMeasurement
+    {
+        public int Value { get; set; }
+        int Contracts.IMeasurement.Read() => Value + 1;
+        public int Read() => -1;
+    }
+
+    public sealed class DerivedMeter : Meter { }
+
     public class Square(int side) : Contracts.Shape
     {
         public override int Area() => side * side;

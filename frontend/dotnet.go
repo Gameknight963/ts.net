@@ -55,10 +55,10 @@ func (b *irBuilder) prepareDotnetImports(s *session) {
 			} else if decl.Kind == ast.KindVariableStatement {
 				variable := decl.AsVariableStatement().DeclarationList.AsVariableDeclarationList().Declarations.Nodes[0]
 				b.dotnetImports[variable] = len(b.dotnetImports) + 1
-			} else if decl.Kind == ast.KindClassDeclaration {
+			} else if decl.Kind == ast.KindClassDeclaration || decl.Kind == ast.KindInterfaceDeclaration && len(decl.Members()) != 0 {
 				b.dotnetClasses[decl] = dotnetClass + len(b.dotnetClasses) + 1
 				for _, member := range decl.Members() {
-					if member.Kind != ast.KindPropertyDeclaration && !ast.HasModifier(member, ast.ModifierFlagsProtected) {
+					if member.Kind != ast.KindPropertyDeclaration && member.Kind != ast.KindPropertySignature && !ast.HasModifier(member, ast.ModifierFlagsProtected) {
 						b.dotnetImports[member] = len(b.dotnetImports) + 1
 					}
 				}
@@ -102,7 +102,7 @@ func (b *irBuilder) lowerDotnetCall(n *ast.Node) int {
 			return 0
 		}
 		call.local = b.symbol(decl.Name())
-	} else if decl.Kind == ast.KindMethodDeclaration {
+	} else if decl.Kind == ast.KindMethodDeclaration || decl.Kind == ast.KindMethodSignature {
 		if target.Kind != ast.KindPropertyAccessExpression {
 			panic("imported .NET methods must be called directly")
 		}
@@ -168,7 +168,7 @@ func (b *irBuilder) dotnetAccessor(property *ast.Node, kind ast.Kind) (int, *ast
 			}
 			return method, property.Expression()
 		}
-		if decl.Kind == ast.KindMethodDeclaration {
+		if decl.Kind == ast.KindMethodDeclaration || decl.Kind == ast.KindMethodSignature {
 			panic("imported .NET methods must be called directly")
 		}
 	}
