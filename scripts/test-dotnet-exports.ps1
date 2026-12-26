@@ -41,6 +41,10 @@ try {
     dotnet build $source -c Release -v:q -m:1 -p:UseSharedCompilation=false "-p:LibraryDirectory=$root/default"
     if ($LASTEXITCODE) { throw 'C# consumer build failed' }
     $client = "$source/bin/Release/net10.0"
+    $packs = dotnet msbuild "$source/Consumer.csproj" -nologo -t:ProcessFrameworkReferences -getItem:TargetingPack | Out-String | ConvertFrom-Json
+    if ($LASTEXITCODE) { throw 'Failed to locate the .NET reference assemblies' }
+    $pack = $packs.Items.TargetingPack | Where-Object Identity -eq 'Microsoft.NETCore.App'
+    $framework = "$($pack.Path)/ref/$($pack.TargetFramework)"
     foreach ($mode in 'default', 'typed', 'debug') {
         Copy-Item "$root/$mode/Lib.dll" $client -Force
         dotnet "$client/Consumer.dll"
@@ -75,6 +79,13 @@ try {
         $expectedInheritance = @('45','9','16','1','11','-1','21','42','20','23','24','25','26',
             'true','2','true','36','9','true','true','18','9','16','true','17','seventeen') -join "`n"
         if ($LASTEXITCODE -or $actual -cne $expectedInheritance) { throw "Incorrect inherited calls in ${mode}: $actual" }
+        dotnet $compiler @options -r "$framework/System.Runtime.dll" -r "$framework/System.Collections.Specialized.dll" --emit-mlir "$output/Framework.mlir" "$source/framework.ts" "$output/Framework.dll"
+        if ($LASTEXITCODE) { throw "Framework compilation failed: $mode" }
+        $actual = (& dotnet exec --runtimeconfig $runtime "$output/Framework.dll") -join "`n"
+        if ($LASTEXITCODE -or $actual -cne "one/three`n0`ntrue`none`ntrue`nfalse") { throw "Unexpected framework calls in ${mode}: $actual" }
+    }
+    if ((Get-FileHash "$root/default/Framework.mlir").Hash -ne (Get-FileHash "$root/typed/Framework.mlir").Hash) {
+        throw 'Default and --no-dynamic framework output differ'
     }
     if ((Get-FileHash "$root/default/Inheritance.mlir").Hash -ne (Get-FileHash "$root/typed/Inheritance.mlir").Hash) {
         throw 'Default and --no-dynamic inheritance output differ'

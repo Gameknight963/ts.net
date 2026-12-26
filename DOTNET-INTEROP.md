@@ -39,7 +39,7 @@ not count as CLR interop.
 | Generic methods | Partial | Partial | Unconstrained parameters, multiple type arguments and forwarding work. Cover constraints, inference and generic bodies. |
 | Generic types | Open | Open | Open and constructed classes, structs and interfaces, nested instantiations, constraints and variance |
 | Arrays and tuples | Open | Open | CLR vectors, rectangular and jagged arrays, covariance checks, ValueTuple and element names |
-| Collections and iteration | Open | Open | Generic collections, IEnumerable, enumerator disposal and async enumeration |
+| Collections and iteration | Partial | Open | [Framework tests](tests/dotnet-exports/framework.ts) cover StringCollection, numeric indexers and explicit GetEnumerator/MoveNext calls. Cover generic collections, automatic enumeration, disposal and async enumeration. |
 
 ## Members and calls
 
