@@ -51,7 +51,7 @@ internal static partial class CompilerFunctions
             r = IrReader.create(NativeFrontend.Read(path.Decode(), experimentalDecorators, project, declarations));
         }
         finally { if (declarations != null) File.Delete(declarations); }
-        if (r.integer() != 0x41524958) { print("tsnetc: unsupported frontend IR version"); exit(1); }
+        if (r.integer() != 0x41524959) { print("tsnetc: unsupported frontend IR version"); exit(1); }
         int count = r.id();
         for (int i = 0; i < count; i++) { r.text(c); }
         count = r.id(); c.next_type = (int)count; c.types = count == 0 ? 0 : 1;
@@ -249,9 +249,9 @@ internal static partial class CompilerFunctions
 
         static string ClrType(int kind) => kind switch
         {
-            1 => "i32", 2 => "f64", 3 => "i1", 4 => "!tsnet.string",
+            1 => "i32", 2 => "f64", 3 => "i1", 4 => "!tsnet.string", 5 => "void",
             int index when index > 65536 => "!clr.r" + (index - 65536),
-            int index when index >= 5 => "!clr.m" + (index - 5),
+            int index when index >= 6 && index < 65536 => "!clr.m" + (index - 6),
             _ => throw new CompilationException("Invalid CLR type")
         };
     }

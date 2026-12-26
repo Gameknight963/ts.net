@@ -59,8 +59,10 @@ try {
         }
         dotnet $compiler @options -r "$output/Consumer.dll" --emit-mlir "$output/Instances.mlir" "$source/instances.ts" "$output/Instances.dll"
         if ($LASTEXITCODE) { throw "Instance compilation failed: $mode" }
+        dotnet "$client/Consumer.dll" "$output/Instances.dll"
+        if ($LASTEXITCODE) { throw "C# call to void export failed: $mode" }
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/Instances.dll") -join "`n"
-        if ($LASTEXITCODE -or $actual -cne "9`ntrue`n20`n3`n8`n3`nfalse`n0`n14`n14`n10`n15`n16`n23`n23") {
+        if ($LASTEXITCODE -or $actual -cne "9`ntrue`n20`n3`n8`n3`nfalse`n0`n14`n14`n10`n15`n16`n23`n23`n3") {
             throw "Incorrect instance calls in ${mode}: $actual"
         }
     }
@@ -75,6 +77,7 @@ try {
         '/** @dotnet */ function local(a: number): number { return a; }' = 'exported'
         '/** @dotnet */ export function missing(a: string[]): number { return a.length; }' = 'explicit int'
         '/** @dotnet */ export function constrained<T extends number>(x: T): T { return x; }' = 'generic constraints'
+        '/** @dotnet */ export function invalid(value: void): void {}' = 'only valid as a return type'
         'import { Ambiguous } from "dotnet:Example.Library"; Ambiguous(1);' = 'TS2305'
         'import { Restricted } from "dotnet:Example.Library"; Restricted(1);' = 'TS2305'
         'import { Describe } from "dotnet:Example.Library"; Describe(false);' = 'TS2769'

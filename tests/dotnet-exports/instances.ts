@@ -2,6 +2,13 @@ import { Counter, Holder, Library } from "dotnet:Example";
 import * as Example from "dotnet:Example";
 import type { int } from "dotnet";
 
+/** @dotnet Example.Operations */
+export function change(counter: Counter, reset: boolean): void {
+    if (reset) return counter.Reset();
+    if (counter.Value === 0) return;
+    counter.Value++;
+}
+
 function create(start: int): Counter {
     return new Example.Counter(start);
 }
@@ -32,3 +39,5 @@ console.log(counter.Value);
 holder.Current = new Counter(23);
 console.log(Holder.Create(holder.Current).Current.Start);
 console.log(Library.Choose(true, holder.Current, counter).Value);
+change(counter, true);
+console.log(counter.Value);

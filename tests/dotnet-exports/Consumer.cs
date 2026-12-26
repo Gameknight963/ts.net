@@ -36,8 +36,22 @@ namespace Example
 
 internal static class Consumer
 {
-    static void Main()
+    static void Main(string[] args)
     {
+        if (args.Length == 1)
+        {
+            Type operations = System.Reflection.Assembly.LoadFrom(args[0]).GetType("Example.Operations", true);
+            Action<Example.Counter, bool> change = operations.GetMethod("change").CreateDelegate<Action<Example.Counter, bool>>();
+            Example.Counter counter = new(7);
+            change(counter, false);
+            if (counter.Value != 8) throw new Exception("void export lost a mutation");
+            change(counter, true);
+            if (counter.Value != 7) throw new Exception("void return skipped its expression");
+            counter.Value = 0;
+            change(counter, false);
+            if (counter.Value != 0) throw new Exception("void export ignored early return");
+            return;
+        }
         object token = new();
         if (MyLib.Generic.identity(42) != 42 || MyLib.Generic.identity(token) != token ||
             MyLib.Generic.relay(token) != token || MyLib.Generic.echo("test") != "test" || MyLib.Generic.invert(true) ||

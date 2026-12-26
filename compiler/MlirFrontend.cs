@@ -507,7 +507,9 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         var valueReturning = MlirPlainClasses.ValueReturningFunctions(compiler, captures);
         foreach (var f in functions.Values)
         {
-            if (f.right == 0 && !f.internal_continuation && AbiType(f) == "!tsnet.value" &&
+            if (compiler.DotnetTypes.GetValueOrDefault(f.symbol) == "void")
+                voidBodies.Add(f.symbol);
+            else if (f.right == 0 && !f.internal_continuation && AbiType(f) == "!tsnet.value" &&
                 !captures.InlinedPrivateArrowFunctions.Contains(f.symbol) &&
                 !captures.LoopClosureSnapshots.ContainsKey(f.symbol) && !captures.TypedClosures.ContainsKey(f.symbol) &&
                 !valueReturning.Contains(get_symbol(f.symbol, compiler).function) &&
@@ -4636,9 +4638,9 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 }
                 case NodeKind.Return:
                     if (function == null) throw Error(n, "Return outside a function");
-                    if (IsVoidTypedBody)
+                    if (IsVoidTypedBody || C.DotnetTypes.GetValueOrDefault(function.Value.symbol) == "void")
                     {
-                        if (protectedScope != null) throw RejectTyped(n, "Returning from this protected region requires the compatibility path");
+                        if (IsVoidTypedBody && protectedScope != null) throw RejectTyped(n, "Returning from this protected region requires the compatibility path");
                         if (n.left != 0) DiscardExpression(n.left);
                         EmitVoidReturn();
                         break;

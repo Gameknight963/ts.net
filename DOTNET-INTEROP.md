@@ -31,7 +31,7 @@ not count as CLR interop.
 | Other scalars | Open | Open | Signed and unsigned widths, native integers, Char, Single, Half, Decimal and exact 64-bit arithmetic |
 | Object, dynamic and nullability | Open | Open | Object identity, boxing, casts, nullable annotations, Nullable<T> and rules for undefined |
 | Reference classes | Partial | Open | Import public top-level non-generic classes in named namespaces. Export TypeScript classes with real CLR constructors and members. |
-| Imported references in locals and signatures | Partial | Partial | Typed locals, parameters, results and aliases work in selected paths. Cover reassignment, captures, module storage and C# round trips. |
+| Imported references in locals and signatures | Partial | Partial | Typed locals, parameters, results and aliases work in selected paths. C# can pass a class instance into a TypeScript export and observe mutations. Cover reassignment, captures and module storage. |
 | Structs and ref structs | Open | Open | Value copies, addressable receivers, readonly members, layout, spans and escape checks |
 | Enums | Open | Open | Underlying types, named constants, flags and conversions |
 | Inheritance and virtual dispatch | Partial | Open | Instance calls use callvirt. Add inherited members, upcasts, overrides, abstract members, base calls and protected access. |
@@ -46,7 +46,7 @@ not count as CLR interop.
 | Capability | Import | Export | Coverage and remaining work |
 |---|---|---|---|
 | Static methods | Partial | Partial | Direct calls and public synchronous `@dotnet` functions work for supported signatures. Cover visibility, overloads and parameter metadata. |
-| Explicit void returns | Tested | Open | Imported calls can discard results. Export public CLR void methods. |
+| Explicit void returns | Tested | Tested | [change](tests/dotnet-exports/instances.ts) calls a CLR void method and returns to [C#](tests/dotnet-exports/Consumer.cs). Covers fallthrough, early return and side effects in a return expression. |
 | Constructors and instance methods | Partial | Open | Construction, chaining and direct calls work. Cover inherited members, constructor chaining and access rules. |
 | Instance properties and fields | Partial | Open | Get, set, readonly checks, compound writes and increments work. Cover init-only, required, volatile and ref-return members. |
 | Static properties, fields and constants | Open | Open | Accessors, literal values, readonly rules and type initialization |

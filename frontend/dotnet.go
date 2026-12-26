@@ -223,7 +223,8 @@ const (
 	dotnetDouble  = 2
 	dotnetBoolean = 3
 	dotnetString  = 4
-	dotnetGeneric = 5
+	dotnetVoid    = 5
+	dotnetGeneric = 6
 	dotnetClass   = 1 << 16
 )
 
@@ -281,6 +282,11 @@ func (b *irBuilder) recordDotnetBinding(n *ast.Node, symbol int, exported bool) 
 				kind = dotnetBoolean
 			case ast.KindStringKeyword:
 				kind = dotnetString
+			case ast.KindVoidKeyword:
+				if n.Kind != ast.KindFunctionDeclaration {
+					panic("@dotnet void is only valid as a return type")
+				}
+				kind = dotnetVoid
 			case ast.KindTypeReference:
 				for i, p := range fn.TypeParameters() {
 					if b.c.GetSymbolAtLocation(typ.AsTypeReferenceNode().TypeName) == b.c.GetSymbolAtLocation(p.Name()) {
@@ -290,7 +296,7 @@ func (b *irBuilder) recordDotnetBinding(n *ast.Node, symbol int, exported bool) 
 			}
 		}
 		if kind == 0 {
-			panic("@dotnet requires explicit int, double, number, boolean, string or method type parameters and return type")
+			panic("@dotnet requires explicit int, double, number, boolean, string, imported class or generic parameter types. The return type may also be void")
 		}
 	}
 	if kind != 0 {

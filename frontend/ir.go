@@ -2090,7 +2090,7 @@ func exportIR(s *session) (result []byte, err error) {
 	b.normalizeDynamicBindings()
 	var data bytes.Buffer
 	put := func(v int) { _ = binary.Write(&data, binary.LittleEndian, int32(v)) }
-	put(0x41524958)
+	put(0x41524959)
 	put(len(b.texts))
 	for _, text := range b.texts {
 		put(len(text))
