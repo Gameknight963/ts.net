@@ -45,6 +45,8 @@ internal sealed partial class MlirCapturePlan
     internal bool CapturedOnlyByLocalArrows(int symbol) => localArrowReaders.ContainsKey(symbol);
     internal bool IsLocalArrowReader(int symbol, int function) =>
         localArrowReaders.TryGetValue(symbol, out var readers) && readers.Contains(function);
+    internal IEnumerable<int> LocalArrowReadersOf(int symbol) =>
+        localArrowReaders.TryGetValue(symbol, out HashSet<int> readers) ? readers : [];
     internal bool CanBorrowCapturedReference(int symbol) =>
         localArrowReferenceCandidates.Contains(symbol) && CapturedOnlyByLocalArrows(symbol);
     IEnumerable<int> ArrayCaptureCallSites(int symbol) =>

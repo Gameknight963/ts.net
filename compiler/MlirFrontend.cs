@@ -52,7 +52,23 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         // A lexical frame is a general value in every function signature and in module initialization.
         // Reject before emitting typed delegates whose signatures cannot carry that frame.
         if (NoDynamic && captures.Enabled)
-            throw new MlirTypedRejectionException("Dynamic code is disabled. This program requires a runtime lexical frame.");
+        {
+            string[] names = captures.Captured.Select(symbol =>
+            {
+                string name = Text(get_symbol(symbol, compiler).name);
+                string storage = captures.StaticBindings.GetValueOrDefault(symbol) ??
+                    captures.TypedArrayBindings.GetValueOrDefault(symbol) ?? "untyped";
+                string readers = string.Join(", ", captures.LocalArrowReadersOf(symbol).Select(reader =>
+                    $"{Text(get_symbol(reader, compiler).name)}{(captures.LocalArrowFunctions.ContainsKey(reader) ? " (typed)" : " (untyped)")}"));
+                return readers.Length == 0 ? $"{name} ({storage})" : $"{name} ({storage}), read by {readers}";
+            }).Where(name => name.Length != 0).Distinct().Take(8).ToArray();
+            string[] arrows = captures.ModuleArrows.Keys.Select(symbol => Text(get_symbol(symbol, compiler).name))
+                .Where(name => name.Length != 0).Distinct().Take(8).ToArray();
+            string detail = names.Length == 0 ? "" : $" Captured bindings: {string.Join("; ", names)}.";
+            if (arrows.Length != 0) detail += $" Typed module arrows: {string.Join(", ", arrows)}.";
+            throw new MlirTypedRejectionException(
+                "Dynamic code is disabled. This program requires a runtime lexical frame." + detail);
+        }
 
         PlanConstantCaptures();
         PlanLoopConstReads();
@@ -1906,7 +1922,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         {
             if (value.Type == PrimitiveValueStorage && value.Type != type)
                 throw RejectTyped(node, $"The mixed primitive needs a supported conversion to {type}");
-            if (value.Type != type) throw Error(node, "Expected " + type + "; unsupported conversion or condition");
+            if (value.Type != type) throw Error(node, "Expected " + type + " but got " + value.Type + "; unsupported conversion or condition");
             return value;
         }
         Value Undefined() => Instruction("func.call @__tsnet_undefined() : () -> !tsnet.value", "!tsnet.value") with { Missing = true };

@@ -1,3 +1,4 @@
+using System.Text;
 using Tsnet.Mlir;
 using static Tsnet.Compiler.CompilerFunctions;
 
@@ -146,8 +147,18 @@ internal sealed partial class MlirPlainClasses
     internal readonly HashSet<int> StaticGettersNeedingReturnTypes = [];
     internal readonly HashSet<int> StaticMethodsNeedingReturnTypes = [];
 
+    internal bool IsProvenOptionFallback(int read) => provedSharedFallbackReads.Contains(read);
+
     internal void ValidateClassFieldConstructions(Compiler c, MlirCapturePlan captures)
     {
+        string SymbolName(int symbol)
+        {
+            if (symbol == 0) return "<unknown>";
+            int text = get_symbol(symbol, c).name;
+            byte[] bytes = new byte[text_size(text, c)];
+            for (int index = 0; index < bytes.Length; index++) bytes[index] = text_byte(text, index, c);
+            return Encoding.UTF8.GetString(bytes);
+        }
         if (unclaimedClassFieldConstructions.Count != 0)
             throw new MlirTypedRejectionException("Dynamic code is disabled. A class field needs a proven class layout.");
         if (!requiredSharedFallbackReads.IsSubsetOf(provedSharedFallbackReads))
@@ -158,14 +169,55 @@ internal sealed partial class MlirPlainClasses
             if (Reads.GetValueOrDefault(read)?.Nested is not {} source ||
                 Writes.GetValueOrDefault(write)?.Nested is not {} destination ||
                 !CompatiblePayloadCopy(source, destination))
-                throw new MlirTypedRejectionException("Dynamic code is disabled. An options assignment needs matching record layouts.");
+            {
+                Token readToken = get_token(get_node(read, c).token, c);
+                Token writeToken = get_token(get_node(write, c).token, c);
+                string sourceProof = Reads.TryGetValue(read, out Field sourceField) && sourceField.Nested != null
+                    ? "a nested source layout" : "no nested source layout";
+                string destinationProof = Writes.TryGetValue(write, out Field destinationField) && destinationField.Nested != null
+                    ? "a nested destination layout" : "no nested destination layout";
+                throw new MlirTypedRejectionException(
+                    $"Dynamic code is disabled. The record copy at {writeToken.line}:{writeToken.column} " +
+                    $"needs matching layouts; its read at {readToken.line}:{readToken.column} has {sourceProof}, " +
+                    $"and its write has {destinationProof}.");
+            }
         if (StaticMethodsNeedingReturnTypes.Any(method => !captures.ClosedScalarReturns.ContainsKey(method) && !ListResults.ContainsKey(method)))
             throw new MlirTypedRejectionException("Dynamic code is disabled. A static method needs a proven return type.");
         if (!requiredLinkedClasses.SetEquals(LinkedClassLayouts.Values) ||
             !requiredLinkedReads.All(Reads.ContainsKey) || !requiredLinkedWrites.All(Writes.ContainsKey) ||
             !requiredLinkedWrites.IsSubsetOf(provedLinkedWriteValues) ||
             !requiredLinkedConstructions.All(Constructions.ContainsKey) || !requiredClassDefaultReads.All(Reads.ContainsKey))
+        {
+            int missingClass = requiredLinkedClasses.Except(LinkedClassLayouts.Values).FirstOrDefault();
+            if (missingClass != 0)
+                throw new MlirTypedRejectionException(
+                    $"Dynamic code is disabled. Linked class '{SymbolName(missingClass)}' has no complete class layout proof.");
+            int unexpectedClass = LinkedClassLayouts.Values.Except(requiredLinkedClasses).FirstOrDefault();
+            if (unexpectedClass != 0)
+                throw new MlirTypedRejectionException(
+                    $"Dynamic code is disabled. Linked class '{SymbolName(unexpectedClass)}' has no matching class field proof.");
+            int missingRead = requiredLinkedReads.FirstOrDefault(read => !Reads.ContainsKey(read));
+            if (missingRead != 0)
+            {
+                Token token = get_token(get_node(missingRead, c).token, c);
+                throw new MlirTypedRejectionException(
+                    $"Dynamic code is disabled. A linked class field read needs a proven class layout at {token.line}:{token.column}.");
+            }
+            int missingWrite = requiredLinkedWrites.FirstOrDefault(write => !Writes.ContainsKey(write));
+            if (missingWrite != 0)
+            {
+                Token token = get_token(get_node(missingWrite, c).token, c);
+                throw new MlirTypedRejectionException(
+                    $"Dynamic code is disabled. A linked class field write needs a proven class layout at {token.line}:{token.column}.");
+            }
+            if (!requiredLinkedWrites.IsSubsetOf(provedLinkedWriteValues))
+                throw new MlirTypedRejectionException("Dynamic code is disabled. A linked class field write does not preserve its declared value.");
+            if (!requiredLinkedConstructions.All(Constructions.ContainsKey))
+                throw new MlirTypedRejectionException("Dynamic code is disabled. A linked class construction needs a proven class layout.");
+            if (!requiredClassDefaultReads.All(Reads.ContainsKey))
+                throw new MlirTypedRejectionException("Dynamic code is disabled. A linked class default needs a proven field layout.");
             throw new MlirTypedRejectionException("Dynamic code is disabled. A linked class field needs a proven class layout.");
+        }
         if (!requiredExternalRecordStores.All(Writes.ContainsKey))
             throw new MlirTypedRejectionException("Dynamic code is disabled. A linked class record field needs a proven layout at every store.");
         if (!RegexRecordStores.Keys.All(Writes.ContainsKey) ||
