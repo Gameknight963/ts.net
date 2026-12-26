@@ -18,8 +18,7 @@ func (b *irBuilder) unusedClassMembers(entry *ast.SourceFile, files []*ast.Sourc
 	for _, file := range files {
 		for _, declaration := range file.Statements.Nodes {
 			if declaration.Kind != ast.KindClassDeclaration || declaration.Name() == nil ||
-				ast.HasAmbientModifier(declaration) || declaration.ClassLikeData().HeritageClauses != nil ||
-				!b.classMembersHaveNoEffects(declaration) {
+				ast.HasAmbientModifier(declaration) || !b.classDefinitionHasNoEffects(declaration) {
 				continue
 			}
 			symbol := b.moduleBinding(b.c.GetSymbolAtLocation(declaration.Name()))
@@ -242,40 +241,55 @@ func (b *irBuilder) unusedClassMembers(entry *ast.SourceFile, files []*ast.Sourc
 	// A class whose only remaining value reads are in fields just proven dead
 	// is dead too. Keep class declarations with decorators or class-evaluation
 	// effects; dropping their methods alone would not preserve those effects.
-	for symbol, class := range classes {
-		declaration := class.declaration
-		if len(declaration.Decorators()) != 0 || !b.classMembersHaveNoEffects(declaration) {
-			continue
-		}
-		decorated := false
-		for _, member := range declaration.Members() {
-			if len(member.Decorators()) != 0 {
-				decorated = true
+	deadClasses := map[*ast.Node]bool{}
+	for changed := true; changed; {
+		changed = false
+		for symbol, class := range classes {
+			declaration := class.declaration
+			if deadClasses[declaration] || len(declaration.Decorators()) != 0 || !b.classMembersHaveNoEffects(declaration) {
+				continue
+			}
+			decorated := false
+			for _, member := range declaration.Members() {
+				if len(member.Decorators()) != 0 {
+					decorated = true
+					break
+				}
+			}
+			if decorated {
+				continue
+			}
+			dead := true
+			for _, reference := range references[symbol] {
+				if reference == declaration.Name() || reference.Parent != nil &&
+					(reference.Parent.Kind == ast.KindImportSpecifier || reference.Parent.Kind == ast.KindImportClause) ||
+					insideClassDeclaration(reference, declaration) || insideDeadClass(reference, deadClasses) {
+					continue
+				}
+				if field := reference.Parent; field != nil && field.Kind == ast.KindPropertyDeclaration &&
+					field.Initializer() == reference && unused[field] {
+					continue
+				}
+				dead = false
 				break
 			}
-		}
-		if decorated {
-			continue
-		}
-		dead := true
-		for _, reference := range references[symbol] {
-			if reference == declaration.Name() || reference.Parent != nil &&
-				(reference.Parent.Kind == ast.KindImportSpecifier || reference.Parent.Kind == ast.KindImportClause) ||
-				insideClassDeclaration(reference, declaration) {
-				continue
+			if dead {
+				deadClasses[declaration] = true
+				unused[declaration] = true
+				changed = true
 			}
-			if field := reference.Parent; field != nil && field.Kind == ast.KindPropertyDeclaration &&
-				field.Initializer() == reference && unused[field] {
-				continue
-			}
-			dead = false
-			break
-		}
-		if dead {
-			unused[declaration] = true
 		}
 	}
 	return unused
+}
+
+func insideDeadClass(node *ast.Node, dead map[*ast.Node]bool) bool {
+	for current := node; current != nil; current = current.Parent {
+		if dead[current] {
+			return true
+		}
+	}
+	return false
 }
 
 func insideClassDeclaration(node, declaration *ast.Node) bool {

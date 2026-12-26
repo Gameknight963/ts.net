@@ -139,6 +139,42 @@ const owner = new Owner();`,
 			wantClassOmitted: true,
 		},
 		{
+			name: "unused implements-only class",
+			main: `import { Owner } from "./factory.js";
+console.log(new Owner().value());`,
+			factory: `interface Input {}
+export class Factory implements Input {}
+export class Owner { value(): number { return 7; } }`,
+			wantClassOmitted: true,
+		},
+		{
+			name: "implementing classes only reference each other when unused",
+			main: `import { Owner } from "./factory.js";
+console.log(new Owner().value());`,
+			factory: `interface Input { push(): number; }
+export class Factory implements Input { push(): number { return 1; } }
+class UnusedDeflate implements Input {
+    constructor() { Factory.call(this); }
+    push(): number { return Factory.prototype.push.call(this); }
+}
+export class Owner { value(): number { return 7; } }`,
+			wantClassOmitted: true,
+		},
+		{
+			name: "used implements-only class",
+			main: `import { Factory } from "./factory.js";
+console.log(new Factory().value());`,
+			factory: `interface Input {}
+export class Factory implements Input { value(): number { return 7; } }`,
+		},
+		{
+			name: "runtime base remains",
+			main: `import { Factory } from "./factory.js";
+console.log(new Factory().value());`,
+			factory: `class Base { base = 5; }
+export class Factory extends Base { value(): number { return this.base; } }`,
+		},
+		{
 			name: "dependency exported instance",
 			main: `import { owner } from "./factory.js";
 console.log(owner.value());`,
