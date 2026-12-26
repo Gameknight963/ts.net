@@ -151,7 +151,7 @@ internal sealed partial class MlirCapturePlan
         }
     }
 
-    void PlanTypedRegExp(Compiler c, HashSet<int> provisionalUnusedGetters = null)
+    bool PlanTypedRegExp(Compiler c, HashSet<int> provisionalUnusedGetters = null)
     {
         Node N(int id) => id == 0 ? default : get_node(id, c);
         int Parent(int id) => id == 0 ? 0 : Parents.at(id);
@@ -195,9 +195,9 @@ internal sealed partial class MlirCapturePlan
             provisionalUnusedGetters is { Count: > 0 })
             ids = ids.Where(LiveSyntax).ToArray();
         var origins = ids.Where(Constructor).ToArray();
-        if (origins.Length == 0) return;
+        if (origins.Length == 0) return false;
         var names = ids.Where(id => N(id).kind == NodeKind.Name).ToLookup(id => N(id).symbol);
-        if (names.SelectMany(group => group).Any(id => is_text(N(id).name, "eval", c))) return;
+        if (names.SelectMany(group => group).Any(id => is_text(N(id).name, "eval", c))) return false;
         Dictionary<int, MatchLocalAssignments> guardedMatchAssignments = null;
         var functionValues = ids.Where(id => N(id).kind == NodeKind.FunctionValue).ToLookup(id => N(id).symbol);
         var declarations = Declarations.ToLookup(entry => entry.Value.Storage.symbol);
@@ -361,17 +361,17 @@ internal sealed partial class MlirCapturePlan
         var requiredMatchCaptures = new HashSet<int>();
         var undefinedComparisons = new Dictionary<int, int>();
         foreach (int initializer in storedClosures.Keys)
-            if (!AddRecordLiteral(Parent(Parent(initializer)))) return;
+            if (!AddRecordLiteral(Parent(Parent(initializer)))) return false;
         while (pending.Count != 0 || recordWork.Count != 0 || arrayWork.Count != 0 || waitingArguments.Count != 0)
         {
             if (arrayWork.TryDequeue(out int array))
             {
-                if (!PlanArrayValue(array)) return;
+                if (!PlanArrayValue(array)) return false;
                 continue;
             }
             if (recordWork.TryDequeue(out int record))
             {
-                if (!UseRecord(record, recordValues[record])) return;
+                if (!UseRecord(record, recordValues[record])) return false;
                 continue;
             }
             if (!pending.TryDequeue(out int id))
@@ -385,25 +385,25 @@ internal sealed partial class MlirCapturePlan
                         waitingArguments.Enqueue(argument);
                         continue;
                     }
-                    if (!BindKnownArgument(argument.Call, argument.Value, argument.Layout)) return;
+                    if (!BindKnownArgument(argument.Call, argument.Value, argument.Layout)) return false;
                     bound = true;
                 }
                 // Resolve record methods first. A remaining replacement can use a field
                 // whose string layout will be proved by record selection.
                 if (!bound)
                     while (waitingArguments.TryDequeue(out var argument))
-                        if (argument.Layout != null || !DeferStringReplacement(argument.Call, argument.Value)) return;
+                        if (argument.Layout != null || !DeferStringReplacement(argument.Call, argument.Value)) return false;
                 continue;
             }
             if (!values.Add(id)) continue;
-            if (incoming[id] != 1) return;
+            if (incoming[id] != 1) return false;
             int parent = Parent(id);
             var use = N(parent);
             if (use.kind == NodeKind.Property && use.left == id && N(Parent(parent)).kind == NodeKind.Object)
             {
                 if (PlainClasses.PayloadRegExpInputs.Contains(id) &&
                     PlainClasses.RecordLiterals.ContainsKey(Parent(parent))) continue;
-                if (!AddRecordLiteral(Parent(parent))) return;
+                if (!AddRecordLiteral(Parent(parent))) return false;
                 continue;
             }
             if (use.kind == NodeKind.Array)
@@ -424,7 +424,7 @@ internal sealed partial class MlirCapturePlan
             {
                 if (!Declarations.TryGetValue(parent, out var binding) || binding.IsVar || binding.IsParameter ||
                     binding.Scope == 0 && !module.Contains(parent) ||
-                    !(use.constant ? Bind(use.symbol, module.Contains(parent)) : BindMutable(use.symbol))) return;
+                    !(use.constant ? Bind(use.symbol, module.Contains(parent)) : BindMutable(use.symbol))) return false;
                 regexFlow.Add((id, parent));
                 continue;
             }
@@ -442,7 +442,7 @@ internal sealed partial class MlirCapturePlan
                     var target = N(use.left);
                     if (target.kind == NodeKind.Name)
                     {
-                        if (!BindMutable(target.symbol)) return;
+                        if (!BindMutable(target.symbol)) return false;
                         regexFlow.Add((id, declarations[target.symbol].Single().Key));
                         regexFlow.Add((id, parent));
                         pending.Enqueue(parent);
@@ -483,17 +483,17 @@ internal sealed partial class MlirCapturePlan
                     continue;
                 }
                 if (StringPatternArgument(use, id)) { needsPresent.Add(id); continue; }
-                if (!BindArgument(parent, id)) return;
+                if (!BindArgument(parent, id)) return false;
                 continue;
             }
             if (use.kind == NodeKind.Return && use.left == id)
             {
-                if (!BindReturn(parent)) return;
+                if (!BindReturn(parent)) return false;
                 continue;
             }
             if (use.kind == NodeKind.Expression && use.left == id) continue;
             if (use is not { kind: NodeKind.Property, right: 0, third: 0, fourth: 0, children: 0 } ||
-                use.left != id || incoming[parent] != 1) return;
+                use.left != id || incoming[parent] != 1) return false;
             bool exec = is_text(use.name, "exec", c);
             if (exec || is_text(use.name, "test", c))
             {
@@ -501,12 +501,12 @@ internal sealed partial class MlirCapturePlan
                 var call = N(callId);
                 if (call is not { kind: NodeKind.Call, right: 0, third: 0, fourth: 0, children: not 0 } ||
                     call.left != parent || N(call.children).next != 0 ||
-                    !Scalar(call.children, TypeKind.String) && !RequireMatchCapture(call.children)) return;
+                    !Scalar(call.children, TypeKind.String) && !RequireMatchCapture(call.children)) return false;
                 (exec ? execs : tests).Add(callId);
             }
             else if (is_text(use.name, "source", c))
             {
-                if (!MlirPlainClasses.ReadOnlyUse(parent, c, Parents)) return;
+                if (!MlirPlainClasses.ReadOnlyUse(parent, c, Parents)) return false;
                 reads.Add(parent, RegExpMember.Source);
             }
             else if (is_text(use.name, "lastIndex", c))
@@ -516,31 +516,31 @@ internal sealed partial class MlirCapturePlan
                 if (assignment.kind == NodeKind.Assign && assignment.left == parent && Op(assignment, "=") &&
                     Scalar(assignment.right, TypeKind.Number)) writes.Add(assignmentId);
                 else if (MlirPlainClasses.ReadOnlyUse(parent, c, Parents)) reads.Add(parent, RegExpMember.LastIndex);
-                else return;
+                else return false;
             }
-            else return;
+            else return false;
         }
         // Method bodies can introduce more aliases and call sites while their
         // arguments are being proved. Check each selected parameter against
         // the complete set before publishing any of the representations.
         foreach (var argument in methodArguments)
             if (!replacementsNeedingStringFields.ContainsKey(argument.Call) &&
-                !BindKnownArgument(argument.Call, argument.Value, argument.Layout)) return;
-        if (pending.Count != 0 || recordWork.Count != 0 || arrayWork.Count != 0 || pendingRecordChoices.Count != 0) return;
-        if (!arrayValues.IsSubsetOf(Reachable(arrayLiterals, arrayFlow))) return;
+                !BindKnownArgument(argument.Call, argument.Value, argument.Layout)) return false;
+        if (pending.Count != 0 || recordWork.Count != 0 || arrayWork.Count != 0 || pendingRecordChoices.Count != 0) return false;
+        if (!arrayValues.IsSubsetOf(Reachable(arrayLiterals, arrayFlow))) return false;
         foreach (var (method, sites) in recordMethodSites)
             if (functionResults.Contains(method))
                 foreach (int site in sites) regexFlow.Add((get_symbol(method, c).function, site));
         var missing = Reachable(arrayReads, regexFlow);
         var missingRecords = Reachable(regexRecordRootStores.Keys, recordFlow);
-        if (needsPresent.Overlaps(missing)) return;
-        if (missingRecords.Any(id => recordValues.ContainsKey(id) && !nullableRecordUses.Contains(id))) return;
-        if (!MatchInputsHavePlainFlags()) return;
+        if (needsPresent.Overlaps(missing)) return false;
+        if (missingRecords.Any(id => recordValues.ContainsKey(id) && !nullableRecordUses.Contains(id))) return false;
+        if (!MatchInputsHavePlainFlags()) return false;
         if (functionResults.Overlaps(recordResults.Keys) ||
             !recordAssignments.IsSubsetOf(recordWrites.Keys) || !requiredValues.IsSubsetOf(values) || selectedCallbacks.Any(group =>
             group.Targets.Any(target => !functionResults.Contains(target.symbol))) || requiredRecords.Any(record =>
             !recordValues.TryGetValue(record.Id, out var actual) ||
-            !MlirPlainClasses.SameFieldLayout(record.Layout, actual)) || !PlanClosureLayouts(out var closures) || !PlanMatches()) return;
+            !MlirPlainClasses.SameFieldLayout(record.Layout, actual)) || !PlanClosureLayouts(out var closures) || !PlanMatches()) return false;
         // Class selection can discover some of the same record facts as this
         // pass. Validate every map overlap before publishing any regex facts,
         // then merge identical layouts and reject conflicting proofs.
@@ -1828,6 +1828,12 @@ internal sealed partial class MlirCapturePlan
                 nullableRecordUses.Add(id);
                 return BindArgument(parent, id, layout);
             }
+            // The class pass already checked both constructor inputs and all
+            // subsequent field uses. Keep the fallback's original object.
+            if (consumer.right == id && PlainClasses.IsProvenOptionFallback(id) &&
+                N(Parent(parent)) is { kind: NodeKind.Assign } store && store.right == parent &&
+                PlainClasses.Writes.GetValueOrDefault(Parent(parent))?.Nested is {} destination)
+                return MlirPlainClasses.CompatiblePayloadCopy(layout, destination);
             if (consumer is not { kind: NodeKind.Property, right: 0, third: 0, fourth: 0, children: 0 } ||
                 consumer.left != id || incoming[parent] != 1 ||
                 layout.FirstOrDefault(field => field.Name == consumer.name) is not { } field) return false;
@@ -2425,5 +2431,6 @@ internal sealed partial class MlirCapturePlan
             }
             return false;
         }
+        return true;
     }
 }

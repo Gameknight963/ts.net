@@ -92,6 +92,41 @@ internal sealed partial class MlirCapturePlan
                 if (get_node(current, c).kind == NodeKind.Function) return current;
             return 0;
         }
+        Dictionary<int, int> deferredClassInnerBindings = new();
+        HashSet<int> nestedNameSymbols = new();
+        if (typedModuleStorage)
+        {
+            IEnumerable<int> ModuleStatements(int first)
+            {
+                for (int id = first; id != 0; id = get_node(id, c).next)
+                    if (get_node(id, c) is { kind: NodeKind.Block, name: 0 } block)
+                        foreach (int child in ModuleStatements(block.children)) yield return child;
+                    else yield return id;
+            }
+            HashSet<int> moduleStatements = ModuleStatements(c.statements).ToHashSet();
+            for (int read = 1; read <= c.node_store.count(); read++)
+                if (get_node(read, c) is { kind: NodeKind.Name, symbol: not 0 } name && Function(read) != 0)
+                    nestedNameSymbols.Add(name.symbol);
+            for (int id = 1; id <= c.node_store.count(); id++)
+            {
+                Node declaration = get_node(id, c);
+                if (declaration.kind != NodeKind.Variable || declaration.symbol == 0 || declaration.left == 0 ||
+                    !moduleStatements.Contains(id) || get_node(declaration.left, c) is not { kind: NodeKind.Call, left: not 0 } call ||
+                    !is_text(get_token(call.token, c).text, "class definition", c)) continue;
+                int factory = scalar_field_function(call.left, c);
+                if (factory == 0 || get_node(factory, c) is not { left: not 0 } function ||
+                    get_node(function.left, c) is not { kind: NodeKind.Block } body) continue;
+                for (int member = body.children; member != 0; member = get_node(member, c).next)
+                {
+                    Node binding = get_node(member, c);
+                    if (binding.kind != NodeKind.Variable || binding.symbol == 0 || binding.left == 0 ||
+                        get_node(binding.left, c).kind != NodeKind.ClassValue) continue;
+                    if (nestedNameSymbols.Contains(binding.symbol))
+                        deferredClassInnerBindings[binding.symbol] = declaration.symbol;
+                    break;
+                }
+            }
+        }
         bool Parameter(int id, int owner)
         {
             if (owner == 0) return false;
@@ -179,7 +214,11 @@ internal sealed partial class MlirCapturePlan
                 if (Function(id) != asyncScope.Owner) result.Captured.Add(node.symbol);
             }
             bool moduleBinding = !parameter && !asyncSource && LexicalCapturePlan.IsModuleBinding(id, c, parents);
-            if (moduleBinding) { scope = 0; result.Captured.Add(node.symbol); }
+            if (moduleBinding)
+            {
+                scope = 0;
+                result.Captured.Add(node.symbol);
+            }
             var storage = node;
             if (node.kind == NodeKind.Binding)
             {
@@ -274,7 +313,10 @@ internal sealed partial class MlirCapturePlan
             }
             else if (result.Bindings.ContainsKey(node.symbol))
             {
-                if (declarationOwners[node.symbol] != Function(id)) result.Captured.Add(node.symbol);
+                if (declarationOwners[node.symbol] != Function(id))
+                {
+                    if (!deferredClassInnerBindings.ContainsKey(node.symbol)) result.Captured.Add(node.symbol);
+                }
                 else
                 {
                     // Reads or writes in a binding's own initializer need a
@@ -410,18 +452,16 @@ internal sealed partial class MlirCapturePlan
                 throw new MlirTypedRejectionException("Dynamic code is disabled. The class omission proof changed.");
             if (assumedUnusedGetters && !provisionalGetters.IsSubsetOf(result.PlainClasses.UnusedStaticMembers))
                 throw new MlirTypedRejectionException("Dynamic code is disabled. A regex proof needs an unused static getter.");
-            bool classRegExpInputs = result.PlainClasses.PayloadRegExpInputs.Count != 0;
-            if (classRegExpInputs && result.RegExpConstructions.Count != 0)
-                throw new MlirTypedRejectionException("Dynamic code is disabled. Class regex inputs need a common proof.");
-            if (result.RegExpConstructions.Count == 0 &&
-                (classRegExpInputs || result.PlainClasses.UnusedStaticMembers.Count > unusedStaticMembers))
+            bool classRegExpInputs = result.PlainClasses.PayloadRegExpInputs.Count != 0 ||
+                result.PlainClasses.Reads.Values.Any(field => field.Storage == RegExpStorage);
+            if (classRegExpInputs || result.PlainClasses.UnusedStaticMembers.Count > unusedStaticMembers)
             {
-                // The final class proof can establish regex fields or rule out uses in unused methods.
-                result.PlanTypedRegExp(c);
-                if (result.RegExpConstructions.Count != 0)
+                // Class selection can expose regex fields after the first regex
+                // pass. Re-run with the combined facts; overlapping layouts are
+                // checked before the regex planner publishes anything.
+                bool regexProofCompleted = result.PlanTypedRegExp(c);
+                if (regexProofCompleted && result.RegExpConstructions.Count != 0)
                     result.PlanRegExpSplitArrays(c);
-                else if (classRegExpInputs)
-                    throw new MlirTypedRejectionException("Dynamic code is disabled. Class regex inputs need proven values.");
             }
             result.PlanOptionProperties(c, classMethods: true);
             var provedOmissions = result.FindOmittedGuards(c);
@@ -593,6 +633,9 @@ internal sealed partial class MlirCapturePlan
         }
         if (typedModuleStorage) result.ValidateClosedConstructorProofs();
         result.PlanBitwiseIntegerLocals(c);
+        foreach (int classSymbol in deferredClassInnerBindings.Values.Distinct())
+            if (!result.PlainClasses.ClassDeclarations.Values.Contains(classSymbol))
+                throw new MlirTypedRejectionException("Dynamic code is disabled. A class captured by its own methods needs a complete typed class proof.");
         if (!result.Enabled) return result;
         // All declaration objects are created once per entry run. Even a direct
         // call must become an ordinary lookup if its binding can be replaced.
