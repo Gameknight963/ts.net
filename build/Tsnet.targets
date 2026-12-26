@@ -10,17 +10,32 @@
     <BuildOutputFolder Condition="'$(BuildOutputFolder)' == ''">$(MSBuildProjectDirectory)/bin/$(Configuration)/$(TargetFramework)/</BuildOutputFolder>
     <TsnetEntryPoint Condition="'$(TsnetEntryPoint)' == ''">index.ts</TsnetEntryPoint>
     <TsnetConfig Condition="'$(TsnetConfig)' == ''">tsconfig.json</TsnetConfig>
+    <TsnetOptimize Condition="'$(TsnetOptimize)' == '' and '$(Configuration)' == 'Debug'">false</TsnetOptimize>
     <TsnetCompiler Condition="'$(TsnetCompiler)' == ''">$(MSBuildThisFileDirectory)../compiler/bin/Release/net10.0/tsnetc.dll</TsnetCompiler>
     <TsnetRuntime Condition="'$(TsnetRuntime)' == ''">$(MSBuildThisFileDirectory)../runtime/bin/Release/net10.0/Tsnet.Runtime.dll</TsnetRuntime>
     <_TsnetOutput>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(BuildOutputFolder)'))</_TsnetOutput>
     <_TsnetAssembly>$(_TsnetOutput)$(AssemblyName).dll</_TsnetAssembly>
-    <StartupCommand Condition="'$(StartupCommand)' == ''">dotnet &quot;$(_TsnetAssembly)&quot;</StartupCommand>
+    <_TsnetDebuggerSchema>$(MSBuildExtensionsPath)/Microsoft/VisualStudio/Managed/ProjectDebugger.xaml</_TsnetDebuggerSchema>
   </PropertyGroup>
+
+  <!-- Launch through the managed debugger. StartupCommand would also start a
+       separate process during the JavaScript project's Deploy step. -->
+  <PropertyGroup Condition="Exists('$(_TsnetDebuggerSchema)')">
+    <DebuggerFlavor>ProjectDebugger</DebuggerFlavor>
+    <OutputType>Exe</OutputType>
+    <RunCommand>dotnet</RunCommand>
+    <RunArguments>&quot;$(_TsnetAssembly)&quot;</RunArguments>
+    <RunWorkingDirectory>$(MSBuildProjectDirectory)</RunWorkingDirectory>
+  </PropertyGroup>
+  <ItemGroup Condition="Exists('$(_TsnetDebuggerSchema)')">
+    <ProjectCapability Include="LaunchProfiles;DisableBuiltInDebuggerServices" />
+    <PropertyPageSchema Include="$(_TsnetDebuggerSchema)" Context="Project" />
+  </ItemGroup>
 
   <!-- The JavaScript SDK normally launches a shell. Pass the assembly directly
        so dotnet run also handles project paths containing spaces on Unix. -->
   <Target Name="TsnetRunArguments" AfterTargets="ComputeRunArguments"
-          Condition="'$(StartupCommand)' == 'dotnet &quot;$(_TsnetAssembly)&quot;'">
+          Condition="'$(StartupCommand)' == ''">
     <PropertyGroup>
       <RunCommand>dotnet</RunCommand>
       <RunArguments>&quot;$(_TsnetAssembly)&quot;</RunArguments>
@@ -32,6 +47,7 @@
     <Error Condition="!Exists('$(TsnetRuntime)')" Text="Build Tsnet.Runtime in Release or set TsnetRuntime to the path of Tsnet.Runtime.dll." />
     <PropertyGroup>
       <_TsnetFlags Condition="'$(TsnetNoDynamic)' == 'true'">--no-dynamic</_TsnetFlags>
+      <_TsnetFlags Condition="'$(Configuration)' == 'Debug'">$(_TsnetFlags) --debug</_TsnetFlags>
       <_TsnetFlags Condition="'$(TsnetOptimize)' == 'false'">$(_TsnetFlags) --no-optimize</_TsnetFlags>
     </PropertyGroup>
     <MakeDir Directories="$(_TsnetOutput)" />

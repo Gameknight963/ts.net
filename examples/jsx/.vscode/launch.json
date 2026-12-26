@@ -1,0 +1,13 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Article",
+      "type": "coreclr",
+      "request": "launch",
+      "preLaunchTask": "Build Article",
+      "program": "${workspaceFolder}/bin/Debug/net10.0/Article.dll",
+      "cwd": "${workspaceFolder}"
+    }
+  ]
+}

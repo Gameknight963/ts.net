@@ -21,6 +21,8 @@ try {
     if ($LASTEXITCODE -or $html -cne '<article><h1>Fish &amp; Chips</h1><p>Ready in 10 minutes</p></article>') {
         throw "Unexpected JSX output: $html"
     }
+    $debugHtml = & dotnet run --project $project -c Debug --no-restore
+    if ($LASTEXITCODE -or $debugHtml -cne $html) { throw "Unexpected Debug output: $debugHtml" }
 
     Set-Content "$directory/article.tsx" 'const n: number = "bad";'
     $diagnostics = (& dotnet build $project -c Release --no-restore -v:q) -join "`n"
