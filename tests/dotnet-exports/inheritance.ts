@@ -1,5 +1,5 @@
-import { Shape, IMeasurement, IValue } from "dotnet:Contracts";
-import { Square, Unit, DerivedMeter } from "dotnet:Example";
+import { Shape, IMeasurement, IValue, ICaption } from "dotnet:Contracts";
+import { Square, Unit, DerivedMeter, Reader } from "dotnet:Example";
 import type { int } from "dotnet";
 import { GlobalContainer } from "dotnet:";
 import { Box as GlobalBox } from "dotnet:GlobalContainer";
@@ -60,3 +60,9 @@ replaceShared();
 console.log(before.Area());
 console.log(shared.Area());
 console.log(readShared() === shared);
+const reader: Reader = new Reader();
+const caption: ICaption = reader;
+const amount: int = reader.Read();
+const text: string = caption.Read();
+console.log(amount);
+console.log(text);

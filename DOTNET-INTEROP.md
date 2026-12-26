@@ -35,7 +35,7 @@ not count as CLR interop.
 | Structs and ref structs | Open | Open | Value copies, addressable receivers, readonly members, layout, spans and escape checks |
 | Enums | Open | Open | Underlying types, named constants, flags and conversions |
 | Inheritance and virtual dispatch | Partial | Open | Imported classes support inherited members, upcasts, virtual and abstract dispatch, and inherited overloads. Cover generic bases, base calls and protected access. |
-| Interfaces | Partial | Open | Non-generic imported interfaces support inherited contracts, upcasts, properties, explicit implementations and default methods. Cover conflicting signatures, explicit member visibility, generic interfaces and static abstract members. |
+| Interfaces | Partial | Open | Non-generic imported interfaces support inheritance, upcasts, properties, explicit implementations and default methods. Public and explicit methods can return different types. Cover explicit member visibility, property conflicts, generic interfaces and static abstract members. |
 | Generic methods | Partial | Partial | Unconstrained parameters, multiple type arguments and forwarding work. Cover constraints, inference and generic bodies. |
 | Generic types | Open | Open | Open and constructed classes, structs and interfaces, nested instantiations, constraints and variance |
 | Arrays and tuples | Open | Open | CLR vectors, rectangular and jagged arrays, covariance checks, ValueTuple and element names |

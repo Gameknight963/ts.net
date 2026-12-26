@@ -72,7 +72,7 @@ try {
         if ($LASTEXITCODE) { throw "Inheritance compilation failed: $mode" }
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/Inheritance.dll") -join "`n"
         $expectedInheritance = @('45','9','16','1','11','-1','21','42','20','23','24','25','26',
-            'true','2','true','36','9','true','true','18','9','16','true') -join "`n"
+            'true','2','true','36','9','true','true','18','9','16','true','17','seventeen') -join "`n"
         if ($LASTEXITCODE -or $actual -cne $expectedInheritance) { throw "Incorrect inherited calls in ${mode}: $actual" }
     }
     if ((Get-FileHash "$root/default/Inheritance.mlir").Hash -ne (Get-FileHash "$root/typed/Inheritance.mlir").Hash) {

@@ -9,6 +9,9 @@ public sealed class GlobalContainer
 
 namespace Contracts
 {
+    public interface IText { string Read(); }
+    public interface ICaption : IText { }
+
     public interface IValue
     {
         int Value { get; set; }
@@ -31,6 +34,12 @@ namespace Contracts
 
 namespace Example
 {
+    public class NumericReader { public int Read() => 17; }
+    public sealed class Reader : NumericReader, Contracts.ICaption
+    {
+        string Contracts.IText.Read() => "seventeen";
+    }
+
     public sealed class Table
     {
         readonly int[] values = [3, 5, 7];

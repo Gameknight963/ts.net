@@ -8,6 +8,10 @@ namespace Tsnet.Compiler;
 internal sealed record DotnetReference(string Assembly, MlirMethodExport Method, ClrMember Member, string ClassType = null,
     bool StaticAccessor = false, object Literal = null, object[] Defaults = null, bool Indexer = false)
 {
+    // A signature may need to appear on a derived declaration while the
+    // actual MemberRef still belongs to its base class or interface.
+    string DeclarationOwner { get; init; }
+
     public static DotnetReference[] Read(IEnumerable<string> paths, out MlirClrType[] classes)
     {
         // Index types before decoding signatures so references work in either
@@ -29,7 +33,8 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
 
     IEnumerable<MlirExportParameter> VisibleParameters => Method.Parameters.Take(Method.Parameters.Length - (Defaults?.Length ?? 0));
 
-    (string Name, int Arity, string Inputs) Signature => (Method.Method, Method.GenericParameters.Length,
+    readonly record struct MethodSignature(string Name, int Arity, string Inputs);
+    MethodSignature Signature => new(Method.Method, Method.GenericParameters.Length,
         string.Join(",", VisibleParameters.Select(p => p.Type == "i32" ? "f64" : p.Type)));
 
     // TypeScript replaces the whole overload set when a subclass declares
@@ -42,19 +47,40 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
         {
             string id = MlirClrType.StorageName(i + 1);
             foreach (DotnetReference method in groups[id]) yield return method;
-            if (types[i].BaseType == 0) continue;
+            if (types[i].BaseType == 0 && types[i].Interfaces is not { Length: > 0 }) continue;
+            string owner = Qualify(types[i].Namespace, types[i].Name);
             HashSet<string> names = groups[id].Where(m => m.Member == ClrMember.Method).Select(m => m.Method.Method).ToHashSet();
-            HashSet<(string, int, string)> signatures = groups[id].Select(m => m.Signature).ToHashSet();
+            List<DotnetReference> contracts = [];
+            HashSet<int> visited = [];
+            Stack<int> pending = new(types[i].Interfaces ?? []);
+            while (pending.TryPop(out int contract))
+            {
+                if (!visited.Add(contract)) continue;
+                contracts.AddRange(groups[MlirClrType.StorageName(contract)].Where(m => m.Member == ClrMember.Method));
+                foreach (int inherited in types[contract - 1].Interfaces ?? []) pending.Push(inherited);
+            }
+            HashSet<string> contractNames = contracts.Select(m => m.Method.Method).ToHashSet();
+            HashSet<MethodSignature> signatures = groups[id].Select(m => m.Signature).ToHashSet();
+            HashSet<(MethodSignature, string)> results = groups[id].Select(m => (m.Signature, m.Method.Result)).ToHashSet();
             int parent = types[i].BaseType;
             for (int depth = 0; parent != 0 && depth < types.Length; depth++)
             {
                 foreach (DotnetReference method in groups[MlirClrType.StorageName(parent)])
                 {
-                    if (method.Member != ClrMember.Method || !names.Contains(method.Method.Method) || !signatures.Add(method.Signature)) continue;
-                    yield return method with { ClassType = id, Method = method.Method with { Namespace = types[i].Namespace, Type = types[i].Name } };
+                    if (method.Member != ClrMember.Method ||
+                        !(names.Contains(method.Method.Method) || contractNames.Contains(method.Method.Method)) ||
+                        !signatures.Add(method.Signature)) continue;
+                    names.Add(method.Method.Method);
+                    results.Add((method.Signature, method.Method.Result));
+                    yield return method with { DeclarationOwner = owner };
                 }
                 parent = types[parent - 1].BaseType;
             }
+            // Explicit implementations may differ only by return type. Keep
+            // the public overload first so class calls select it.
+            foreach (DotnetReference method in contracts)
+                if (names.Contains(method.Method.Method) && results.Add((method.Signature, method.Method.Result)))
+                    yield return method with { DeclarationOwner = owner };
         }
     }
 
@@ -146,7 +172,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
     }
 
     static string Qualify(string space, string name) => space.Length == 0 ? name : space + "." + name;
-    string Owner => Qualify(Method.Namespace, Method.Type);
+    string Owner => DeclarationOwner ?? Qualify(Method.Namespace, Method.Type);
 
     static (string Module, string Leaf) ImportName(MlirClrType type)
     {
