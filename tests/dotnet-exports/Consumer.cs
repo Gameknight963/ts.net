@@ -1,6 +1,12 @@
 using System;
 using Numbers = Lib.Math;
 
+public sealed class GlobalContainer
+{
+    public sealed class Box(int value) { public int Value => value; }
+    public int Read(Box box) => box.Value;
+}
+
 namespace Contracts
 {
     public interface IValue
@@ -71,6 +77,10 @@ namespace Example
 
     public static class Library
     {
+        public class Box(int value) { public int Value => value; }
+        public sealed class SpecialBox(int value) : Box(value);
+        private sealed class Hidden { public int Value => 0; }
+        public static Box Create(int value) => new SpecialBox(value);
         public static string Format(string prefix, string suffix = "!") => prefix + suffix;
         public static int Exact(int value) => value;
         public static int Exact(int value, int delta = 3) => value + delta;

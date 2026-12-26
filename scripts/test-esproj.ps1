@@ -43,9 +43,9 @@ try {
     New-Item -ItemType Directory -Force $library, $dependency | Out-Null
     $sdk = '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>'
     Set-Content "$dependency/Values.csproj" "$sdk</Project>"
-    Set-Content "$dependency/Values.cs" 'namespace Values; public sealed class Result { public int Value => 42; }'
+    Set-Content "$dependency/Values.cs" 'namespace Values; public static class Data { public sealed class Result { public int Value => 42; } }'
     Set-Content "$library/Api.csproj" ($sdk + '<ItemGroup><ProjectReference Include="../Dependency/Values.csproj" /></ItemGroup></Project>')
-    Set-Content "$library/Api.cs" 'namespace Example; public static class Api { public static Values.Result Get() => new(); }'
+    Set-Content "$library/Api.cs" 'namespace Example; public static class Api { public static Values.Data.Result Get() => new(); }'
     Set-Content "$directory/article.tsx" 'import { Api } from "dotnet:Example"; console.log(Api.Get().Value);'
     $template = Get-Content $project -Raw
     foreach ($reference in '<ProjectReference Include="Managed Library/Api.csproj" />',

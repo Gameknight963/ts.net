@@ -15,7 +15,7 @@ not count as CLR interop.
 | Capability | Import | Export | Coverage and remaining work |
 |---|---|---|---|
 | Explicit DLL references | Tested | Tested | Repeated `-r` / `--reference`, C# project referencing a ts.net DLL |
-| Namespace and type names | Partial | Partial | Named, renamed and wildcard imports, dotted namespaces and nested static types work. Cover global and nested instance types, escaped names and collisions. |
+| Namespace and type names | Partial | Partial | Named, renamed and wildcard imports work. Import global classes from `dotnet:` and nested classes from their containing type, e.g. `dotnet:Example.Library`. Cover escaped names and collisions. |
 | Assembly resolution | Partial | Partial | Match metadata identities. Handle forwarders, transitive dependencies, version conflicts and aliases. |
 | TypeScript declarations | Partial | Open | Imports generate temporary declarations. Expose them to editors and publish declarations for consumers. |
 | Library initialization | - | Partial | Standalone functions work. Exports needing module initialization are rejected. Define initialization order, cycles and failure behavior. |
@@ -30,7 +30,7 @@ not count as CLR interop.
 | Scalar signatures | Tested | Tested | `int` maps to Int32, `number` and `double` to Double, `boolean` to Boolean and `string` to String. |
 | Other scalars | Open | Open | Signed and unsigned widths, native integers, Char, Single, Half, Decimal and exact 64-bit arithmetic |
 | Object, dynamic and nullability | Open | Open | Object identity, boxing, casts, nullable annotations, Nullable<T> and rules for undefined |
-| Reference classes | Partial | Open | Import public top-level non-generic classes in named namespaces. Export TypeScript classes with real CLR constructors and members. |
+| Reference classes | Partial | Open | Import public non-generic classes, including nested and global types. Export TypeScript classes with real CLR constructors and members. |
 | Imported references in locals and signatures | Partial | Partial | Typed locals, parameters, results and aliases work in selected paths. C# can pass a class instance into a TypeScript export and observe mutations. Cover reassignment, captures and module storage. |
 | Structs and ref structs | Open | Open | Value copies, addressable receivers, readonly members, layout, spans and escape checks |
 | Enums | Open | Open | Underlying types, named constants, flags and conversions |
@@ -49,7 +49,7 @@ not count as CLR interop.
 | Explicit void returns | Tested | Tested | [change](tests/dotnet-exports/instances.ts) calls a CLR void method and returns to [C#](tests/dotnet-exports/Consumer.cs). Covers fallthrough, early return and side effects in a return expression. |
 | Constructors and instance methods | Partial | Open | Construction, chaining and direct calls work. Cover inherited members, constructor chaining and access rules. |
 | Instance properties and fields | Partial | Open | Get, set, readonly checks, compound writes and increments work. Cover init-only, required, volatile and ref-return members. |
-| Static properties and fields | Partial | Open | Named and wildcard namespace imports support static accessors, mutable fields, readonly reads and compound updates on top-level reference and static classes. Cover nested types. |
+| Static properties and fields | Partial | Open | Named and wildcard namespace imports support static accessors, mutable fields, readonly reads and compound updates. Cover static interface members and generic types. |
 | Literal constants | Partial | Open | Inline public Int32, Double, Boolean and non-null String constants from metadata. Cover null, enums and other numeric types. |
 | Indexers | Open | Open | Single and multiple arguments, overloads and assignment semantics |
 | Overload resolution | Partial | Open | TypeScript selects distinguishable signatures. Int32 and Double both check as number, so ambiguous pairs are omitted. |

@@ -62,26 +62,37 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
     {
         ILookup<string, DotnetReference> statics = references.Where(r => r.Member == ClrMember.Static).ToLookup(r => r.Owner);
         ILookup<string, DotnetReference> members = references.Where(r => r.Member != ClrMember.Static).ToLookup(r => r.Owner);
-        ILookup<string, string> nested = references.Select(r => r.Owner).Where(name => name.Contains('+'))
-            .ToLookup(name => name[..name.IndexOf('+')], name => name.Split('+')[1]);
-        HashSet<string> classes = new(StringComparer.Ordinal);
+        Dictionary<string, MlirClrType> classes = types.ToDictionary(t => Qualify(t.Namespace, t.Name));
+        HashSet<string> owners = new(StringComparer.Ordinal);
+        foreach (string name in references.Select(r => r.Owner).Concat(classes.Keys))
+        {
+            string current = name;
+            while (owners.Add(current))
+            {
+                int split = Math.Max(current.LastIndexOf('.'), current.LastIndexOf('+'));
+                if (split < 0) break;
+                current = current[..split];
+            }
+        }
+        ILookup<string, string> nested = owners.Where(name => name.Contains('+')).ToLookup(name => name[..name.LastIndexOf('+')]);
         foreach (DotnetReference reference in references.Where(r => r.Member == ClrMember.Static))
             yield return reference.Declaration(types);
         for (int index = 0; index < types.Length; index++)
         {
             MlirClrType type = types[index];
-            string owner = type.Namespace + "." + type.Name;
-            classes.Add(owner);
-            yield return $"declare module \"dotnet:{type.Namespace}\" {{";
+            string owner = Qualify(type.Namespace, type.Name);
+            (string module, string leaf) = ImportName(type);
+            yield return $"declare module \"dotnet:{module}\" {{";
             string heritage = "";
             if (type.BaseType != 0)
             {
                 MlirClrType parent = types[type.BaseType - 1];
-                string baseName = parent.Name;
-                if (parent.Namespace != type.Namespace)
+                (string parentModule, string parentLeaf) = ImportName(parent);
+                string baseName = parentLeaf;
+                if (parentModule != module)
                 {
                     baseName = "__tsnetBase" + index;
-                    yield return $"import {{ {parent.Name} as {baseName} }} from \"dotnet:{parent.Namespace}\";";
+                    yield return $"import {{ {parentLeaf} as {baseName} }} from \"dotnet:{parentModule}\";";
                 }
                 heritage = " extends " + baseName;
             }
@@ -90,52 +101,56 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
             {
                 MlirClrType contract = types[id - 1];
                 string alias = $"__tsnetInterface{index}_{id}";
-                if (contract.Namespace == type.Namespace) interfaces.Add(contract.Name);
+                (string contractModule, string contractLeaf) = ImportName(contract);
+                if (contractModule == module) interfaces.Add(contractLeaf);
                 else
                 {
-                    yield return $"import {{ {contract.Name} as {alias} }} from \"dotnet:{contract.Namespace}\";";
+                    yield return $"import {{ {contractLeaf} as {alias} }} from \"dotnet:{contractModule}\";";
                     interfaces.Add(alias);
                 }
             }
             string contracts = interfaces.Count == 0 ? "" : " extends " + string.Join(", ", interfaces);
             if (type.IsInterface)
             {
-                yield return $"export interface {type.Name}{contracts} {{";
+                yield return $"export interface {leaf}{contracts} {{";
                 yield return $"readonly __tsnetBrand{index}: never;";
                 foreach (DotnetReference member in members[owner]) yield return member.Declaration(types);
                 yield return "} }";
                 continue;
             }
-            if (interfaces.Count != 0) yield return $"export interface {type.Name}{contracts} {{}}";
-            yield return $"export class {type.Name}{heritage} {{";
+            if (interfaces.Count != 0) yield return $"export interface {leaf}{contracts} {{}}";
+            yield return $"export class {leaf}{heritage} {{";
             yield return $"private __tsnetBrand{index}: never;";
             if (!members[owner].Any(m => m.Member == ClrMember.Constructor)) yield return "protected constructor();";
             foreach (DotnetReference member in members[owner]) yield return (member.StaticAccessor ? "static " : "") + member.Declaration(types);
             foreach (string name in statics[owner].Select(s => s.Method.Method).Distinct())
                 yield return $"static readonly {name}: typeof import(\"dotnet:{owner}\").{name};";
-            foreach (string name in nested[owner].Distinct())
-                yield return $"static readonly {name}: typeof import(\"dotnet:{owner}+{name}\");";
+            foreach (string child in nested[owner])
+            {
+                string name = child[(owner.Length + 1)..];
+                if (!classes.TryGetValue(child, out MlirClrType childType))
+                    yield return $"static readonly {name}: typeof import(\"dotnet:{child}\");";
+                else if (!childType.IsInterface)
+                    yield return $"static readonly {name}: typeof import(\"dotnet:{owner}\").{name};";
+            }
             yield return "} }";
         }
-        HashSet<string> owners = new(StringComparer.Ordinal);
-        foreach (DotnetReference reference in references)
+        foreach (string owner in owners)
         {
-            // Re-export the same module so all import forms share the original
-            // overload declarations, including their CLR metadata bindings.
-            string owner = reference.Owner;
-            while (owners.Add(owner))
-            {
-                int split = Math.Max(owner.LastIndexOf('.'), owner.LastIndexOf('+'));
-                if (split < 0) break;
-                string parent = owner[..split];
-                if (!classes.Contains(owner))
-                    yield return $"declare module \"dotnet:{parent}\" {{ export * as {owner[(split + 1)..]} from \"dotnet:{owner}\"; }}";
-                owner = parent;
-            }
+            int split = Math.Max(owner.LastIndexOf('.'), owner.LastIndexOf('+'));
+            if (split >= 0 && !classes.ContainsKey(owner))
+                yield return $"declare module \"dotnet:{owner[..split]}\" {{ export * as {owner[(split + 1)..]} from \"dotnet:{owner}\"; }}";
         }
     }
 
-    string Owner => Method.Namespace.Length == 0 ? Method.Type : Method.Namespace + "." + Method.Type;
+    static string Qualify(string space, string name) => space.Length == 0 ? name : space + "." + name;
+    string Owner => Qualify(Method.Namespace, Method.Type);
+
+    static (string Module, string Leaf) ImportName(MlirClrType type)
+    {
+        int split = type.Name.LastIndexOf('+');
+        return split < 0 ? (type.Namespace, type.Name) : (Qualify(type.Namespace, type.Name[..split]), type.Name[(split + 1)..]);
+    }
 
     string Declaration(MlirClrType[] types)
     {
@@ -160,7 +175,28 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
             _ when type.StartsWith("!clr.r", StringComparison.Ordinal) => ClassName(types[int.Parse(type.AsSpan(6)) - 1]),
             _ => "T" + type[6..]
         };
-        static string ClassName(MlirClrType type) => $"import(\"dotnet:{type.Namespace}\").{type.Name}";
+        static string ClassName(MlirClrType type)
+        {
+            (string module, string leaf) = ImportName(type);
+            return $"import(\"dotnet:{module}\").{leaf}";
+        }
+    }
+
+    static bool PublicType(MetadataReader reader, TypeDefinition type, out string space, out string owner)
+    {
+        space = "";
+        owner = reader.GetString(type.Name);
+        if (!Identifier(owner) || type.GetGenericParameters().Count != 0) return false;
+        TypeAttributes access = type.Attributes & TypeAttributes.VisibilityMask;
+        if (access == TypeAttributes.Public)
+        {
+            space = reader.GetString(type.Namespace);
+            return space.Length == 0 || space.Split('.').All(Identifier);
+        }
+        if (access != TypeAttributes.NestedPublic ||
+            !PublicType(reader, reader.GetTypeDefinition(type.GetDeclaringType()), out space, out string parent)) return false;
+        owner = parent + "+" + owner;
+        return true;
     }
 
     static IEnumerable<MlirClrType> Classes(string path)
@@ -173,8 +209,8 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
         {
             TypeDefinition type = reader.GetTypeDefinition(handle);
             const TypeAttributes staticClass = TypeAttributes.Abstract | TypeAttributes.Sealed;
-            if ((type.Attributes & TypeAttributes.VisibilityMask) != TypeAttributes.Public ||
-                (type.BaseType.IsNil && (type.Attributes & TypeAttributes.Interface) == 0) || type.GetGenericParameters().Count != 0) continue;
+            if (!PublicType(reader, type, out string space, out string name) ||
+                (type.BaseType.IsNil && (type.Attributes & TypeAttributes.Interface) == 0)) continue;
             if ((type.Attributes & staticClass) == staticClass && type.GetProperties().Count == 0 &&
                 !type.GetFields().Select(reader.GetFieldDefinition).Any(f =>
                     (f.Attributes & (FieldAttributes.FieldAccessMask | FieldAttributes.Literal)) == FieldAttributes.Public)) continue;
@@ -185,8 +221,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                 _ => default
             };
             if (reader.GetString(parent) is "ValueType" or "Enum" or "MulticastDelegate" or "Delegate") continue;
-            string space = reader.GetString(type.Namespace), name = reader.GetString(type.Name);
-            if (space.Split('.').All(Identifier) && Identifier(name)) yield return new(identity, space, name);
+            yield return new(identity, space, name);
         }
     }
 
@@ -199,7 +234,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
         foreach (TypeDefinitionHandle handle in reader.TypeDefinitions)
         {
             TypeDefinition type = reader.GetTypeDefinition(handle);
-            if (!PublicType(type, out string space, out string owner)) continue;
+            if (!PublicType(reader, type, out string space, out string owner)) continue;
             string classType = ClassType(handle);
             bool isInterface = (type.Attributes & TypeAttributes.Interface) != 0;
             if (classType != null)
@@ -333,34 +368,26 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
             if (handle.Kind == HandleKind.TypeDefinition)
             {
                 TypeDefinition local = reader.GetTypeDefinition((TypeDefinitionHandle)handle);
-                type = new(identity, reader.GetString(local.Namespace), reader.GetString(local.Name));
+                if (!PublicType(reader, local, out string localSpace, out string localName)) return 0;
+                type = new(identity, localSpace, localName);
             }
             else if (handle.Kind == HandleKind.TypeReference)
             {
                 TypeReference external = reader.GetTypeReference((TypeReferenceHandle)handle);
+                string name = reader.GetString(external.Name);
+                int remaining = reader.TypeReferences.Count;
+                while (external.ResolutionScope.Kind == HandleKind.TypeReference)
+                {
+                    if (--remaining == 0) return 0;
+                    external = reader.GetTypeReference((TypeReferenceHandle)external.ResolutionScope);
+                    name = reader.GetString(external.Name) + "+" + name;
+                }
                 if (external.ResolutionScope.Kind != HandleKind.AssemblyReference) return 0;
                 AssemblyReference assembly = reader.GetAssemblyReference((AssemblyReferenceHandle)external.ResolutionScope);
-                type = new(assembly.GetAssemblyName().FullName, reader.GetString(external.Namespace), reader.GetString(external.Name));
+                type = new(assembly.GetAssemblyName().FullName, reader.GetString(external.Namespace), name);
             }
             else return 0;
             return ids.GetValueOrDefault(type);
-        }
-
-        bool PublicType(TypeDefinition type, out string space, out string owner)
-        {
-            space = "";
-            owner = reader.GetString(type.Name);
-            if (!Identifier(owner) || type.GetGenericParameters().Count != 0) return false;
-            TypeAttributes access = type.Attributes & TypeAttributes.VisibilityMask;
-            if (access == TypeAttributes.Public)
-            {
-                space = reader.GetString(type.Namespace);
-                return space.Length == 0 || space.Split('.').All(Identifier);
-            }
-            if (access != TypeAttributes.NestedPublic ||
-                !PublicType(reader.GetTypeDefinition(type.GetDeclaringType()), out space, out string parent)) return false;
-            owner = parent + "+" + owner;
-            return true;
         }
 
         string ReadType(ref BlobReader signature, int arity) => signature.ReadSignatureTypeCode() switch

@@ -70,7 +70,7 @@ try {
         dotnet $compiler @options -r "$output/Consumer.dll" --emit-mlir "$output/Inheritance.mlir" "$source/inheritance.ts" "$output/Inheritance.dll"
         if ($LASTEXITCODE) { throw "Inheritance compilation failed: $mode" }
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/Inheritance.dll") -join "`n"
-        if ($LASTEXITCODE -or $actual -cne "45`n9`n16`n1`n11`n-1`n21`n42`n20") { throw "Incorrect inherited calls in ${mode}: $actual" }
+        if ($LASTEXITCODE -or $actual -cne "45`n9`n16`n1`n11`n-1`n21`n42`n20`n23`n24`n25`n26") { throw "Incorrect inherited calls in ${mode}: $actual" }
     }
     if ((Get-FileHash "$root/default/Inheritance.mlir").Hash -ne (Get-FileHash "$root/typed/Inheritance.mlir").Hash) {
         throw 'Default and --no-dynamic inheritance output differ'
@@ -83,6 +83,8 @@ try {
     }
 
     $invalid = @{
+        'import { Hidden } from "dotnet:Example.Library"; new Hidden();' = 'TS2305'
+        'import { GlobalContainer } from "dotnet:"; import { Box } from "dotnet:Example.Library"; new GlobalContainer().Read(new Box(1));' = 'TS2741'
         'import { Library } from "dotnet:Example"; Library.Conflict();' = 'TS2554'
         'import { Library } from "dotnet:Example"; Library.Caller();' = 'TS2554'
         'import { Library } from "dotnet:Example"; Library.Format("hello", undefined);' = 'TS2345'
