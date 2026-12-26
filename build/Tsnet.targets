@@ -42,7 +42,23 @@
     </PropertyGroup>
   </Target>
 
-  <Target Name="TsnetCompile" BeforeTargets="CoreCompile" Condition="'$(DesignTimeBuild)' != 'true'">
+  <!-- The JavaScript SDK disables ResolveAssemblyReferences. Use MSBuild's
+       resolver for explicit DLLs and the outputs of managed projects. -->
+  <Target Name="TsnetResolveReferences" DependsOnTargets="ResolveProjectReferences">
+    <ItemGroup>
+      <_TsnetProjectDll Include="@(_ResolvedProjectReferencePaths)" Condition="'%(_ResolvedProjectReferencePaths.Extension)' == '.dll'" />
+    </ItemGroup>
+    <ResolveAssemblyReference Assemblies="@(Reference)" AssemblyFiles="@(_TsnetProjectDll)"
+                              SearchPaths="{HintPathFromItem};{RawFileName}" FindRelatedFiles="false"
+                              FindSatellites="false" FindSerializationAssemblies="false"
+                              Condition="'@(Reference);@(_TsnetProjectDll)' != ';'">
+      <Output TaskParameter="ResolvedFiles" ItemName="_TsnetReference" />
+      <Output TaskParameter="ResolvedDependencyFiles" ItemName="_TsnetReference" />
+      <Output TaskParameter="CopyLocalFiles" ItemName="_TsnetCopyLocal" />
+    </ResolveAssemblyReference>
+  </Target>
+
+  <Target Name="TsnetCompile" BeforeTargets="CoreCompile" DependsOnTargets="TsnetResolveReferences" Condition="'$(DesignTimeBuild)' != 'true'">
     <Error Condition="!Exists('$(TsnetCompiler)')" Text="Build Tsnet.Compiler in Release or set TsnetCompiler to the path of tsnetc.dll." />
     <Error Condition="!Exists('$(TsnetRuntime)')" Text="Build Tsnet.Runtime in Release or set TsnetRuntime to the path of Tsnet.Runtime.dll." />
     <PropertyGroup>
@@ -51,8 +67,11 @@
       <_TsnetFlags Condition="'$(TsnetOptimize)' == 'false'">$(_TsnetFlags) --no-optimize</_TsnetFlags>
     </PropertyGroup>
     <MakeDir Directories="$(_TsnetOutput)" />
-    <Exec Command="dotnet &quot;$(TsnetCompiler)&quot; $(_TsnetFlags) --project &quot;$(TsnetConfig)&quot; &quot;$(TsnetEntryPoint)&quot; &quot;$(_TsnetAssembly)&quot;"
+    <Exec Command="dotnet &quot;$(TsnetCompiler)&quot; $(_TsnetFlags) @(_TsnetReference->'-r &quot;%(FullPath)&quot;', ' ') --project &quot;$(TsnetConfig)&quot; &quot;$(TsnetEntryPoint)&quot; &quot;$(_TsnetAssembly)&quot;"
           StandardErrorImportance="High" />
+    <Copy SourceFiles="@(_TsnetCopyLocal)" DestinationFolder="$(_TsnetOutput)" SkipUnchangedFiles="true">
+      <Output TaskParameter="CopiedFiles" ItemName="FileWrites" />
+    </Copy>
     <Copy SourceFiles="$(TsnetRuntime)" DestinationFiles="$(_TsnetOutput)Tsnet.Runtime.dll" SkipUnchangedFiles="true" />
     <WriteLinesToFile File="$(_TsnetOutput)$(AssemblyName).runtimeconfig.json" Overwrite="true" WriteOnlyWhenDifferent="true"
                       Lines='{"runtimeOptions":{"tfm":"net10.0","framework":{"name":"Microsoft.NETCore.App","version":"10.0.0"}}}' />

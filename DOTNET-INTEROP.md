@@ -19,8 +19,8 @@ not count as CLR interop.
 | Assembly resolution | Partial | Partial | Match metadata identities. Handle forwarders, transitive dependencies, version conflicts and aliases. |
 | TypeScript declarations | Partial | Open | Imports generate temporary declarations. Expose them to editors and publish declarations for consumers. |
 | Library initialization | - | Partial | Standalone functions work. Exports needing module initialization are rejected. Define initialization order, cycles and failure behavior. |
-| MSBuild and Visual Studio | Open | Open | Existing .esproj builds and debugging lack automatic CLR references, project dependencies and design-time declarations. |
-| NuGet and deployment | Open | Open | Resolve framework assets, copy dependencies, package libraries and test clean consumer projects. |
+| MSBuild and Visual Studio | Partial | Open | .esproj builds resolve C# ProjectReference outputs, DLL HintPaths and adjacent managed dependencies. Design-time declarations and reverse project references remain. |
+| NuGet and deployment | Partial | Open | .esproj builds copy local managed dependencies and track them for clean. Cover framework assets, NuGet resolution and library packaging. |
 | Diagnostics | Partial | Partial | Explain omitted members and ambiguous signatures with the assembly, member and unsupported type. |
 
 ## Types and storage

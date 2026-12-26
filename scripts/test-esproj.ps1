@@ -35,10 +35,31 @@ try {
     if ($LASTEXITCODE) { throw 'Typed build failed' }
     $answer = & dotnet "$output/Article.dll"
     if ($LASTEXITCODE -or $answer -cne '42') { throw "Stale project output: $answer" }
-    dotnet clean $project -c Release -v:q
-    if ($LASTEXITCODE) { throw 'Clean failed' }
-    foreach ($file in 'Article.dll', 'Article.runtimeconfig.json', 'Tsnet.Runtime.dll') {
-        if (Test-Path "$output/$file") { throw "Clean left $file behind" }
+
+    # Only the top-level library is referenced. Both assemblies must reach the
+    # compiler and the output directory, including paths containing spaces.
+    $library = "$directory/Managed Library"
+    $dependency = "$directory/Dependency"
+    New-Item -ItemType Directory -Force $library, $dependency | Out-Null
+    $sdk = '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>'
+    Set-Content "$dependency/Values.csproj" "$sdk</Project>"
+    Set-Content "$dependency/Values.cs" 'namespace Values; public sealed class Result { public int Value => 42; }'
+    Set-Content "$library/Api.csproj" ($sdk + '<ItemGroup><ProjectReference Include="../Dependency/Values.csproj" /></ItemGroup></Project>')
+    Set-Content "$library/Api.cs" 'namespace Example; public static class Api { public static Values.Result Get() => new(); }'
+    Set-Content "$directory/article.tsx" 'import { Api } from "dotnet:Example"; console.log(Api.Get().Value);'
+    $template = Get-Content $project -Raw
+    foreach ($reference in '<ProjectReference Include="Managed Library/Api.csproj" />',
+        '<Reference Include="Api"><HintPath>Managed Library/bin/Release/net10.0/Api.dll</HintPath></Reference>') {
+        Set-Content $project ($template.Replace('</Project>', "<ItemGroup>$reference</ItemGroup></Project>"))
+        dotnet build $project -c Release -p:TsnetNoDynamic=true -v:q
+        if ($LASTEXITCODE) { throw "Failed to build with $reference" }
+        $answer = & dotnet "$output/Article.dll"
+        if ($LASTEXITCODE -or $answer -cne '42') { throw "Unexpected result with $reference" }
+        dotnet clean $project -c Release -v:q -p:BuildProjectReferences=false
+        if ($LASTEXITCODE) { throw 'Clean failed' }
+        foreach ($file in 'Article.dll', 'Article.runtimeconfig.json', 'Tsnet.Runtime.dll', 'Api.dll', 'Values.dll') {
+            if (Test-Path "$output/$file") { throw "Clean left $file behind" }
+        }
     }
 } finally {
     Pop-Location
