@@ -17,6 +17,16 @@ internal static partial class MlirAssemblyEmitter
                 throw Unsupported($"@dotnet export {name} requires a standalone method without hidden parameters");
             CheckDependencies(function, name);
         }
+        foreach (MlirMethodExport export in exports.Values)
+        {
+            string[] parts = export.Type.Split('+');
+            for (int i = 1; i < parts.Length; i++)
+            {
+                string owner = string.Join("+", parts, 0, i);
+                if (names.Contains((export.Namespace, owner, parts[i])))
+                    throw Unsupported($"Nested type {owner}+{parts[i]} conflicts with an @dotnet method");
+            }
+        }
 
         static Kind Primitive(string type) => type switch
         {

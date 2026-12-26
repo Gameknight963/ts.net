@@ -5,6 +5,13 @@ internal static class Consumer
 {
     static void Main()
     {
+        Type nested = typeof(MyLib.Calc.Arithmetic.More);
+        if (!nested.IsNestedPublic || nested.DeclaringType != typeof(MyLib.Calc.Arithmetic) ||
+            nested.FullName != "MyLib.Calc+Arithmetic+More")
+            throw new Exception("Unexpected CLR nesting");
+        if (MyLib.Calc.Arithmetic.More.cube(3) != 27 || MyLib.Calc.Arithmetic.square(3) != 9 ||
+            MyLib.Tools.Calc.Arithmetic.negate(3) != -3)
+            throw new Exception("Unexpected nested method result");
         int sum = Numbers.add(b: 1, a: int.MaxValue);
         int difference = Numbers.subtract(3, 5);
         int product = Numbers.multiply(int.MaxValue, int.MaxValue);

@@ -11,6 +11,7 @@ sealed class AssemblyPlan
     sealed class TypeRow(int id, int attributes, string name, int parent)
     {
         public string Namespace = "";
+        public int EnclosingType;
         public int Id = id, Attributes = attributes, Parent = parent;
         public string Name = name;
         public List<int> Interfaces = [];
@@ -109,6 +110,7 @@ sealed class AssemblyPlan
                     var type = new TypeRow(id, reader.ReadInt32(), Text(reader), reader.ReadInt32());
                     types.Add(type); typeRows.Add(id, type); break;
                 case 25: typeRows[id].Namespace = Text(reader); break;
+                case 27: typeRows[id].EnclosingType = reader.ReadInt32(); break;
                 case 26:
                     MethodRow named = methodRows[id];
                     int position = reader.ReadInt32();
@@ -453,8 +455,9 @@ sealed class AssemblyPlan
         fieldIndex = methodIndex = 1;
         foreach (var type in types)
         {
-            metadata.AddTypeDefinition((TypeAttributes)type.Attributes, metadata.GetOrAddString(type.Namespace), metadata.GetOrAddString(type.Name), Handle(type.Parent),
+            TypeDefinitionHandle typeHandle = metadata.AddTypeDefinition((TypeAttributes)type.Attributes, metadata.GetOrAddString(type.Namespace), metadata.GetOrAddString(type.Name), Handle(type.Parent),
                 MetadataTokens.FieldDefinitionHandle(fieldIndex), MetadataTokens.MethodDefinitionHandle(methodIndex));
+            if (type.EnclosingType != 0) metadata.AddNestedType(typeHandle, (TypeDefinitionHandle)Handle(type.EnclosingType));
             foreach (int implemented in type.Interfaces) metadata.AddInterfaceImplementation((TypeDefinitionHandle)Handle(type.Id), Handle(implemented));
             foreach (var field in type.Fields)
             {

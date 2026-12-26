@@ -48,13 +48,17 @@ try {
     }
 
     $invalid = @{
-        'function local(a: number): number { return a; }' = 'exported'
-        'export function missing(a: string): number { return a.length; }' = 'explicit int'
-        'export function optional(a?: number): number { return a ?? 1; }' = 'required parameters'
-        'export function read(): number { return state; }' = 'module initialization'
+        '/** @dotnet */ function local(a: number): number { return a; }' = 'exported'
+        '/** @dotnet */ export function missing(a: string): number { return a.length; }' = 'explicit int'
+        '/** @dotnet */ export function optional(a?: number): number { return a ?? 1; }' = 'required parameters'
+        '/** @dotnet */ export function read(): number { return state; }' = 'module initialization'
+        '/** @dotnet Lib.A++B */ export function f(): number { return 1; }' = 'Invalid CLR name'
+        '/** @dotnet Lib+A.B */ export function f(): number { return 1; }' = 'Invalid CLR name'
+        '/** @dotnet Program+B */ export function f(): number { return 1; }' = 'Invalid CLR name'
+        "/** @dotnet Lib.A+B */ export function f(): number { return 1; }`n/** @dotnet Lib.A */ export function B(): number { return 2; }" = 'conflicts with an @dotnet method'
     }
     foreach ($entry in $invalid.GetEnumerator()) {
-        Set-Content "$root/invalid.ts" "const state: number = 42;`n/** @dotnet */`n$($entry.Key)"
+        Set-Content "$root/invalid.ts" "const state: number = 42;`n$($entry.Key)"
         try {
             $ErrorActionPreference = 'Continue'
             $diagnostic = (& dotnet $compiler "$root/invalid.ts" "$root/Invalid.dll" 2>&1) -join "`n"

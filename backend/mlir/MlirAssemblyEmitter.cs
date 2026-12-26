@@ -558,7 +558,24 @@ internal static partial class MlirAssemblyEmitter
             stringQueries.Add(name, method); return method;
         }
         int program = plan.DefineType("Program", obj);
-        Dictionary<(string Namespace, string Type), int> owners = [];
+        Dictionary<(string Namespace, int Enclosing, string Name), int> owners = [];
+        int ExportOwner(MlirMethodExport export)
+        {
+            int enclosing = 0;
+            foreach (string part in export.Type.Split('+'))
+            {
+                (string, int, string) key = (export.Namespace, enclosing, part);
+                if (!owners.TryGetValue(key, out int type))
+                {
+                    type = plan.DefineType(part, obj, flags: enclosing == 0 ? 0x181 : 0x182);
+                    if (enclosing == 0) plan.Namespace(type, export.Namespace);
+                    else plan.NestedType(type, enclosing);
+                    owners.Add(key, type);
+                }
+                enclosing = type;
+            }
+            return enclosing;
+        }
         if (exports != null) ValidateExports(exports, byName);
         var staticFlags = new Dictionary<string, int>(StringComparer.Ordinal);
         var staticValues = new Dictionary<string, (Storage Type, int Field)>(StringComparer.Ordinal);
@@ -602,13 +619,7 @@ internal static partial class MlirAssemblyEmitter
                 if (f.Source.Visibility is not ("public" or "private")) throw Unsupported("Nested symbol visibility");
                 if (exports != null && exports.TryGetValue(f.Name, out MlirMethodExport? exported))
                 {
-                    (string, string) key = (exported.Namespace, exported.Type);
-                    if (!owners.TryGetValue(key, out int owner))
-                    {
-                        owner = plan.DefineType(exported.Type, obj);
-                        plan.Namespace(owner, exported.Namespace);
-                        owners.Add(key, owner);
-                    }
+                    int owner = ExportOwner(exported);
                     f.Method = plan.Method(5, owner, exported.Method, IlType(f.Output), f.Inputs.Select(IlType).ToArray(), flags: 0x96);
                     for (int i = 0; i < exported.Parameters.Length; i++)
                         plan.ParameterName(f.Method, i + 1, exported.Parameters[i].Name);
@@ -2566,6 +2577,7 @@ internal static partial class MlirAssemblyEmitter
         public int ReserveType() => next++;
         public int DefineType(string name, int parent, int flags = 0x181) => DefineType(ReserveType(), name, parent, flags);
         public void Namespace(int type, string name) { writer.Write(25); writer.Write(type); Text(name); }
+        public void NestedType(int type, int enclosing) { writer.Write(27); writer.Write(type); writer.Write(enclosing); }
         public void ParameterName(int method, int index, string name) { writer.Write(26); writer.Write(method); writer.Write(index); Text(name); }
         public int DefineType(int id, string name, int parent, int flags)
         {

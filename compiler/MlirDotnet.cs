@@ -14,19 +14,24 @@ internal sealed partial class MlirFrontend
                 throw new CompilationException("An @dotnet export was removed during compilation");
             string name = Text(function.name);
             string qualified = Text(owner);
-            if (qualified.Length == 0)
+            bool useFileName = qualified.Length == 0;
+            if (useFileName)
             {
                 string file = Path.GetFileNameWithoutExtension(Text(CompilerFunctions.get_token(function.token, Source).file));
                 if (file.Length == 0) throw Error(function, "Specify @dotnet Namespace.Class for an unnamed file");
                 qualified = assemblyName + "." + char.ToUpperInvariant(file[0]) + file[1..];
             }
             int separator = qualified.LastIndexOf('.');
-            if (!ValidIdentifier(name) || !qualified.Split('.').All(ValidIdentifier) || qualified == "Program")
+            string space = separator < 0 ? "" : qualified[..separator];
+            string type = qualified[(separator + 1)..];
+            if (!ValidIdentifier(name) || (separator >= 0 && !space.Split('.').All(ValidIdentifier)) ||
+                !type.Split('+').All(ValidIdentifier) || (useFileName && type.Contains('+')) ||
+                (space.Length == 0 && (type == "Program" || type.StartsWith("Program+", StringComparison.Ordinal))))
                 throw Error(function, $"Invalid CLR name '{qualified}.{name}'. Specify @dotnet Namespace.Class");
             MlirExportParameter[] inputs = SourceParameters(function).Select(parameter =>
                 new MlirExportParameter(Text(parameter.name), Source.DotnetNumbers[parameter.symbol])).ToArray();
             exports.Add(FunctionName(function), new MlirMethodExport(
-                separator < 0 ? "" : qualified[..separator], qualified[(separator + 1)..], name, inputs, Source.DotnetNumbers[symbol]));
+                space, type, name, inputs, Source.DotnetNumbers[symbol]));
         }
         return exports;
 
