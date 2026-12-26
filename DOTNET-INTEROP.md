@@ -53,7 +53,7 @@ not count as CLR interop.
 | Literal constants | Partial | Open | Inline public Int32, Double, Boolean and non-null String constants from metadata. Cover null, enums and other numeric types. |
 | Indexers | Open | Open | Single and multiple arguments, overloads and assignment semantics |
 | Overload resolution | Partial | Open | TypeScript selects distinguishable signatures. Int32 and Double both check as number, so ambiguous pairs are omitted. |
-| Parameter conventions | Partial | Partial | Required positional arguments work. Add optional values, named arguments, params arrays and caller information. |
+| Parameter conventions | Partial | Partial | Imported calls can omit trailing Int32, Double, Boolean and String defaults without custom attributes. Cover null defaults, caller information, named arguments, params arrays and exported defaults. |
 | Delegates and events | Open | Open | Method groups, callbacks, captured receivers, delegate identity, subscription and removal |
 | Operators and conversions | Open | Open | User-defined operators, checked arithmetic and explicit and implicit conversions |
 | Extension methods | Open | Open | Bind receiver syntax, resolve scope and emit extension metadata. |

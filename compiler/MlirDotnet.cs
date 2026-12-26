@@ -111,15 +111,24 @@ internal sealed partial class MlirFrontend
             }
         }
 
-        Value ClrCall(Node node, string symbol)
+        Value ClrCall(int callId, Node node, string symbol)
         {
             MlirClrCall call = owner.clrBindings[symbol].ClrCall;
+            int reference = C.DotnetCalls[callId].Reference;
+            object[] defaults = reference == 0 ? null : C.DotnetReferences[reference - 1].Defaults;
             Value[] inputs = new Value[call.Definition.Parameters.Length + (call.HasReceiver ? 1 : 0)];
+            int supplied = inputs.Length - (defaults?.Length ?? 0);
             int id = node.children;
             int i = 0;
             Value assigned = default;
             foreach (string type in call.Inputs())
             {
+                if (i >= supplied)
+                {
+                    inputs[i] = ClrArgument(ClrConstant(defaults[i - supplied]), type, node);
+                    i++;
+                    continue;
+                }
                 if (id == 0 || N(id).kind == NodeKind.Spread) throw Error(node, "CLR calls require positional arguments");
                 Value value = Expression(id);
                 assigned = value;

@@ -6,7 +6,7 @@ using Tsnet.Mlir;
 namespace Tsnet.Compiler;
 
 internal sealed record DotnetReference(string Assembly, MlirMethodExport Method, ClrMember Member, string ClassType = null,
-    bool StaticAccessor = false, object Literal = null)
+    bool StaticAccessor = false, object Literal = null, object[] Defaults = null)
 {
     public static DotnetReference[] Read(IEnumerable<string> paths, out MlirClrType[] classes)
     {
@@ -21,13 +21,16 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
         MlirClrType[] definitions = classes;
         DotnetReference[] methods = files.SelectMany(path => Methods(path, ids, definitions))
             .GroupBy(m => (m.Owner, m.Member, Signature: m.Signature))
+            .Select(group => group.Any(m => m.Defaults == null) ? group.Where(m => m.Defaults == null) : group)
             .Where(group => group.Count() == 1).Select(group => group.Single())
             .OrderBy(m => m.ClassType == null ? 0 : int.Parse(m.ClassType.AsSpan(6))).ToArray();
         return IncludeInheritedOverloads(methods, definitions).ToArray();
     }
 
+    IEnumerable<MlirExportParameter> VisibleParameters => Method.Parameters.Take(Method.Parameters.Length - (Defaults?.Length ?? 0));
+
     (string Name, int Arity, string Inputs) Signature => (Method.Method, Method.GenericParameters.Length,
-        string.Join(",", Method.Parameters.Select(p => p.Type == "i32" ? "f64" : p.Type)));
+        string.Join(",", VisibleParameters.Select(p => p.Type == "i32" ? "f64" : p.Type)));
 
     // TypeScript replaces the whole overload set when a subclass declares
     // one method with the same name. Retain the other base signatures.
@@ -137,7 +140,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
     string Declaration(MlirClrType[] types)
     {
         string generics = Method.GenericParameters.Length == 0 ? "" : "<" + string.Join(", ", Method.GenericParameters) + ">";
-        string parameters = string.Join(", ", Method.Parameters.Select(p => $"{p.Name}: {TypeName(p.Type)}"));
+        string parameters = string.Join(", ", VisibleParameters.Select(p => $"{p.Name}: {TypeName(p.Type)}"));
         string result = ": " + TypeName(Method.Result);
         string name = Member is ClrMember.Getter or ClrMember.Setter ? Method.Method[4..] : Method.Method;
         return Member switch
@@ -218,16 +221,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                 BlobReader signature = reader.GetBlobReader(field.Signature);
                 if (!Identifier(name) || signature.ReadSignatureHeader().Kind != SignatureKind.Field) continue;
                 string fieldType = ReadType(ref signature, 0);
-                Constant constant = reader.GetConstant(field.GetDefaultValue());
-                BlobReader data = reader.GetBlobReader(constant.Value);
-                object literal = (fieldType, constant.TypeCode) switch
-                {
-                    ("i32", ConstantTypeCode.Int32) => data.ReadInt32(),
-                    ("f64", ConstantTypeCode.Double) => data.ReadDouble(),
-                    ("i1", ConstantTypeCode.Boolean) => data.ReadBoolean(),
-                    ("!tsnet.string", ConstantTypeCode.String) => data.ReadUTF16(data.Length),
-                    _ => null
-                };
+                object literal = ReadConstant(field.GetDefaultValue(), fieldType);
                 if (literal != null)
                     yield return new(identity, new(space, owner, name, [], fieldType, []),
                         classType == null || isInterface ? ClrMember.Static : ClrMember.FieldGet, isInterface ? null : classType, true, literal);
@@ -290,10 +284,40 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                     parameters.Add(new("arg" + i, input));
                 }
                 if (parameters.Count != count || signature.RemainingBytes != 0) continue;
-                yield return new(identity, new(space, owner, name, parameters.ToArray(), result,
+                DotnetReference full = new(identity, new(space, owner, name, parameters.ToArray(), result,
                     Enumerable.Range(0, arity).Select(i => "T" + i).ToArray()), member,
                     member == ClrMember.Static ? null : classType, !instance && member != ClrMember.Static);
+                yield return full;
+                if (count == 0 || member is ClrMember.Getter or ClrMember.Setter) continue;
+                // Short overloads allow omission without permitting explicit undefined.
+                // Custom attributes can change the default (e.g. CallerMemberName).
+                object[] defaults = [];
+                foreach (ParameterHandle parameterHandle in method.GetParameters().Reverse())
+                {
+                    Parameter parameter = reader.GetParameter(parameterHandle);
+                    if (parameter.SequenceNumber != count - defaults.Length || parameter.SequenceNumber == 0 ||
+                        (parameter.Attributes & ParameterAttributes.Optional) == 0 ||
+                        parameter.GetCustomAttributes().Count != 0 || parameter.GetDefaultValue().IsNil) break;
+                    object value = ReadConstant(parameter.GetDefaultValue(), parameters[parameter.SequenceNumber - 1].Type);
+                    if (value == null) break;
+                    defaults = [value, .. defaults];
+                    yield return full with { Defaults = defaults };
+                }
             }
+        }
+
+        object ReadConstant(ConstantHandle handle, string type)
+        {
+            Constant constant = reader.GetConstant(handle);
+            BlobReader data = reader.GetBlobReader(constant.Value);
+            return (type, constant.TypeCode) switch
+            {
+                ("i32", ConstantTypeCode.Int32) => data.ReadInt32(),
+                ("f64", ConstantTypeCode.Double) => data.ReadDouble(),
+                ("i1", ConstantTypeCode.Boolean) => data.ReadBoolean(),
+                ("!tsnet.string", ConstantTypeCode.String) => data.ReadUTF16(data.Length),
+                _ => null
+            };
         }
 
         string ClassType(EntityHandle handle)

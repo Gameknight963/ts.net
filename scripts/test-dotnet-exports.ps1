@@ -63,7 +63,7 @@ try {
         if ($LASTEXITCODE) { throw "C# call to void export failed: $mode" }
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/Instances.dll") -join "`n"
         $expectedInstances = @('9','true','20','3','8','3','false','0','14','14','10','15','16','23','23','3',
-            '12','12','13','20','-2147483648','true','true','1.25','-8') -join "`n"
+            '12','12','13','20','-2147483648','true','true','1.25','-8','10.5','14','-14','hello!','10','14') -join "`n"
         if ($LASTEXITCODE -or $actual -cne $expectedInstances) {
             throw "Incorrect instance calls in ${mode}: $actual"
         }
@@ -83,6 +83,9 @@ try {
     }
 
     $invalid = @{
+        'import { Library } from "dotnet:Example"; Library.Conflict();' = 'TS2554'
+        'import { Library } from "dotnet:Example"; Library.Caller();' = 'TS2554'
+        'import { Library } from "dotnet:Example"; Library.Format("hello", undefined);' = 'TS2345'
         '/** @dotnet */ function local(a: number): number { return a; }' = 'exported'
         '/** @dotnet */ export function missing(a: string[]): number { return a.length; }' = 'explicit int'
         '/** @dotnet */ export function constrained<T extends number>(x: T): T { return x; }' = 'generic constraints'

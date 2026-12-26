@@ -64,8 +64,19 @@ namespace Example
         public static int Twice(int x) => x * 2;
     }
 
+    public sealed class Options(int start = 7)
+    {
+        public double Scale(double factor = 1.5, bool invert = false) => start * (invert ? -factor : factor);
+    }
+
     public static class Library
     {
+        public static string Format(string prefix, string suffix = "!") => prefix + suffix;
+        public static int Exact(int value) => value;
+        public static int Exact(int value, int delta = 3) => value + delta;
+        public static int Conflict(int value = 1) => value;
+        public static int Conflict(bool flag = false) => flag ? 2 : 3;
+        public static int Caller([System.Runtime.CompilerServices.CallerLineNumber] int line = 0) => line;
         public const string Label = "a\"b\\c\u03bb";
         public const double Ratio = 1.25;
         public static class Nested

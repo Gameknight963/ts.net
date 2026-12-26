@@ -3929,7 +3929,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 }
                 case NodeKind.Call:
                 {
-                    if (owner.clrTargets.TryGetValue(id, out string targetSymbol)) return ClrCall(n, targetSymbol);
+                    if (owner.clrTargets.TryGetValue(id, out string targetSymbol)) return ClrCall(id, n, targetSymbol);
                     if (C.DotnetCalls.TryGetValue(id, out (int Reference, int Local, string[] Arguments) imported) && imported.Reference != 0)
                         return ClrConstant(C.DotnetReferences[imported.Reference - 1].Literal);
                     if (owner.captures.InlinedPrivateArrowCalls.TryGetValue(id, out int inlineExpression))
