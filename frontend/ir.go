@@ -43,6 +43,7 @@ type irLabel struct {
 	statement *ast.Node
 }
 type irBuilder struct {
+	jsxCalls              map[*ast.Node]*ast.CallExpression
 	calleeSummaries       *calleeSummaries
 	mutableNumberMethods  bool
 	mutableArrayMethods   bool
@@ -744,9 +745,13 @@ func (b *irBuilder) unsupported(n *ast.Node) {
 	panic(fmt.Sprintf("%s(%d,%d): unsupported lowering for %s", b.file.FileName(), location.line, location.column, n.Kind.String()))
 }
 func (b *irBuilder) list(nodes []*ast.Node) int {
+	return b.lowerList(nodes, b.lower)
+}
+
+func (b *irBuilder) lowerList(nodes []*ast.Node, lower func(*ast.Node) int) int {
 	first, last := 0, 0
 	for _, n := range nodes {
-		id := b.lower(n)
+		id := lower(n)
 		if id == 0 {
 			continue
 		}
@@ -836,6 +841,8 @@ func (b *irBuilder) lower(n *ast.Node) int {
 	var row irNode
 	id := 0
 	switch n.Kind {
+	case ast.KindJsxElement, ast.KindJsxSelfClosingElement, ast.KindJsxFragment:
+		return b.lowerJSX(n)
 	case ast.KindInterfaceDeclaration, ast.KindTypeAliasDeclaration, ast.KindImportDeclaration, ast.KindExportDeclaration:
 		return 0
 	case ast.KindModuleDeclaration:
@@ -1889,6 +1896,7 @@ func exportIR(s *session) (result []byte, err error) {
 	b.controlIDs = map[*ast.Node]int{}
 	b.labels = map[string]irLabel{}
 	files := b.moduleFiles(s)
+	b.prepareJSX(files, s.program.Options())
 	b.prepareEnums(files)
 	c, release = s.program.GetTypeCheckerForFileExclusive(context.Background(), s.file)
 	defer release()

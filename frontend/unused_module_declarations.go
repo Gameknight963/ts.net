@@ -350,6 +350,14 @@ func (b *irBuilder) unusedModuleDeclarations(entry *ast.SourceFile, files []*ast
 			return false
 		}
 		seenNodes[node] = true
+		// JSX references its factory and fragment implicitly, without an
+		// identifier in the source tree for the ordinary walk to visit.
+		if call := b.jsxCalls[node]; call != nil {
+			visit(jsxRoot(call.Expression))
+			if ast.IsJsxFragment(node) {
+				visit(jsxRoot(call.Arguments.Nodes[0]))
+			}
+		}
 		if node.Kind == ast.KindPropertyAccessExpression && node.Parent != nil {
 			if key, ok := b.moduleFunctionPropertyRead(node); ok {
 				if !b.isFunctionPropertyWrite(node) {

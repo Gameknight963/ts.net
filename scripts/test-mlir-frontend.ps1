@@ -4086,6 +4086,7 @@ try {
     & "$PSScriptRoot/test-mlir-raw-mixed-arrays.ps1" -SkipBuild
     if($LASTEXITCODE){throw 'Raw mixed array checks failed'}
     & "$PSScriptRoot/test-mlir-modules.ps1" -SkipBuild
+    & "$PSScriptRoot/test-jsx.ps1" -SkipBuild
     & "$PSScriptRoot/test-mlir-decorators.ps1" -SkipBuild
     & "$PSScriptRoot/test-mlir-builtins.ps1" -SkipBuild
     & "$PSScriptRoot/test-mlir-union-record-list-filter.ps1" -SkipBuild

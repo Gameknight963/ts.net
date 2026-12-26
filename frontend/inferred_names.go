@@ -29,6 +29,15 @@ context:
 		return ""
 	}
 	switch parent.Kind {
+	case ast.KindJsxExpression:
+		// Classic JSX emits an attribute as an object property. Child
+		// expressions, on the other hand, are ordinary call arguments.
+		if attr := parent.Parent; attr != nil && ast.IsJsxAttribute(attr) {
+			if name := attr.Name(); ast.IsJsxNamespacedName(name) {
+				return name.AsJsxNamespacedName().Namespace.Text() + ":" + name.Name().Text()
+			}
+			return attr.Name().Text()
+		}
 	case ast.KindVariableDeclaration, ast.KindPropertyAssignment, ast.KindPropertyDeclaration, ast.KindParameter, ast.KindBindingElement, ast.KindShorthandPropertyAssignment:
 		if name := parent.Name(); name != nil {
 			if name.Kind == ast.KindPrivateIdentifier {
