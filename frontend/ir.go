@@ -49,6 +49,7 @@ type irBuilder struct {
 	dotnetGenerics        map[int][]int
 	dotnetImports         map[*ast.Node]int
 	dotnetBindings        map[*ast.Symbol]bool
+	dotnetClasses         map[*ast.Node]int
 	dotnetCalls           []dotnetCall
 	jsxCalls              map[*ast.Node]*ast.CallExpression
 	calleeSummaries       *calleeSummaries
@@ -1245,6 +1246,11 @@ func (b *irBuilder) lower(n *ast.Node) int {
 			row.left = b.lower(n.Name())
 		}
 	case ast.KindPropertyAccessExpression:
+		if len(b.dotnetClasses) != 0 {
+			if id := b.dotnetProperty(n, n, nil); id != 0 {
+				return id
+			}
+		}
 		symbol := b.moduleObjectReads[n]
 		if symbol == 0 {
 			symbol = b.flatNamespaceReads[n]
@@ -1307,6 +1313,11 @@ func (b *irBuilder) lower(n *ast.Node) int {
 		row.name = b.text(n.Name().Text())
 		row.left = b.lower(n.Expression())
 	case ast.KindNewExpression:
+		if len(b.dotnetClasses) != 0 {
+			if id := b.lowerDotnetCall(n); id != 0 {
+				return id
+			}
+		}
 		expression := n.AsNewExpression()
 		id = b.node(54, n, "new")
 		row = b.nodes[id-1]
@@ -1336,14 +1347,13 @@ func (b *irBuilder) lower(n *ast.Node) int {
 			row.children = b.list(call.Arguments.Nodes)
 			break
 		}
+		if len(b.dotnetImports) != 0 || len(b.dotnetExports) != 0 {
+			if id := b.lowerDotnetCall(n); id != 0 {
+				return id
+			}
+		}
 		id = b.node(6, n, "(")
 		row = b.nodes[id-1]
-		if b.dotnetCall(n, id) {
-			row.left = b.node(66, call.Expression, "__dotnet")
-			b.nodes[row.left-1].typ = b.typ(b.c.GetAnyType())
-			row.children = b.list(call.Arguments.Nodes)
-			break
-		}
 		own := b.isBuiltinHasOwn(call.Expression)
 		if call.Expression.Kind == ast.KindPropertyAccessExpression && call.Expression.Expression().Kind == ast.KindIdentifier &&
 			(own || b.isBuiltinIdentifier(call.Expression.Expression()) && (!b.mutableConsoleLog && call.Expression.Expression().Text() == "console" && call.Expression.Name().Text() == "log" || !b.mutablePerformanceNow && call.Expression.Expression().Text() == "performance" && call.Expression.Name().Text() == "now")) {
@@ -1369,6 +1379,11 @@ func (b *irBuilder) lower(n *ast.Node) int {
 	case ast.KindBinaryExpression:
 		expr := n.AsBinaryExpression()
 		if expr.OperatorToken.Kind == ast.KindEqualsToken {
+			if len(b.dotnetClasses) != 0 && expr.Left.Kind == ast.KindPropertyAccessExpression {
+				if id := b.dotnetProperty(n, expr.Left, expr.Right); id != 0 {
+					return id
+				}
+			}
 			pattern := assignmentPatternNode(expr.Left)
 			if pattern.Kind == ast.KindArrayLiteralExpression || pattern.Kind == ast.KindObjectLiteralExpression {
 				id = b.assignmentPattern(pattern)

@@ -47,6 +47,7 @@ sealed class AssemblyPlan
     readonly List<TypeRow> types = [];
     readonly List<MethodRow> members = [];
     readonly List<(int Id, int Method, int[] Types)> specifications = [];
+    readonly List<(int Id, int Owner, int Type, string Name)> fieldReferences = [];
     readonly Dictionary<int, TypeRow> typeRows = [];
     readonly Dictionary<int, MethodRow> methodRows = [];
     readonly Dictionary<int, EntityHandle> handles = [];
@@ -160,6 +161,7 @@ sealed class AssemblyPlan
                 case 24: methodRows[id].ExceptionRegions.Add(new(reader.ReadInt32(),reader.ReadInt32(),reader.ReadInt32(),reader.ReadInt32(),null)); break;
                 case 12: specifications.Add((id, reader.ReadInt32(), [reader.ReadInt32()])); break;
                 case 29: specifications.Add((id, reader.ReadInt32(), Parameters(reader))); break;
+                case 30: fieldReferences.Add((id, reader.ReadInt32(), reader.ReadInt32(), Text(reader))); break;
                 default: throw new InvalidDataException("Unknown IL plan command");
             }
         }
@@ -459,6 +461,12 @@ sealed class AssemblyPlan
             handles.Add(type, metadata.AddTypeSpecification(metadata.GetOrAddBlob(signature)));
         }
         foreach (var member in members) handles.Add(member.Id, metadata.AddMemberReference(Handle(member.Owner), metadata.GetOrAddString(member.Name), Signature(member, true)));
+        foreach ((int id, int owner, int type, string fieldName) in fieldReferences)
+        {
+            BlobBuilder signature = new();
+            EncodeType(new BlobEncoder(signature).FieldSignature(), type);
+            handles.Add(id, metadata.AddMemberReference(Handle(owner), metadata.GetOrAddString(fieldName), metadata.GetOrAddBlob(signature)));
+        }
         foreach (var specification in specifications)
         {
             var signature = new BlobBuilder();

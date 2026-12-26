@@ -34,8 +34,8 @@ type dotnetCall struct {
 	arguments           []int
 }
 
-// Namespace re-exports point back to the same overloads. Only the function
-// declarations have entries in the compiler's metadata list.
+// Namespace re-exports point back to the same overloads. The compiler sends
+// static functions first, then the public members of each class in order.
 func (b *irBuilder) prepareDotnetImports(s *session) {
 	path := os.Getenv("TSNET_REFERENCE_TYPES")
 	if path == "" {
@@ -47,52 +47,70 @@ func (b *irBuilder) prepareDotnetImports(s *session) {
 	}
 	b.dotnetImports = map[*ast.Node]int{}
 	b.dotnetBindings = map[*ast.Symbol]bool{}
+	b.dotnetClasses = map[*ast.Node]int{}
 	for _, module := range file.Statements.Nodes {
 		decl := module.Body().AsModuleBlock().Statements.Nodes[0]
 		if decl.Kind == ast.KindFunctionDeclaration {
 			b.dotnetImports[decl] = len(b.dotnetImports) + 1
+		} else if decl.Kind == ast.KindClassDeclaration {
+			b.dotnetClasses[decl] = dotnetClass + len(b.dotnetClasses) + 1
+			for _, member := range decl.Members() {
+				if member.Kind != ast.KindPropertyDeclaration && !ast.HasModifier(member, ast.ModifierFlagsPrivate) {
+					b.dotnetImports[member] = len(b.dotnetImports) + 1
+				}
+			}
 		}
 	}
 }
 
-func (b *irBuilder) dotnetCall(n *ast.Node, id int) bool {
-	if len(b.dotnetImports) == 0 && len(b.dotnetExports) == 0 {
-		return false
+func (b *irBuilder) dotnetClassType(t *checker.Type) int {
+	if t != nil && t.Symbol() != nil {
+		for _, decl := range t.Symbol().Declarations {
+			if id := b.dotnetClasses[decl]; id != 0 {
+				return id
+			}
+		}
 	}
+	return 0
+}
+
+func (b *irBuilder) lowerDotnetCall(n *ast.Node) int {
+	signature := b.c.GetResolvedSignature(n)
+	if signature == nil || signature.Declaration() == nil {
+		return 0
+	}
+	decl := signature.Declaration()
+	call := dotnetCall{method: b.dotnetImports[decl]}
 	target := n.Expression()
-	root := target
-	for root.Kind == ast.KindPropertyAccessExpression {
-		root = root.Expression()
-	}
-	if root.Kind != ast.KindIdentifier {
-		return false
-	}
-	symbol := b.c.GetSymbolAtLocation(root)
-	if symbol == nil {
-		return false
-	}
-	if !b.dotnetBindings[symbol] {
-		if root != target || len(b.dotnetExports) == 0 {
-			return false
+	var receiver *ast.Node
+	if call.method == 0 {
+		if _, ok := b.dotnetExports[decl]; !ok || len(decl.TypeParameters()) == 0 || target.Kind != ast.KindIdentifier {
+			return 0
+		}
+		symbol := b.c.GetSymbolAtLocation(target)
+		if symbol == nil {
+			return 0
 		}
 		if symbol.Flags&ast.SymbolFlagsAlias != 0 {
 			symbol = b.c.GetAliasedSymbol(symbol)
 		}
 		if symbol == nil || symbol.Flags&ast.SymbolFlagsFunction == 0 {
-			return false
-		}
-	}
-	signature := b.c.GetResolvedSignature(n)
-	if signature == nil || signature.Declaration() == nil {
-		return false
-	}
-	decl := signature.Declaration()
-	call := dotnetCall{node: id, method: b.dotnetImports[decl]}
-	if call.method == 0 {
-		if _, ok := b.dotnetExports[decl]; !ok || len(decl.TypeParameters()) == 0 {
-			return false
+			return 0
 		}
 		call.local = b.symbol(decl.Name())
+	} else if decl.Kind == ast.KindMethodDeclaration {
+		if target.Kind != ast.KindPropertyAccessExpression {
+			panic("imported .NET methods must be called directly")
+		}
+		receiver = target.Expression()
+	} else {
+		root := target
+		for root.Kind == ast.KindPropertyAccessExpression {
+			root = root.Expression()
+		}
+		if root.Kind != ast.KindIdentifier || !b.dotnetBindings[b.c.GetSymbolAtLocation(root)] {
+			return 0
+		}
 	}
 	for i, t := range decl.TypeParameters() {
 		kind := 0
@@ -114,8 +132,51 @@ func (b *irBuilder) dotnetCall(n *ast.Node, id int) bool {
 		}
 		call.arguments = append(call.arguments, kind)
 	}
+	var args []*ast.Node
+	if n.Kind == ast.KindCallExpression {
+		args = n.AsCallExpression().Arguments.Nodes
+	} else if list := n.AsNewExpression().Arguments; list != nil {
+		args = list.Nodes
+	}
+	return b.emitDotnetCall(n, call, receiver, args)
+}
+
+func (b *irBuilder) dotnetProperty(n, property, value *ast.Node) int {
+	symbol := b.c.GetSymbolAtLocation(property.Name())
+	if symbol == nil {
+		return 0
+	}
+	for _, decl := range symbol.Declarations {
+		method := b.dotnetImports[decl]
+		if method == 0 {
+			continue
+		}
+		if decl.Kind == ast.KindGetAccessor && value == nil {
+			return b.emitDotnetCall(n, dotnetCall{method: method}, property.Expression(), nil)
+		}
+		if decl.Kind == ast.KindSetAccessor && value != nil {
+			return b.emitDotnetCall(n, dotnetCall{method: method}, property.Expression(), []*ast.Node{value})
+		}
+		if decl.Kind == ast.KindMethodDeclaration {
+			panic("imported .NET methods must be called directly")
+		}
+	}
+	return 0
+}
+
+func (b *irBuilder) emitDotnetCall(n *ast.Node, call dotnetCall, receiver *ast.Node, args []*ast.Node) int {
+	call.node = b.node(6, n, "(")
 	b.dotnetCalls = append(b.dotnetCalls, call)
-	return true
+	helper := b.node(66, n, "__dotnet")
+	b.nodes[helper-1].typ = b.typ(b.c.GetAnyType())
+	b.nodes[call.node-1].left = helper
+	if receiver != nil {
+		args = append([]*ast.Node{receiver}, args...)
+	}
+	children := b.list(args)
+	b.nodes[call.node-1].children = children
+	b.nodes[call.node-1].typ = b.typ(b.c.GetTypeAtLocation(n))
+	return call.node
 }
 
 func (b *irBuilder) clrArgument(t *checker.Type) int {
@@ -154,6 +215,7 @@ const (
 	dotnetBoolean = 3
 	dotnetString  = 4
 	dotnetGeneric = 5
+	dotnetClass   = 1 << 16
 )
 
 // TypeScript erases both aliases to number. Resolve the declaration rather
@@ -189,6 +251,13 @@ func (b *irBuilder) recordDotnetBinding(n *ast.Node, symbol int, exported bool) 
 	}
 	typ := n.Type()
 	kind := b.numericAnnotation(typ)
+	if len(b.dotnetClasses) != 0 && kind == 0 {
+		if n.Kind == ast.KindFunctionDeclaration {
+			kind = b.dotnetClassType(b.c.GetReturnTypeOfSignature(b.c.GetSignatureFromDeclaration(n)))
+		} else if n.Name() != nil {
+			kind = b.dotnetClassType(b.c.GetTypeAtLocation(n.Name()))
+		}
+	}
 	fn := n
 	if n.Kind == ast.KindParameter {
 		fn = n.Parent

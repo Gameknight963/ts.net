@@ -37,7 +37,7 @@ internal static partial class MlirAssemblyEmitter
     static readonly MlirExternalBinding CollectionViewBlockBinding = new("Tsnet.Runtime", "", "Js", "MlirCollectionViewBlock");
     enum Kind { Double, Boolean, Int32, Int64, Index, Array, ClrArrayReference, ByteReadBuffer, ByteRecord, ByteView, Uint16View, TextDecoder, String, Value, Null, Number, OptionalBoolean, OptionalString,
         CollectionBlock, CollectionView, ClrRecord, ClrRecordList, RecordListResult, ClrRecordMap, ClrNumericRecordMap, ClrOrderedRecordMap, ClrList, ClrWeakMap,
-        ClrRecordSelf, ClrRecordSelfList, ClrRecordSelfOrderedMap, ClrDelegate, ClrNumberDelegate, ClrNumberDelegateList, Error, MethodParameter,
+        ClrRecordSelf, ClrRecordSelfList, ClrRecordSelfOrderedMap, ClrDelegate, ClrNumberDelegate, ClrNumberDelegateList, Error, MethodParameter, ImportedClass,
         ClrNumberUnaryDelegate, ClrNumberPromise, ClrNumberResolver, ClrNumberExecutor, ClrNumberPromiseList, ClrStringArrayList,
         ClrNumberArrayPromise, ClrNumberArrayDelegate, Uint32Array, Uint16Array, Int32Array, NumericArray, BitArray, StringArray, NumberStringArray, NumericMap, NumericSet, RegExp, RegExpArray, RegExpMatch, StringOrRegExp, StringOrByteView, PrimitiveValue, Void }
     readonly record struct Storage(Kind Kind, long Length = -1, Kind Element = Kind.Double, RecordLayout? Layout = null,
@@ -234,11 +234,13 @@ internal static partial class MlirAssemblyEmitter
         public Dictionary<int, MlirBlock> Blocks = [];
         public Dictionary<int, int> Labels = [];
         public int Method, NextLocal, NextLabel;
+        public int CallOpcode = 0x28;
     }
 
     internal static byte[] Emit(MlirModuleSnapshot module, string assemblyName,
         IReadOnlyDictionary<string, MlirExternalBinding>? bindings, string? entryFunction, bool useRuntimeEntry, bool noDynamic,
-        bool optimizeStops = false, bool debug = false, IReadOnlyDictionary<string, MlirMethodExport>? exports = null)
+        bool optimizeStops = false, bool debug = false, IReadOnlyDictionary<string, MlirMethodExport>? exports = null,
+        IReadOnlyList<MlirClrType>? importedTypes = null)
     {
         if (module.Version != 3 || module.IndexBits != 64 || IntPtr.Size != 8)
             throw Unsupported("Requires snapshot version 3 and the 64-bit index target");
@@ -357,8 +359,17 @@ internal static partial class MlirAssemblyEmitter
             weakMapTypes.Add(storage, type);
             return type;
         }
+        Dictionary<int, int> importedHandles = [];
+        int ImportedType(int index)
+        {
+            if (importedHandles.TryGetValue(index, out int handle)) return handle;
+            if (importedTypes == null || index < 1 || index > importedTypes.Count) throw Unsupported("Unknown imported CLR type");
+            MlirClrType type = importedTypes[index - 1];
+            return importedHandles[index] = plan.Ref(type.Assembly, type.Namespace, type.Name);
+        }
         int IlType(Storage storage) => storage.Kind switch
         {
+            Kind.ImportedClass => ImportedType(storage.Parameter),
             Kind.ClrArrayReference => ArrayReferenceType(storage.Element),
             Kind.CollectionBlock => collectionBlock != 0 ? collectionBlock : collectionBlock = plan.Ref("Tsnet.Runtime", "", "CollectionNumberBlock", valueType: true),
             Kind.CollectionView => collectionView != 0 ? collectionView : collectionView = plan.Ref("Tsnet.Runtime", "", "CollectionNumberView", valueType: true),
@@ -648,7 +659,14 @@ internal static partial class MlirAssemblyEmitter
         // Local MethodSpecs require their target MethodDef to have an ID first.
         foreach (Function f in functions)
             if (f.Source.Blocks.IsEmpty && bindings![f.Name] is { ClrCall: {} call } binding)
-                f.Method = BindClrCall(plan, binding, call, byName);
+            {
+                f.Method = BindClrCall(plan, binding, call, byName, IlType);
+                f.CallOpcode = call.Member switch
+                {
+                    ClrMember.Constructor => 0x73, ClrMember.FieldGet => 0x7b, ClrMember.FieldSet => 0x7d,
+                    ClrMember.Static => 0x28, _ => 0x6f
+                };
+            }
         foreach (var f in functions.Where(f => !f.Source.Blocks.IsEmpty)) EmitFunction(f);
         // The caller chooses which generated function to run. Entry has no hidden
         // fixture initialization or benchmark behavior.
@@ -1869,7 +1887,7 @@ internal static partial class MlirAssemblyEmitter
                                 Ins(0x28, constructor);
                             } else {
                                 foreach (int operand in op.Operands) Load(operand);
-                                Ins(0x28, callee.Method);
+                                Ins(callee.CallOpcode, callee.Method);
                             }
                             break;
                         }
@@ -2597,6 +2615,10 @@ internal static partial class MlirAssemblyEmitter
         {
             writer.Write(2); writer.Write(id); writer.Write(flags); Text(name); writer.Write(parent);
             return id;
+        }
+        public int FieldReference(int owner, string name, int type)
+        {
+            int id = Command(30); writer.Write(owner); writer.Write(type); Text(name); return id;
         }
         public int Field(int owner, int type, string name, int flags = 0x11)
         {

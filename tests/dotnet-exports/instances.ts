@@ -1,0 +1,24 @@
+import { Counter } from "dotnet:Example";
+import * as Example from "dotnet:Example";
+import type { int } from "dotnet";
+
+function create(start: int): Counter {
+    return new Example.Counter(start);
+}
+
+function read(counter: Counter): int {
+    return counter.Value;
+}
+
+const counter: Counter = create(3);
+const alias = counter.Add(2).Add(4);
+console.log(read(alias));
+console.log(counter.Changed);
+console.log(counter.Add(1).Value = Counter.Twice(counter.Value));
+console.log(alias.Calls);
+counter.Calls = 8;
+console.log(alias.Calls);
+console.log(counter.Start);
+alias.Reset();
+console.log(counter.Changed);
+console.log(new Counter().Value);

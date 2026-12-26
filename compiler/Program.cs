@@ -114,7 +114,7 @@ internal static class Program
             if (references.Any(path => path.Equals(Path.GetFullPath(args[1]), StringComparison.OrdinalIgnoreCase) ||
                 mlirOutput != null && path.Equals(Path.GetFullPath(mlirOutput), StringComparison.OrdinalIgnoreCase)))
                 throw new CompilationException("Output must differ from referenced assemblies");
-            compiler.DotnetReferences = DotnetReference.Read(references.Distinct());
+            compiler.DotnetReferences = DotnetReference.Read(references.Distinct(), out compiler.DotnetClasses);
             CompilerFunctions.import_frontend(args[0], compiler, experimentalDecorators, project);
             if (backend == "il" && compiler.DotnetTypes.Count != 0)
                 throw new CompilationException("CLR numeric types and @dotnet exports require the MLIR backend.");

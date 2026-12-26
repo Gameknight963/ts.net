@@ -3,6 +3,19 @@ using Numbers = Lib.Math;
 
 namespace Example
 {
+    public sealed class Counter
+    {
+        public readonly int Start;
+        public int Calls;
+        public int Value { get; set; }
+        public bool Changed => Value != Start;
+        public Counter() : this(0) { }
+        public Counter(int start) { Start = Value = start; }
+        public Counter Add(int amount) { Calls++; Value += amount; return this; }
+        public void Reset() { Value = Start; }
+        public static int Twice(int x) => x * 2;
+    }
+
     public static class Library
     {
         public static void Print(string text) => Console.WriteLine(text);

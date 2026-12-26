@@ -1080,8 +1080,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 ? MlirSession.TypedDefaultPipeline : pipeline;
             foreach ((string name, MlirExternalBinding binding) in frontend.clrBindings) bindings[name] = binding;
             return (lowered, session.CompileAssembly(lowered, assemblyName, bindings, frontend.clrExports,
-                pipeline: candidatePipeline, allowUnregisteredDialects: compiler.DotnetGenerics.Count != 0,
-                entryFunction: "__tsnet_body", useRuntimeEntry: !typed, noDynamic: typed, debug: debug));
+                pipeline: candidatePipeline, allowUnregisteredDialects: compiler.DotnetGenerics.Count != 0 || compiler.DotnetClasses.Length != 0,
+                entryFunction: "__tsnet_body", useRuntimeEntry: !typed, noDynamic: typed, debug: debug, importedTypes: compiler.DotnetClasses));
 
             void CheckMethodVariants(MlirCapturePlan plan)
             {
@@ -2456,7 +2456,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             }
             foreach (var slot in slots)
             {
-                if (IsClrTypeParameter(slot.Key) || Captured(slot.Key) || owner.captures.IdentityCatchBindings.Contains(slot.Key) ||
+                if (IsClrTypeParameter(slot.Key) || IsImportedClass(slot.Key) || Captured(slot.Key) || owner.captures.IdentityCatchBindings.Contains(slot.Key) ||
                     owner.captures.StringOrRegExpParameters.Contains(slot.Key) ||
                     IsPrimitiveParameter(slot.Key) && !owner.captures.LocalArrowCells.ContainsKey(slot.Key) ||
                     owner.captures.NumberStringIterationBindings.Contains(slot.Key) ||
@@ -2641,6 +2641,12 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         }
         Value Read(Node node)
         {
+            if (IsImportedClass(node.symbol))
+            {
+                Ready(node);
+                if (!packedValues.TryGetValue(node.symbol, out Value instance)) throw Error(node, "Unsupported captured CLR instance");
+                return instance;
+            }
             if (owner.captures.IsOmittedOptionBinding(node.symbol)) return Undefined();
             if (owner.captures.EmptyOptionParameters.Contains(node.symbol) || owner.captures.EmptyOptionLocals.Contains(node.symbol))
                 throw RejectTyped(node, "An empty options object needs a runtime value here");
@@ -2716,11 +2722,20 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             return value;
         }
         bool IsClrTypeParameter(int symbol) => C.DotnetTypes.GetValueOrDefault(symbol)?.StartsWith("!clr.m", StringComparison.Ordinal) == true;
+        bool IsImportedClass(int symbol) => C.DotnetTypes.GetValueOrDefault(symbol)?.StartsWith("!clr.r", StringComparison.Ordinal) == true;
 
         Value Store(int symbol, Value value, bool initialize = false)
         {
             if (IsClrTypeParameter(symbol)) throw new CompilationException("Reassigning a generic @dotnet parameter is unsupported");
             var binding = Binding(symbol);
+            if (IsImportedClass(symbol))
+            {
+                if (!initialize || Captured(symbol) || packedValues.ContainsKey(symbol))
+                    throw Error(binding, "Imported CLR references require a single local initialization");
+                if (value.Type != owner.StorageType(binding)) throw Error(binding, "Expected an instance of the declared CLR class");
+                packedValues.Add(symbol, value);
+                return value;
+            }
             if (owner.captures.NumericArrayLocals.Contains(symbol) && (value.Type != "f64" || value.Addition != null))
                 throw RejectTyped(binding, "The numeric array local requires a numeric value");
             if (owner.captures.PlainClasses.Instances.TryGetValue(symbol, out var record))

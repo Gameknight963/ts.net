@@ -250,6 +250,7 @@ internal static partial class CompilerFunctions
         static string ClrType(int kind) => kind switch
         {
             1 => "i32", 2 => "f64", 3 => "i1", 4 => "!tsnet.string",
+            int index when index > 65536 => "!clr.r" + (index - 65536),
             int index when index >= 5 => "!clr.m" + (index - 5),
             _ => throw new CompilationException("Invalid CLR type")
         };

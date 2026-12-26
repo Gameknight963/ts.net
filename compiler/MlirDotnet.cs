@@ -20,10 +20,10 @@ internal sealed partial class MlirFrontend
             DotnetReference import = reference == 0 ? null : Source.DotnetReferences[reference - 1];
             MlirMethodExport method = import?.Method ?? clrExports[target];
             if (arguments.Length != method.GenericParameters.Length) throw new CompilationException("Incorrect CLR type argument count");
-            MlirClrCall call = new(method, arguments, target);
+            MlirClrCall call = new(method, arguments, target, import?.Member ?? ClrMember.Static, import?.ClassType);
             clrBindings.Add(symbol, new(import?.Assembly ?? "", method.Namespace, method.Type, method.Method) { ClrCall = call });
-            string inputs = string.Join(", ", method.Parameters.Select(p => call.Resolve(p.Type)));
-            string result = method.Result == "void" ? "" : " -> " + call.Resolve(method.Result);
+            string inputs = string.Join(", ", call.Inputs());
+            string result = call.Result == "void" ? "" : " -> " + call.Result;
             module.AppendLine($"  func.func private @{symbol}({inputs}){result}");
         }
     }
@@ -79,21 +79,24 @@ internal sealed partial class MlirFrontend
         Value ClrCall(Node node, string symbol)
         {
             MlirClrCall call = owner.clrBindings[symbol].ClrCall;
-            Value[] inputs = new Value[call.Definition.Parameters.Length];
+            Value[] inputs = new Value[call.Definition.Parameters.Length + (call.HasReceiver ? 1 : 0)];
             int id = node.children;
-            for (int i = 0; i < inputs.Length; i++)
+            int i = 0;
+            Value assigned = default;
+            foreach (string type in call.Inputs())
             {
                 if (id == 0 || N(id).kind == NodeKind.Spread) throw Error(node, "CLR calls require positional arguments");
                 Value value = Expression(id);
-                string type = call.Resolve(call.Definition.Parameters[i].Type);
-                inputs[i] = ClrArgument(value, type, node);
+                assigned = value;
+                inputs[i++] = ClrArgument(value, type, node);
                 id = N(id).next;
             }
             if (id != 0) throw Error(node, "Too many CLR arguments");
-            string result = call.Resolve(call.Definition.Result);
+            string result = call.Result;
             if (result == "void")
             {
                 Effect(symbol, inputs);
+                if (call.Member is ClrMember.Setter or ClrMember.FieldSet) return assigned;
                 return new("", "void");
             }
             Value returned = Call(symbol, result, inputs);
