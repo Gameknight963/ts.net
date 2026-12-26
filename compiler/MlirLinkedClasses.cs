@@ -333,9 +333,33 @@ internal sealed partial class MlirPlainClasses
             for (int position = 0; position < parameters.Length; position++)
             {
                 var parameter = N(parameters[position]);
-                if (!OrdinaryForwardingParameter(parameter) || parameter.type == 0 ||
-                    get_type(parameter.type, c) is not { kind: TypeKind.Shape, name: not 0 } declared)
+                if (!OrdinaryForwardingParameter(parameter) || parameter.type == 0)
                     continue;
+                Type declared = get_type(parameter.type, c);
+                int genericField = 0;
+                if (declared is not { kind: TypeKind.Shape, name: not 0 })
+                {
+                    // A generic constructor parameter is lowered to Any, but
+                    // one closed class instantiation can still prove its
+                    // storage. Keep this narrower than ordinary class
+                    // parameters: the parameter must be copied exactly once
+                    // into one field on this receiver, without capture or
+                    // reassignment.
+                    if (declared.kind != TypeKind.Any || names[parameter.symbol].Count() != 1 ||
+                        captures.Captured.Contains(parameter.symbol))
+                        continue;
+                    int reference = names[parameter.symbol].Single();
+                    int useId = captures.Parents.at(reference);
+                    if (useId == 0 || N(useId) is not { kind: NodeKind.Assign, left: not 0, right: var source } copy ||
+                        source != reference || !MlirCapturePlan.PlainAssignment(copy, c) ||
+                        N(copy.left) is not { kind: NodeKind.Property, name: not 0, left: not 0,
+                            right: 0, third: 0, fourth: 0, children: 0 } destination ||
+                        Owner(destination.left) != N(function.fourth).symbol ||
+                        CallbackOwner(useId, c, captures) != constructor ||
+                        !declaredFields.ContainsKey((classSymbol, destination.name)))
+                        continue;
+                    genericField = destination.name;
+                }
                 int targetClass = 0;
                 bool valid = true;
                 foreach (int site in constructorSites)
@@ -350,9 +374,37 @@ internal sealed partial class MlirPlainClasses
                     int actualClass = N(argument).kind == NodeKind.Name
                         ? constructedBindings.GetValueOrDefault(N(argument).symbol)
                         : ConstructedClass(N(argument));
+                    if (genericField != 0 && N(argument).kind != NodeKind.Construct)
+                        actualClass = 0;
+                    int expectedFamily = declared.kind == TypeKind.Shape ? declared.name : 0;
+                    if (genericField != 0)
+                    {
+                        if (N(site).type == 0)
+                        {
+                            valid = false;
+                            break;
+                        }
+                        int instanceField = CompilerFunctions.field(N(site).type, genericField, c);
+                        if (instanceField == 0 || get_field(instanceField, c).type == 0 ||
+                            get_type(get_field(instanceField, c).type, c) is not
+                                { kind: TypeKind.Shape, name: not 0 } instantiated)
+                        {
+                            valid = false;
+                            break;
+                        }
+                        expectedFamily = instantiated.name;
+                    }
                     if (actualClass == 0 || N(argument).type == 0 ||
                         get_type(N(argument).type, c) is not { kind: TypeKind.Shape, name: var actualFamily } ||
-                        actualFamily != declared.name || targetClass != 0 && targetClass != actualClass)
+                        actualFamily != expectedFamily || targetClass != 0 && targetClass != actualClass)
+                    {
+                        valid = false;
+                        break;
+                    }
+                    if (genericField != 0 && (!classes.TryGetValue(actualClass, out ClassDefinition actualDefinition) ||
+                        N(actualDefinition.Class.fourth).type == 0 ||
+                        get_type(N(actualDefinition.Class.fourth).type, c) is not
+                            { kind: TypeKind.Shape, name: var targetFamily } || targetFamily != expectedFamily))
                     {
                         valid = false;
                         break;
