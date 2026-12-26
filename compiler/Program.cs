@@ -44,7 +44,7 @@ internal static class NativeFrontend
 internal sealed class TypeScriptDiagnosticsException(string message) : Exception(message);
 internal static class Program
 {
-    const string Usage = "Usage: tsnetc [--backend mlir|il] [--no-dynamic] [--no-optimize] [--emit-mlir FILE] [--mlir-pipeline PASSES] [--project TSCONFIG] [--experimentalDecorators] INPUT.ts OUTPUT.dll\n--no-dynamic requires typed MLIR output and rejects dynamic runtime operations. --no-optimize disables MLIR optimization passes.";
+    const string Usage = "Usage: tsnetc [--backend mlir|il] [--debug] [--no-dynamic] [--no-optimize] [--emit-mlir FILE] [--mlir-pipeline PASSES] [--project TSCONFIG] [--experimentalDecorators] INPUT.ts OUTPUT.dll\n--debug disables JIT optimization for managed debugging. --no-dynamic requires typed MLIR output and rejects dynamic runtime operations. --no-optimize disables MLIR optimization passes.";
     static int Main(string[] args)
     {
         try
@@ -54,7 +54,7 @@ internal static class Program
             args = args.Where(arg => arg != "--experimentalDecorators").ToArray();
             string project = null;
             string backend = "mlir", mlirOutput = null, mlirPipeline = null;
-            bool noOptimize = false, noDynamic = false;
+            bool noOptimize = false, noDynamic = false, debug = false;
             var positional = new List<string>();
             for (int i = 0; i < args.Length; i++)
             {
@@ -76,6 +76,7 @@ internal static class Program
                         throw new CompilationException("--mlir-pipeline requires one pass pipeline");
                     mlirPipeline = args[i];
                 }
+                else if (args[i] == "--debug") debug = true;
                 else if (args[i] == "--no-optimize") noOptimize = true;
                 else if (args[i] == "--no-dynamic") noDynamic = true;
                 else if (args[i] is "--project" or "-p")
@@ -88,6 +89,7 @@ internal static class Program
             }
             args = positional.ToArray();
             if (args.Length != 2) { Console.Error.WriteLine(Usage); return 2; }
+            if (backend != "mlir" && debug) throw new CompilationException("--debug requires --backend mlir");
             if (backend == "il" && noDynamic)
                 throw new CompilationException("Dynamic code is disabled. --no-dynamic requires the MLIR backend.");
             if (backend != "mlir" && mlirOutput != null) throw new CompilationException("--emit-mlir requires --backend mlir");
@@ -100,7 +102,7 @@ internal static class Program
             var compiler = Compiler.create(args[0]);
             CompilerFunctions.import_frontend(args[0], compiler, experimentalDecorators, project);
             if (backend == "mlir") MlirFrontend.Compile(args[1], compiler, mlirOutput,
-                noOptimize ? "builtin.module()" : mlirPipeline ?? Tsnet.Mlir.MlirSession.DefaultPipeline, noDynamic);
+                noOptimize ? "builtin.module()" : mlirPipeline ?? Tsnet.Mlir.MlirSession.DefaultPipeline, noDynamic, debug);
             else CompilerFunctions.emit_assembly(args[1], compiler);
             return 0;
         }

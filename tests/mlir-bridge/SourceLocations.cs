@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using System.Reflection;
 using System.Reflection.Metadata;
 using System.Reflection.PortableExecutable;
 using System.Runtime.Loader;
@@ -49,8 +51,9 @@ static class SourceLocations
         foreach (var location in locations) plain = plain.Replace($" loc({location.Location})", "");
         foreach (string location in new[] { "\"inlined.ts\":31:8", "\"caller.ts\":37:9", "\"body.ts\":41:4", "\"region.ts\":91:2" })
             plain = plain.Replace($" loc({location})", "");
+        foreach (bool debug in new[] { false, true })
         foreach (string pipeline in new[] { "builtin.module()", MlirSession.DefaultPipeline }) {
-            byte[] bytes = session.CompileAssembly(source, "SourceLocations", bindings, pipeline);
+            byte[] bytes = session.CompileAssembly(source, "SourceLocations", bindings, pipeline, debug: debug);
             using var pe = new PEReader(new MemoryStream(bytes));
             using var provider = pe.ReadEmbeddedPortablePdbDebugDirectoryData(pe.ReadDebugDirectory().Single(x => x.Type == DebugDirectoryEntryType.EmbeddedPortablePdb));
             var metadata = pe.GetMetadataReader();
@@ -99,7 +102,11 @@ static class SourceLocations
                 throw new Exception($"A region's label-only opening replaced its nested operation location ({pipeline}): {string.Join("; ", protectedPoints)}");
             var context = new AssemblyLoadContext("source locations", isCollectible: true);
             try {
-                var type = context.LoadFromStream(new MemoryStream(bytes)).GetType("Program", true)!;
+                Assembly assembly = context.LoadFromStream(new MemoryStream(bytes));
+                DebuggableAttribute? attribute = assembly.GetCustomAttribute<DebuggableAttribute>();
+                if (debug ? attribute is not { IsJITOptimizerDisabled: true, IsJITTrackingEnabled: true } : attribute != null)
+                    throw new Exception($"Unexpected managed debugging flags for debug={debug}");
+                Type type = assembly.GetType("Program", true)!;
                 if ((string)type.GetMethod("transitions")!.Invoke(null, ["value"])! != "value") throw new Exception("Source metadata changed execution");
             } finally { context.Unload(); }
         }

@@ -229,7 +229,7 @@ internal static partial class MlirAssemblyEmitter
 
     internal static byte[] Emit(MlirModuleSnapshot module, string assemblyName,
         IReadOnlyDictionary<string, MlirExternalBinding>? bindings, string? entryFunction, bool useRuntimeEntry, bool noDynamic,
-        bool optimizeStops = false)
+        bool optimizeStops = false, bool debug = false)
     {
         if (module.Version != 3 || module.IndexBits != 64 || IntPtr.Size != 8)
             throw Unsupported("Requires snapshot version 3 and the 64-bit index target");
@@ -633,12 +633,12 @@ internal static partial class MlirAssemblyEmitter
                 plan.Instruction(entry, 0x73, constructor);
                 plan.Instruction(entry, 0x28, run);
                 plan.Instruction(entry, 0x2a);
-                return plan.Build(entry);
+                return plan.Build(entry, debug);
             }
             plan.Instruction(entry, 0x28, body.Method);
         }
         plan.Instruction(entry, 0x20, 0); plan.Instruction(entry, 0x2a);
-        return plan.Build(entry);
+        return plan.Build(entry, debug);
 
         int NumericCallbackConstructor(Function adapter, MlirSourceLocation? source, int unaryDelegateType = 0)
         {
@@ -2577,10 +2577,10 @@ internal static partial class MlirAssemblyEmitter
             Point(method);
             writer.Write(10); writer.Write(method); writer.Write(bytes.Length); writer.Write(bytes);
         }
-        public byte[] Build(int entry)
+        public byte[] Build(int entry, bool debug)
         {
             writer.Write(11); writer.Write(entry); writer.Flush(); stream.Position = 0;
-            try { return new AssemblyPlan(new BinaryReader(stream, Encoding.UTF8, true)).Build(); }
+            try { return new AssemblyPlan(new BinaryReader(stream, Encoding.UTF8, true)).Build(debug); }
             catch (DecoderFallbackException error) { throw new InvalidDataException("Invalid WTF-8 string literal in MLIR.", error); }
         }
         public void Dispose() { writer.Dispose(); stream.Dispose(); }

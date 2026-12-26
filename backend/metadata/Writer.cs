@@ -399,10 +399,10 @@ sealed class AssemblyPlan
         method.LocalSignature = MetadataTokens.GetRowNumber(locals);
         return bodies.AddMethodBody(il, maxStack: MaxStack(method), localVariablesSignature: locals, attributes: MethodBodyAttributes.InitLocals);
     }
-    public byte[] Build()
+    public byte[] Build(bool debug = false)
     {
         metadata.AddModule(0, metadata.GetOrAddString(name + ".dll"), metadata.GetOrAddGuid(Guid.NewGuid()), default, default);
-        metadata.AddAssembly(metadata.GetOrAddString(name), new Version(1, 0, 0, 0), default, default, 0, AssemblyHashAlgorithm.None);
+        AssemblyDefinitionHandle definition = metadata.AddAssembly(metadata.GetOrAddString(name), new Version(1, 0, 0, 0), default, default, 0, AssemblyHashAlgorithm.None);
         var assemblies = new Dictionary<string, AssemblyReferenceHandle>();
         foreach (var reference in references)
         {
@@ -464,6 +464,7 @@ sealed class AssemblyPlan
                 methodIndex++;
             }
         }
+        if (debug) AddDebuggableAttribute(definition, assemblies["System.Runtime"]);
         foreach(var source in functionSources)
         {
             var blob = new BlobBuilder(); blob.WriteUInt16(1); blob.WriteSerializedString(source.Source); blob.WriteUInt16(0);
@@ -475,6 +476,23 @@ sealed class AssemblyPlan
         pe.Serialize(result);
         return result.ToArray();
     }
+    void AddDebuggableAttribute(AssemblyDefinitionHandle definition, AssemblyReferenceHandle runtime)
+    {
+        TypeReferenceHandle attribute = metadata.AddTypeReference(runtime,
+            metadata.GetOrAddString("System.Diagnostics"), metadata.GetOrAddString("DebuggableAttribute"));
+        BlobBuilder signature = new();
+        new BlobEncoder(signature).MethodSignature(isInstanceMethod: true).Parameters(2,
+            result => result.Void(), parameters =>
+            {
+                parameters.AddParameter().Type().Boolean();
+                parameters.AddParameter().Type().Boolean();
+            });
+        MemberReferenceHandle constructor = metadata.AddMemberReference(attribute,
+            metadata.GetOrAddString(".ctor"), metadata.GetOrAddBlob(signature));
+        // DebuggableAttribute(isJITTrackingEnabled: true, isJITOptimizerDisabled: true)
+        metadata.AddCustomAttribute(definition, constructor, metadata.GetOrAddBlob(new byte[] { 1, 0, 1, 1, 0, 0 }));
+    }
+
     DebugDirectoryBuilder DebugDirectory()
     {
         var debug = new MetadataBuilder();

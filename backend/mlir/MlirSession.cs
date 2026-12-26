@@ -85,11 +85,11 @@ public sealed class MlirSession : IDisposable
     public byte[] CompileAssembly(string source, string assemblyName,
         IReadOnlyDictionary<string, MlirExternalBinding>? bindings = null,
         string pipeline = DefaultPipeline, bool allowUnregisteredDialects = false, string? entryFunction = null,
-        bool useRuntimeEntry = false, bool noDynamic = false)
+        bool useRuntimeEntry = false, bool noDynamic = false, bool debug = false)
     {
         byte[] Emit(MlirModuleSnapshot module) =>
             MlirAssemblyEmitter.Emit(module, assemblyName, bindings, entryFunction, useRuntimeEntry, noDynamic,
-                optimizeStops: pipeline == TypedDefaultPipeline);
+                optimizeStops: pipeline == TypedDefaultPipeline, debug: debug);
 
         bool RuntimeBinding(string symbol, string method, string type = "Js") =>
             bindings != null && bindings.TryGetValue(symbol, out var binding) &&

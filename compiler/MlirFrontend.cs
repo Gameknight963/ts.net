@@ -712,7 +712,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         return new CompilationException($"MLIR backend ({t.line},{t.column}): {message}");
     }
     internal static void Compile(string path, Compiler compiler, string dump, string pipeline = MlirSession.DefaultPipeline,
-        bool noDynamic = false)
+        bool noDynamic = false, bool debug = false)
     {
         using var session = new MlirSession();
         var bindings = new Dictionary<string, MlirExternalBinding>
@@ -1068,7 +1068,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             string candidatePipeline = typed && pipeline == MlirSession.DefaultPipeline
                 ? MlirSession.TypedDefaultPipeline : pipeline;
             return (lowered, session.CompileAssembly(lowered, assemblyName, bindings, pipeline: candidatePipeline,
-                entryFunction: "__tsnet_body", useRuntimeEntry: !typed, noDynamic: typed));
+                entryFunction: "__tsnet_body", useRuntimeEntry: !typed, noDynamic: typed, debug: debug));
 
             void CheckMethodVariants(MlirCapturePlan plan)
             {
