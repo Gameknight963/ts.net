@@ -3,6 +3,12 @@ using Numbers = Lib.Math;
 
 namespace Example
 {
+    public sealed class Holder(Counter counter)
+    {
+        public Counter Current { get; set; } = counter;
+        public static Holder Create(Counter value) => new(value);
+    }
+
     public sealed class Counter
     {
         public readonly int Start;

@@ -60,7 +60,7 @@ try {
         dotnet $compiler @options -r "$output/Consumer.dll" --emit-mlir "$output/Instances.mlir" "$source/instances.ts" "$output/Instances.dll"
         if ($LASTEXITCODE) { throw "Instance compilation failed: $mode" }
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/Instances.dll") -join "`n"
-        if ($LASTEXITCODE -or $actual -cne "9`ntrue`n20`n3`n8`n3`nfalse`n0`n14`n14`n10`n15") {
+        if ($LASTEXITCODE -or $actual -cne "9`ntrue`n20`n3`n8`n3`nfalse`n0`n14`n14`n10`n15`n16`n23`n23") {
             throw "Incorrect instance calls in ${mode}: $actual"
         }
     }
@@ -84,6 +84,7 @@ try {
         'import { Library } from "dotnet:Example"; Library.Describe(false);' = 'TS2769'
         'import * as E from "dotnet:Example"; E.Library.Missing();' = 'TS2339'
         'import { Counter } from "dotnet:Example"; new Counter("bad");' = 'TS2345'
+        'import { Counter, Holder } from "dotnet:Example"; declare const fake: Pick<Counter, keyof Counter>; new Holder(fake);' = 'TS2741'
         'import { Counter } from "dotnet:Example"; new Counter().Start = 4;' = 'TS2540'
         'import { Counter } from "dotnet:Example"; new Counter().Changed = false;' = 'TS2540'
         'import { Counter } from "dotnet:Example"; const f = new Counter().Reset; f();' = 'must be called directly'

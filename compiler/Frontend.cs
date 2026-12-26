@@ -46,7 +46,7 @@ internal static partial class CompilerFunctions
             if (c.DotnetReferences.Length != 0)
             {
                 declarations = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName() + ".d.ts");
-                File.WriteAllLines(declarations, DotnetReference.Declarations(c.DotnetReferences));
+                File.WriteAllLines(declarations, DotnetReference.Declarations(c.DotnetReferences, c.DotnetClasses));
             }
             r = IrReader.create(NativeFrontend.Read(path.Decode(), experimentalDecorators, project, declarations));
         }

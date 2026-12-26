@@ -128,7 +128,7 @@ func (b *irBuilder) lowerDotnetCall(n *ast.Node) int {
 			}
 		}
 		if kind == 0 {
-			panic("CLR generic arguments must be int, double, number, boolean or string")
+			panic("CLR generic arguments require a supported scalar or imported class")
 		}
 		call.arguments = append(call.arguments, kind)
 	}
@@ -215,7 +215,7 @@ func (b *irBuilder) clrArgument(t *checker.Type) int {
 		}
 		return kind
 	}
-	return 0
+	return b.dotnetClassType(t)
 }
 
 const (

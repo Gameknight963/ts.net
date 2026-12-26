@@ -1,4 +1,4 @@
-import { Counter } from "dotnet:Example";
+import { Counter, Holder, Library } from "dotnet:Example";
 import * as Example from "dotnet:Example";
 import type { int } from "dotnet";
 
@@ -11,7 +11,7 @@ function read(counter: Counter): int {
 }
 
 const counter: Counter = create(3);
-const alias = counter.Add(2).Add(4);
+const alias: Counter = counter.Add(2).Add(4);
 console.log(read(alias));
 console.log(counter.Changed);
 console.log(counter.Add(1).Value = Counter.Twice(counter.Value));
@@ -26,3 +26,9 @@ console.log(counter.Add(2).Value += counter.Calls);
 console.log(alias.Value++);
 console.log(++alias.Calls);
 console.log(counter.Value);
+const holder: Holder = new Holder(counter);
+holder.Current.Add(1);
+console.log(counter.Value);
+holder.Current = new Counter(23);
+console.log(Holder.Create(holder.Current).Current.Start);
+console.log(Library.Choose(true, holder.Current, counter).Value);
