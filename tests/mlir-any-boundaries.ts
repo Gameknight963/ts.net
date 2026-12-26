@@ -8,3 +8,4 @@ function conditional(flag: boolean, value: any): number { return flag ? 42 : val
 function arithmetic(value: any): number { return value + 1; }
 function boolean(value: any): boolean { return value; }
 function unused(value: any): number { const number: number = value; return 1; }
+export { assignment, initializer, argument, returned, conditional, arithmetic, boolean, unused };

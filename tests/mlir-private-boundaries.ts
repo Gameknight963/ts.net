@@ -25,3 +25,4 @@ function wrongAuto(): any {
     const read = Object.getOwnPropertyDescriptor(C.prototype, "value")!.get!;
     return read.call({});
 }
+export { wrongField, wrongMethod, wrongAccessor, primitive, staticBrand, wrongAuto };

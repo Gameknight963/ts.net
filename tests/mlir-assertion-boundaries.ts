@@ -6,3 +6,4 @@ function badBoolean(): boolean { const value: unknown = 1; return value as boole
 function badString(): string { const value: unknown = 1; return value as string; }
 function nullString(): string { const value: unknown = null; return value as string; }
 function badDeferredString(): string { const values: string[] = []; return (values[99] + 1) as string; }
+export { representation, badNumber, badBoolean, badString, nullString, badDeferredString };

@@ -65,3 +65,46 @@ class Names {
     names(): string[] { return [this.#anonymous.name, this.#named.name, this.#existing.name]; }
 }
 console.log(new Names().names().join(","));
+
+function methodFactory(seed: number) {
+    return class {
+        #value = seed + 1;
+        #read(): number { return seed + this.#value; }
+        read(): number { return this.#read(); }
+    };
+}
+const FirstFactory = methodFactory(9), SecondFactory = methodFactory(20);
+class Inherited extends FirstFactory {}
+console.log(new FirstFactory().read(), new SecondFactory().read(), new Inherited().read());
+try { FirstFactory.prototype.read.call(new SecondFactory()); }
+catch (error) { console.log(error instanceof TypeError); }
+
+class ArgumentSensitive {
+    #count(): number { return arguments.length; }
+    count(): number { return this.#count(); }
+}
+console.log(new ArgumentSensitive().count());
+
+let order: string = "";
+function firstArgument(): number { order += "first "; return 14; }
+function secondArgument(): boolean { order += "second "; return true; }
+const hiddenResult: () => void = () => 42;
+class FixedArguments {
+    #value: number = 0;
+    #store(value: number, enabled: boolean): void { if (enabled) this.#value = value; }
+    #identity(value: { value: number }): { value: number } { return value; }
+    #disguised(): void { return hiddenResult(); }
+    #defaulted(value: number = 4): number { return value; }
+    #rest(...values: number[]): number { return values.length; }
+    store(): void { this.#store(firstArgument(), secondArgument()); }
+    read(): number { return this.#value; }
+    identity(value: { value: number }): boolean { return this.#identity(value) === value; }
+    throughVoid(): unknown { return this.#disguised(); }
+    fallback(): number { return this.#defaulted() + this.#rest(...[1, 2, 3]); }
+}
+const fixed = new FixedArguments();
+fixed.store();
+console.log(fixed.read(), order, fixed.identity({ value: 9 }), fixed.throughVoid(), fixed.fallback());
+order = "";
+try { FixedArguments.prototype.store.call({}); }
+catch (error) { console.log(error instanceof TypeError, order.length); }

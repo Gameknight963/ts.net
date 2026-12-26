@@ -17,3 +17,5 @@ class Picker {
 console.log(new Picker().invoke(4));
 const choose: (value: number) => number = Picker.choose;
 console.log(choose(8));
+const sameChoose: (value: number) => number = Picker.choose;
+console.log(sameChoose(12));
