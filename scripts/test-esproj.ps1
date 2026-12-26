@@ -47,16 +47,21 @@ try {
     Set-Content "$library/Api.csproj" ($sdk + '<ItemGroup><ProjectReference Include="../Dependency/Values.csproj" /></ItemGroup></Project>')
     Set-Content "$library/Api.cs" 'namespace Example; public static class Api { public static Values.Data.Result Get() => new(); }'
     Set-Content "$directory/article.tsx" 'import { Api } from "dotnet:Example"; console.log(Api.Get().Value);'
-    $template = Get-Content $project -Raw
+    $template = (Get-Content $project -Raw).Replace('</PropertyGroup>', '<TsnetReferenceTypes>obj/Release/interop types.d.ts</TsnetReferenceTypes></PropertyGroup>')
+    $config = Get-Content "$directory/tsconfig.json" -Raw
+    Set-Content "$directory/tsconfig.json" ($config.Replace('"article.tsx"', '"article.tsx", "obj/Release/interop types.d.ts", "../../frontend/dotnet.d.ts"'))
     foreach ($reference in '<ProjectReference Include="Managed Library/Api.csproj" />',
         '<Reference Include="Api"><HintPath>Managed Library/bin/Release/net10.0/Api.dll</HintPath></Reference>') {
         Set-Content $project ($template.Replace('</Project>', "<ItemGroup>$reference</ItemGroup></Project>"))
         dotnet build $project -c Release -p:TsnetNoDynamic=true -v:q
         if ($LASTEXITCODE) { throw "Failed to build with $reference" }
+        tsc.cmd -p $directory --noEmit
+        if ($LASTEXITCODE) { throw "TypeScript could not use the generated declarations for $reference" }
         $answer = & dotnet "$output/Article.dll"
         if ($LASTEXITCODE -or $answer -cne '42') { throw "Unexpected result with $reference" }
         dotnet clean $project -c Release -v:q -p:BuildProjectReferences=false
         if ($LASTEXITCODE) { throw 'Clean failed' }
+        if (Test-Path "$directory/obj/Release/interop types.d.ts") { throw 'Clean left generated declarations behind' }
         foreach ($file in 'Article.dll', 'Article.runtimeconfig.json', 'Tsnet.Runtime.dll', 'Api.dll', 'Values.dll') {
             if (Test-Path "$output/$file") { throw "Clean left $file behind" }
         }

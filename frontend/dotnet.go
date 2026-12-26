@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/microsoft/typescript-go/internal/ast"
@@ -12,8 +13,8 @@ import (
 // A project's tsconfig can include the declarations for editor support.
 // Avoid loading a second copy from the compiler installation in that case.
 func withDotnetDeclarations(files []string) []string {
-	if path := os.Getenv("TSNET_REFERENCE_TYPES"); path != "" {
-		files = append(files, filepath.ToSlash(path))
+	if path := filepath.ToSlash(os.Getenv("TSNET_REFERENCE_TYPES")); path != "" && !slices.Contains(files, path) {
+		files = append(files, path)
 	}
 	for _, file := range files {
 		if filepath.Base(file) == "dotnet.d.ts" {

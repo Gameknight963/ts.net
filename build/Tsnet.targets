@@ -65,6 +65,7 @@
       <_TsnetFlags Condition="'$(TsnetNoDynamic)' == 'true'">--no-dynamic</_TsnetFlags>
       <_TsnetFlags Condition="'$(Configuration)' == 'Debug'">$(_TsnetFlags) --debug</_TsnetFlags>
       <_TsnetFlags Condition="'$(TsnetOptimize)' == 'false'">$(_TsnetFlags) --no-optimize</_TsnetFlags>
+      <_TsnetFlags Condition="'$(TsnetReferenceTypes)' != ''">$(_TsnetFlags) --emit-reference-types &quot;$(TsnetReferenceTypes)&quot;</_TsnetFlags>
     </PropertyGroup>
     <MakeDir Directories="$(_TsnetOutput)" />
     <Exec Command="dotnet &quot;$(TsnetCompiler)&quot; $(_TsnetFlags) @(_TsnetReference->'-r &quot;%(FullPath)&quot;', ' ') --project &quot;$(TsnetConfig)&quot; &quot;$(TsnetEntryPoint)&quot; &quot;$(_TsnetAssembly)&quot;"
@@ -77,6 +78,7 @@
                       Lines='{"runtimeOptions":{"tfm":"net10.0","framework":{"name":"Microsoft.NETCore.App","version":"10.0.0"}}}' />
     <ItemGroup>
       <FileWrites Include="$(_TsnetAssembly);$(_TsnetOutput)$(AssemblyName).runtimeconfig.json;$(_TsnetOutput)Tsnet.Runtime.dll" />
+      <FileWrites Include="$(TsnetReferenceTypes)" Condition="'$(TsnetReferenceTypes)' != ''" />
     </ItemGroup>
     <Message Importance="High" Text="$(MSBuildProjectName) -&gt; $(_TsnetAssembly)" />
   </Target>

@@ -82,6 +82,26 @@ try {
         throw 'Default and --no-dynamic import output differ'
     }
 
+    $editor = "$root/refs.d.ts"
+    Set-Content "$root/editor.ts" 'const value: number = 42;'
+    dotnet $compiler --emit-reference-types $editor -r "$client/Consumer.dll" "$root/editor.ts" "$root/Editor.dll"
+    if ($LASTEXITCODE) { throw 'Failed to emit reference declarations' }
+    tsc.cmd --strict --target es2022 --module commonjs --noEmit frontend/dotnet.d.ts $editor "$source/inheritance.ts"
+    if ($LASTEXITCODE) { throw 'Generated declarations failed to typecheck' }
+    dotnet $compiler --emit-reference-types $editor "$root/editor.ts" "$root/Editor.dll"
+    if ($LASTEXITCODE -or (Select-String -Path $editor -SimpleMatch 'dotnet:Example')) { throw 'Stale reference declarations' }
+    $handwritten = 'declare const userValue: number;'
+    Set-Content "$root/handwritten.d.ts" $handwritten
+    try {
+        $ErrorActionPreference = 'Continue'
+        $diagnostic = (& dotnet $compiler --emit-reference-types "$root/handwritten.d.ts" "$root/editor.ts" "$root/Editor.dll" 2>&1) -join "`n"
+    } finally {
+        $ErrorActionPreference = 'Stop'
+    }
+    if (!$LASTEXITCODE -or $diagnostic -notmatch 'Refusing to overwrite' -or (Get-Content "$root/handwritten.d.ts") -cne $handwritten) {
+        throw 'Handwritten declaration protection failed'
+    }
+
     $invalid = @{
         'import { Hidden } from "dotnet:Example.Library"; new Hidden();' = 'TS2305'
         'import { GlobalContainer } from "dotnet:"; import { Box } from "dotnet:Example.Library"; new GlobalContainer().Read(new Box(1));' = 'TS2741'
