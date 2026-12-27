@@ -1124,6 +1124,14 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
             if (method.RestElement == null) return (count, count);
             return (method.RequireRestArgument ? count : count - 1, int.MaxValue);
         }
+        static string PrimitiveGroup(string type) => type switch
+        {
+            "!tsnet.string" => "string",
+            "i1" => "boolean",
+            "i64" or "ui64" or "nint" or "nuint" => "bigint",
+            _ when Numeric(type) => "number",
+            _ => null
+        };
         bool HidesExtension(int receiver, DotnetReference extension, DotnetReference other)
         {
             int owner = MlirClrType.ImportIndex(other.ClassType);
@@ -1134,7 +1142,19 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
                 other.Member != ClrMember.Method || other.Method.Access != MethodAttributes.Public) return true;
             (int min, int max) = ArgumentCounts(extension, 1);
             (int first, int last) = ArgumentCounts(other, 0);
-            return min <= last && first <= max;
+            if (min > last || first > max) return false;
+            // Compare only required, positional parameters. A single disjoint
+            // pair is enough to rule out this instance overload.
+            int fixedInputs = Math.Min(min - (extension.RequireRestArgument ? 1 : 0),
+                first - (other.RequireRestArgument ? 1 : 0));
+            for (int i = 0; i < fixedInputs; i++)
+            {
+                if (other.ImplicitArguments?.ContainsKey(i) == true) continue;
+                string left = PrimitiveGroup(extension.Method.Parameters[i + 1].Type);
+                string right = PrimitiveGroup(other.Method.Parameters[i].Type);
+                if (left != null && right != null && left != right) return false;
+            }
+            return true;
         }
         for (int i = 0; i < references.Length; i++)
         {

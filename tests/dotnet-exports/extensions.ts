@@ -1,5 +1,5 @@
 import { $switch as convert } from "dotnet:Example.return";
-import { $class as Widget, Counter, Extras as Tools, Pair } from "dotnet:Example";
+import { $class as Widget, Batch, Counter, Extras as Tools, Pair } from "dotnet:Example";
 import { right } from "./extension-scope";
 import type { int } from "dotnet";
 
@@ -13,6 +13,11 @@ const original: int = counter.Value;
 const updated: int = counter.Reset(amount);
 const same: Counter = counter.Add(1);
 console.log(original, updated, same.Value, Tools.Add(counter, 1), Tools.Reset(counter));
+const batch: Batch = new Batch("one");
+const initialScore: int = batch.Score(4);
+const score: int = batch.Score(4, 2);
+const description: string = batch.Score("names:");
+console.log(counter.Add("value="), initialScore, score, description);
 const pair: Pair = new Pair();
 console.log(pair.Side(), right(pair));
 const left: import("dotnet:Example").ILeft = pair;

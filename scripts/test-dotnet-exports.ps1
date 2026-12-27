@@ -181,7 +181,7 @@ try {
         dotnet $compiler @options -r "$output/Consumer.dll" --emit-mlir "$output/Extensions.mlir" "$source/extensions.ts" "$output/Extensions.dll"
         if ($LASTEXITCODE) { throw "Extension compilation failed in $mode" }
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/Extensions.dll") -join '|'
-        if ($LASTEXITCODE -or $actual -cne '4 8 10|ok [test] 6|10 yes|3 4 5 extension 7|left right|3 base|8 8') { throw "Extension check failed in ${mode}: $actual" }
+        if ($LASTEXITCODE -or $actual -cne '4 8 10|ok [test] 6|10 yes|3 4 5 extension 7|value=7 4 42 names:one|left right|3 base|8 8') { throw "Extension check failed in ${mode}: $actual" }
         dotnet $compiler @options -r "$output/Consumer.dll" --emit-mlir "$output/Initializers.mlir" "$source/initializers.ts" "$output/Initializers.dll"
         if ($LASTEXITCODE) { throw "Initializer compilation failed in $mode" }
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/Initializers.dll") -join '|'
@@ -1074,6 +1074,7 @@ import { FixedParent } from "dotnet:Example";
         'import { Callers } from "dotnet:Example"; Callers.Label("test", 1);' = 'TS2345'
         'import { $class as Widget } from "dotnet:Example"; new Widget(1).$switch();' = 'import the .NET extension method'
         'console.log("x".Wrap());' = 'import the .NET extension method'
+        'import { Counter } from "dotnet:Example"; new Counter().Add("label");' = 'import the .NET extension method'
         'import { Counter } from "dotnet:Example"; new Counter().Reset(3);' = 'import the .NET extension method'
         'import type { Extras } from "dotnet:Example"; console.log("x".Wrap());' = 'import the .NET extension method'
         'import * as E from "dotnet:Example"; console.log("x".Wrap());' = 'ambiguous .NET extension method'
