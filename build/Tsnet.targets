@@ -51,9 +51,37 @@
     </PropertyGroup>
   </Target>
 
+  <!-- The JavaScript SDK's "None" platform would make NuGet restore net10.0-none. -->
+  <Target Name="TsnetRestorePlatform" BeforeTargets="_GetRestoreTargetFrameworksOutput"
+          Condition="'$(TargetPlatformMoniker)' == 'None'">
+    <PropertyGroup>
+      <TargetPlatformMoniker />
+    </PropertyGroup>
+  </Target>
+
+  <Import Project="$(MSBuildSDKsPath)/Microsoft.NET.Sdk/targets/Microsoft.NET.Sdk.Common.targets" />
+  <UsingTask TaskName="Microsoft.NET.Build.Tasks.ResolvePackageAssets" AssemblyFile="$(MicrosoftNETBuildTasksAssembly)" />
+  <Target Name="TsnetPackageReferences" Condition="'@(PackageReference)' != ''">
+    <PropertyGroup>
+      <ProjectAssetsFile Condition="'$(ProjectAssetsFile)' == ''">$(MSBuildProjectExtensionsPath)project.assets.json</ProjectAssetsFile>
+    </PropertyGroup>
+    <ItemGroup Condition="'$(DesignTimeBuild)' == 'true' and !Exists('$(ProjectAssetsFile)')">
+      <_TsnetMissing Include="$(ProjectAssetsFile)" />
+    </ItemGroup>
+    <ResolvePackageAssets ProjectAssetsFile="$(ProjectAssetsFile)" ProjectPath="$(MSBuildProjectFullPath)"
+                          DotNetAppHostExecutableNameWithoutExtension="apphost"
+                          DefaultImplicitPackages="$(DefaultImplicitPackages)"
+                          ProjectAssetsCacheFile="$(IntermediateOutputPath)$(MSBuildProjectName).assets.cache"
+                          TargetFramework="$(TargetFramework)" RuntimeIdentifier="$(RuntimeIdentifier)"
+                          Condition="'@(_TsnetMissing)' == ''">
+      <Output TaskParameter="CompileTimeAssemblies" ItemName="_TsnetReference" />
+      <Output TaskParameter="RuntimeAssemblies" ItemName="_TsnetCopyLocal" />
+    </ResolvePackageAssets>
+  </Target>
+
   <!-- The JavaScript SDK disables ResolveAssemblyReferences. Use MSBuild's
        resolver for explicit DLLs and the outputs of managed projects. -->
-  <Target Name="TsnetResolveReferences" DependsOnTargets="ResolveProjectReferences">
+  <Target Name="TsnetResolveReferences" DependsOnTargets="ResolveProjectReferences;TsnetPackageReferences">
     <ItemGroup>
       <_TsnetProjectDll Include="@(_ResolvedProjectReferencePaths)" Condition="'%(_ResolvedProjectReferencePaths.Extension)' == '.dll'" />
     </ItemGroup>

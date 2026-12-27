@@ -114,7 +114,10 @@ export function add(value: int): int { return Api.Get().Value + value; }
         throw "C# caller failed after replacing TypeScript library: $result"
     }
     Set-Content "$directory/article.tsx" 'const unfinished: number = ;'
-    Set-Content "$library/Api.cs" 'namespace Example; public static class Api { public static int NewMethod() => 1; }'
+    Set-Content "$library/Api.cs" 'namespace Example; public static class Api {
+        public static int NewMethod() => 1;
+        public static Values.Data.Result Get() => new();
+    }'
     dotnet msbuild $project -t:TsnetGenerateReferenceTypes -p:Configuration=Release -p:UseSharedCompilation=false -v:q
     if ($LASTEXITCODE -or !(Select-String -Path "$directory/obj/Release/interop types.d.ts" -SimpleMatch 'NewMethod(')) {
         throw 'Could not refresh .NET declarations independently of TypeScript compilation'
@@ -139,6 +142,39 @@ export function add(value: int): int { return Api.Get().Value + value; }
     dotnet msbuild $project @design
     if ($LASTEXITCODE -or (Select-String -Path $editorTypes -SimpleMatch 'NewMethod(')) {
         throw 'Design-time build retained a removed reference'
+    }
+
+    # Restore from a local feed. Only Api is referenced directly. Its ref DLL
+    # can be used for compilation but cannot execute in place of its lib DLL.
+    $feed = "$directory/feed"
+    $packages = "$directory/packages"
+    $version = "1.0.0-test" + (Get-FileHash "$library/bin/Release/net10.0/Api.dll").Hash.Substring(0, 8).ToLowerInvariant() +
+        (Get-FileHash "$dependency/bin/Release/net10.0/Values.dll").Hash.Substring(0, 8).ToLowerInvariant()
+    foreach ($name in 'Values', 'Api') {
+        $folder = if ($name -eq 'Api') { $library } else { $dependency }
+        $file = "$folder/$name.csproj"
+        Set-Content $file ((Get-Content $file -Raw).Replace('</Project>',
+            '<ItemGroup><None Include="obj/Release/net10.0/ref/$(AssemblyName).dll" Pack="true" PackagePath="ref/net10.0/" /></ItemGroup></Project>'))
+        dotnet pack $file --no-build -c Release -o $feed "-p:Version=$version" -v:q
+        if ($LASTEXITCODE) { throw "Failed to pack $name" }
+    }
+    Set-Content $project ($template.Replace('</Project>', "<ItemGroup><PackageReference Include=""Api"" Version=""$version"" /></ItemGroup></Project>"))
+    Set-Content "$directory/article.tsx" 'import { Api } from "dotnet:Example"; console.log(Api.Get().Value);'
+    dotnet restore $project --source $feed --packages $packages -v:q
+    if ($LASTEXITCODE) { throw 'Failed to restore .esproj packages' }
+    $resolved = dotnet msbuild $project -t:TsnetResolveReferences -p:Configuration=Release -getItem:_TsnetReference | ConvertFrom-Json
+    if ($LASTEXITCODE -or ($resolved.Items._TsnetReference.FullPath -match '[/\\]ref[/\\]net10\.0[/\\]').Count -ne 2) {
+        throw 'Expected compile-time references for both NuGet packages'
+    }
+    dotnet build $project --no-restore -c Release -p:TsnetNoDynamic=true -v:q
+    if ($LASTEXITCODE) { throw 'Failed to compile with NuGet references' }
+    $answer = & dotnet "$output/Article.dll"
+    if ($LASTEXITCODE -or $answer -cne '52') { throw "Unexpected NuGet result: $answer" }
+    foreach ($name in 'Api', 'Values') {
+        $runtime = "$packages/$($name.ToLowerInvariant())/$version/lib/net10.0/$name.dll"
+        if ((Get-FileHash "$output/$name.dll").Hash -ne (Get-FileHash $runtime).Hash) {
+            throw "Expected the runtime assembly for $name"
+        }
     }
 } finally {
     Pop-Location
