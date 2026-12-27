@@ -337,6 +337,22 @@ export function bad(): Span<int> { const buffer: LocalBuffer = new LocalBuffer()
     } finally { $ErrorActionPreference = 'Stop' }
     if (!$LASTEXITCODE -or $diagnostic -notmatch 'temporary struct receiver') { throw "Unexpected span escape result: $diagnostic" }
 
+    Set-Content "$root/invalid.ts" @'
+import type { Ref, int } from "dotnet";
+import type { Window } from "dotnet:Example";
+/** @dotnet Config.Windows */
+export function leak(input: Window): Window {
+    const temporary: Ref<int> = { value: 1 };
+    input.Reset(temporary);
+    return input;
+}
+'@
+    try {
+        $ErrorActionPreference = 'Continue'
+        $diagnostic = (& dotnet $compiler --no-dynamic -r "$client/Consumer.dll" -r "$framework/System.Runtime.dll" "$root/invalid.ts" "$root/Invalid.dll" 2>&1) -join "`n"
+    } finally { $ErrorActionPreference = 'Stop' }
+    if (!$LASTEXITCODE -or $diagnostic -notmatch 'local or out parameter') { throw "Unexpected ref struct escape result: $diagnostic" }
+
     $invalidFramework = @{
         'import type { int, Ref, In } from "dotnet";
 import type { Span, ReadOnlySpan } from "dotnet:System";

@@ -43,12 +43,13 @@ internal static partial class MlirAssemblyEmitter
                         CheckEscape(op.Operands.Single(), []);
                     // Copies and slices may carry the borrow to either kind of
                     // return. Check each source before calls can be inlined.
-                    if ((returnsReference || returnedStruct != null) && op.Name == "func.call" &&
-                        op.Results is [MlirValue value] && RefStruct(value.Type) != null)
+                    if ((returnsReference || returnedStruct != null) && op.Name == "func.call" && importedTypes != null)
                     {
                         MlirClrCall? call = bindings?.GetValueOrDefault(Callee(op))?.ClrCall;
-                        // CheckBounds limits these receivers to framework span and memory types.
-                        CheckInputs(op, call?.StructReceiver == true ? 1 : 0, []);
+                        // Even a void method can save an argument in its receiver.
+                        if (op.Results is [MlirValue value] && RefStruct(value.Type) != null ||
+                            call is { StructReceiver: true } && MlirClrType.ByRefLike(call.Owner, importedTypes))
+                            CheckInputs(op, call?.StructReceiver == true ? 1 : 0, []);
                     }
                     for (int i = 0; i < op.Operands.Length; i++)
                     {
@@ -91,7 +92,8 @@ internal static partial class MlirAssemblyEmitter
                     ParameterAttributes direction = method.Parameters[i - method.ReceiverCount].Direction;
                     if (direction == ParameterAttributes.Out) break;
                     if (direction == ParameterAttributes.In && !method.ReadOnlyReturn &&
-                        returnedStruct is not { Namespace: "System", Name: "ReadOnlySpan`1" })
+                        !(returnedStruct is { Namespace: "System", Name: "ReadOnlySpan`1" } &&
+                          MlirClrType.FrameworkAssembly(returnedStruct.Assembly)))
                         throw Unsupported("Cannot return a writable reference to an in parameter");
                     return;
                 }

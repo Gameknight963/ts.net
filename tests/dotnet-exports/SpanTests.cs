@@ -13,11 +13,22 @@ public struct LocalBuffer
     public Span<int> View() => new(ref Value);
 }
 
+public ref struct Window(Span<int> data)
+{
+    private Span<int> items = data;
+    public readonly int Count => items.Length;
+    public readonly void Set(int i, int value) => items[i] = value;
+    public readonly int Get(int i) => items[i];
+    public void Reset([System.Diagnostics.CodeAnalysis.UnscopedRef] ref int value) => items = new Span<int>(ref value);
+}
+
 public static class SpanTests
 {
     delegate Span<int> Bump(Span<int> buffer);
     delegate Span<int> Single(ref int value);
     delegate ReadOnlySpan<int> Observe(in int value);
+    delegate Window Wrap(Span<int> items);
+    delegate int Edit(Window items);
     delegate int Sum(ReadOnlySpan<int> buffer);
     delegate ref int Item(Span<int> buffer);
     delegate ref readonly int View(ReadOnlySpan<int> buffer);
@@ -49,6 +60,11 @@ public static class SpanTests
         single(ref cell)[0] = 19;
         if (cell != 19 || original.Length != 1 || original[0] != 19 || !observe.Method.GetParameters()[0].IsIn ||
             local(8) != 9) throw new Exception("Incorrect single-element span alias");
+        Wrap wrap = api.GetMethod("wrap").CreateDelegate<Wrap>();
+        Edit edit = api.GetMethod("edit").CreateDelegate<Edit>();
+        Window window = wrap(data);
+        if (edit(window) != data.Length || data[0] != 3 || window.Get(0) != 3 ||
+            !wrap.Method.ReturnType.IsByRefLike) throw new Exception("Incorrect imported ref struct alias");
         int[] heap = [1, 2, 3];
         if (array(heap) != 7 || heap[1] != 3) throw new Exception("Incorrect array-backed span");
         try

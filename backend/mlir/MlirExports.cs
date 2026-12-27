@@ -33,6 +33,16 @@ public sealed record MlirClrType(string Assembly, string Namespace, string Name,
     public static bool IsException(IReadOnlyList<MlirClrType>? types, int id) =>
         types != null && Hierarchy(types, id, false).Any(index => types[index - 1].IsExceptionRoot);
     public int[]? UnmanagedSlots { get; init; }
+    public static bool FrameworkAssembly(string? assembly)
+    {
+        if (assembly == null) return false;
+        AssemblyName identity = new(assembly);
+        string token = Convert.ToHexString(identity.GetPublicKeyToken() ?? []);
+        return (identity.Name, token) is ("System.Runtime", "B03F5F7F11D50A3A") or
+            ("System.Private.CoreLib", "7CEC85D7BEA7798E") or ("mscorlib", "B77A5C561934E089") or
+            ("netstandard", "CC7B13FFCD2DDD51");
+    }
+
     public bool IsByRefLike { get; init; }
     public static bool ByRefLike(string? signature, IReadOnlyList<MlirClrType> types) =>
         StructIndex(signature) is > 0 and int id && types[id - 1].IsByRefLike;

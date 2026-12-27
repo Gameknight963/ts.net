@@ -1,5 +1,6 @@
 import type { int, Vector, Ref, In } from "dotnet";
 import { Span, ReadOnlySpan } from "dotnet:System";
+import { Window } from "dotnet:Example";
 
 /** @dotnet Config.Windows */
 export function bump(items: Span<int>): Span<int> {
@@ -42,4 +43,13 @@ export function local(value: int): int {
     const window: Span<int> = new Span<int>(temp);
     window[0].value++;
     return temp.value;
+}
+
+/** @dotnet Config.Windows */
+export function wrap(items: Span<int>): Window { return new Window(items); }
+
+/** @dotnet Config.Windows */
+export function edit(items: Window): int {
+    items.Set(0, items.Get(0) + 1);
+    return items.Count;
 }

@@ -678,8 +678,9 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
             if (MlirClrType.ReferenceElement(input) is string reference &&
                 MlirClrType.ByRefLike(MlirClrType.ArrayElementSignature(reference), types))
                 throw new CompilationException("Passing a ref struct by reference requires lifetime tracking");
-            if (returnsSpan && MlirClrType.PointerElement(input) != null)
-                throw new CompilationException("Cannot create a span from a pointer");
+            if ((returnsSpan || call.HasReceiver && MlirClrType.ByRefLike(call.Owner, types)) &&
+                MlirClrType.PointerElement(input) != null)
+                throw new CompilationException("Cannot store a pointer in a ref struct");
         }
         CheckTypeBounds(compiler, call.Result, caller);
         foreach (string input in call.SignatureInputs()) CheckTypeBounds(compiler, input, caller);
@@ -1506,15 +1507,7 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
         }
     }
 
-    static bool FrameworkAssembly(string assembly)
-    {
-        if (assembly == null) return false;
-        AssemblyName identity = new(assembly);
-        string token = Convert.ToHexString(identity.GetPublicKeyToken() ?? []);
-        return (identity.Name, token) is ("System.Runtime", "B03F5F7F11D50A3A") or
-            ("System.Private.CoreLib", "7CEC85D7BEA7798E") or ("mscorlib", "B77A5C561934E089") or
-            ("netstandard", "CC7B13FFCD2DDD51");
-    }
+    static bool FrameworkAssembly(string assembly) => MlirClrType.FrameworkAssembly(assembly);
 
     static EntityHandle AttributeType(MetadataReader reader, CustomAttributeHandle attr)
     {
@@ -1606,8 +1599,6 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
                     "Double" or "TypedReference" or "ArgIterator" or "RuntimeArgumentHandle" or "Enum") continue;
                 bool byRefLike = type.GetCustomAttributes().Any(attribute =>
                     MarkerAssembly(reader, identity, AttributeType(reader, attribute), "System.Runtime.CompilerServices", "IsByRefLikeAttribute") != null);
-                if (byRefLike && !(space == "System" && name is "Span`1" or "ReadOnlySpan`1" && FrameworkAssembly(identity)))
-                    continue;
                 if (!byRefLike && FieldDependencies(reader, identity, type) is List<LayoutField> fields)
                     dependencies[new(identity, space, name)] = fields;
                 yield return new MlirClrType(identity, space, name, IsStruct: true) { IsByRefLike = byRefLike };
