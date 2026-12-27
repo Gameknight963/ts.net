@@ -18,7 +18,10 @@ declare module "dotnet" {
     export type ushort = Numeric<"ushort">;
 
     const vectorKind: unique symbol;
-    type ElementKind<T> = Keys["int"] extends keyof T ? "int" : T extends number ? "double" : T;
+    type ElementKind<T> =
+        Keys["byte"] extends keyof T ? "byte" : Keys["sbyte"] extends keyof T ? "sbyte" :
+        Keys["short"] extends keyof T ? "short" : Keys["ushort"] extends keyof T ? "ushort" :
+        Keys["int"] extends keyof T ? "int" : T extends number ? "double" : T;
     export interface Vector<T, K extends ElementKind<T> = ElementKind<T>> {
         readonly [vectorKind]: K;
         readonly length: int;

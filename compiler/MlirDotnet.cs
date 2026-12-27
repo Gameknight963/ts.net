@@ -158,7 +158,8 @@ internal sealed partial class MlirFrontend
 
     sealed partial class Body
     {
-        static bool IsClrVector(string type) => type is "memref<?xi32>" or "memref<?xf64>" or
+        static bool IsClrVector(string type) => type is "memref<?xui8>" or "memref<?xsi8>" or "memref<?xui16>" or "memref<?xsi16>" or
+            "memref<?xi32>" or "memref<?xf64>" or
             "memref<?xi1>" or "memref<?x!tsnet.string>" || type?.StartsWith("memref<?xmemref<?x", StringComparison.Ordinal) == true ||
             MlirClrType.RectangularRank(type) == 0 && MlirClrType.ArrayClassIndex(type) > 0;
 
@@ -168,6 +169,8 @@ internal sealed partial class MlirFrontend
             if (!reference.Numeric) return ExplicitInteger(VectorLength(array));
             Value index = ToInt32(NumericValue(reference.Key, node));
             Value value = LoadFixedArrayItem(array, index, array.Type[9..^1]);
+            if (MlirClrType.ArrayElementSignature(value.Type) != value.Type)
+                value = Instruction($"builtin.unrealized_conversion_cast {value.Name} : {value.Type} to i32", "i32");
             return value.Type == "i32" ? ExplicitInteger(value) : value;
         }
 
@@ -177,8 +180,11 @@ internal sealed partial class MlirFrontend
             Value array = reference.Receiver;
             Value index = ToInt32(NumericValue(reference.Key, node));
             Value offset = Instruction($"arith.index_cast {index.Name} : i32 to index", "index");
-            Value item = ClrArgument(value, array.Type[9..^1], node);
-            Line($"memref.store {item.Name}, {array.Name}[{offset.Name}] : {array.Type}");
+            string element = array.Type[9..^1];
+            Value item = ClrArgument(value, MlirClrType.ArrayElementSignature(element), node);
+            Value stored = item.Type == element ? item :
+                Instruction($"builtin.unrealized_conversion_cast {item.Name} : i32 to {element}", element);
+            Line($"memref.store {stored.Name}, {array.Name}[{offset.Name}] : {array.Type}");
             return item.Type == "i32" ? ExplicitInteger(item) : item;
         }
 

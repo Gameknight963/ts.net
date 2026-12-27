@@ -60,7 +60,7 @@ internal static partial class MlirAssemblyEmitter
                     {
                         if (operation.Operands.Length != 1 || operation.Results.Length != 1 ||
                             !valueTypes.TryGetValue(operation.Operands[0], out var inputType) ||
-                            !ValidReferenceConversion(Type(inputType), Type(operation.Results[0].Type), importedTypes))
+                            !ValidStorageConversion(Type(inputType), Type(operation.Results[0].Type), importedTypes))
                             throw Disabled(function, operation.Source, "unsupported typed conversion");
                     }
                     else if (operation.Name == "tsnet.throw")

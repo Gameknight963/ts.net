@@ -19,6 +19,10 @@ public sealed class VectorReader : BaseReader
 
 public static class Vectors
 {
+    public static byte[] Bytes() => [255];
+    public static sbyte[] Signed() => [-128];
+    public static short[] Shorts() => [32767];
+    public static ushort[] Words() => [0];
     public static int[] Numbers() => [1, 2, 3];
     public static int[][] Grid() => [[1], [2, 3]];
     public static int[,] Matrix() => new int[,] { { 1, 2, 3 }, { 4, 5, 6 } };
@@ -63,6 +67,16 @@ public static class Vectors
 
     public static void Check()
     {
+        byte[] bytes = Bytes();
+        sbyte[] signed = Signed();
+        short[] shorts = Shorts();
+        ushort[] words = Words();
+        if (Config.Vectors.wrap(bytes, signed, shorts, words) != 0 || bytes[0] != 0 ||
+            signed[0] != 127 || shorts[0] != -32768 || words[0] != 65535)
+            throw new Exception("Incorrect integer array overflow");
+        byte[,] gridBytes = new byte[1, 1];
+        if (Config.Vectors.fill(gridBytes, [[-1]]) != 254 || gridBytes[0, 0] != 255)
+            throw new Exception("Incorrect nested integer array value");
         int[][,] matrices = Matrices();
         int[,][] cells = Cells();
         int[] original = cells[0, 1];

@@ -522,7 +522,7 @@ func (b *irBuilder) vectorType(t *checker.Type, depth int) int {
 		if element == 0 {
 			element = b.clrArgument(args[0])
 		}
-		if element >= dotnetInt && element <= dotnetString || element > dotnetClass {
+		if element >= dotnetInt && element <= dotnetString || element >= dotnetByte && element <= dotnetUShort || element > dotnetClass {
 			if decl.Name().Text() == "RectangularArray" {
 				if args[1].IsNumberLiteral() {
 					rank := args[1].AsLiteralType().Value().(jsnum.Number)

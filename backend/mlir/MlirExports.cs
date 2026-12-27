@@ -10,8 +10,18 @@ public sealed record MlirClrType(string Assembly, string Namespace, string Name,
     internal const string ImportPrefix = "import:";
     const string Prefix = "!tsnet.clr_class<\"" + ImportPrefix;
     public static string StorageName(int index) => Prefix + index + "\">";
-    public static string Rectangular(string element, int rank) =>
-        $"memref<{string.Concat(Enumerable.Repeat("?x", rank))}{element}>";
+    public static string ArrayElementSignature(string element) => element switch
+    {
+        "ui8" => "byte", "si8" => "sbyte", "si16" => "short", "ui16" => "ushort", _ => element
+    };
+    public static string Rectangular(string element, int rank)
+    {
+        string storage = element switch
+        {
+            "byte" => "ui8", "sbyte" => "si8", "short" => "si16", "ushort" => "ui16", _ => element
+        };
+        return $"memref<{string.Concat(Enumerable.Repeat("?x", rank))}{storage}>";
+    }
     public static int RectangularRank(string? type)
     {
         if (type == null || !type.StartsWith("memref<?x?x", StringComparison.Ordinal)) return 0;
@@ -92,6 +102,11 @@ public sealed record MlirClrCall(MlirMethodExport Definition, string[] Arguments
 
 internal static partial class MlirAssemblyEmitter
 {
+    static bool ValidStorageConversion(Storage from, Storage to, IReadOnlyList<MlirClrType>? types) =>
+        from.Kind == Kind.Int32 && to.Kind is Kind.UInt8 or Kind.Int8 or Kind.Int16 or Kind.UInt16 ||
+        to.Kind == Kind.Int32 && from.Kind is Kind.UInt8 or Kind.Int8 or Kind.Int16 or Kind.UInt16 ||
+        ValidReferenceConversion(from, to, types);
+
     static bool ValidReferenceConversion(Storage from, Storage to, IReadOnlyList<MlirClrType>? types) =>
         from.Kind == Kind.Null && to.Kind is Kind.Value or Kind.Error ||
         from.Rank == to.Rank && from is { Length: -1, Nested: {} left } && to is { Length: -1, Nested: {} right } &&
@@ -135,7 +150,7 @@ internal static partial class MlirAssemblyEmitter
     {
         if (rank is >= 2 and <= 32 && element is { Kind: Kind.Array, Length: -1 })
             return new(Kind.Array, Element: Kind.Array, Nested: new(element), Rank: rank);
-        if (rank is < 2 or > 32 || element.Kind is not (Kind.Int32 or Kind.Boolean or Kind.Double or Kind.String or Kind.ImportedClass))
+        if (rank is < 2 or > 32 || element.Kind is not (Kind.UInt8 or Kind.Int8 or Kind.UInt16 or Kind.Int16 or Kind.Int32 or Kind.Boolean or Kind.Double or Kind.String or Kind.ImportedClass))
             throw Unsupported("Unsupported CLR rectangular array");
         return new(Kind.Array, Element: element.Kind, Parameter: element.Parameter, Rank: rank);
     }
@@ -144,6 +159,9 @@ internal static partial class MlirAssemblyEmitter
     {
         "i32" => new(Kind.Int32), "f64" => new(Kind.Double), "i1" => new(Kind.Boolean),
         "byte" => new(Kind.UInt8), "ushort" => new(Kind.UInt16), "sbyte" => new(Kind.Int8), "short" => new(Kind.Int16),
+        "ui8" or "si8" or "ui16" or "si16" => ClrStorage(MlirClrType.ArrayElementSignature(type)),
+        "memref<?xui8>" or "memref<?xsi8>" or "memref<?xui16>" or "memref<?xsi16>" =>
+            new(Kind.Array, Element: ClrStorage(type[9..^1]).Kind),
         "memref<?xi32>" => new(Kind.Array, Element: Kind.Int32),
         "memref<?xf64>" => new(Kind.Array, Element: Kind.Double),
         "memref<?xi1>" => new(Kind.Array, Element: Kind.Boolean),

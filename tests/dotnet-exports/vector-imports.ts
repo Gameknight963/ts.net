@@ -1,6 +1,12 @@
-import type { int, Vector, RectangularArray } from "dotnet";
+import type { int, Vector, RectangularArray, byte, sbyte, short, ushort } from "dotnet";
 import { Vectors } from "dotnet:Example";
 import { Vectors as Exported } from "dotnet:Config";
+
+const bytes: Vector<byte> = Vectors.Bytes();
+const signed: Vector<sbyte> = Vectors.Signed();
+const shorts: Vector<short> = Vectors.Shorts();
+const words: Vector<ushort> = Vectors.Words();
+console.log(bytes[0], signed[0], Exported.wrap(bytes, signed, shorts, words), bytes[0], signed[0], shorts[0], words[0]);
 
 const numbers: Vector<int> = Vectors.Numbers();
 const alias: Vector<int> = Exported.bump(numbers);

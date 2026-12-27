@@ -148,6 +148,10 @@ internal static partial class MlirAssemblyEmitter
                     _ => UnborrowedType(field.Type)
                 })))),
         "index" => new(Kind.Index),
+        "integer" when t.Signedness == "unsigned" && t.Width == 8 => new(Kind.UInt8),
+        "integer" when t.Signedness == "signed" && t.Width == 8 => new(Kind.Int8),
+        "integer" when t.Signedness == "unsigned" && t.Width == 16 => new(Kind.UInt16),
+        "integer" when t.Signedness == "signed" && t.Width == 16 => new(Kind.Int16),
         "integer" when t.Signedness == "signless" && t.Width == 1 => new(Kind.Boolean),
         "integer" when t.Signedness == "signless" && t.Width == 32 => new(Kind.Int32),
         "integer" when t.Signedness == "signless" && t.Width == 64 => new(Kind.Int64),
@@ -178,8 +182,8 @@ internal static partial class MlirAssemblyEmitter
         var element = Type(type.Element);
         if (element is { Kind: Kind.Array, Length: -1 })
             return new(Kind.Array, type.Shape[0], Kind.Array, Nested: new(element));
-        if (element.Kind == Kind.Int32)
-            return new(Kind.Array, type.Shape[0], Kind.Int32);
+        if (element.Kind is Kind.Int32 or Kind.UInt8 or Kind.Int8 or Kind.UInt16 or Kind.Int16)
+            return new(Kind.Array, type.Shape[0], element.Kind);
         if (element.Kind == Kind.ImportedClass && type.Shape[0] == -1)
             return new(Kind.Array, Element: Kind.ImportedClass, Parameter: element.Parameter);
         if (element.Kind is Kind.RecordListResult or Kind.ImportedClass && type.Shape[0] == 1)
@@ -431,7 +435,7 @@ internal static partial class MlirAssemblyEmitter
             Kind.StringOrByteView => stringOrByteView != 0 ? stringOrByteView : stringOrByteView = plan.Ref("Tsnet.Runtime", "", "StringOrByteView", valueType: true),
             Kind.PrimitiveValue => primitiveValue != 0 ? primitiveValue : primitiveValue = plan.Ref("Tsnet.Runtime", "", "PrimitiveValue", valueType: true),
             Kind.Array when storage.Rank > 1 => plan.RectangularArray(IlType(storage.Item()), storage.Rank),
-            Kind.Array when storage.Element == Kind.Int32 => plan.ArrayType(-6),
+            Kind.Array when storage.Element is Kind.UInt8 or Kind.Int8 or Kind.UInt16 or Kind.Int16 or Kind.Int32 => plan.ArrayType(IlType(storage.Item())),
             Kind.Array when storage.Element == Kind.Array => plan.ArrayType(IlType(storage.Item())),
             Kind.Array when storage.Element == Kind.ImportedClass => plan.ArrayType(ImportedType(storage.Parameter, false)),
             Kind.Array when storage.Element == Kind.PrimitiveValue => plan.ArrayType(IlType(new(Kind.PrimitiveValue))),
@@ -1505,8 +1509,8 @@ internal static partial class MlirAssemblyEmitter
                         }
                         case "builtin.unrealized_conversion_cast":
                             Arity(1, 1);
-                            if (!ValidReferenceConversion(f.Values[op.Operands[0]].Type, Result(), importedTypes))
-                                throw Unsupported("Unsupported reference conversion");
+                            if (!ValidStorageConversion(f.Values[op.Operands[0]].Type, Result(), importedTypes))
+                                throw Unsupported("Unsupported storage conversion");
                             Load(op.Operands[0]);
                             break;
                         case "poc.string": case "tsnet.string_constant":
@@ -1825,7 +1829,10 @@ internal static partial class MlirAssemblyEmitter
                             }
                             Ins(element.Kind switch
                             {
-                                Kind.Boolean => store ? 0x9c : 0x91,
+                                Kind.Boolean or Kind.UInt8 => store ? 0x9c : 0x91,
+                                Kind.Int8 => store ? 0x9c : 0x90,
+                                Kind.Int16 => store ? 0x9d : 0x92,
+                                Kind.UInt16 => store ? 0x9d : 0x93,
                                 Kind.Int32 => store ? 0x9e : 0x94,
                                 Kind.ImportedClass or Kind.Array => store ? 0xa2 : 0x9a,
                                 Kind.String or Kind.Value or Kind.Null or Kind.ClrRecord or Kind.ClrRecordList or Kind.ClrRecordMap or Kind.ClrNumericRecordMap or Kind.ClrOrderedRecordMap or Kind.ClrList or Kind.ClrWeakMap or Kind.ClrNumberDelegateList or Kind.ClrDelegate or

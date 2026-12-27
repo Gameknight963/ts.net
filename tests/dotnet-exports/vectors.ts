@@ -1,4 +1,18 @@
-import type { Vector, RectangularArray, int } from "dotnet";
+import type { Vector, RectangularArray, int, byte, sbyte, short, ushort } from "dotnet";
+
+/** @dotnet Config.Vectors */
+export function wrap(bytes: Vector<byte>, signed: Vector<sbyte>, shorts: Vector<short>, words: Vector<ushort>): byte {
+    signed[0]--;
+    shorts[0]++;
+    words[0]--;
+    return ++bytes[0];
+}
+
+/** @dotnet Config.Vectors */
+export function fill(grid: RectangularArray<byte, 2>, rows: Vector<Vector<sbyte>>): short {
+    grid.Set(0, 0, rows[0][0]);
+    return grid.Get(0, 0) + rows[0][0];
+}
 
 /** @dotnet Config.Vectors */
 export function bump(values: Vector<int>): Vector<int> {

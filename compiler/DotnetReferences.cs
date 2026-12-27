@@ -24,7 +24,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
     {
         int rank = MlirClrType.RectangularRank(array);
         if (rank < 2) throw new CompilationException("Invalid CLR rectangular array");
-        string element = array[(7 + 2 * rank)..^1];
+        string element = MlirClrType.ArrayElementSignature(array[(7 + 2 * rank)..^1]);
         List<MlirExportParameter> parameters = [];
         for (int i = 0; i < (name == "GetLength" ? 1 : rank); i++) parameters.Add(new("index" + i, "i32"));
         if (name == "Set") parameters.Add(new("value", element));
@@ -615,6 +615,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
 
     static string TypeName(string type, MlirClrType[] types)
     {
+        type = MlirClrType.ArrayElementSignature(type);
         return type switch
         {
             "i32" => "import(\"dotnet\").int",
@@ -1009,7 +1010,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
             {
                 SignatureTypeCode nested when nested is SignatureTypeCode.Array or SignatureTypeCode.SZArray =>
                     ReadArray(ref signature, nested, depth + 1),
-                SignatureTypeCode.Int32 => "i32",
+                SignatureTypeCode code when IntegerType(code) is string integer => integer,
                 SignatureTypeCode.Double => "f64",
                 SignatureTypeCode.Boolean => "i1",
                 SignatureTypeCode.String => "!tsnet.string",
@@ -1018,7 +1019,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                 _ => null
             };
             if (element == null) return null;
-            if (shape == SignatureTypeCode.SZArray) return $"memref<?x{element}>";
+            if (shape == SignatureTypeCode.SZArray) return MlirClrType.Rectangular(element, 1);
             int rank = signature.ReadCompressedInteger();
             if (rank is < 2 or > 32 || signature.ReadCompressedInteger() != 0 || signature.ReadCompressedInteger() != rank) return null;
             for (int i = 0; i < rank; i++) if (signature.ReadCompressedSignedInteger() != 0) return null;
