@@ -35,6 +35,21 @@ public class FixedParent() : Parent(0)
     public sealed override int Value() => Count;
 }
 
+public abstract class Source
+{
+    protected Source(int count) => Count = count;
+    public int Count;
+    public abstract int Value { get; set; }
+    public abstract int Read();
+    public int Run() => Read() + Value;
+}
+
+public abstract class Intermediate : Source
+{
+    protected Intermediate(int count) : base(count) { }
+    public override int Read() => Count;
+}
+
 public static class Vectors
 {
     delegate ref MeterValue Slot(Device device);
@@ -47,6 +62,12 @@ public static class Vectors
         Type boxes = api.Assembly.GetType("Config.Boxes", true);
         Func<string, Parent> makeChild = boxes.GetMethod("makeChild").CreateDelegate<Func<string, Parent>>();
         Parent child = makeChild("test");
+        Func<int, Source> makeSource = boxes.GetMethod("makeSource").CreateDelegate<Func<int, Source>>();
+        Source dataSource = makeSource(7);
+        if (dataSource.Run() != 21) throw new Exception("Missing inherited abstract implementation");
+        dataSource.Value = 4;
+        if (dataSource.Run() != 15 || dataSource.Count != 7)
+            throw new Exception("Missing abstract property setter");
         if (child.Count != 14 || child.Value() != 16 || child.Read() != 16 ||
             child.GetType().GetMethod("Value").GetBaseDefinition().DeclaringType != typeof(Parent))
             throw new Exception("Incorrect imported base constructor or override");

@@ -1,6 +1,6 @@
 import type { int } from "dotnet";
 import type { Container, Shape } from "dotnet:Contracts";
-import { Parent, BookShelf, Box, IBox, IProducer, ISink, Drawing, Projection, Unit, Pair_2 as Pair, MeterValue } from "dotnet:Example";
+import { Parent, Source, Intermediate, BookShelf, Box, IBox, IProducer, ISink, Drawing, Projection, Unit, Pair_2 as Pair, MeterValue } from "dotnet:Example";
 
 /** @dotnet Config.Boxes */
 export function widen(source: IProducer<Unit>): IProducer<Shape> {
@@ -117,3 +117,14 @@ export class Child extends Parent {
 
 /** @dotnet Config.Boxes */
 export function makeChild(text: string): Parent { return new Child(text); }
+
+/** @dotnet Config.Data */
+export class Data extends Intermediate {
+    private amount: int = this.Count;
+    constructor(count: int) { super(count); }
+    override get Value(): int { return this.amount * 2; }
+    override set Value(value: int) { this.amount = value; }
+}
+
+/** @dotnet Config.Boxes */
+export function makeSource(count: int): Source { return new Data(count); }

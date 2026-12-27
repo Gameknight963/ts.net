@@ -120,7 +120,12 @@ func (b *irBuilder) prepareDotnetImports(s *session) {
 					if member.Kind == ast.KindIndexSignature {
 						continue // Alias for get_Item and set_Item, not another CLR member.
 					}
-					if member.Kind != ast.KindPropertyDeclaration && member.Kind != ast.KindPropertySignature && !ast.HasModifier(member, ast.ModifierFlagsProtected) {
+					// An uninhabitable constructor prevents accidental construction
+					// without claiming that the CLR has a matching entry point.
+					if member.Kind == ast.KindConstructor && len(member.Parameters()) == 1 && member.Parameters()[0].Type().Kind == ast.KindNeverKeyword {
+						continue
+					}
+					if member.Kind != ast.KindPropertyDeclaration && member.Kind != ast.KindPropertySignature {
 						b.dotnetImports[member] = len(b.dotnetImports) + 1
 					}
 				}

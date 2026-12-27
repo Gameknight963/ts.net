@@ -71,3 +71,7 @@ const exportedBox: IBox<int> = Boxes.makeView(20);
 console.log(exportedBox.Value);
 const child: Child = new Child("typed");
 console.log(child.Read(), child.Value(), child.Count, Boxes.makeChild("base").Read());
+const dataSource: import("dotnet:Example").Source = Boxes.makeSource(7);
+console.log(dataSource.Run());
+dataSource.Value = 4;
+console.log(dataSource.Run());

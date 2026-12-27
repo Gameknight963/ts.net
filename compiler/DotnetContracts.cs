@@ -43,6 +43,26 @@ internal static partial class CompilerFunctions
                     throw new CompilationException($"Override {type.Name}.{method.Method} must match the inherited CLR signature");
                 compiler.DotnetMemberBodies[symbol] = method with { Override = true };
             }
+            // A concrete base has already satisfied the obligations above it.
+            // Only methods that reuse an inherited slot can implement it.
+            List<MlirMethodExport> implementations = bodies[i + 1]
+                .Select(entry => compiler.DotnetMemberBodies[entry.Key]).Where(m => m.Override).ToList();
+            foreach (int parent in ancestors.TakeWhile(id => types[id - 1].IsAbstract))
+            {
+                MlirClrType ancestor = types[parent - 1];
+                DotnetReference[] methods = declared[MlirClrType.StorageName(parent)].ToArray();
+                if (methods.Count(m => m.AbstractMember) != ancestor.AbstractMemberCount)
+                    throw new CompilationException($"Some abstract members of {ancestor.Name} are unavailable");
+                foreach (DotnetReference required in methods.Where(m => m.AbstractMember))
+                {
+                    MlirMethodExport method = required.Method;
+                    if (!implementations.Any(m => m.Method == method.Method && m.Result == method.Result &&
+                        m.GenericParameters.Length == method.GenericParameters.Length &&
+                        m.Parameters.Select(p => p.Type).SequenceEqual(method.Parameters.Select(p => p.Type))))
+                        throw new CompilationException($"{type.Name} must implement abstract member {ancestor.Name}.{method.Method}");
+                }
+                implementations.AddRange(methods.Where(m => m.ReusesSlot).Select(m => m.Method));
+            }
         }
     }
 
@@ -136,7 +156,7 @@ internal static partial class CompilerFunctions
         if (baseType != 0)
         {
             baseType = MlirClrType.ImportIndex(resolve(baseType));
-            if (contract.IsInterface || baseType == 0 || types[baseType - 1] is { IsSealed: true } or { IsInterface: true } or { IsAbstract: true })
+            if (contract.IsInterface || baseType == 0 || types[baseType - 1] is { IsSealed: true } or { IsInterface: true })
                 throw new CompilationException($"Invalid CLR base type for {contract.Name}");
         }
         int[] parents = new int[reader.id()];

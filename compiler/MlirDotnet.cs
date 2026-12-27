@@ -36,6 +36,7 @@ internal sealed partial class MlirFrontend
             {
                 if (import == null || import.Member is not (ClrMember.Constructor or ClrMember.Method or ClrMember.Getter or ClrMember.Setter))
                     throw new CompilationException("Invalid CLR base call");
+                if (import.AbstractMember) throw new CompilationException($"No implementation for abstract method {import.Method.Method}");
                 import = import with { Member = ClrMember.Base };
                 symbol += "_base";
             }
