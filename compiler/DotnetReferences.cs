@@ -14,6 +14,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
     internal string RestElement { get; init; }
     internal string VolatileAssembly { get; init; }
     internal string InitOnlyAssembly { get; init; }
+    internal string ReadOnlyReturnAssembly { get; init; }
     bool SetsRequiredMembers { get; init; }
     internal Dictionary<string, DotnetReference> Initializers { get; init; }
     internal HashSet<string> RequiredNames { get; init; }
@@ -653,7 +654,8 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                 return $"...{parameter.Name}: [{rest}, {initializer}]" + (RequiredNames.Count == 0 ? $" | [{rest}]" : "");
             return RequireRestArgument ? $"...{parameter.Name}: [{rest}]" : $"...{parameter.Name}: {element}[]";
         }
-        string result = ": " + TypeName(Method.Result, types);
+        string result = Method.ReadOnlyReturn && MlirClrType.ReferenceElement(Method.Result) is string element
+            ? $": import(\"dotnet\").In<{TypeName(element, types)}>" : ": " + TypeName(Method.Result, types);
         string name = Member is ClrMember.Getter or ClrMember.Setter ? Method.Method[4..] : Method.Method;
         if (receiverSyntax) return $"{name}{generics}({parameters}){result};";
         return Member switch
@@ -849,8 +851,14 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                 if (indexer && instance) member = ClrMember.Method;
                 else if (indexer || member == ClrMember.Setter && count == 0) continue;
                 string initOnly = member == ClrMember.Setter && instance ? ReadModifier(ref signature, "IsExternalInit") : null;
+                string readOnly = ReadModifier(ref signature, "InAttribute", "System.Runtime.InteropServices");
+                BlobReader returnType = signature;
+                bool returnsReference = returnType.ReadSignatureTypeCode() == SignatureTypeCode.ByReference;
+                if (returnsReference) signature = returnType;
+                else if (readOnly != null) continue;
                 string result = ReadType(ref signature, arity);
-                if (result == null) continue;
+                if (result == null || returnsReference && result == "void") continue;
+                if (returnsReference) result = MlirClrType.Reference(result);
                 List<MlirExportParameter> parameters = [];
                 string rest = null;
                 for (int i = 0; i < count; i++)
@@ -898,10 +906,10 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                 bool extension = member == ClrMember.Static && count > 0 &&
                     HasAttribute(method.GetCustomAttributes(), "System.Runtime.CompilerServices", "ExtensionAttribute");
                 DotnetReference full = new(identity, new(space, owner, name, parameters.ToArray(), result,
-                    Enumerable.Range(0, arity).Select(i => "T" + i).ToArray(), extension), member,
+                    Enumerable.Range(0, arity).Select(i => "T" + i).ToArray(), extension, ReadOnlyReturn: readOnly != null), member,
                     member == ClrMember.Static ? null : classType, !instance && member != ClrMember.Static, Indexer: indexer)
                     {
-                        Bounds = bounds, RestElement = rest, InitOnlyAssembly = initOnly,
+                        Bounds = bounds, RestElement = rest, InitOnlyAssembly = initOnly, ReadOnlyReturnAssembly = readOnly,
                         SetsRequiredMembers = member == ClrMember.Constructor && HasAttribute(method.GetCustomAttributes(),
                             "System.Diagnostics.CodeAnalysis", "SetsRequiredMembersAttribute")
                     };
@@ -952,11 +960,11 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
 
         static bool IsVector(BlobReader signature) => signature.ReadSignatureTypeCode() == SignatureTypeCode.SZArray;
 
-        string ReadModifier(ref BlobReader signature, string name)
+        string ReadModifier(ref BlobReader signature, string name, string space = "System.Runtime.CompilerServices")
         {
             BlobReader copy = signature;
             if (copy.ReadSignatureTypeCode() != SignatureTypeCode.RequiredModifier) return null;
-            string assembly = MarkerAssembly(copy.ReadTypeHandle(), "System.Runtime.CompilerServices", name);
+            string assembly = MarkerAssembly(copy.ReadTypeHandle(), space, name);
             if (assembly != null) signature = copy;
             return assembly;
         }

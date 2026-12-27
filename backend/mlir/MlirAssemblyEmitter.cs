@@ -250,17 +250,18 @@ internal static partial class MlirAssemblyEmitter
         }
         return slots;
 
-        static IEnumerable<MlirOperation> Operations(IEnumerable<MlirBlock> blocks)
-        {
-            foreach (var block in blocks)
-                foreach (var operation in block.Operations)
-                {
-                    yield return operation;
-                    foreach (var region in operation.Regions)
-                        foreach (var nested in Operations(region.Blocks))
-                            yield return nested;
-                }
-        }
+    }
+
+    static IEnumerable<MlirOperation> Operations(IEnumerable<MlirBlock> blocks)
+    {
+        foreach (MlirBlock block in blocks)
+            foreach (MlirOperation operation in block.Operations)
+            {
+                yield return operation;
+                foreach (MlirRegion region in operation.Regions)
+                    foreach (MlirOperation nested in Operations(region.Blocks))
+                        yield return nested;
+            }
     }
 
     sealed class Function(MlirFunction source)
@@ -299,10 +300,12 @@ internal static partial class MlirAssemblyEmitter
             entry.Value.Kind is not ("clr_list" or "clr_record_list")))
             throw Unsupported("A CLR class list base requires a declared class and list storage");
         var functions = module.Functions.Select(f => new Function(f)).ToArray();
-        if (functions.Any(f => f.Output.Kind == Kind.ManagedReference && (exports == null || !exports.ContainsKey(f.Name)) ||
-            f.Source.Blocks.IsEmpty && f.Inputs.Any(type => type.Kind == Kind.ManagedReference) &&
+        if (functions.Any(f => f.Source.Blocks.IsEmpty &&
+            (f.Output.Kind == Kind.ManagedReference || f.Inputs.Any(type => type.Kind == Kind.ManagedReference)) &&
             (bindings == null || !bindings.TryGetValue(f.Name, out MlirExternalBinding? target) || target.ClrCall == null)))
             throw Unsupported("Managed references require an internal function or a typed CLR call");
+        if (functions.Any(f => f.Output.Kind == Kind.ManagedReference))
+            CheckReferenceParameters(module, exports, bindings, afterOptimization: true);
         var byName = functions.ToDictionary(f => f.Name, StringComparer.Ordinal);
         if (bindings != null)
             foreach (var function in functions)
@@ -1231,11 +1234,11 @@ internal static partial class MlirAssemblyEmitter
             var refOrigins = new Dictionary<int, (int Slot, bool IsArgument)>();
             Dictionary<int, int> genericDefaults = [];
             var scalarLocals = ScalarLocalSlots(f.Source.Blocks);
-            void Define(MlirValue value, int parameter = -1, bool local = false)
+            void Define(MlirValue value, int parameter = -1, bool local = false, bool call = false)
             {
                 if (value.Id < 0) throw Unsupported("Negative SSA value ID");
                 var storage = Type(value.Type);
-                if (storage.Kind == Kind.ManagedReference)
+                if (storage.Kind == Kind.ManagedReference && !call)
                 {
                     if (parameter < 0 && !local) throw Unsupported("Managed reference must originate at a local slot or parameter");
                     int slot = parameter >= 0 ? parameter : Local(storage.Item());
@@ -1263,7 +1266,7 @@ internal static partial class MlirAssemblyEmitter
                     foreach (var op in block.Operations)
                     {
                         foreach (var value in op.Results) {
-                            Define(value, local: op.Name == "tsnet.local");
+                            Define(value, local: op.Name == "tsnet.local", call: op.Name == "func.call");
                             if (op.Name is "arith.constant" or "tsnet.string_constant" or "tsnet.number_pack"
                                 or "arith.sitofp" or "arith.uitofp" or "arith.addf" or "arith.subf" or "arith.mulf" or "arith.divf"
                                 or "arith.select" or "tsnet.number_payload" or "tsnet.number_defined" or "func.call")
@@ -1370,7 +1373,7 @@ internal static partial class MlirAssemblyEmitter
                     Storage Result() => f.Values[op.Results[0].Id].Type;
                     if (!op.Regions.IsEmpty && op.Name is not ("tsnet.try" or "tsnet.try_catch" or "tsnet.try_finally"))
                         throw Unsupported("Unexpected nested regions on " + op.Name);
-                    if (op.Operands.Any(refOrigins.ContainsKey) && op.Name is not ("memref.load" or "memref.store" or "func.call" or "func.return"))
+                    if (op.Operands.Any(id => f.Values[id].Type.Kind == Kind.ManagedReference) && op.Name is not ("memref.load" or "memref.store" or "func.call" or "func.return"))
                         throw Unsupported("Unsupported use of a managed reference");
                     switch (op.Name)
                     {
@@ -2058,7 +2061,7 @@ internal static partial class MlirAssemblyEmitter
                                 int parameter = callee.ReceiverParameter;
                                 int receiver = op.Operands[0];
                                 int[][]? bounds = exports?.GetValueOrDefault(f.Name)?.Bounds;
-                                if (!refOrigins.ContainsKey(receiver) || callee.CallOpcode != 0x6f ||
+                                if (f.Values[receiver].Type.Kind != Kind.ManagedReference || callee.CallOpcode != 0x6f ||
                                     bounds == null || parameter >= bounds.Length || importedTypes == null ||
                                     callee.ReceiverInterface <= 0 || !importedTypes[callee.ReceiverInterface - 1].IsInterface ||
                                     !bounds[parameter].Any(id => MlirClrType.CanUpcast(importedTypes, id, callee.ReceiverInterface)))
@@ -2730,15 +2733,6 @@ internal static partial class MlirAssemblyEmitter
                         case "func.return":
                             if (protectedOp != null) throw Unsupported("Function return inside protected region");
                             Arity(f.Output.Kind == Kind.Void ? 0 : 1, 0);
-                            if (f.Output.Kind == Kind.ManagedReference)
-                            {
-                                MlirMethodExport signature = exports![f.Name];
-                                if (!refOrigins.TryGetValue(op.Operands[0], out (int Slot, bool IsArgument) source) ||
-                                    !source.IsArgument || signature.Parameters[source.Slot].Direction == System.Reflection.ParameterAttributes.Out)
-                                    throw Unsupported("Cannot return a CLR reference to a local or out parameter");
-                                if (!signature.ReadOnlyReturn && signature.Parameters[source.Slot].Direction == System.Reflection.ParameterAttributes.In)
-                                    throw Unsupported("Cannot return a writable reference to an in parameter");
-                            }
                             if (op.Operands.Length != 0) { Expect(op.Operands[0], f.Output); Load(op.Operands[0]); }
                             Ins(0x2a); break;
                         case "tsnet.proven_string":

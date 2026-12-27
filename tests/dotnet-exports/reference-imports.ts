@@ -1,4 +1,4 @@
-import type { Ref, int, uint, Vector } from "dotnet";
+import type { In, Ref, int, uint, Vector } from "dotnet";
 import { References, Meter, Vectors, Access } from "dotnet:Example";
 import { References as Exported } from "dotnet:Config";
 
@@ -26,3 +26,18 @@ const high: Ref<uint> = { value: 4294967295 };
 console.log(References.Exchange<uint>(high, 3), Exported.exchange<uint>(high, 4), high.value);
 Exported.update(amount, flag, text);
 console.log(amount.value, flag.value, text.value);
+const selected: Ref<int> = Exported.pick<int>(value, other, false);
+/** @dotnet Example.Relay */
+export function forwardAlias(source: Ref<int>): Ref<int> {
+    return References.Identity<int>(source);
+}
+const copy: Ref<int> = selected;
+const alias: Ref<int> = forwardAlias(copy);
+const view: In<int> = Exported.view(other);
+alias.value = 123;
+console.log(other.value, view.value);
+const slot: Ref<int> = References.Slot;
+const current: In<int> = References.Current;
+slot.value = 17;
+References.Slot.value++;
+console.log(slot.value, current.value);

@@ -97,7 +97,7 @@ internal sealed partial class MlirFrontend
             }
             if (arguments.Length != method.GenericParameters.Length) throw new CompilationException("Incorrect CLR type argument count");
             MlirClrCall call = new(method, arguments, target, import?.Member ?? ClrMember.Static,
-                import?.StaticAccessor == true ? null : import?.ClassType, import?.VolatileAssembly, import?.InitOnlyAssembly, receiverParameter);
+                import?.StaticAccessor == true ? null : import?.ClassType, import?.VolatileAssembly, import?.InitOnlyAssembly, receiverParameter, import?.ReadOnlyReturnAssembly);
             clrBindings.Add(symbol, new(import?.Assembly ?? "", method.Namespace, method.Type, method.Method) { ClrCall = call });
             string inputs = string.Join(", ", call.Inputs());
             string result = call.Result == "void" ? "" : " -> " + call.Result;
@@ -196,16 +196,23 @@ internal sealed partial class MlirFrontend
 
         bool IsManagedReference(int symbol) => MlirClrType.ReferenceElement(C.DotnetTypes.GetValueOrDefault(symbol)) != null;
 
+        readonly Dictionary<int, Value> referenceAliases = [];
         Value ManagedReference(Node node)
         {
             if (Captured(node.symbol)) throw Error(node, "Cannot capture a CLR reference");
+            if (referenceAliases.TryGetValue(node.symbol, out Value alias)) return alias;
             string prefix = parameterSymbols.Contains(node.symbol) ? "%a" : "%s";
             return new(prefix + node.symbol, C.DotnetTypes[node.symbol]);
         }
 
         void InitializeReference(Node binding)
         {
-            WriteReference(ManagedReference(binding), Expression(binding.left), binding);
+            Value target = ManagedReference(binding);
+            Value initial = Expression(binding.left);
+            if (MlirClrType.ReferenceElement(initial.Type) != null)
+                referenceAliases[binding.symbol] = Expect(initial, target.Type, binding);
+            else
+                WriteReference(target, initial, binding);
             initialized.Add(binding.symbol);
         }
 

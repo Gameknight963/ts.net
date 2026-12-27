@@ -6,12 +6,69 @@ namespace Tsnet.Mlir;
 internal static partial class MlirAssemblyEmitter
 {
     internal static void CheckReferenceParameters(MlirModuleSnapshot module,
-        IReadOnlyDictionary<string, MlirMethodExport> exports,
-        IReadOnlyDictionary<string, MlirExternalBinding>? bindings)
+        IReadOnlyDictionary<string, MlirMethodExport>? exports,
+        IReadOnlyDictionary<string, MlirExternalBinding>? bindings, bool afterOptimization = false)
     {
         foreach (MlirFunction function in module.Functions)
         {
-            if (function.Blocks.IsEmpty || !exports.TryGetValue(Text(function.NameHex), out MlirMethodExport? method)) continue;
+            if (function.Blocks.IsEmpty) continue;
+            MlirMethodExport? method = exports?.GetValueOrDefault(Text(function.NameHex));
+            bool returnsReference = function.Outputs is [{ Kind: "clr_array_ref" }];
+            if (returnsReference && method == null) throw Unsupported("Only CLR exports can return managed references");
+            Dictionary<int, MlirOperation> origins = [];
+            HashSet<int> readOnly = [];
+            foreach (MlirOperation op in Operations(function.Blocks))
+            {
+                if (op.Results is not [{ Type.Kind: "clr_array_ref" } result]) continue;
+                origins.Add(result.Id, op);
+                if (op.Name != "func.call") continue;
+                string name = Callee(op);
+                MlirMethodExport target = exports?.GetValueOrDefault(name) ?? bindings?.GetValueOrDefault(name)?.ClrCall?.Definition
+                    ?? throw Unsupported("Unknown CLR reference result");
+                if (target.ReadOnlyReturn) readOnly.Add(result.Id);
+            }
+            if (returnsReference || readOnly.Count != 0)
+            {
+                foreach (MlirOperation op in Operations(function.Blocks))
+                {
+                    if (returnsReference && op.Name == "func.return")
+                        CheckEscape(op.Operands.Single(), []);
+                    for (int i = 0; i < op.Operands.Length; i++)
+                    {
+                        if (!readOnly.Contains(op.Operands[i])) continue;
+                        if (op.Name == "memref.load" && i == 0 || op.Name == "func.return" && method?.ReadOnlyReturn == true ||
+                            op.Name == "func.call" && Direction(op, i) == ParameterAttributes.In) continue;
+                        throw Unsupported("Cannot use a readonly result as a writable reference");
+                    }
+                }
+            }
+
+            // A returned reference may alias any byref input, including a
+            // constrained receiver. Check all sources through nested calls.
+            void CheckEscape(int id, HashSet<int> visited)
+            {
+                if (!visited.Add(id)) return;
+                if (origins.TryGetValue(id, out MlirOperation? origin))
+                {
+                    if (origin.Name != "func.call") throw Unsupported("Cannot return a CLR reference to a local or out parameter");
+                    foreach (int input in origin.Operands)
+                        if (origins.ContainsKey(input) || function.Blocks[0].Arguments.Any(a => a.Id == input && a.Type.Kind == "clr_array_ref"))
+                            CheckEscape(input, visited);
+                    return;
+                }
+                for (int i = 0; i < function.Blocks[0].Arguments.Length; i++)
+                {
+                    if (function.Blocks[0].Arguments[i].Id != id) continue;
+                    ParameterAttributes direction = method!.Parameters[i].Direction;
+                    if (direction == ParameterAttributes.Out) break;
+                    if (direction == ParameterAttributes.In && !method.ReadOnlyReturn)
+                        throw Unsupported("Cannot return a writable reference to an in parameter");
+                    return;
+                }
+                throw Unsupported("Cannot return a CLR reference to a local or out parameter");
+            }
+
+            if (method == null || afterOptimization) continue;
             for (int i = 0; i < method.Parameters.Length; i++)
             {
                 MlirExportParameter parameter = method.Parameters[i];
@@ -21,10 +78,13 @@ internal static partial class MlirAssemblyEmitter
             }
         }
 
+        static string Callee(MlirOperation operation) =>
+            Text(operation.Attributes.Single(a => Text(a.NameHex) == "callee").Value.Hex);
+
         ParameterAttributes Direction(MlirOperation operation, int index)
         {
-            string name = Text(operation.Attributes.Single(a => Text(a.NameHex) == "callee").Value.Hex);
-            if (exports.TryGetValue(name, out MlirMethodExport? local)) return local.Parameters[index].Direction;
+            string name = Callee(operation);
+            if (exports?.GetValueOrDefault(name) is MlirMethodExport local) return local.Parameters[index].Direction;
             if (bindings?.GetValueOrDefault(name)?.ClrCall is not MlirClrCall call) return ParameterAttributes.None;
             if (call.HasReceiver) index -= call.ReceiverParameter >= 0 ? 2 : 1;
             return index < 0 ? ParameterAttributes.None : call.Definition.Parameters[index].Direction;

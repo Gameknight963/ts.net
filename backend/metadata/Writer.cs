@@ -482,7 +482,11 @@ sealed class AssemblyPlan
         {
             var signature = new BlobBuilder();
             var encoder = new BlobEncoder(signature).LocalVariableSignature(method.Locals.Count);
-            foreach (int local in method.Locals) EncodeType(encoder.AddVariable().Type(), local);
+            foreach (int local in method.Locals)
+            {
+                bool byReference = byReferenceTypes.TryGetValue(local, out int element);
+                EncodeType(encoder.AddVariable().Type(isByRef: byReference, isPinned: false), byReference ? element : local);
+            }
             locals = metadata.AddStandaloneSignature(metadata.GetOrAddBlob(signature));
         }
         method.LocalSignature = MetadataTokens.GetRowNumber(locals);

@@ -4,6 +4,11 @@ namespace Example;
 
 public static class References
 {
+    private static int storage;
+    public static ref int Slot => ref storage;
+    public static ref readonly int Current => ref storage;
+    public static ref T Identity<T>(ref T input) => ref input;
+
     public static T Exchange<T>(ref T item, T next)
     {
         T previous = item;

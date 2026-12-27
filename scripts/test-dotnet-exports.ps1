@@ -93,7 +93,7 @@ try {
         dotnet $compiler @options -r "$output/Consumer.dll" -r "$output/Lib.dll" --emit-mlir "$output/ManagedRefs.mlir" "$source/reference-imports.ts" "$output/ManagedRefs.dll"
         if ($LASTEXITCODE) { throw "Managed reference compilation failed in $mode" }
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/ManagedRefs.dll") -join "`n"
-        if ($LASTEXITCODE -or $actual -cne "10 10`n11 11 12`n$expected`n24 24`n24 48`n96 48`n2.5 true ok!`n1 true true`n4294967295 3 4`n5 false ok!!") {
+        if ($LASTEXITCODE -or $actual -cne "10 10`n11 11 12`n$expected`n24 24`n24 48`n96 48`n2.5 true ok!`n1 true true`n4294967295 3 4`n5 false ok!!`n123 123`n18 18") {
             throw "Incorrect managed references in ${mode}: $actual"
         }
         dotnet $compiler @options -r "$output/Consumer.dll" -r "$output/Lib.dll" --emit-mlir "$output/Vectors.mlir" "$source/vector-imports.ts" "$output/Vectors.dll"
@@ -268,7 +268,10 @@ try {
         'import { ReadOnlyTable } from "dotnet:Example"; /** @dotnet */ export function bad<T extends ReadOnlyTable>(x:T):void { x[0]="bad"; }' = 'TS2542'
         'import type { Ref, Vector } from "dotnet"; import { References, DerivedMeter, Vectors } from "dotnet:Example"; const x: Ref<Vector<DerivedMeter>> = {value: Vectors.Meters()}; References.ReplaceMeters(x);' = 'exact element type'
         'import { References } from "dotnet:Example"; import type { Ref } from "dotnet"; const x: Ref<number> = {value: 0}; References.Change(x,x);' = 'TS2345'
-        'import type { Ref, int } from "dotnet"; const x: Ref<int> = {value: 1}; const y: Ref<int> = x;' = 'const binding initialized'
+        'import type { Ref, int } from "dotnet"; const x: Ref<int> = {value: 1}; let y: Ref<int> = x;' = 'const binding initialized'
+        'import { References } from "dotnet:Example"; import type { Ref, int } from "dotnet"; const bad: Ref<int> = References.Current; References.Change(bad, bad);' = 'readonly result'
+        "import { References } from 'dotnet:Example'; import type { Ref, int } from 'dotnet';`n/** @dotnet */ export function bad(): Ref<int> { const x: Ref<int> = {value: 7}; return References.Identity<int>(References.Identity<int>(x)); }" = 'local or out parameter'
+        "import { References } from 'dotnet:Example'; import type { Ref, int } from 'dotnet';`n/** @dotnet */ export function bad(): Ref<int> { return References.Current; }" = 'readonly result'
         'import type { Ref, int } from "dotnet"; const x: Ref<int> = {value: 1}; function read(): number { return x.value; } console.log(read());' = 'Cannot capture a CLR reference'
         "import type { In, int } from 'dotnet';`n/** @dotnet */ export function bad(x: In<int>): void { x.value++; }" = 'TS2540'
         "import type { In, int } from 'dotnet'; import { References } from 'dotnet:Example';`n/** @dotnet */ export function bad(x: In<int>): void { References.Change(x, x); }" = 'writable reference'

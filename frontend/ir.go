@@ -1602,15 +1602,22 @@ func (b *irBuilder) lower(n *ast.Node) int {
 		if n.Kind == ast.KindVariableDeclaration && !pattern && b.refType(checkedType).mode != 0 {
 			// A ref local owns the element slot. Do not plan a separate object
 			// for its initializer or promote that object to a module field.
-			if ast.GetCombinedNodeFlags(n)&ast.NodeFlagsConst == 0 || initializer == nil || initializer.Kind != ast.KindObjectLiteralExpression {
-				panic("a CLR reference local requires a const binding initialized with { value: ... }")
+			if ast.GetCombinedNodeFlags(n)&ast.NodeFlagsConst == 0 || initializer == nil {
+				panic("a CLR reference local requires a const binding initialized with a reference or { value: ... }")
 			}
-			properties := initializer.AsObjectLiteralExpression().Properties.Nodes
-			if len(properties) != 1 || properties[0].Kind != ast.KindPropertyAssignment ||
-				properties[0].Name().Kind == ast.KindComputedPropertyName || properties[0].Name().Text() != "value" {
-				panic("a CLR reference initializer requires a single value property")
+			if initializer.Kind == ast.KindObjectLiteralExpression {
+				if b.refType(checkedType).mode == dotnetIn {
+					panic("use Ref for local storage")
+				}
+				properties := initializer.AsObjectLiteralExpression().Properties.Nodes
+				if len(properties) != 1 || properties[0].Kind != ast.KindPropertyAssignment ||
+					properties[0].Name().Kind == ast.KindComputedPropertyName || properties[0].Name().Text() != "value" {
+					panic("a CLR reference initializer requires a single value property")
+				}
+				initializer = properties[0].Initializer()
+			} else if b.refType(b.c.GetTypeAtLocation(initializer)).mode == 0 {
+				panic("expected a CLR reference initializer")
 			}
-			initializer = properties[0].Initializer()
 		}
 		row.left = b.lower(initializer)
 		row.typ = b.typ(checkedType)
