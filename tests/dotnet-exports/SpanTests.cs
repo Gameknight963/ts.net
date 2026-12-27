@@ -16,6 +16,8 @@ public struct LocalBuffer
 public static class SpanTests
 {
     delegate Span<int> Bump(Span<int> buffer);
+    delegate Span<int> Single(ref int value);
+    delegate ReadOnlySpan<int> Observe(in int value);
     delegate int Sum(ReadOnlySpan<int> buffer);
     delegate ref int Item(Span<int> buffer);
     delegate ref readonly int View(ReadOnlySpan<int> buffer);
@@ -39,6 +41,14 @@ public static class SpanTests
         if (observed != 32 || data[1] != 32 || !view.Method.ReturnType.IsByRef ||
             !view.Method.ReturnParameter.GetRequiredCustomModifiers().Contains(typeof(System.Runtime.InteropServices.InAttribute)))
             throw new Exception("Expected an alias of the span element");
+        Single single = api.GetMethod("single").CreateDelegate<Single>();
+        Observe observe = api.GetMethod("observe").CreateDelegate<Observe>();
+        Func<int, int> local = api.GetMethod("local").CreateDelegate<Func<int, int>>();
+        int cell = 12;
+        ReadOnlySpan<int> original = observe(in cell);
+        single(ref cell)[0] = 19;
+        if (cell != 19 || original.Length != 1 || original[0] != 19 || !observe.Method.GetParameters()[0].IsIn ||
+            local(8) != 9) throw new Exception("Incorrect single-element span alias");
         int[] heap = [1, 2, 3];
         if (array(heap) != 7 || heap[1] != 3) throw new Exception("Incorrect array-backed span");
         try

@@ -352,9 +352,27 @@ import { Span } from "dotnet:System";
 export function local(): Ref<int> {
     const temporary: Ref<int> = { value: 1 };
     return new Span<int>(temporary)[0];
-}' = 'Cannot create a span from a managed reference'
+}' = 'Cannot return a CLR reference to a local or out parameter'
         'import { Span } from "dotnet:System"; import type { int, Ref } from "dotnet";
-/** @dotnet Config.Bad */ export function bad(): Span<int> { const slot: Ref<int> = { value: 5 }; return new Span<int>(slot).Slice(0); }' = 'Cannot create a span from a managed reference'
+/** @dotnet Config.Bad */ export function bad(): Span<int> { const slot: Ref<int> = { value: 5 }; return new Span<int>(slot).Slice(0); }' = 'Cannot return a CLR reference to a local or out parameter'
+        'import type { Ref, int } from "dotnet";
+import { Span } from "dotnet:System";
+/** @dotnet Config.Windows */
+export function single(value: Ref<int>): Span<int> { return new Span<int>(value); }
+/** @dotnet Config.Windows */
+export function leak(): Span<int> {
+    const temporary: Ref<int> = { value: 1 };
+    return single(temporary).Slice(0);
+}' = 'Cannot return a CLR reference to a local or out parameter'
+        'import type { Ref, int } from "dotnet";
+import { Span } from "dotnet:System";
+/** @dotnet Config.Windows */
+export function single(value: Ref<int>): Span<int> { return new Span<int>(value); }
+/** @dotnet Config.Windows */
+export function leak(): Ref<int> {
+    const temporary: Ref<int> = { value: 1 };
+    return single(temporary).Slice(0)[0];
+}' = 'Cannot return a CLR reference to a local or out parameter'
         'import type { Span } from "dotnet:System"; import type { int, Vector } from "dotnet";
 /** @dotnet Config.Bad */ export function bad(v: Vector<Span<int>>): int { return v.length; }' = 'cannot be an array element'
         'import { Span } from "dotnet:System"; import type { int } from "dotnet";

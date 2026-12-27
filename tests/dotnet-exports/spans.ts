@@ -29,3 +29,17 @@ export function view(items: ReadOnlySpan<int>): In<int> { return items[0]; }
 
 /** @dotnet Config.Windows */
 export function next(items: Span<int>): Ref<int> { return first(items.Slice(1)); }
+
+/** @dotnet Config.Windows */
+export function single(value: Ref<int>): Span<int> { return new Span<int>(value); }
+
+/** @dotnet Config.Windows */
+export function observe(value: In<int>): ReadOnlySpan<int> { return new ReadOnlySpan<int>(value); }
+
+/** @dotnet Config.Windows */
+export function local(value: int): int {
+    const temp: Ref<int> = { value: value };
+    const window: Span<int> = new Span<int>(temp);
+    window[0].value++;
+    return temp.value;
+}

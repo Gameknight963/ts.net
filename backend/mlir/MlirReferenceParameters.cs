@@ -7,13 +7,21 @@ internal static partial class MlirAssemblyEmitter
 {
     internal static void CheckReferenceParameters(MlirModuleSnapshot module,
         IReadOnlyDictionary<string, MlirMethodExport>? exports,
-        IReadOnlyDictionary<string, MlirExternalBinding>? bindings, bool afterOptimization = false)
+        IReadOnlyDictionary<string, MlirExternalBinding>? bindings, bool afterOptimization = false,
+        IReadOnlyList<MlirClrType>? importedTypes = null)
     {
+        Dictionary<string, MlirFunction> signatures = module.Functions.ToDictionary(f => Text(f.NameHex));
+
+        MlirClrType? RefStruct(MlirType type) =>
+            importedTypes != null && type.Kind == "clr_class" && Type(type) is { Kind: Kind.ImportedStruct } storage &&
+            importedTypes[storage.Parameter - 1] is { IsByRefLike: true } result ? result : null;
+
         foreach (MlirFunction function in module.Functions)
         {
             if (function.Blocks.IsEmpty) continue;
             MlirMethodExport? method = exports?.GetValueOrDefault(Text(function.NameHex));
             bool returnsReference = function.Outputs is [{ Kind: "clr_array_ref" }];
+            MlirClrType? returnedStruct = function.Outputs is [MlirType outputType] ? RefStruct(outputType) : null;
             if (returnsReference && method == null) throw Unsupported("Only CLR exports can return managed references");
             Dictionary<int, MlirOperation> origins = [];
             HashSet<int> readOnly = [];
@@ -27,12 +35,21 @@ internal static partial class MlirAssemblyEmitter
                     ?? throw Unsupported("Unknown CLR reference result");
                 if (target.ReadOnlyReturn) readOnly.Add(result.Id);
             }
-            if (returnsReference || readOnly.Count != 0)
+            if (returnsReference || returnedStruct != null || readOnly.Count != 0)
             {
                 foreach (MlirOperation op in Operations(function.Blocks))
                 {
                     if (returnsReference && op.Name == "func.return")
                         CheckEscape(op.Operands.Single(), []);
+                    // Copies and slices may carry the borrow to either kind of
+                    // return. Check each source before calls can be inlined.
+                    if ((returnsReference || returnedStruct != null) && op.Name == "func.call" &&
+                        op.Results is [MlirValue value] && RefStruct(value.Type) != null)
+                    {
+                        MlirClrCall? call = bindings?.GetValueOrDefault(Callee(op))?.ClrCall;
+                        // CheckBounds limits these receivers to framework span and memory types.
+                        CheckInputs(op, call?.StructReceiver == true ? 1 : 0, []);
+                    }
                     for (int i = 0; i < op.Operands.Length; i++)
                     {
                         if (!readOnly.Contains(op.Operands[i])) continue;
@@ -41,6 +58,14 @@ internal static partial class MlirAssemblyEmitter
                         throw Unsupported("Cannot use a readonly result as a writable reference");
                     }
                 }
+            }
+
+            void CheckInputs(MlirOperation call, int first, HashSet<int> visited)
+            {
+                MlirFunction callee = signatures[Callee(call)];
+                for (int i = first; i < call.Operands.Length; i++)
+                    if (callee.Inputs[i].Kind == "clr_array_ref")
+                        CheckEscape(call.Operands[i], visited);
             }
 
             // A returned reference may alias any byref input, including a
@@ -55,21 +80,18 @@ internal static partial class MlirAssemblyEmitter
                     // checked its lifetime when the span was constructed.
                     MlirClrCall? call = bindings?.GetValueOrDefault(Callee(origin))?.ClrCall;
                     int first = call is { StructReceiver: true, Definition.SpanElement: true } ? 1 : 0;
-                    for (int i = first; i < origin.Operands.Length; i++)
-                    {
-                        int input = origin.Operands[i];
-                        if (origins.ContainsKey(input) || function.Blocks[0].Arguments.Any(a => a.Id == input && a.Type.Kind == "clr_array_ref"))
-                            CheckEscape(input, visited);
-                    }
+                    CheckInputs(origin, first, visited);
                     return;
                 }
                 for (int i = 0; i < function.Blocks[0].Arguments.Length; i++)
                 {
                     if (function.Blocks[0].Arguments[i].Id != id) continue;
-                    if (i < method!.ReceiverCount) throw Unsupported("Cannot return a CLR reference into a struct receiver");
+                    if (method == null) break;
+                    if (i < method.ReceiverCount) throw Unsupported("Cannot return a CLR reference into a struct receiver");
                     ParameterAttributes direction = method.Parameters[i - method.ReceiverCount].Direction;
                     if (direction == ParameterAttributes.Out) break;
-                    if (direction == ParameterAttributes.In && !method.ReadOnlyReturn)
+                    if (direction == ParameterAttributes.In && !method.ReadOnlyReturn &&
+                        returnedStruct is not { Namespace: "System", Name: "ReadOnlySpan`1" })
                         throw Unsupported("Cannot return a writable reference to an in parameter");
                     return;
                 }

@@ -658,8 +658,8 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
         MlirClrType[] types = compiler.DotnetClasses;
         if (call.Arguments.Any(argument => MlirClrType.ByRefLike(argument, types)) && call.TypeFromHandle == null)
             throw new CompilationException("A ref struct cannot be a generic method argument or boxed");
-        // A by-value span may be returned through a chain of local copies. Do not
-        // allow it to originate from a local managed address or a raw pointer.
+        // Managed inputs are checked for escape before inlining. Raw pointers
+        // have no lifetime information.
         if (MlirClrType.ReferenceElement(call.Result) is string result &&
             MlirClrType.ByRefLike(MlirClrType.ArrayElementSignature(result), types))
             throw new CompilationException("Returning a ref struct by reference requires lifetime tracking");
@@ -678,8 +678,8 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
             if (MlirClrType.ReferenceElement(input) is string reference &&
                 MlirClrType.ByRefLike(MlirClrType.ArrayElementSignature(reference), types))
                 throw new CompilationException("Passing a ref struct by reference requires lifetime tracking");
-            if (returnsSpan && (MlirClrType.ReferenceElement(input) != null || MlirClrType.PointerElement(input) != null))
-                throw new CompilationException("Cannot create a span from a managed reference or pointer");
+            if (returnsSpan && MlirClrType.PointerElement(input) != null)
+                throw new CompilationException("Cannot create a span from a pointer");
         }
         CheckTypeBounds(compiler, call.Result, caller);
         foreach (string input in call.SignatureInputs()) CheckTypeBounds(compiler, input, caller);
@@ -1889,7 +1889,8 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
                     {
                         ParameterAttributes direction = parameter.Attributes & (ParameterAttributes.In | ParameterAttributes.Out);
                         if (direction == ParameterAttributes.Out || direction == ParameterAttributes.In &&
-                            HasAttribute(parameter.GetCustomAttributes(), "System.Runtime.CompilerServices", "IsReadOnlyAttribute"))
+                            (HasAttribute(parameter.GetCustomAttributes(), "System.Runtime.CompilerServices", "IsReadOnlyAttribute") ||
+                             HasAttribute(parameter.GetCustomAttributes(), "System.Runtime.CompilerServices", "RequiresLocationAttribute")))
                             parameters[position] = parameters[position] with { Direction = direction };
                     }
                     if (parameter.Name.IsNil) continue;

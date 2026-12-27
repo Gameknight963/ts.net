@@ -141,10 +141,11 @@ public sealed class MlirSession : IDisposable
                 .Replace(",tsnet-narrow-integer-carries,", integerCarries, StringComparison.Ordinal), allowUnregisteredDialects);
 
         // Validate before simplification can discard an illegal read or write.
-        if (exports?.Values.Any(method => method.ReadOnlyReceiver || method.Parameters.Any(p => p.Direction != 0) ||
+        if (importedTypes?.Any(type => type.IsByRefLike) == true ||
+            exports?.Values.Any(method => method.ReadOnlyReceiver || method.Parameters.Any(p => p.Direction != 0) ||
                 MlirClrType.ReferenceElement(method.Result) != null) == true ||
             bindings?.Values.Any(binding => MlirClrType.ReferenceElement(binding.ClrCall?.Definition.Result) != null) == true)
-            MlirAssemblyEmitter.CheckReferenceParameters(OptimizeForBindings("builtin.module()"), exports, bindings);
+            MlirAssemblyEmitter.CheckReferenceParameters(OptimizeForBindings("builtin.module()"), exports, bindings, importedTypes: importedTypes);
 
         if (pipeline != TypedDefaultPipeline) return Emit(OptimizeForBindings(pipeline));
         var module = OptimizeForBindings(TypedBoundedInliningPipeline);
