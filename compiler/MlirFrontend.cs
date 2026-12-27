@@ -488,6 +488,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         module.AppendLine("  func.func private @__tsnet_int32(%value: f64) -> i32");
         if (compiler.DotnetTypes.Count != 0 || compiler.DotnetCalls.Count != 0)
         {
+            module.AppendLine("  func.func private @__tsnet_clr_div_un(i32, i32) -> i32");
+            module.AppendLine("  func.func private @__tsnet_clr_rem_un(i32, i32) -> i32");
             module.AppendLine("  func.func private @__tsnet_clr_div(i32, i32) -> i32");
             module.AppendLine("  func.func private @__tsnet_clr_rem(i32, i32) -> i32");
         }
@@ -1055,6 +1057,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         bindings.Add("__tsnet_uint8_read_index", new("Tsnet.Runtime", "", "Js", "MlirReadByteNumberAtLong"));
         bindings.Add("__tsnet_uint8_read_int_index", new("Tsnet.Runtime", "", "Js", "MlirReadByteOrZeroAtLong"));
         string assemblyName = Path.GetFileNameWithoutExtension(path);
+        bindings.Add("__tsnet_clr_div_un", MlirExternalBinding.UInt32Division);
+        bindings.Add("__tsnet_clr_rem_un", MlirExternalBinding.UInt32Remainder);
         bindings.Add("__tsnet_clr_div", MlirExternalBinding.Int32Division);
         bindings.Add("__tsnet_clr_rem", MlirExternalBinding.Int32Remainder);
         (string Source, byte[] Assembly) CompileCandidate(bool typed, bool general = false, string reason = null,
@@ -2836,7 +2840,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             if (C.DotnetTypes.GetValueOrDefault(symbol) == "i32")
             {
                 if (value.Type != "i32") value = NumericValue(Convert(value, "f64", binding), binding);
-                value = ExplicitInteger(NarrowInteger(ToInt32(value), C.DotnetExactSignatures.GetValueOrDefault(symbol)));
+                string signature = C.DotnetExactSignatures.GetValueOrDefault(symbol);
+                value = ExplicitInteger(NarrowInteger(ToInt32(value), signature), signature);
             }
             if (owner.captures.BitwiseIntegerLocals.Contains(symbol) || type == "i32" && value.ExplicitInt)
             {
@@ -3652,7 +3657,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         return CreateTypedCallback(callback);
                     var value = Read(n);
                     if (C.DotnetTypes.GetValueOrDefault(n.symbol) == "i32")
-                        return ExplicitInteger(value);
+                        return ExplicitInteger(value, C.DotnetExactSignatures.GetValueOrDefault(n.symbol));
                     if (owner.captures.PlainClasses.ListAttachmentFields.ContainsKey(n.symbol))
                         return UpcastAttachedList(n.symbol, value);
                     if (owner.captures.PrimitiveNumericComparisonReads.Contains(id))
@@ -3853,7 +3858,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         if (op == "+") return value;
                         if (op == "-")
                         {
-                            if (value.ExplicitInt)
+                            if (value.ExplicitInt && !value.Int32Unsigned)
                                 return ExplicitInteger(Instruction($"arith.subi {Integer(0).Name}, {ToInt32(value).Name} : i32", "i32"));
                             var negative = Instruction($"arith.negf {value.Name} : f64", "f64");
                             return value.NumberConstant is double constant
@@ -4011,7 +4016,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         return value.Addition != null && stored.Type == "!tsnet.string" ? stored : value;
                     }
                     var previous = Read(target);
-                    if (C.DotnetTypes.GetValueOrDefault(target.symbol) == "i32") previous = ExplicitInteger(previous);
+                    if (C.DotnetTypes.GetValueOrDefault(target.symbol) == "i32") previous = ExplicitInteger(previous, C.DotnetExactSignatures.GetValueOrDefault(target.symbol));
                     if (op is "&&=" or "||=" or "??=")
                         return LogicalAssignment(op, previous, () => {
                             var value = Expression(n.right); var stored = Store(target.symbol, value);
@@ -4509,7 +4514,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 return new("", "void", Missing: voidFunction);
             }
             var result = Unpack(CallFunctionBody(callee, arguments.ToArray(), discardResult));
-            if (result.Type == "i32" && C.DotnetTypes.ContainsKey(callee.symbol)) return ExplicitInteger(result);
+            if (result.Type == "i32" && C.DotnetTypes.ContainsKey(callee.symbol)) return ExplicitInteger(result, C.DotnetExactSignatures.GetValueOrDefault(callee.symbol));
             if (result.Type != "!tsnet.value") return result;
             // Type parameters use the general ABI. Concrete numeric and
             // boolean instantiations use the ordinary checked boundary.

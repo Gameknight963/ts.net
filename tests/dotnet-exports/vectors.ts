@@ -1,4 +1,13 @@
-import type { Vector, RectangularArray, int, byte, sbyte, short, ushort, char, float } from "dotnet";
+import type { Vector, RectangularArray, int, byte, sbyte, short, ushort, char, float, uint } from "dotnet";
+
+/** @dotnet Config.Vectors */
+export function divideUnsigned(value: uint, divisor: uint): uint { return value / divisor; }
+
+/** @dotnet Config.Vectors */
+export function unsignedRemainder(values: Vector<uint>, value: uint = 4294967295): uint {
+    values[0] = value;
+    return values[0] % 7;
+}
 
 /** @dotnet Config.Vectors */
 export function roundSingle(values: Vector<float>, value: float = 0.125): float {

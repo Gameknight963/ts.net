@@ -7,8 +7,12 @@ namespace Tsnet.Mlir;
 public sealed record MlirExternalBinding(string Assembly, string Namespace, string Type, string Method)
 {
     public MlirClrCall? ClrCall { get; init; }
+    public static readonly MlirExternalBinding UInt32Division = new("", "", "UInt32", "div");
+    public static readonly MlirExternalBinding UInt32Remainder = new("", "", "UInt32", "rem");
     public static readonly MlirExternalBinding Int32Division = new("", "", "Int32", "div");
     public static readonly MlirExternalBinding Int32Remainder = new("", "", "Int32", "rem");
+    internal int DivisionOpcode => this == Int32Division ? 0x5b : this == UInt32Division ? 0x5c :
+        this == Int32Remainder ? 0x5d : this == UInt32Remainder ? 0x5e : 0;
 }
 public sealed record MlirExportParameter(string Name, string Type, object? Default = null);
 public sealed record MlirMethodExport(string Namespace, string Type, string Method, MlirExportParameter[] Parameters,
@@ -39,7 +43,7 @@ internal static partial class MlirAssemblyEmitter
     enum Kind { Double, Boolean, Int32, Int64, Index, Array, ClrArrayReference, ByteReadBuffer, ByteRecord, ByteView, Uint16View, TextDecoder, String, Value, Null, Number, OptionalBoolean, OptionalString,
         CollectionBlock, CollectionView, ClrRecord, ClrRecordList, RecordListResult, ClrRecordMap, ClrNumericRecordMap, ClrOrderedRecordMap, ClrList, ClrWeakMap,
         ClrRecordSelf, ClrRecordSelfList, ClrRecordSelfOrderedMap, ClrDelegate, ClrNumberDelegate, ClrNumberDelegateList, Error, MethodParameter, ImportedClass, ImportedEnum,
-        UInt8, Int8, Int16, UInt16, Char, Single,
+        UInt8, Int8, Int16, UInt16, Char, Single, UInt32,
         ClrNumberUnaryDelegate, ClrNumberPromise, ClrNumberResolver, ClrNumberExecutor, ClrNumberPromiseList, ClrStringArrayList,
         ClrNumberArrayPromise, ClrNumberArrayDelegate, Uint32Array, Uint16Array, Int32Array, NumericArray, BitArray, StringArray, NumberStringArray, NumericMap, NumericSet, RegExp, RegExpArray, RegExpMatch, StringOrRegExp, StringOrByteView, PrimitiveValue, Void }
     sealed record NestedArray(Storage Type);
@@ -49,7 +53,7 @@ internal static partial class MlirAssemblyEmitter
         public Storage Item() => Nested?.Type ?? new(Element, Layout: Layout, Signature: Signature, List: List, Parameter: Parameter);
         public int IlType => Kind switch
         {
-            Kind.Double => -3, Kind.Single => -25, Kind.Boolean => -2, Kind.Int32 => -6,
+            Kind.Double => -3, Kind.Single => -25, Kind.UInt32 => -18, Kind.Boolean => -2, Kind.Int32 => -6,
             Kind.UInt8 => -20, Kind.UInt16 => -21, Kind.Int8 => -22, Kind.Int16 => -23, Kind.Char => -24,
             Kind.MethodParameter => AssemblyPlan.MethodParameter(Parameter),
             Kind.Int64 or Kind.Index => -16,
@@ -159,6 +163,7 @@ internal static partial class MlirAssemblyEmitter
         "integer" when t.Signedness == "signed" && t.Width == 16 => new(Kind.Int16),
         "integer" when t.Width == 16 => new(Kind.Char),
         "integer" when t.Signedness == "signless" && t.Width == 1 => new(Kind.Boolean),
+        "integer" when t.Signedness == "unsigned" && t.Width == 32 => new(Kind.UInt32),
         "integer" when t.Signedness == "signless" && t.Width == 32 => new(Kind.Int32),
         "integer" when t.Signedness == "signless" && t.Width == 64 => new(Kind.Int64),
         "memref" => ArrayType(t),
@@ -188,7 +193,7 @@ internal static partial class MlirAssemblyEmitter
         var element = Type(type.Element);
         if (element is { Kind: Kind.Array, Length: -1 })
             return new(Kind.Array, type.Shape[0], Kind.Array, Nested: new(element));
-        if (element.Kind is Kind.Int32 or Kind.UInt8 or Kind.Int8 or Kind.UInt16 or Kind.Char or Kind.Single or Kind.Int16)
+        if (element.Kind is Kind.Int32 or Kind.UInt8 or Kind.Int8 or Kind.UInt16 or Kind.Char or Kind.UInt32 or Kind.Single or Kind.Int16)
             return new(Kind.Array, type.Shape[0], element.Kind);
         if (element.Kind is Kind.ImportedClass or Kind.ImportedEnum or Kind.MethodParameter)
             return new(Kind.Array, type.Shape[0], element.Kind, Parameter: element.Parameter);
@@ -449,7 +454,7 @@ internal static partial class MlirAssemblyEmitter
             Kind.StringOrByteView => stringOrByteView != 0 ? stringOrByteView : stringOrByteView = plan.Ref("Tsnet.Runtime", "", "StringOrByteView", valueType: true),
             Kind.PrimitiveValue => primitiveValue != 0 ? primitiveValue : primitiveValue = plan.Ref("Tsnet.Runtime", "", "PrimitiveValue", valueType: true),
             Kind.Array when storage.Rank > 1 => plan.RectangularArray(IlType(storage.Item()), storage.Rank),
-            Kind.Array when storage.Element is Kind.UInt8 or Kind.Int8 or Kind.UInt16 or Kind.Char or Kind.Single or Kind.Int16 or Kind.Int32 => plan.ArrayType(IlType(storage.Item())),
+            Kind.Array when storage.Element is Kind.UInt8 or Kind.Int8 or Kind.UInt16 or Kind.Char or Kind.UInt32 or Kind.Single or Kind.Int16 or Kind.Int32 => plan.ArrayType(IlType(storage.Item())),
             Kind.Array when storage.Element == Kind.Array => plan.ArrayType(IlType(storage.Item())),
             Kind.Array when storage.Element is Kind.ImportedClass or Kind.ImportedEnum or Kind.MethodParameter => plan.ArrayType(IlType(storage.Item())),
             Kind.Array when storage.Element == Kind.PrimitiveValue => plan.ArrayType(IlType(new(Kind.PrimitiveValue))),
@@ -660,7 +665,7 @@ internal static partial class MlirAssemblyEmitter
                     if (!MatchesClrCall(f, call)) throw Unsupported("Invalid CLR signature for " + f.Name);
                     continue;
                 }
-                if (binding == MlirExternalBinding.Int32Division || binding == MlirExternalBinding.Int32Remainder)
+                if (binding.DivisionOpcode != 0)
                 {
                     if (f.Inputs is not [{ Kind: Kind.Int32 }, { Kind: Kind.Int32 }] || f.Output.Kind != Kind.Int32)
                         throw Unsupported("Expected (i32, i32) -> i32 for CLR integer division");
@@ -1811,6 +1816,7 @@ internal static partial class MlirAssemblyEmitter
                                 Kind.UInt8 => plan.Ref("System.Runtime", "System", "Byte"),
                                 Kind.Int8 => plan.Ref("System.Runtime", "System", "SByte"),
                                 Kind.Int16 => plan.Ref("System.Runtime", "System", "Int16"),
+                                Kind.UInt32 => plan.Ref("System.Runtime", "System", "UInt32"),
                                 Kind.Single => plan.Ref("System.Runtime", "System", "Single"),
                                 Kind.Char => plan.Ref("System.Runtime", "System", "Char"),
                                 Kind.UInt16 => plan.Ref("System.Runtime", "System", "UInt16"),
@@ -1899,6 +1905,7 @@ internal static partial class MlirAssemblyEmitter
                                 Kind.Int16 => store ? 0x9d : 0x92,
                                 Kind.UInt16 or Kind.Char => store ? 0x9d : 0x93,
                                 Kind.Single => store ? 0xa0 : 0x98,
+                                Kind.UInt32 => store ? 0x9e : 0x95,
                                 Kind.Int32 => store ? 0x9e : 0x94,
                                 Kind.ImportedClass or Kind.Array => store ? 0xa2 : 0x9a,
                                 Kind.String or Kind.Value or Kind.Null or Kind.ClrRecord or Kind.ClrRecordList or Kind.ClrRecordMap or Kind.ClrNumericRecordMap or Kind.ClrOrderedRecordMap or Kind.ClrList or Kind.ClrWeakMap or Kind.ClrNumberDelegateList or Kind.ClrDelegate or
@@ -1915,10 +1922,10 @@ internal static partial class MlirAssemblyEmitter
                             Arity(callee.Inputs.Length, callee.Output.Kind == Kind.Void ? 0 : 1);
                             for (int i = 0; i < op.Operands.Length; i++) Expect(op.Operands[i], callee.Inputs[i]);
                             if (op.Results.Length != 0) Expect(op.Results[0].Id, callee.Output);
-                            if (Binds(callee, MlirExternalBinding.Int32Division) || Binds(callee, MlirExternalBinding.Int32Remainder))
+                            if (callee.Source.Blocks.IsEmpty && bindings != null && bindings.TryGetValue(callee.Name, out MlirExternalBinding? intrinsic) && intrinsic.DivisionOpcode != 0)
                             {
                                 Load(op.Operands[0]); Load(op.Operands[1]);
-                                Ins(Binds(callee, MlirExternalBinding.Int32Division) ? 0x5b : 0x5d);
+                                Ins(intrinsic.DivisionOpcode);
                                 break;
                             }
                             if (Binds(callee, NullBinding))
@@ -2808,6 +2815,7 @@ internal static partial class MlirAssemblyEmitter
             writer.Write((byte)System.Type.GetTypeCode(value.GetType()));
             switch (value)
             {
+                case uint i: writer.Write(i); break;
                 case int i: writer.Write(i); break;
                 case short i: writer.Write(i); break;
                 case ushort i: writer.Write(i); break;

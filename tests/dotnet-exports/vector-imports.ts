@@ -1,6 +1,6 @@
-import type { int, Vector, RectangularArray, byte, sbyte, short, ushort, char, float } from "dotnet";
+import type { int, Vector, RectangularArray, byte, sbyte, short, ushort, char, float, uint } from "dotnet";
 import { identity, first, replaceSecond } from "dotnet:MyLib.Generic";
-import { Batch, Vectors, Meter, Library, Item, Access, DerivedMeter } from "dotnet:Example";
+import { HighBit, Batch, Vectors, Meter, Library, Item, Access, DerivedMeter } from "dotnet:Example";
 import { Vectors as Exported } from "dotnet:Config";
 
 const singles: Vector<float> = Vectors.Singles();
@@ -12,6 +12,12 @@ console.log(Vectors.Precision(singleValue), Vectors.Precision(1.5), Vectors.Sum(
 singles[0] = -0;
 console.log(1 / singles[0]);
 console.log(Vectors.Fraction = 16777217, Vectors.Fraction += 1, Vectors.Fraction);
+const unsigned: Vector<uint> = Vectors.Unsigned();
+const top: uint = Vectors.Maximum;
+console.log(Exported.unsignedRemainder(unsigned), unsigned[0], first(unsigned), Exported.divideUnsigned(top, 2));
+console.log(top > 0, top + 1, -top, top + (-1), top * 2, top / 2);
+console.log(Vectors.Signedness(top), Vectors.Signedness(1 as byte), Vectors.HighBits()[0], HighBit.Set);
+console.log(unsigned[0]++, unsigned[0], --unsigned[0]);
 const units: Vector<char> = Vectors.Units();
 const previous: char = Exported.codeUnit(units);
 console.log(previous, units[0], Vectors.Code(), Vectors.Kind(previous), Vectors.Kind(1 as ushort), first(units));

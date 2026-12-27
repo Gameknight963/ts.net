@@ -510,6 +510,7 @@ const (
 	dotnetUShort  = 9
 	dotnetChar    = 10
 	dotnetFloat   = 11
+	dotnetUInt    = 12
 	dotnetGeneric = 32
 	dotnetClass   = 1 << 16
 	dotnetArray   = 1 << 24
@@ -556,7 +557,7 @@ func (b *irBuilder) vectorType(t *checker.Type, depth int) int {
 		if element == 0 {
 			element = b.clrArgument(args[0])
 		}
-		if element >= dotnetInt && element <= dotnetString || element >= dotnetByte && element <= dotnetFloat || element >= dotnetGeneric && element != dotnetClass {
+		if element >= dotnetInt && element <= dotnetString || element >= dotnetByte && element <= dotnetUInt || element >= dotnetGeneric && element != dotnetClass {
 			if decl.Name().Text() == "RectangularArray" {
 				if args[1].IsNumberLiteral() {
 					rank := args[1].AsLiteralType().Value().(jsnum.Number)
@@ -605,6 +606,8 @@ func numericAlias(symbol *ast.Symbol) int {
 		return dotnetSByte
 	case "short":
 		return dotnetShort
+	case "uint":
+		return dotnetUInt
 	case "float":
 		return dotnetFloat
 	case "char":

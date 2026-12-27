@@ -3,6 +3,8 @@ using System.Linq;
 
 namespace Example;
 
+public enum HighBit : uint { Set = 0x80000000 }
+
 public interface IReader
 {
     int Count(string label);
@@ -32,6 +34,11 @@ public static class Vectors
     public static byte[] Bytes() => [255];
     public static sbyte[] Signed() => [-128];
     public static short[] Shorts() => [32767];
+    public const uint Maximum = uint.MaxValue;
+    public static uint[] Unsigned() => [0u];
+    public static string Signedness(int value) => "signed";
+    public static string Signedness(uint value) => "unsigned";
+    public static HighBit[] HighBits() => [HighBit.Set];
     public static float Fraction { get; set; }
     public static float[] Singles() => [0f];
     public static string Precision(double value) => "double";
@@ -119,6 +126,9 @@ public static class Vectors
             rebindClass(left, right) != right || left.Value != 3 || copyClass(left, right) != right ||
             left.Value != 5 || right.Value != 100)
             throw new Exception("Argument reassignment changed the wrong receiver");
+        Func<HighBit, HighBit> highBit = api.GetMethod("highBit").CreateDelegate<Func<HighBit, HighBit>>();
+        if (highBit((HighBit)uint.MaxValue) != (HighBit)uint.MaxValue || highBit(0) != HighBit.Set)
+            throw new Exception("UInt32 enum was compared as a signed value");
         Func<Access[], Access, Access> swap = api.GetMethod("swapAccess").CreateDelegate<Func<Access[], Access, Access>>();
         Access[] permissions = Permissions();
         if (swap(permissions, Access.All) != Access.Read || permissions[0] != Access.All)
@@ -172,6 +182,12 @@ public static class Vectors
         byte[] bytes = Bytes();
         sbyte[] signed = Signed();
         short[] shorts = Shorts();
+        uint[] unsigned = Unsigned();
+        if (Config.Vectors.divideUnsigned(uint.MaxValue, 2) != int.MaxValue ||
+            Config.Vectors.unsignedRemainder(unsigned) != uint.MaxValue % 7 || unsigned[0] != uint.MaxValue)
+            throw new Exception("Lost unsigned arithmetic or default");
+        try { Config.Vectors.divideUnsigned(1, 0); throw new Exception("Expected unsigned division by zero"); }
+        catch (DivideByZeroException) { }
         float[] singles = Singles();
         float delta = Config.Vectors.roundSingle(singles, 16777216);
         if (delta != 0 || singles[0] != 16777216 || Config.Vectors.roundSingle(singles) != 2 ||

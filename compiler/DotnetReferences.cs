@@ -138,7 +138,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                 string target = parameters[i][p];
                 if (target == "f64") priority[i]++;
                 IEnumerable<string> excluded = NumericTypes.Where(input => !Converts(input, target) ||
-                    choices.Any(other => other != target && Converts(input, other) && Converts(other, target)));
+                    choices.Any(other => other != target && Converts(input, other) && BetterTarget(other, target)));
                 declarations[i][p] = $"import(\"dotnet\").Overload<{Alias(target)}, {string.Join(" | ", excluded.Select(Alias))}>";
             }
         }
@@ -157,12 +157,15 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
     MethodSignature Signature => SignatureOf(VisibleParameters);
     MethodSignature ExactSignature => new(Method.Method, Method.GenericParameters.Length,
         string.Join(",", VisibleParameters.Select(p => p.Type)));
-    static readonly string[] NumericTypes = ["byte", "sbyte", "short", "ushort", "char", "i32", "float", "f64"];
+    static readonly string[] NumericTypes = ["byte", "sbyte", "short", "ushort", "char", "i32", "uint", "float", "f64"];
     static bool Numeric(string type) => NumericTypes.Contains(type);
     static bool Converts(string from, string to) => from == to ||
         to == "f64" && Numeric(from) || to == "float" && from != "f64" && Numeric(from) ||
         to == "i32" && from is "byte" or "sbyte" or "short" or "ushort" or "char" ||
+        to == "uint" && from is "byte" or "ushort" or "char" ||
         to == "short" && from is "byte" or "sbyte" || to == "ushort" && from is "byte" or "char";
+
+    static bool BetterTarget(string left, string right) => Converts(left, right) || left == "i32" && right == "uint";
 
     internal static void ResolveOverloads(Compiler compiler, Dictionary<int, string> argumentTypes)
     {
@@ -306,7 +309,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
         // Prefer the most specific applicable signature. A win on one
         // parameter cannot cancel a loss on another.
         return viable.FirstOrDefault(c => viable.All(other =>
-            positions.All(p => Converts(Parameter(c, p), Parameter(other, p)))), -1);
+            positions.All(p => BetterTarget(Parameter(c, p), Parameter(other, p)))), -1);
     }
     MethodSignature SignatureOf(IEnumerable<MlirExportParameter> parameters) => new(Method.Method, Method.GenericParameters.Length,
         string.Join(",", parameters.Select((p, index) =>
@@ -670,7 +673,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
         {
             "!tsnet.null" => "null",
             "i32" => "import(\"dotnet\").int",
-            "byte" or "sbyte" or "short" or "ushort" or "char" or "float" => $"import(\"dotnet\").{type}",
+            "byte" or "sbyte" or "short" or "ushort" or "char" or "float" or "uint" => $"import(\"dotnet\").{type}",
             "f64" => "number", "i1" => "boolean", "!tsnet.string" => "string", "void" => "void",
             _ when MlirClrType.RectangularRank(type) is > 1 and int rank =>
                 $"import(\"dotnet\").RectangularArray<{TypeName(type[(7 + 2 * rank)..^1], types)}, {rank}>",
@@ -1036,6 +1039,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
             if (type == null) return null;
             return (MlirClrType.StackType(type), constant.TypeCode) switch
             {
+                ("i32", ConstantTypeCode.UInt32) => data.ReadUInt32(),
                 ("i32", ConstantTypeCode.Int32) => data.ReadInt32(),
                 ("i32", ConstantTypeCode.Byte) => (int)data.ReadByte(),
                 ("i32", ConstantTypeCode.SByte) => (int)data.ReadSByte(),
@@ -1123,7 +1127,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
 
     static string IntegerType(SignatureTypeCode code) => code switch
     {
-        SignatureTypeCode.Int32 => "i32",
+        SignatureTypeCode.Int32 => "i32", SignatureTypeCode.UInt32 => "uint",
         SignatureTypeCode.Byte => "byte", SignatureTypeCode.SByte => "sbyte",
         SignatureTypeCode.Int16 => "short", SignatureTypeCode.UInt16 => "ushort", SignatureTypeCode.Char => "char",
         _ => null

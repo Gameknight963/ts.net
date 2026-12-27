@@ -93,7 +93,7 @@ try {
         dotnet $compiler @options -r "$output/Consumer.dll" -r "$output/Lib.dll" --emit-mlir "$output/Vectors.mlir" "$source/vector-imports.ts" "$output/Vectors.dll"
         if ($LASTEXITCODE) { throw "Vector compilation failed in $mode" }
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/Vectors.dll") -join "`n"
-        if ($LASTEXITCODE -or $actual -cne "$expected`n16777216 0 16777216 16777216 0.5`n16777216 16777216 16777216 16777216`nfloat double 1.25 33554432`n-Infinity`n16777216 16777216 16777216`n65535 55296 57343 char ushort 55296`n55297 55297 65535`n255 -128 0 0 127 -32768 65535`n0 256 8 32 64`n24`nint double true`n1 5 3 3.75 true one!`n5 6 2`n2 20 21 21`n20 10 30`n9 6`n12992`nx/y 1 3`n11 32 10 9`n42 6 true`n6 42 0 3 3`n6 42 1`n12 2 ok 6 18 18 7") {
+        if ($LASTEXITCODE -or $actual -cne "$expected`n16777216 0 16777216 16777216 0.5`n16777216 16777216 16777216 16777216`nfloat double 1.25 33554432`n-Infinity`n16777216 16777216 16777216`n3 4294967295 4294967295 2147483647`ntrue 0 -4294967295 4294967294 4294967294 2147483647`nunsigned signed 2147483648 2147483648`n4294967295 0 4294967295`n65535 55296 57343 char ushort 55296`n55297 55297 65535`n255 -128 0 0 127 -32768 65535`n0 256 8 32 64`n24`nint double true`n1 5 3 3.75 true one!`n5 6 2`n2 20 21 21`n20 10 30`n9 6`n12992`nx/y 1 3`n11 32 10 9`n42 6 true`n6 42 0 3 3`n6 42 1`n12 2 ok 6 18 18 7") {
             throw "Incorrect .NET vectors in ${mode}: $actual"
         }
         dotnet $compiler @options -r "$output/Consumer.dll" --emit-mlir "$output/RefVectors.mlir" "$source/reference-vectors.ts" "$output/RefVectors.dll"
@@ -211,6 +211,8 @@ try {
         'import { Vectors, Library } from "dotnet:Example"; import type { Vector, int } from "dotnet"; Library.Choose<Vector<int>>(true, Vectors.Numbers(), Vectors.Fractions());' = 'TS2345'
         'import { Meter } from "dotnet:Example"; let item: Meter; console.log(item.Value);' = 'TS2454'
         'import { Vectors } from "dotnet:Example"; import type { Vector } from "dotnet"; const wrong: Vector<number> = Vectors.Singles();' = 'TS2322'
+        'import { Vectors } from "dotnet:Example"; import type { Vector, int } from "dotnet"; const wrong: Vector<int> = Vectors.Unsigned();' = 'TS2322'
+        "import type { uint } from 'dotnet';`n/** @dotnet */ export function bad(value: uint = -1): uint { return value; }" = 'outside the CLR parameter range'
         'import { Vectors } from "dotnet:Example"; import type { Vector, ushort } from "dotnet"; const wrong: Vector<ushort> = Vectors.Units();' = 'TS2322'
         'import { Vectors } from "dotnet:Example"; import type { Vector } from "dotnet"; const wrong: Vector<number> = Vectors.Permissions();' = 'TS2322'
         'import { Vectors, Access } from "dotnet:Example"; import type { Vector } from "dotnet"; const wrong: Vector<Access> = Vectors.Fractions();' = 'TS2322'

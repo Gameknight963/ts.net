@@ -17,7 +17,7 @@ public sealed record MlirClrType(string Assembly, string Namespace, string Name,
     public static string ParameterSlot(int index) => $"memref<1x{MethodStorage}{index}\">>";
     public static string ArrayElementSignature(string element) => element switch
     {
-        "ui8" => "byte", "si8" => "sbyte", "si16" => "short", "ui16" => "ushort", "i16" => "char", "f32" => "float",
+        "ui8" => "byte", "si8" => "sbyte", "si16" => "short", "ui16" => "ushort", "i16" => "char", "f32" => "float", "ui32" => "uint",
         _ when element.StartsWith(MethodStorage, StringComparison.Ordinal) => "!clr.m" + element[MethodStorage.Length..^2],
         _ when element.StartsWith(EnumStorage, StringComparison.Ordinal) => "!clr.e" + element[EnumStorage.Length..^2],
         _ => element
@@ -26,7 +26,7 @@ public sealed record MlirClrType(string Assembly, string Namespace, string Name,
     {
         string storage = element switch
         {
-            "byte" => "ui8", "sbyte" => "si8", "short" => "si16", "ushort" => "ui16", "char" => "i16", "float" => "f32",
+            "byte" => "ui8", "sbyte" => "si8", "short" => "si16", "ushort" => "ui16", "char" => "i16", "float" => "f32", "uint" => "ui32",
             _ when element.StartsWith("!clr.m", StringComparison.Ordinal) => MethodStorage + element[6..] + "\">",
             _ when EnumIndex(element, out int index) => EnumStorage + index + "\">",
             _ => element
@@ -70,7 +70,7 @@ public sealed record MlirClrType(string Assembly, string Namespace, string Name,
     }
     public static string StackType(string signature) =>
         signature == "float" ? "f64" :
-        signature is "byte" or "sbyte" or "short" or "ushort" or "char" || EnumIndex(signature, out _) ? "i32" : signature;
+        signature is "byte" or "sbyte" or "short" or "ushort" or "char" or "uint" || EnumIndex(signature, out _) ? "i32" : signature;
     public static int ImportIndex(string? type) =>
         type != null && type.StartsWith(Prefix, StringComparison.Ordinal) && type.EndsWith("\">", StringComparison.Ordinal) &&
         int.TryParse(type.AsSpan(Prefix.Length, type.Length - Prefix.Length - 2), out int index) && index > 0 ? index : 0;
@@ -141,8 +141,8 @@ internal static partial class MlirAssemblyEmitter
     static bool ValidStorageConversion(Storage from, Storage to, IReadOnlyList<MlirClrType>? types, int[][]? bounds) =>
         from.Kind == Kind.MethodParameter && to.Kind == Kind.ImportedClass &&
             MlirClrType.CanUpcastParameter(types, bounds, from.Parameter, to.Parameter) ||
-        from.Kind == Kind.Int32 && to.Kind is Kind.UInt8 or Kind.Int8 or Kind.Int16 or Kind.UInt16 or Kind.Char or Kind.ImportedEnum ||
-        to.Kind == Kind.Int32 && from.Kind is Kind.UInt8 or Kind.Int8 or Kind.Int16 or Kind.UInt16 or Kind.Char or Kind.ImportedEnum ||
+        from.Kind == Kind.Int32 && to.Kind is Kind.UInt8 or Kind.Int8 or Kind.Int16 or Kind.UInt16 or Kind.Char or Kind.UInt32 or Kind.ImportedEnum ||
+        to.Kind == Kind.Int32 && from.Kind is Kind.UInt8 or Kind.Int8 or Kind.Int16 or Kind.UInt16 or Kind.Char or Kind.UInt32 or Kind.ImportedEnum ||
         from.Kind == Kind.MethodParameter && from == to ||
         ValidReferenceConversion(from, to, types);
 
@@ -189,7 +189,7 @@ internal static partial class MlirAssemblyEmitter
     {
         if (rank is >= 2 and <= 32 && element is { Kind: Kind.Array, Length: -1 })
             return new(Kind.Array, Element: Kind.Array, Nested: new(element), Rank: rank);
-        if (rank is < 2 or > 32 || element.Kind is not (Kind.UInt8 or Kind.Int8 or Kind.UInt16 or Kind.Char or Kind.Int16 or Kind.Int32 or Kind.Boolean or Kind.Double or Kind.Single or Kind.String or Kind.ImportedClass or Kind.ImportedEnum or Kind.MethodParameter))
+        if (rank is < 2 or > 32 || element.Kind is not (Kind.UInt8 or Kind.Int8 or Kind.UInt16 or Kind.Char or Kind.UInt32 or Kind.Int16 or Kind.Int32 or Kind.Boolean or Kind.Double or Kind.Single or Kind.String or Kind.ImportedClass or Kind.ImportedEnum or Kind.MethodParameter))
             throw Unsupported("Unsupported CLR rectangular array");
         return new(Kind.Array, Element: element.Kind, Parameter: element.Parameter, Rank: rank);
     }
@@ -197,9 +197,9 @@ internal static partial class MlirAssemblyEmitter
     static Storage ClrStorage(string type) => type switch
     {
         "i32" => new(Kind.Int32), "f64" => new(Kind.Double), "float" => new(Kind.Single), "i1" => new(Kind.Boolean),
-        "byte" => new(Kind.UInt8), "ushort" => new(Kind.UInt16), "char" => new(Kind.Char), "sbyte" => new(Kind.Int8), "short" => new(Kind.Int16),
-        "i16" or "ui8" or "si8" or "ui16" or "si16" => ClrStorage(MlirClrType.ArrayElementSignature(type)),
-        "memref<?xi16>" or "memref<?xui8>" or "memref<?xsi8>" or "memref<?xui16>" or "memref<?xsi16>" =>
+        "byte" => new(Kind.UInt8), "ushort" => new(Kind.UInt16), "char" => new(Kind.Char), "uint" => new(Kind.UInt32), "sbyte" => new(Kind.Int8), "short" => new(Kind.Int16),
+        "ui32" or "i16" or "ui8" or "si8" or "ui16" or "si16" => ClrStorage(MlirClrType.ArrayElementSignature(type)),
+        "memref<?xui32>" or "memref<?xi16>" or "memref<?xui8>" or "memref<?xsi8>" or "memref<?xui16>" or "memref<?xsi16>" =>
             new(Kind.Array, Element: ClrStorage(type[9..^1]).Kind),
         _ when type.StartsWith("memref<1x", StringComparison.Ordinal) &&
             MlirClrType.ArrayElementSignature(type[9..^1]) is string slot && slot.StartsWith("!clr.m", StringComparison.Ordinal) =>

@@ -1,6 +1,6 @@
 import type { Vector, RectangularArray } from "dotnet";
 import type { IValue, IMeasurement, Shape, ITable } from "dotnet:Contracts";
-import { Table, Library, Access, Small, Signed, DerivedMeter, Meter, Vectors, VectorReader } from "dotnet:Example";
+import { Table, Library, Access, HighBit, Small, Signed, DerivedMeter, Meter, Vectors, VectorReader } from "dotnet:Example";
 
 /** @dotnet Config.Meters */
 export function bump<T extends ITable>(input: T): T {
@@ -61,6 +61,12 @@ export function advance<T extends IMeasurement>(input: T, other: T): T {
 /** @dotnet Config.Meters */
 export function snapshot<T extends IMeasurement>(input: T): T {
     return Library.Keep<T>(input, input.Read());
+}
+
+/** @dotnet Config.Meters */
+export function highBit(value: HighBit): HighBit {
+    if (value > 0) return value;
+    return HighBit.Set;
 }
 
 /** @dotnet Config.Meters */

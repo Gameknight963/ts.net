@@ -161,6 +161,7 @@ internal sealed partial class MlirFrontend
                 {
                     "f64" => (object)n,
                     "float" => (float)n,
+                    "uint" when n is >= uint.MinValue and <= uint.MaxValue => (uint)n,
                     "i32" when n is >= int.MinValue and <= int.MaxValue => (int)n,
                     "short" when n is >= short.MinValue and <= short.MaxValue => (short)n,
                     "char" when n is >= char.MinValue and <= char.MaxValue => (char)n,
@@ -199,7 +200,7 @@ internal sealed partial class MlirFrontend
                 string stack = MlirClrType.StackType(signature);
                 value = Instruction($"builtin.unrealized_conversion_cast {value.Name} : {value.Type} to {stack}", stack);
             }
-            return value.Type == "i32" ? ExplicitInteger(value) : value;
+            return value.Type == "i32" ? ExplicitInteger(value, signature) : value;
         }
 
         Value WriteVector(Reference reference, Value value, Node node)
@@ -211,7 +212,7 @@ internal sealed partial class MlirFrontend
             string element = array.Type[9..^1];
             Value item = ClrArgument(value, MlirClrType.ArrayElementSignature(element), node);
             StoreVectorElement(array, offset, item);
-            return item.Type == "i32" ? ExplicitInteger(item) : item;
+            return item.Type == "i32" ? ExplicitInteger(item, MlirClrType.ArrayElementSignature(element)) : item;
         }
 
         void StoreVectorElement(Value array, Value offset, Value item)
@@ -225,6 +226,7 @@ internal sealed partial class MlirFrontend
         Value ClrConstant(object literal) => literal switch
         {
             byte or sbyte or short or ushort or char => ExplicitInteger(Integer(System.Convert.ToInt32(literal))),
+            uint number => ExplicitInteger(Integer(unchecked((int)number)), "uint"),
             int number => ExplicitInteger(Integer(number)),
             float number => Constant(number),
             double number => Constant(number),
@@ -233,10 +235,12 @@ internal sealed partial class MlirFrontend
             _ => throw new CompilationException("Unsupported CLR constant")
         };
 
+        string IntegerType(string signature) => signature != null && MlirClrType.EnumIndex(signature, out int index)
+            ? C.DotnetClasses[index - 1].EnumUnderlying : signature;
+
         Value NarrowInteger(Value integer, string signature)
         {
-            if (signature != null && MlirClrType.EnumIndex(signature, out int index))
-                signature = C.DotnetClasses[index - 1].EnumUnderlying;
+            signature = IntegerType(signature);
             if (signature is "byte" or "ushort" or "char")
             {
                 Value mask = Integer(signature == "byte" ? byte.MaxValue : ushort.MaxValue);
@@ -292,7 +296,7 @@ internal sealed partial class MlirFrontend
                 child = N(child).next;
             }
             Value previous = Call(getter, read.Result, inputs.ToArray());
-            if (read.Result == "i32") previous = ExplicitInteger(previous);
+            if (read.Result == "i32") previous = ExplicitInteger(previous, read.Resolve(read.Definition.Result));
             string op = owner.Op(node);
             if (op is "&&=" or "||=" or "??=")
                 return LogicalAssignment(op, previous, () => StoreMember(Expression(node.right)), node);
@@ -304,7 +308,7 @@ internal sealed partial class MlirFrontend
                 string target = write.Resolve(write.Definition.Parameters[^1].Type);
                 Value input = ClrArgument(value, target, node);
                 Effect(setter, [.. inputs, input]);
-                return input.Type == "i32" ? ExplicitInteger(input) : target == "float" ? input : value;
+                return input.Type == "i32" ? ExplicitInteger(input, target) : target == "float" ? input : value;
             }
         }
 
@@ -462,7 +466,7 @@ internal sealed partial class MlirFrontend
             if (result == "void")
             {
                 Effect(symbol, inputs);
-                if (owner.Op(node) == "=") return inputs[^1].Type == "i32" ? ExplicitInteger(inputs[^1]) : assigned;
+                if (owner.Op(node) == "=") return inputs[^1].Type == "i32" ? ExplicitInteger(inputs[^1], call.Resolve(call.Definition.Parameters[^1].Type)) : assigned;
                 return new("", "void");
             }
             Value returned = Call(symbol, result, inputs);
@@ -477,16 +481,18 @@ internal sealed partial class MlirFrontend
                     Effect($"__init_{child}", receiver, value);
                 }
             }
-            return result == "i32" ? ExplicitInteger(returned) : returned;
+            return result == "i32" ? ExplicitInteger(returned, call.Resolve(call.Definition.Result)) : returned;
         }
 
-        Value ExplicitInteger(Value value) => FromInt32(ToInt32(value), false) with { ExplicitInt = true };
+        Value ExplicitInteger(Value value, string signature = null) =>
+            FromInt32(ToInt32(value), IntegerType(signature) == "uint") with { ExplicitInt = true };
 
         // A literal fitting Int32 may participate in integer arithmetic. An ordinary
         // number variable stays a double even if its value happens to be integral.
         bool TryIntegerArithmetic(string op, Value left, Value right, out Value result)
         {
             result = default;
+            bool unsigned = left.ExplicitInt && left.Int32Unsigned || right.ExplicitInt && right.Int32Unsigned;
             if (op is not ("+" or "-" or "*" or "/" or "%") || !IsOperand(left) || !IsOperand(right)) return false;
             Value a = ToInt32(left);
             Value b = ToInt32(right);
@@ -497,14 +503,15 @@ internal sealed partial class MlirFrontend
                 "*" => Instruction($"arith.muli {a.Name}, {b.Name} : i32", "i32"),
                 // MLIR divsi/remsi allow undefined behavior on exceptional inputs.
                 // Keep CLR division observable even when its result is discarded.
-                "/" => Call("__tsnet_clr_div", "i32", a, b),
-                _ => Call("__tsnet_clr_rem", "i32", a, b)
+                "/" => Call(unsigned ? "__tsnet_clr_div_un" : "__tsnet_clr_div", "i32", a, b),
+                _ => Call(unsigned ? "__tsnet_clr_rem_un" : "__tsnet_clr_rem", "i32", a, b)
             };
-            result = ExplicitInteger(integer);
+            result = ExplicitInteger(integer, unsigned ? "uint" : "i32");
             return true;
 
-            static bool IsOperand(Value value) => value.ExplicitInt ||
-                value.NumberConstant is double literal && literal >= int.MinValue && literal <= int.MaxValue && literal == Math.Truncate(literal);
+            bool IsOperand(Value value) => value.ExplicitInt ? value.Int32Unsigned == unsigned :
+                value.NumberConstant is double literal && double.IsInteger(literal) &&
+                (unsigned ? literal is >= 0 and <= uint.MaxValue : literal is >= int.MinValue and <= int.MaxValue);
         }
     }
 }
