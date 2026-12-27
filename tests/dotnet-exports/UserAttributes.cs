@@ -5,7 +5,35 @@ using System.Reflection;
 namespace Example;
 
 [AttributeUsage(AttributeTargets.Method | AttributeTargets.Constructor, AllowMultiple = true)]
-public abstract class MethodTagAttribute : Attribute { }
+public abstract class MethodTagAttribute : Attribute
+{
+    public string Category { get; set; }
+}
+
+public enum Level : byte { Low, High = 255 }
+
+public sealed class DetailsAttribute(double weight, byte[] codes) : MethodTagAttribute
+{
+    public double Weight { get; } = weight;
+    public byte[] Codes { get; } = codes;
+    public Level Level;
+    public Level[] Levels { get; set; }
+    public Type Owner { get; set; }
+    public object Extra { get; set; }
+    public char Prefix;
+    public ulong Mask;
+    public string[] Labels { get; set; }
+    public string ReadOnly => "no";
+    public static int Shared;
+}
+
+public sealed class ChoiceAttribute : Attribute
+{
+    public ChoiceAttribute(int value) { Selected = "int"; }
+    public ChoiceAttribute(double value) { Selected = "double"; }
+    public ChoiceAttribute(object value) { Selected = "object"; }
+    public string Selected { get; }
+}
 
 public sealed class LabelAttribute(string name, int priority, bool visible) : MethodTagAttribute
 {
@@ -41,6 +69,18 @@ public static class AttributeTests
         if (labels.Length != 2 || !labels.Any(label => label is { Name: "a, \"quoted\" label", Priority: -42, Visible: false }) ||
             !labels.Any(label => label is { Name: "second", Priority: 2, Visible: true }))
             throw new Exception("Incorrect repeated method attributes");
+        MethodInfo run = service.GetMethod("Run");
+        DetailsAttribute details = run.GetCustomAttribute<DetailsAttribute>();
+        if (details is not { Weight: 0.5, Codes: [0, 255], Category: "named", Level: Level.High, Levels: [Level.Low, Level.High],
+            Extra: 17, Prefix: '#', Mask: ulong.MaxValue, Labels: ["a", null, "b"] } || details.Owner != service ||
+            run.GetCustomAttribute<ChoiceAttribute>().Selected != "int")
+            throw new Exception("Incorrect attribute literal types or named values");
+        CustomAttributeData metadata = run.CustomAttributes.Single(a => a.AttributeType == typeof(DetailsAttribute));
+        if (metadata.NamedArguments.Count != 8 || !metadata.NamedArguments.Single(a => a.MemberName == "Level").IsField ||
+            metadata.NamedArguments.Single(a => a.MemberName == "Category").IsField)
+            throw new Exception("Incorrect named argument metadata");
+        if (service.GetMethod("Read").GetCustomAttribute<DetailsAttribute>() is not { Codes: null, Labels: [], Extra: "boxed" } read || read.Owner != typeof(int))
+            throw new Exception("Null and empty attribute arrays were not preserved");
         ParameterInfo optional = api.GetMethod("optional").GetParameters()[0];
         ParameterInfo factor = service.GetMethod("Copy").GetParameters()[1];
         ParameterInfo destination = api.GetMethod("copy").GetParameters()[1];
@@ -51,7 +91,7 @@ public static class AttributeTests
             throw new Exception("Incorrect CLR parameter metadata");
         MethodInfo reflect = api.GetMethod("reflect");
         if (reflect.GetCustomAttribute<LabelAttribute>() is not { Name: "read", Priority: 10, Visible: true } ||
-            reflect.CreateDelegate<Func<string>>()() != "local:direct")
+            reflect.CreateDelegate<Func<string>>()() != "local:direct:named")
             throw new Exception("Could not read CLR attributes from TypeScript");
     }
 }

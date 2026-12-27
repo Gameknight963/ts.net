@@ -1,7 +1,7 @@
 import { typeOf, type int, type Ref } from "dotnet";
 import { Attribute } from "dotnet:System";
 import { GetCustomAttribute } from "dotnet:System.Reflection.CustomAttributeExtensions";
-import type { LabelAttribute } from "dotnet:Example";
+import type { DetailsAttribute, LabelAttribute } from "dotnet:Example";
 
 /** @dotnet Jobs.TagAttribute */
 export class TagAttribute extends Attribute {
@@ -20,10 +20,15 @@ export class Service {
     /**
      * @dotnetAttribute Example.LabelAttribute("a, \"quoted\" label", -42, false)
      * @dotnetAttribute Example.LabelAttribute("second", 2, true)
+     * @dotnetAttribute Example.ChoiceAttribute(7)
+     * @dotnetAttribute Example.DetailsAttribute(0.5, [0, 255], {"Category":"named","Level":"High","Levels":["Low",255],"Owner":{"$type":"Jobs.Service"},"Extra":17,"Prefix":"#","Mask":18446744073709551615,"Labels":["a",null,"b"]})
      */
     Run(): void {}
 
-    /** @dotnetAttribute Example.LabelAttribute("direct", 1, true) */
+    /**
+     * @dotnetAttribute Example.LabelAttribute("direct", 1, true)
+     * @dotnetAttribute Example.DetailsAttribute(2, null, {"Extra":"boxed","Labels":[],"Owner":{"$type":"System.Int32"}})
+     */
     Read(): void {}
 
     Copy(value: int, /** @dotnetAttribute Example.ArgumentAttribute("factor") */ factor: int): int {
@@ -48,5 +53,6 @@ export function optional(/** @dotnetAttribute Example.ArgumentAttribute("count")
 export function reflect(): string {
     const tag: TagAttribute = GetCustomAttribute<TagAttribute>(typeOf<Service>());
     const label: LabelAttribute = GetCustomAttribute<LabelAttribute>(typeOf<Service>().GetMethod("Read")!);
-    return tag.Name + ":" + label.Name;
+    const details: DetailsAttribute = GetCustomAttribute<DetailsAttribute>(typeOf<Service>().GetMethod("Run")!);
+    return tag.Name + ":" + label.Name + ":" + details.Category;
 }

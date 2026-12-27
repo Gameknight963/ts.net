@@ -433,7 +433,47 @@ export class Bad {}' = 'Unknown attribute type'
         '/** @dotnet
  * @dotnetAttribute Example.LabelAttribute("bad", 2147483648, false)
  */
-export function bad(): void {}' = 'Expected a string, Int32 or Boolean'
+export function bad(): void {}' = 'matching public constructor'
+        '/** @dotnet
+ * @dotnetAttribute Example.DetailsAttribute(0.5, [256])
+ */
+export function bad(): void {}' = 'matching public constructor'
+        '/** @dotnet
+ * @dotnetAttribute Example.DetailsAttribute(0, [], {"Level":"Missing"})
+ */
+export function bad(): void {}' = 'Invalid value for attribute member'
+        '/** @dotnet
+ * @dotnetAttribute Example.DetailsAttribute(0, [], {"Level":-1})
+ */
+export function bad(): void {}' = 'Invalid value for attribute member'
+        '/** @dotnet
+ * @dotnetAttribute Example.DetailsAttribute(0, [], {"Shared":1})
+ */
+export function bad(): void {}' = 'writable public attribute'
+        '/** @dotnet
+ * @dotnetAttribute Example.DetailsAttribute(0, [], {"Missing":1})
+ */
+export function bad(): void {}' = 'writable public attribute'
+        '/** @dotnet
+ * @dotnetAttribute Example.DetailsAttribute(0, [], {"ReadOnly":"bad"})
+ */
+export function bad(): void {}' = 'writable public attribute'
+        '/** @dotnet
+ * @dotnetAttribute Example.DetailsAttribute(0, [], {"Category":"a","Category":"b"})
+ */
+export function bad(): void {}' = 'Duplicate attribute argument'
+        '/** @dotnet
+ * @dotnetAttribute Example.DetailsAttribute(0, [], {"Labels":["a",2]})
+ */
+export function bad(): void {}' = 'Invalid value for attribute member'
+        '/** @dotnet
+ * @dotnetAttribute Example.DetailsAttribute(0, [], {"Mask":18446744073709551616})
+ */
+export function bad(): void {}' = 'Invalid value for attribute member'
+        '/** @dotnet
+ * @dotnetAttribute Example.DetailsAttribute(0, [], {"Prefix":"abc"})
+ */
+export function bad(): void {}' = 'Invalid value for attribute member'
         '/** @dotnet
  * @dotnetAttribute Example.LabelAttribute("bad", "priority", true)
  */
