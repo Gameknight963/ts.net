@@ -229,6 +229,8 @@ namespace Example
     public readonly struct Money(int cents)
     {
         public int Cents { get; } = cents;
+        public int Observe(int _) => Cents;
+        public static int Replace(ref Money alias) { alias = new(52); return 0; }
         public static Money operator +(Money a, Money b) => new(unchecked(a.Cents + b.Cents));
         public static Money operator checked +(Money a, Money b) => new(checked(a.Cents + b.Cents));
         public static implicit operator Money(int value) => new(value);
@@ -473,6 +475,8 @@ namespace Example
         public int Increment() => ++Value;
         public void Increase(int amount) => Value += amount;
         public readonly int Total() => Count + Value;
+        public readonly int Observe(int _) => Value;
+        public int ObserveMutable(int _) => Value;
         public static MeterValue[] Pair(MeterValue first, MeterValue second) => [first, second];
         public int Value { get; set; }
         int Contracts.IMeasurement.Read() => ++Value;

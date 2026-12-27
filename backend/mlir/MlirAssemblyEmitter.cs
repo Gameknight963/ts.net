@@ -28,6 +28,7 @@ public sealed record MlirMethodExport(string Namespace, string Type, string Meth
 {
     public System.Reflection.MethodAttributes Access { get; init; } = System.Reflection.MethodAttributes.Public;
     public bool Accessor { get; init; }
+    public bool ReadOnlyReceiver { get; init; }
     public bool Operator { get; init; }
     public bool Indexer => Accessor && Parameters.Length > (Result == "void" ? 1 : 0);
     public string? EventName { get; init; }

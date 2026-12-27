@@ -123,6 +123,32 @@ public static class Vectors
     delegate ref readonly MeterValue ViewSlot(Device device);
     delegate MeterValue Step(MeterValue input, ref MeterValue output);
     delegate int ReadMeter(in MeterValue input);
+    delegate int Observe<T>(in T input, ref T alias);
+
+    static void CheckReadonlyReceivers(Type api)
+    {
+        Observe<MeterValue> observe = api.GetMethod("observe").CreateDelegate<Observe<MeterValue>>();
+        Observe<MeterValue> copy = api.GetMethod("observeCopy").CreateDelegate<Observe<MeterValue>>();
+        Observe<Reading> nested = api.GetMethod("observeNested").CreateDelegate<Observe<Reading>>();
+        Observe<Money> money = api.GetMethod("observeMoney").CreateDelegate<Observe<Money>>();
+        Func<Device, int> view = api.GetMethod("observeView").CreateDelegate<Func<Device, int>>();
+        MeterValue first = new(20);
+        MeterValue second = first;
+        MeterValue control = first;
+        Reading reading = new() { Meter = first };
+        Device device = new() { Current = reading };
+        Money original = new(20);
+        if (observe(in first, ref first) != Reference(in control, ref control) || first.Value != 21 ||
+            copy(in second, ref second) != 20 || second.Value != 21 ||
+            nested(in reading, ref reading) != 21 || reading.Meter.Value != 21 ||
+            view(device) != 21 || device.Reads != 2 || money(in original, ref original) != 52)
+            throw new Exception("Incorrect readonly receiver or argument evaluation order");
+        if (IlInstructions.Read(observe.Method.GetMethodBody().GetILAsByteArray()).Any(i => i.Code == OpCodes.Ldobj) ||
+            !IlInstructions.Read(copy.Method.GetMethodBody().GetILAsByteArray()).Any(i => i.Code == OpCodes.Ldobj))
+            throw new Exception("Only the mutable member requires a defensive copy");
+
+        static int Reference(in MeterValue input, ref MeterValue alias) => input.Observe(alias.Increment());
+    }
 
     static void CheckBoxes(Type api)
     {
@@ -385,6 +411,7 @@ public static class Vectors
     {
         Type api = System.Reflection.Assembly.LoadFrom(path).GetType("Config.Meters", true);
         CheckStructs(api);
+        CheckReadonlyReceivers(api);
         ExceptionTests.Check(api.Assembly);
         ResourceTests.Check(api.Assembly);
         AttributeTests.Check(api.Assembly);

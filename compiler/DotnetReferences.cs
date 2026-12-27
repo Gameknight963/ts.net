@@ -1607,6 +1607,8 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
                 diagnostics?.Omit(path, token, typeId, Qualify(module, owner), name, reason);
             }
             string classType = typeId == 0 ? null : types[typeId - 1].OwnerName(typeId);
+            bool structure = typeId > 0 && types[typeId - 1].IsStruct;
+            bool readOnlyStruct = structure && ReadOnlyMarker(type.GetCustomAttributes());
             bool isInterface = (type.Attributes & TypeAttributes.Interface) != 0;
             bool genericOwner = type.GetGenericParameters().Count != 0;
             if (genericOwner && classType == null) continue;
@@ -1874,6 +1876,8 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
                         {
                             Access = family ? MethodAttributes.Family : MethodAttributes.Public,
                             TupleNames = tupleNames, ReturnNullability = resultFlags,
+                            ReadOnlyReceiver = instance && structure && member is ClrMember.Method or ClrMember.Getter &&
+                                (readOnlyStruct || ReadOnlyMarker(method.GetCustomAttributes())),
                             EventName = eventMethods.GetValueOrDefault(id),
                             Operator = (method.Attributes & MethodAttributes.SpecialName) != 0 && name.StartsWith("op_", StringComparison.Ordinal)
                         }, member,
@@ -2048,6 +2052,13 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
             }
             return null;
         }
+
+        bool ReadOnlyMarker(CustomAttributeHandleCollection attributes) => attributes.Any(attribute =>
+        {
+            EntityHandle parent = AttributeType(reader, attribute);
+            return !parent.IsNil && FrameworkAssembly(MarkerAssembly(reader, identity, parent,
+                "System.Runtime.CompilerServices", "IsReadOnlyAttribute"));
+        });
 
         bool HasAttribute(CustomAttributeHandleCollection attributes, string space, string name)
         {

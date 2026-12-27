@@ -67,6 +67,31 @@ export function step(input: MeterValue, output: Ref<MeterValue>): MeterValue {
 }
 
 /** @dotnet Config.Meters */
+export function observe(input: In<MeterValue>, alias: Ref<MeterValue>): int {
+    return input.value.Observe(alias.value.Increment());
+}
+
+/** @dotnet Config.Meters */
+export function observeCopy(input: In<MeterValue>, alias: Ref<MeterValue>): int {
+    return input.value.ObserveMutable(alias.value.Increment());
+}
+
+/** @dotnet Config.Meters */
+export function observeNested(input: In<Reading>, alias: Ref<Reading>): int {
+    return input.value.Meter.Observe(alias.value.Meter.Increment());
+}
+
+/** @dotnet Config.Meters */
+export function observeView(device: Device): int {
+    return device.View.value.Observe(device.Slot.value.Increment());
+}
+
+/** @dotnet Config.Meters */
+export function observeMoney(input: In<Money>, alias: Ref<Money>): int {
+    return input.value.Observe(Money.Replace(alias));
+}
+
+/** @dotnet Config.Meters */
 export function readOnly(input: In<MeterValue>): int {
     return input.value.Increment();
 }

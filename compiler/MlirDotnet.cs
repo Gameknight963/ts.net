@@ -236,11 +236,17 @@ internal sealed partial class MlirFrontend
         return symbol;
     }
 
-    string FieldAddress(string getter)
+    string FieldAddress(string getter, bool readOnly)
     {
-        string symbol = getter + "_address";
+        string symbol = getter + (readOnly ? "_readonly_address" : "_address");
         MlirExternalBinding binding = clrBindings[getter];
-        clrBindings.TryAdd(symbol, binding with { ClrCall = binding.ClrCall with { Member = ClrMember.FieldAddress, VolatileAssembly = null } });
+        MlirClrCall call = binding.ClrCall with
+        {
+            Member = ClrMember.FieldAddress,
+            VolatileAssembly = null,
+            Definition = binding.ClrCall.Definition with { ReadOnlyReceiver = readOnly, ReadOnlyReturn = readOnly }
+        };
+        clrBindings.TryAdd(symbol, binding with { ClrCall = call });
         return symbol;
     }
 
@@ -607,7 +613,7 @@ internal sealed partial class MlirFrontend
             return copy;
         }
 
-        Value StructReceiver(int id, string type, bool write)
+        Value StructReceiver(int id, string type, bool write, bool readOnlyCall = false)
         {
             Node node = N(id);
             if (node.kind == NodeKind.Name && !Captured(node.symbol) && HasReceiverSlot(node.symbol))
@@ -623,7 +629,7 @@ internal sealed partial class MlirFrontend
                 if (MlirClrType.ReferenceElement(array.Type) != null)
                 {
                     bool result = readOnlyResults.Contains(array.Name);
-                    if (!result && C.DotnetDirections.GetValueOrDefault(N(node.left).symbol) != System.Reflection.ParameterAttributes.In)
+                    if (readOnlyCall || !result && C.DotnetDirections.GetValueOrDefault(N(node.left).symbol) != System.Reflection.ParameterAttributes.In)
                         return Expect(array, type, node);
                     if (write) throw Error(node, result ? "Cannot assign to a member of a readonly CLR result" :
                         "Cannot assign to a member of a readonly CLR input");
@@ -638,15 +644,15 @@ internal sealed partial class MlirFrontend
                 owner.clrBindings[source].ClrCall is { Member: ClrMember.FieldGet } field)
             {
                 DotnetReference member = C.DotnetReferences[C.DotnetCalls[id].Reference - 1];
-                if (member.ReadOnlyField)
+                if (member.ReadOnlyField && !readOnlyCall)
                 {
                     if (write) throw Error(node, "Cannot assign to a member of a readonly CLR field");
                     return ReceiverCopy(Expression(id));
                 }
-                string address = owner.FieldAddress(source);
+                string address = owner.FieldAddress(source, readOnlyCall);
                 if (!field.HasReceiver) return Call(address, type);
                 Value receiver = field.StructReceiver
-                    ? StructReceiver(node.children, MlirClrType.Reference(field.Owner), write)
+                    ? StructReceiver(node.children, MlirClrType.Reference(field.Owner), write, readOnlyCall)
                     : ClrArgument(Expression(node.children), field.Owner, node);
                 if (MlirClrType.PointerElement(receiver.Type) != null) address = owner.PointerReceiver(address, receiver.Type);
                 return Call(address, type, receiver);
@@ -905,7 +911,8 @@ internal sealed partial class MlirFrontend
                 }
                 if (id == 0 || N(id).kind == NodeKind.Spread) throw Error(node, "CLR calls require positional arguments");
                 Value value = i == 0 && call.AddressableStruct
-                    ? StructReceiver(id, type, call.Member is ClrMember.FieldSet or ClrMember.Setter)
+                    ? StructReceiver(id, type, call.Member is ClrMember.FieldSet or ClrMember.Setter,
+                        call.Definition.ReadOnlyReceiver && (MlirClrType.ReferenceElement(call.Result) == null || call.Definition.ReadOnlyReturn))
                     : i == 0 && call.NeedsReceiverSnapshot ? ReceiverSlot(id, type, out snapshot) : ContextualExpression(id, type);
                 if (i == 0 && call.StructReceiver && MlirClrType.PointerElement(value.Type) != null)
                 {
