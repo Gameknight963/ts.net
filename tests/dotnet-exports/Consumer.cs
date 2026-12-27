@@ -13,6 +13,9 @@ namespace Contracts
     public interface IText { string Read(); }
     public interface ICaption : IText { }
 
+    public interface ICells { int this[int key] { get; set; } }
+    public interface ITable : ICells { }
+
     public interface IValue
     {
         int Value { get; set; }
@@ -152,7 +155,17 @@ namespace Example
         string Contracts.IText.Read() => "seventeen";
     }
 
-    public sealed class Table
+    public struct Cell : Contracts.ITable
+    {
+        public int Value;
+        int Contracts.ICells.this[int key]
+        {
+            get => Value + key;
+            set => Value = value - key;
+        }
+    }
+
+    public class Table : Contracts.ITable
     {
         readonly int[] values = [3, 5, 7];
         public int this[int key] { get => values[key]; set => values[key] = value; }

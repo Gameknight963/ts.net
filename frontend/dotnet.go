@@ -354,7 +354,7 @@ func (b *irBuilder) dotnetIndexer(n *ast.Node, write bool) int {
 	}
 	expr := n.AsElementAccessExpression()
 	receiver := b.c.GetTypeAtLocation(expr.Expression)
-	if b.dotnetClassType(receiver) == 0 {
+	if b.dotnetClassType(receiver) == 0 && (receiver.Flags()&checker.TypeFlagsTypeParameter == 0 || b.clrArgument(receiver) == 0) {
 		return 0
 	}
 	argument := b.c.GetTypeAtLocation(expr.ArgumentExpression)

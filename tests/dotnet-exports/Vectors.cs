@@ -79,6 +79,9 @@ public static class Vectors
         if (update(input) != input || input.Count != 3 || input.Value != 1 || readInterface(input) != 2 ||
             area(new Square(3)) != 9)
             throw new Exception("Generic member access lost the receiver or dispatched incorrectly");
+        Func<Cell, Cell> bump = api.GetMethod("bump").MakeGenericMethod(typeof(Cell)).CreateDelegate<Func<Cell, Cell>>();
+        if (bump(new Cell { Value = 8 }).Value != 9)
+            throw new Exception("Lost a mutable struct indexer update");
         System.Reflection.MethodInfo advance = api.GetMethod("advance");
         Func<MeterValue, MeterValue, MeterValue> advanceValue = advance.MakeGenericMethod(typeof(MeterValue))
             .CreateDelegate<Func<MeterValue, MeterValue, MeterValue>>();

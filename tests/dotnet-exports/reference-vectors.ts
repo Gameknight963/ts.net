@@ -1,6 +1,19 @@
 import type { Vector, RectangularArray } from "dotnet";
-import type { IValue, IMeasurement, Shape } from "dotnet:Contracts";
-import { Library, Access, Small, Signed, DerivedMeter, Meter, Vectors, VectorReader } from "dotnet:Example";
+import type { IValue, IMeasurement, Shape, ITable } from "dotnet:Contracts";
+import { Table, Library, Access, Small, Signed, DerivedMeter, Meter, Vectors, VectorReader } from "dotnet:Example";
+
+/** @dotnet Config.Meters */
+export function bump<T extends ITable>(input: T): T {
+    input[1]++;
+    return input;
+}
+
+/** @dotnet Config.Meters */
+export function bumpClass<T extends Table>(input: T): number {
+    let index: number = 0;
+    input[index++] += 2;
+    return index;
+}
 
 /** @dotnet Config.Meters */
 export function constrained<T extends Meter>(input: T): T { return Library.AsMeter<T>(input); }
@@ -98,6 +111,8 @@ export function put4D(rows: RectangularArray<Vector<Meter>, 4>, next: Vector<Met
     rows.Set(1, 0, 0, 0, next);
 }
 
+const table: Table = new Table();
+console.log(bump(table)[1], bumpClass(table), table[0]);
 const derived: Vector<DerivedMeter> = Vectors.Meters();
 const wide: Vector<Meter> = derived;
 forward("test", derived[0]).Value = 12;

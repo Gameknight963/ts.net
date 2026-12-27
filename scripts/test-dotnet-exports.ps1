@@ -99,13 +99,13 @@ try {
         dotnet $compiler @options -r "$output/Consumer.dll" --emit-mlir "$output/RefVectors.mlir" "$source/reference-vectors.ts" "$output/RefVectors.dll"
         if ($LASTEXITCODE) { throw "Reference vector compilation failed in $mode" }
         $actual = & dotnet "$client/Consumer.dll" vectors "$output/RefVectors.dll"
-        if ($LASTEXITCODE -or $actual -cne '12 12 42 1 3 3') { throw "Reference vector check failed in ${mode}: $actual" }
+        if ($LASTEXITCODE -or ($actual -join '|') -cne '6 1 5|12 12 42 1 3 3') { throw "Reference vector check failed in ${mode}: $actual" }
         if ($mode -eq 'typed') {
             $previousTiering = $env:DOTNET_TieredCompilation
             try {
                 $env:DOTNET_TieredCompilation = '0'
                 $optimized = & dotnet "$client/Consumer.dll" vectors "$output/RefVectors.dll"
-                if ($LASTEXITCODE -or $optimized -cne $actual) { throw "Optimized array checks failed: $optimized" }
+                if ($LASTEXITCODE -or ($optimized -join '|') -cne ($actual -join '|')) { throw "Optimized array checks failed: $optimized" }
             } finally { $env:DOTNET_TieredCompilation = $previousTiering }
         }
         dotnet $compiler @options -r "$output/Consumer.dll" --emit-mlir "$output/Callers.mlir" "$source/callers.ts" "$output/Callers.dll"
@@ -255,6 +255,7 @@ try {
         'import { Signals } from "dotnet:Example"; Signals.Done = 1;' = 'TS2322'
         'import { Wide } from "dotnet:Example"; console.log(Wide.Zero);' = 'TS2305'
         'import { Settings } from "dotnet:Example"; Settings.Ambiguous(1);' = 'No unique CLR overload'
+        'import { ReadOnlyTable } from "dotnet:Example"; /** @dotnet */ export function bad<T extends ReadOnlyTable>(x:T):void { x[0]="bad"; }' = 'TS2542'
         'import { ReadOnlyTable } from "dotnet:Example"; new ReadOnlyTable()[0] = "bad";' = 'TS2542'
         'import { Hidden } from "dotnet:Example.Library"; new Hidden();' = 'TS2305'
         'import { GlobalContainer } from "dotnet:"; import { Box } from "dotnet:Example.Library"; new GlobalContainer().Read(new Box(1));' = 'TS2741'
