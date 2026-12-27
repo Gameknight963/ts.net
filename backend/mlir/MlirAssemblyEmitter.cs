@@ -17,7 +17,7 @@ public sealed record MlirExternalBinding(string Assembly, string Namespace, stri
 public sealed record MlirExportParameter(string Name, string Type, object? Default = null,
     System.Reflection.ParameterAttributes Direction = System.Reflection.ParameterAttributes.None);
 public sealed record MlirMethodExport(string Namespace, string Type, string Method, MlirExportParameter[] Parameters,
-    string Result, string[] GenericParameters, bool Extension = false, int[][]? Bounds = null);
+    string Result, string[] GenericParameters, bool Extension = false, int[][]? Bounds = null, bool ReadOnlyReturn = false);
 public sealed class MlirStringRepresentationException(string message) : Exception(message);
 
 // A deliberately limited IL lowering, not an optimizer. Only verified snapshots
@@ -299,7 +299,7 @@ internal static partial class MlirAssemblyEmitter
             entry.Value.Kind is not ("clr_list" or "clr_record_list")))
             throw Unsupported("A CLR class list base requires a declared class and list storage");
         var functions = module.Functions.Select(f => new Function(f)).ToArray();
-        if (functions.Any(f => f.Output.Kind == Kind.ManagedReference ||
+        if (functions.Any(f => f.Output.Kind == Kind.ManagedReference && (exports == null || !exports.ContainsKey(f.Name)) ||
             f.Source.Blocks.IsEmpty && f.Inputs.Any(type => type.Kind == Kind.ManagedReference) &&
             (bindings == null || !bindings.TryGetValue(f.Name, out MlirExternalBinding? target) || target.ClrCall == null)))
             throw Unsupported("Managed references require an internal function or a typed CLR call");
@@ -699,6 +699,11 @@ internal static partial class MlirAssemblyEmitter
                     for (int i = 0; i < exported.GenericParameters.Length; i++)
                         plan.GenericParameter(f.Method, exported.GenericParameters[i],
                             exported.Bounds?[i].Select(id => ImportedType(id, false)).ToArray() ?? []);
+                    if (exported.ReadOnlyReturn)
+                    {
+                        plan.RequiredReturnModifier(f.Method, plan.Ref("System.Runtime", "System.Runtime.InteropServices", "InAttribute"));
+                        plan.ParameterDirection(f.Method, 0, System.Reflection.ParameterAttributes.None);
+                    }
                     for (int i = 0; i < exported.Parameters.Length; i++)
                     {
                         if (exported.Parameters[i].Direction != System.Reflection.ParameterAttributes.None)
@@ -1365,7 +1370,7 @@ internal static partial class MlirAssemblyEmitter
                     Storage Result() => f.Values[op.Results[0].Id].Type;
                     if (!op.Regions.IsEmpty && op.Name is not ("tsnet.try" or "tsnet.try_catch" or "tsnet.try_finally"))
                         throw Unsupported("Unexpected nested regions on " + op.Name);
-                    if (op.Operands.Any(refOrigins.ContainsKey) && op.Name is not ("memref.load" or "memref.store" or "func.call"))
+                    if (op.Operands.Any(refOrigins.ContainsKey) && op.Name is not ("memref.load" or "memref.store" or "func.call" or "func.return"))
                         throw Unsupported("Unsupported use of a managed reference");
                     switch (op.Name)
                     {
@@ -2725,6 +2730,15 @@ internal static partial class MlirAssemblyEmitter
                         case "func.return":
                             if (protectedOp != null) throw Unsupported("Function return inside protected region");
                             Arity(f.Output.Kind == Kind.Void ? 0 : 1, 0);
+                            if (f.Output.Kind == Kind.ManagedReference)
+                            {
+                                MlirMethodExport signature = exports![f.Name];
+                                if (!refOrigins.TryGetValue(op.Operands[0], out (int Slot, bool IsArgument) source) ||
+                                    !source.IsArgument || signature.Parameters[source.Slot].Direction == System.Reflection.ParameterAttributes.Out)
+                                    throw Unsupported("Cannot return a CLR reference to a local or out parameter");
+                                if (!signature.ReadOnlyReturn && signature.Parameters[source.Slot].Direction == System.Reflection.ParameterAttributes.In)
+                                    throw Unsupported("Cannot return a writable reference to an in parameter");
+                            }
                             if (op.Operands.Length != 0) { Expect(op.Operands[0], f.Output); Load(op.Operands[0]); }
                             Ins(0x2a); break;
                         case "tsnet.proven_string":

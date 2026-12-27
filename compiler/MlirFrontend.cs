@@ -2648,6 +2648,11 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     owner.module.AppendLine("  }");
                     return;
                 }
+                if (IsManagedReference(fn.symbol))
+                {
+                    owner.module.AppendLine("  }");
+                    return;
+                }
                 // Merge scalar payloads and flags before packing the ABI.
                 // Inlining can then expose those separate values to stock
                 // constant propagation, including functions with many returns.
@@ -4804,6 +4809,15 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 }
                 case NodeKind.Return:
                     if (function == null) throw Error(n, "Return outside a function");
+                    if (IsManagedReference(function.Value.symbol))
+                    {
+                        if (protectedScope != null || n.left == 0)
+                            throw Error(n, "A CLR reference return requires a live parameter outside protected regions");
+                        Value reference = Expect(Expression(n.left), owner.AbiType(function.Value), n);
+                        Line($"func.return {reference.Name} : {reference.Type}");
+                        terminated = true;
+                        break;
+                    }
                     if (IsVoidTypedBody || C.DotnetTypes.GetValueOrDefault(function.Value.symbol) == "void")
                     {
                         if (IsVoidTypedBody && protectedScope != null) throw RejectTyped(n, "Returning from this protected region requires the compatibility path");

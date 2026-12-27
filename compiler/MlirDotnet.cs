@@ -141,7 +141,8 @@ internal sealed partial class MlirFrontend
             exports.Add(FunctionName(function), new MlirMethodExport(
                 space, type, name, inputs, SignatureType(symbol),
                 Source.DotnetGenerics.GetValueOrDefault(symbol, []).Select(Text).ToArray(), extension,
-                Source.DotnetBounds.GetValueOrDefault(symbol)));
+                Source.DotnetBounds.GetValueOrDefault(symbol),
+                Source.DotnetDirections.GetValueOrDefault(symbol) == System.Reflection.ParameterAttributes.In));
         }
         return exports;
 

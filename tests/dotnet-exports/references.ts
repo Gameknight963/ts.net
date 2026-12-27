@@ -1,6 +1,17 @@
 import type { In, Out, Ref, int, sbyte, byte, short, ushort, char, uint, float, Vector } from "dotnet";
 
 /** @dotnet Config.References */
+export function pick<T>(first: Ref<T>, second: Ref<T>, takeFirst: boolean): Ref<T> {
+    if (takeFirst) return first;
+    return second;
+}
+
+/** @dotnet Config.References */
+export function view(input: In<int>): In<int> {
+    return input;
+}
+
+/** @dotnet Config.References */
 export function exchange<T>(slot: Ref<T>, next: T): T {
     const previous: T = slot.value;
     slot.value = next;

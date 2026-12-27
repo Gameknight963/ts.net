@@ -17,7 +17,7 @@ internal static partial class MlirAssemblyEmitter
                 MlirExportParameter parameter = method.Parameters[i];
                 if (parameter.Direction == ParameterAttributes.None) continue;
                 int slot = function.Blocks[0].Arguments[i].Id;
-                CheckRegion(function.Blocks, parameter, slot);
+                CheckRegion(function.Blocks, parameter, slot, method.ReadOnlyReturn);
             }
         }
 
@@ -32,7 +32,7 @@ internal static partial class MlirAssemblyEmitter
 
         // A slot cannot be rebound. Once an out parameter has been written,
         // the rest of that path is safe. Visit only paths still missing a write.
-        void CheckRegion(ImmutableArray<MlirBlock> blocks, MlirExportParameter parameter, int slot)
+        void CheckRegion(ImmutableArray<MlirBlock> blocks, MlirExportParameter parameter, int slot, bool readOnlyReturn)
         {
             if (blocks.IsEmpty) return;
             bool output = parameter.Direction == ParameterAttributes.Out;
@@ -44,7 +44,7 @@ internal static partial class MlirAssemblyEmitter
                 if (!remaining.Remove(id, out MlirBlock? block)) continue;
                 foreach (MlirOperation op in block.Operations)
                 {
-                    foreach (MlirRegion region in op.Regions) CheckRegion(region.Blocks, parameter, slot);
+                    foreach (MlirRegion region in op.Regions) CheckRegion(region.Blocks, parameter, slot, readOnlyReturn);
                     if (output && op.Name == "func.return")
                         throw Unsupported($"Assign out parameter '{parameter.Name}' before returning");
                     bool assigned = false;
@@ -53,6 +53,7 @@ internal static partial class MlirAssemblyEmitter
                         if (op.Operands[index] != slot) continue;
                         ParameterAttributes access = op.Name switch
                         {
+                            "func.return" when readOnlyReturn => ParameterAttributes.In,
                             "memref.load" when index == 0 => ParameterAttributes.In,
                             "memref.store" when index == 1 => ParameterAttributes.Out,
                             "func.call" => Direction(op, index),

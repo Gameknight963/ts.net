@@ -262,7 +262,9 @@ sealed class AssemblyPlan
             {
                 if (method.RequiredReturnModifier != 0)
                     result.CustomModifiers().AddModifier(Handle(method.RequiredReturnModifier), isOptional: false);
-                if (method.Result == -1) result.Void(); else EncodeType(result.Type(), method.Result);
+                if (method.Result == -1) result.Void();
+                else if (byReferenceTypes.TryGetValue(method.Result, out int element)) EncodeType(result.Type(isByRef: true), element);
+                else EncodeType(result.Type(), method.Result);
             },
             parameters => {
                 foreach (int parameter in method.Parameters) {
@@ -568,7 +570,8 @@ sealed class AssemblyPlan
                     {
                         ParameterHandle parameter = metadata.AddParameter((ParameterAttributes)annotation.Value,
                             metadata.GetOrAddString(method.ParameterNames?.GetValueOrDefault(annotation.Key) ?? ""), annotation.Key);
-                        if (annotation.Value == (int)ParameterAttributes.In && annotation.Key > 0 &&
+                        if (annotation.Key == 0 && byReferenceTypes.ContainsKey(method.Result) ||
+                            annotation.Value == (int)ParameterAttributes.In && annotation.Key > 0 &&
                             byReferenceTypes.ContainsKey(method.Parameters[annotation.Key - 1]))
                         {
                             if (readOnly.IsNil) readOnly = MarkerConstructor(assemblies["System.Runtime"], "IsReadOnlyAttribute");

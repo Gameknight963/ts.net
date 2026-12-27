@@ -679,13 +679,14 @@ func (b *irBuilder) recordDotnetBinding(n *ast.Node, symbol int, exported bool) 
 		}
 		ref := b.refType(checked)
 		kind, mode = ref.kind, ref.mode
-		if mode == dotnetIn || mode == dotnetOut {
+		if mode != 0 && n.Kind == ast.KindFunctionDeclaration {
+			if !exported || mode == dotnetOut {
+				panic("cannot return a CLR ref except as Ref or In from a CLR export")
+			}
+		} else if mode == dotnetIn || mode == dotnetOut {
 			if _, ok := b.dotnetExports[n.Parent]; n.Kind != ast.KindParameter || !ok {
 				panic("In and Out require an exported CLR parameter; use Ref for local storage")
 			}
-		}
-		if kind != 0 && n.Kind == ast.KindFunctionDeclaration {
-			panic("cannot return a CLR ref local")
 		}
 		if kind == 0 {
 			kind = b.dotnetClassType(checked)
