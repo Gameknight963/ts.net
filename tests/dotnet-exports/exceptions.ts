@@ -1,4 +1,41 @@
 import { Failure, DerivedFailure, Provider } from "dotnet:Example";
+import type { int } from "dotnet";
+
+/** @dotnet Errors.Api */
+export function exits(error: Failure, stop: boolean): int {
+    let total: int = 0;
+    let i: int = 0;
+    outer: while (i < 5) {
+        i++;
+        try {
+            try {
+                if (i === 1) continue outer;
+                if (i === 3) {
+                    if (stop) break outer;
+                    return 50 + total;
+                }
+                total += i;
+            } finally { error.Record(); }
+        } finally { error.Record(); }
+        total += 10;
+    }
+    return total;
+}
+
+/** @dotnet Errors.Api */
+export function catchJump(error: Failure): int {
+    let i: int = 0;
+    while (i < 4) {
+        i++;
+        try { Provider.Raise(error); }
+        catch (ex: unknown) {
+            if (!(ex instanceof Failure)) throw ex;
+            if (i === 1) continue;
+            break;
+        }
+    }
+    return i;
+}
 
 /** @dotnet Errors.Custom */
 export class Custom extends Failure {

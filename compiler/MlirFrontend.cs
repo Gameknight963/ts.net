@@ -1198,6 +1198,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 [.. targets.SelectMany(t => new[] { (t, false), (t, true) })];
             internal readonly Dictionary<int, (int Target, bool Continue)> Exits = [];
             internal bool Returns;
+            internal string JumpSlot;
         }
         ProtectedScope protectedScope;
         Value? caughtValue;
@@ -3085,12 +3086,19 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             if (!loops.TryGetValue(target, out var loop)) throw Error(source, "Unsupported jump target");
             if (!continuing) breakEdges.Add(target);
             else if (loop.Continue == null) throw Error(source, "Switch is not a continue target");
-            if (protectedScope != null && protectedScope.OutsideTargets.Contains((target, continuing)))
+            ProtectedScope scope = protectedScope ?? typedJumps;
+            if (scope != null && scope.OutsideTargets.Contains((target, continuing)))
             {
-                var key = (target, continuing);
+                (int, bool) key = (target, continuing);
                 if (!exitCodes.TryGetValue(key, out int code)) exitCodes.Add(key, code = exitCodes.Count + 2);
-                protectedScope.Exits[code] = key;
-                YieldCompletion(Integer(code), Undefined());
+                scope.Exits[code] = key;
+                if (scope.JumpSlot == null) YieldCompletion(Integer(code), Undefined());
+                else
+                {
+                    Line($"memref.store {Integer(code).Name}, {scope.JumpSlot}[%zero_index] : memref<1xi32>");
+                    LeaveProtected();
+                    terminated = true;
+                }
             }
             else Jump(continuing ? loop.Continue : loop.Break);
         }
@@ -3154,8 +3162,20 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 Operation($"\"tsnet.throw\"({completion.Payload.Name}) : (!tsnet.value) -> ()"); terminated = true;
             });
             if (scope.Returns) Dispatch(1, () => EmitReturn(function.Value, completion.Payload));
-            foreach (var exit in scope.Exits)
-                Dispatch(exit.Key, () => AbruptJump(exit.Value.Target, exit.Value.Continue, node));
+            DispatchJumps(completion.Code, scope, node);
+        }
+
+        void DispatchJumps(Value code, ProtectedScope scope, Node node)
+        {
+            foreach ((int tag, (int target, bool continuing)) in scope.Exits)
+            {
+                Value matches = Instruction($"arith.cmpi eq, {code.Name}, {Integer(tag).Name} : i32", "i1");
+                string yes = Label(), next = Label();
+                Line($"cf.cond_br {matches.Name}, ^{yes}, ^{next}");
+                Mark(yes);
+                AbruptJump(target, continuing, node);
+                Mark(next);
+            }
         }
         void BindingPattern(int id, Value source)
         {

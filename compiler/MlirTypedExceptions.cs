@@ -133,7 +133,7 @@ internal sealed partial class MlirCapturePlan
         }
     }
 
-    internal bool LocalProtectedControlFlow(int root, Compiler c, bool siblings, out bool hasReturn)
+    internal bool LocalProtectedControlFlow(int root, Compiler c, bool siblings, out bool hasReturn, HashSet<int> exits = null)
     {
         hasReturn = false;
         var visited = new HashSet<int>();
@@ -171,7 +171,10 @@ internal sealed partial class MlirCapturePlan
             pending.Push(node.fourth);
             for (int child = node.children; child != 0; child = get_node(child, c).next) pending.Push(child);
         }
-        return targets.IsSubsetOf(visited);
+        if (exits == null) return targets.IsSubsetOf(visited);
+        targets.ExceptWith(visited);
+        exits.UnionWith(targets);
+        return true;
 
         void PushStatements(int first)
         {
@@ -185,6 +188,7 @@ internal sealed partial class MlirFrontend
     sealed partial class Body
     {
         bool protectedReturn;
+        ProtectedScope typedJumps;
         int clrCatchSymbol;
 
         string ClrCatchType(Node node)
@@ -205,13 +209,15 @@ internal sealed partial class MlirFrontend
             string catchType = ClrCatchType(node);
             bool guarded = owner.captures.IdentityCatches.TryGetValue(node.right, out var identity);
             bool finalizer = node.right == 0 && node.third != 0;
+            HashSet<int> exits = [];
             (int Symbol, int Body) rethrow = owner.captures.RethrowHandlers.GetValueOrDefault(node.right);
             int handler = finalizer ? node.third : guarded ? identity.Tail : rethrow.Body != 0 ? rethrow.Body : node.right;
             // A recognized identity catch can have an empty tail: its guard
             // rethrows non-matching values and intentionally swallows the token.
             if (!owner.NoDynamic && catchType == null || protectedScope != null || (handler == 0 && !guarded) || !finalizer && node.third != 0 ||
-                !owner.captures.LocalProtectedControlFlow(node.left, C, siblings: false, out bool tryReturns) ||
-                !owner.captures.LocalProtectedControlFlow(handler, C, siblings: guarded, out bool handlerReturns) ||
+                !owner.captures.LocalProtectedControlFlow(node.left, C, siblings: false, out bool tryReturns, exits) ||
+                !owner.captures.LocalProtectedControlFlow(handler, C, siblings: guarded, out bool handlerReturns, finalizer ? null : exits) ||
+                !exits.IsSubsetOf(loops.Keys) ||
                 finalizer && handlerReturns)
             {
                 if (catchType != null) throw Error(node, "Unsupported control flow in a CLR catch");
@@ -222,6 +228,16 @@ internal sealed partial class MlirFrontend
             // The matcher reads a dominating const, so taking the reference here has no effects.
             var expected = guarded ? AsBaseError(Expression(identity.Expected), node) : default;
 
+            // CLR leave executes intervening finally handlers. Dispatch the jump only if
+            // all of them succeeded, keeping the ordinary return payload independent.
+            ProtectedScope outerJumps = typedJumps;
+            typedJumps = null;
+            if (exits.Count != 0)
+            {
+                Value slot = Instruction("\"tsnet.local\"() : () -> memref<1xi32>", "memref<1xi32>");
+                typedJumps = new(exits) { JumpSlot = slot.Name };
+                Line($"memref.store {Integer(0).Name}, {slot.Name}[%zero_index] : memref<1xi32>");
+            }
             bool enclosingReturn = protectedReturn;
             bool hasReturn = function.HasValue && (tryReturns || handlerReturns);
             string storage = hasReturn && !returnsVoid ? owner.StorageType(function.Value) : null;
@@ -269,6 +285,13 @@ internal sealed partial class MlirFrontend
             protectedReturn = enclosingReturn;
             initialized = before;
             terminated = false;
+            ProtectedScope jumps = typedJumps;
+            typedJumps = outerJumps;
+            if (jumps != null && jumps.Exits.Count != 0)
+            {
+                Value code = Instruction($"memref.load {jumps.JumpSlot}[%zero_index] : memref<1xi32>", "i32");
+                DispatchJumps(code, jumps, node);
+            }
             if (!hasReturn) return true;
 
             string resume = null;

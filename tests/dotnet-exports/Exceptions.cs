@@ -33,6 +33,12 @@ public static class ExceptionTests
         Action local = api.GetMethod("local").CreateDelegate<Action>();
         Func<Failure, bool> guarded = api.GetMethod("guarded").CreateDelegate<Func<Failure, bool>>();
         Func<Failure, bool> outer = api.GetMethod("outer").CreateDelegate<Func<Failure, bool>>();
+        Func<Failure, bool, int> exits = api.GetMethod("exits").CreateDelegate<Func<Failure, bool, int>>();
+        Func<Failure, int> catchJump = api.GetMethod("catchJump").CreateDelegate<Func<Failure, int>>();
+        Failure counted = new("loop");
+        if (exits(counted, true) != 12 || counted.Calls != 6 || exits(counted, false) != 62 || counted.Calls != 12 ||
+            catchJump(counted) != 2)
+            throw new Exception("Incorrect protected loop exit or cleanup order");
         Failure original = new("original");
         try { fail(original); throw new Exception("Did not throw"); }
         catch (Failure error) when (ReferenceEquals(original, error) && error.Calls == 0)
