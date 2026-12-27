@@ -36,6 +36,18 @@ public class FixedParent() : Parent(0)
     public sealed override int Value() => Count;
 }
 
+public class Choices<T>
+{
+    public virtual T Choose(T item) => item;
+    public virtual int Choose(int item) => item;
+}
+
+public abstract class BaseBox<T>(T item) : IBox<T>
+{
+    public T Value { get; set; } = item;
+    public abstract T Read();
+}
+
 public abstract class Source
 {
     protected Source(int count) => Count = count;
@@ -63,6 +75,18 @@ public static class Vectors
         Type boxes = api.Assembly.GetType("Config.Boxes", true);
         Func<string, Parent> makeChild = boxes.GetMethod("makeChild").CreateDelegate<Func<string, Parent>>();
         Parent child = makeChild("test");
+        Func<int, Contracts.Container<int>> counted = boxes.GetMethod("counted").CreateDelegate<Func<int, Contracts.Container<int>>>();
+        Contracts.Container<int> counter = counted(9);
+        if (counter.Get() != 10 || counter.Get(0) != 10 || counter.GetType().BaseType.BaseType != typeof(Contracts.Container<int>))
+            throw new Exception("Incorrect generic base dispatch");
+        Type resultType = api.Assembly.GetType("Config.Result", true);
+        BaseBox<int> result = (BaseBox<int>)resultType.GetConstructor([typeof(int)]).Invoke([17]);
+        if (result.Read() != 18 || ((IBox<int>)result).Value != 17)
+            throw new Exception("Incorrect generic abstract implementation");
+        Type fixedType = api.Assembly.GetType("Config.Fixed", true);
+        object flipped = fixedType.GetConstructor([typeof(int), typeof(string)]).Invoke([12, "data"]);
+        if ((int)fixedType.GetMethod("Read").Invoke(flipped, null) != 12 || (string)fixedType.GetField("Right").GetValue(flipped) != "data")
+            throw new Exception("Reordered generic base arguments");
         Type forwarded = api.Assembly.GetType("Config.Forwarded", true);
         foreach ((Type type, object input, int expected) in new (Type, object, int)[]
             { (typeof(int), 7, 7), (typeof(double), 7.5, 107), (typeof(string), "test", 14) })

@@ -30,9 +30,9 @@ type dotnetContractMember struct {
 	bounds             [][]int
 }
 type dotnetParameter struct {
-	name   string
-	kind   int
-	source *ast.Node
+	name string
+	kind int
+	typ  *checker.Type
 }
 
 func (b *irBuilder) contractType(n *ast.Node) int {
@@ -132,7 +132,6 @@ func (b *irBuilder) prepareDotnetContracts() {
 		}
 		class := contract.node.Kind == ast.KindClassDeclaration
 		var heritage *ast.NodeList
-		var baseExpression *ast.Node
 		if class {
 			if ast.HasAmbientModifier(contract.node) || ast.HasModifier(contract.node, ast.ModifierFlagsAbstract) {
 				panic("@dotnet requires a concrete class")
@@ -149,16 +148,12 @@ func (b *irBuilder) prepareDotnetContracts() {
 						panic("@dotnet interfaces can only extend CLR interfaces")
 					}
 					if class && clause.AsHeritageClause().Token == ast.KindExtendsKeyword {
-						if kind >= dotnetArray || len(contract.node.TypeParameters()) != 0 {
-							panic("expected a non-generic CLR base class")
-						}
 						symbol := b.c.GetTypeAtLocation(parent).Symbol()
-						if symbol == nil || len(symbol.Declarations) != 1 || symbol.Declarations[0].Kind != ast.KindClassDeclaration ||
-							!b.directDotnetName(parent.Expression(), symbol.Declarations[0]) {
+						if symbol == nil || symbol.ValueDeclaration == nil || symbol.ValueDeclaration.Kind != ast.KindClassDeclaration ||
+							!b.directDotnetName(parent.Expression(), symbol.ValueDeclaration) {
 							panic("extend a CLR class by its declared name")
 						}
 						contract.base = kind
-						baseExpression = parent.Expression()
 						continue
 					}
 					contract.parents = append(contract.parents, kind)
@@ -240,7 +235,7 @@ func (b *irBuilder) prepareDotnetContracts() {
 					if kind == dotnetVoid {
 						panic("void CLR method parameter")
 					}
-					member.parameters = append(member.parameters, dotnetParameter{p.Name().Text(), kind, p})
+					member.parameters = append(member.parameters, dotnetParameter{p.Name().Text(), kind, nil})
 				}
 			}
 			contract.members = append(contract.members, member)
@@ -271,7 +266,7 @@ func (b *irBuilder) prepareDotnetContracts() {
 			// The checker preserves the original overload declarations through
 			// subclasses with implicit constructors. Keep them as lookup keys.
 			if contract.base != 0 {
-				for _, signature := range b.c.GetConstructSignatures(b.c.GetTypeAtLocation(baseExpression)) {
+				for _, signature := range b.c.GetConstructSignatures(b.c.GetTypeOfSymbol(contract.node.Symbol())) {
 					decl := signature.Declaration()
 					if decl == nil || decl.Kind != ast.KindConstructor {
 						continue
@@ -280,11 +275,19 @@ func (b *irBuilder) prepareDotnetContracts() {
 						panic("CLR base constructor is not accessible")
 					}
 					ctor := dotnetContractMember{access: dotnetAccess(decl), name: ".ctor", result: dotnetVoid, body: contract.node, forward: decl}
-					for _, p := range decl.Parameters() {
+					for i, p := range decl.Parameters() {
 						if p.AsParameterDeclaration().DotDotDotToken != nil || p.Type().Kind == ast.KindTypeLiteral {
 							panic("call the imported base constructor explicitly")
 						}
-						ctor.parameters = append(ctor.parameters, dotnetParameter{p.Name().Text(), b.contractType(p.Type()), p})
+						typ := b.c.GetTypeOfSymbol(signature.Parameters()[i])
+						kind := numericAlias(typ.Alias().Symbol())
+						if kind == 0 {
+							kind = b.clrGenericArgument(typ)
+						}
+						if kind == 0 {
+							panic("unsupported forwarded CLR constructor parameter")
+						}
+						ctor.parameters = append(ctor.parameters, dotnetParameter{p.Name().Text(), kind, typ})
 					}
 					contract.members = append(contract.members, ctor)
 					next++
@@ -296,6 +299,13 @@ func (b *irBuilder) prepareDotnetContracts() {
 			}
 		}
 	}
+}
+
+func (b *irBuilder) baseDefinition(contract *dotnetContract) int {
+	if contract.base >= dotnetArray {
+		return b.dotnetArrays[contract.base-dotnetArray].element
+	}
+	return contract.base
 }
 
 func (b *irBuilder) dotnetContract(id int) *dotnetContract {
@@ -415,8 +425,8 @@ func (b *irBuilder) dotnetConstructorMethod(contract *dotnetContract, decl *ast.
 func (b *irBuilder) forwardDotnetConstructor(contract *dotnetContract, ctor *dotnetContractMember, receiver int) int {
 	n := contract.node
 	method := b.dotnetImports[ctor.forward]
-	if contract.base >= dotnetLocal {
-		method = b.dotnetConstructorMethod(b.dotnetContract(contract.base), ctor.forward)
+	if base := b.baseDefinition(contract); base >= dotnetLocal {
+		method = b.dotnetConstructorMethod(b.dotnetContract(base), ctor.forward)
 	}
 	call := b.dotnetCallNode(n, "(", dotnetCall{method: method, owner: contract.base, direct: true})
 	b.nodes[call-1].typ = b.typ(b.c.GetVoidType())
@@ -426,7 +436,7 @@ func (b *irBuilder) forwardDotnetConstructor(contract *dotnetContract, ctor *dot
 	previous := receiver
 	for _, p := range ctor.parameters {
 		name := b.text(p.name)
-		typ := b.typ(b.c.GetTypeAtLocation(p.source.Name()))
+		typ := b.typ(p.typ)
 		b.symbols = append(b.symbols, irSymbol{name: name, typ: typ})
 		symbol := len(b.symbols)
 		b.dotnetTypes[symbol] = dotnetBindingType{kind: p.kind}

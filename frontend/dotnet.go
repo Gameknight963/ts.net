@@ -275,7 +275,7 @@ func (b *irBuilder) extensionCandidates(target, selected *ast.Node) []int {
 }
 
 func (b *irBuilder) dotnetBaseConstructor(n *ast.Node) int {
-	id := b.dotnetContract(b.dotnetClasses[b.dotnetBodyClass]).base
+	id := b.baseDefinition(b.dotnetContract(b.dotnetClasses[b.dotnetBodyClass]))
 	if id < dotnetLocal {
 		sig := b.c.GetResolvedSignature(n)
 		if sig == nil || sig.Declaration() == nil {
@@ -463,7 +463,7 @@ func (b *irBuilder) directDotnetName(expression, declaration *ast.Node) bool {
 	if target != nil && target.Flags&ast.SymbolFlagsAlias != 0 {
 		target = b.c.GetAliasedSymbol(target)
 	}
-	return target != nil && len(target.Declarations) == 1 && target.Declarations[0] == declaration
+	return target != nil && target.ValueDeclaration == declaration
 }
 
 func dotnetNamedAccess(n *ast.Node) bool {
@@ -478,7 +478,7 @@ func (b *irBuilder) checkDotnetAccess(decl, class, access *ast.Node) {
 			if id == b.dotnetClasses[class] {
 				return
 			}
-			id = b.dotnetContract(id).base
+			id = b.baseDefinition(b.dotnetContract(id))
 		}
 	}
 	if b.dotnetClasses[class] >= dotnetLocal && b.dotnetBodyClass != class &&
@@ -618,6 +618,9 @@ func (b *irBuilder) lowerUpdateTarget(id int, target *ast.Node) int {
 
 func (b *irBuilder) dotnetReceiverType(receiver *ast.Node) int {
 	if receiver != nil {
+		if receiver.Kind == ast.KindSuperKeyword && b.dotnetBodyClass != nil {
+			return b.dotnetContract(b.dotnetClasses[b.dotnetBodyClass]).base
+		}
 		if receiver.Kind == ast.KindThisKeyword && b.dotnetTypes[b.thisSymbol].kind >= dotnetLocal {
 			return b.dotnetTypes[b.thisSymbol].kind
 		}

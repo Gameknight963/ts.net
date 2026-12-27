@@ -3,7 +3,7 @@ import type { Container, Shape } from "dotnet:Contracts";
 import { BookShelf, Shelf, Folder, IFolder, IReader_1 as IReader, TwoReaders, Box, IBox, Inventory, Stock, Pair_2 as Pair } from "dotnet:Example";
 import { IProducer, ISink, Producer, Sink, Shapes, Unit, ValueBox } from "dotnet:Example";
 import { Projection, Empty, Factory, RefHolder, ValueHolder } from "dotnet:Example";
-import { Boxes, Child, Priority, Forwarded } from "dotnet:Config";
+import { Boxes, Child, Priority, Forwarded, Fixed, Counted, Result } from "dotnet:Config";
 
 const shelf: BookShelf = new BookShelf();
 const parent: Container<Box<string>> = shelf;
@@ -77,3 +77,6 @@ dataSource.Value = 4;
 console.log(dataSource.Run());
 const initial: int = 7;
 console.log(Boxes.forward(initial, 7.5, "test"), new Forwarded(initial).Value(), new Forwarded(7.5).Value(), new Forwarded("test").Value());
+const counted: Container<int> = new Counted(9);
+const fixed: Fixed = new Fixed(12, "data");
+console.log(counted.Get(), Boxes.counted(6).Get(0), fixed.Read(), fixed.Right, new Result(17).Read());

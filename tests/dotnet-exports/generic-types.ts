@@ -1,6 +1,6 @@
 import type { int } from "dotnet";
-import type { Container, Shape } from "dotnet:Contracts";
-import { Parent, Source, Intermediate, BookShelf, Box, IBox, IProducer, ISink, Drawing, Projection, Unit, Pair_2 as Pair, MeterValue } from "dotnet:Example";
+import { Container, type Shape } from "dotnet:Contracts";
+import { BaseBox, Parent, Source, Intermediate, BookShelf, Box, IBox, IProducer, ISink, Drawing, Projection, Unit, Pair_2 as Pair, MeterValue } from "dotnet:Example";
 
 /** @dotnet Config.Boxes */
 export function widen(source: IProducer<Unit>): IProducer<Shape> {
@@ -147,4 +147,38 @@ export class Explicit extends Forwarded {
 export function forward(count: int, value: number, text: string): int {
     return new Forwarded(count).Value() + new Forwarded(value).Value()
         + new Forwarded(text).Value() + new Explicit(count).Value();
+}
+
+/** @dotnet Config.Reading */
+export class Reading<T> extends Container<T> {
+    constructor(item: T) { super(item); }
+    override Get(): T { return super.Get(); }
+}
+
+/** @dotnet Config.Counted */
+export class Counted extends Reading<int> {
+    override Get(): int { return super.Get() + 1; }
+}
+
+/** @dotnet Config.Boxes */
+export function counted(value: int): Container<int> { return new Counted(value); }
+
+/** @dotnet Config.Two */
+export class Two<X, Y> {
+    constructor(public Left: X, public Right: Y) {}
+    Read(): X { return this.Left; }
+}
+
+/** @dotnet Config.Flipped */
+export class Flipped<A, B> extends Two<B, A> {
+    override Read(): B { return super.Read(); }
+}
+
+/** @dotnet Config.Fixed */
+export class Fixed extends Flipped<string, int> {}
+
+/** @dotnet Config.Result */
+export class Result extends BaseBox<int> {
+    constructor(item: int) { super(item); }
+    override Read(): int { return this.Value + 1; }
 }

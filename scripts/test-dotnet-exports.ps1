@@ -149,7 +149,7 @@ try {
         dotnet $compiler @options -r "$output/Consumer.dll" -r "$output/RefVectors.dll" --emit-mlir "$output/GenericUse.mlir" "$source/generic-imports.ts" "$output/GenericUse.dll"
         if ($LASTEXITCODE) { throw "Generic imports failed in $mode" }
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/GenericUse.dll") -join '|'
-        if ($LASTEXITCODE -or $actual -cne 'book! book! >book! book!|next 8 8|1 1 1 9|6 1 5|12 12 42 1 3 3|20 19 ok ok next!|ok 19 1|42 true|10 11|nested nested 25|alpha 17|25 77|paired left 5 5|6 5 updated 1.25 9 two|-3|21|17 17 15 16|21|15|139 8 108 15') {
+        if ($LASTEXITCODE -or $actual -cne 'book! book! >book! book!|next 8 8|1 1 1 9|6 1 5|12 12 42 1 3 3|20 19 ok ok next!|ok 19 1|42 true|10 11|nested nested 25|alpha 17|25 77|paired left 5 5|6 5 updated 1.25 9 two|-3|21|17 17 15 16|21|15|139 8 108 15|10 7 12 data 18') {
             throw "Incorrect generic calls in ${mode}: $actual"
         }
         dotnet $compiler @options -r "$output/Consumer.dll" --emit-mlir "$output/Callers.mlir" "$source/callers.ts" "$output/Callers.dll"
@@ -300,6 +300,19 @@ import type { ManagedSample } from "dotnet:Example";
     }
 
     $invalid = @{
+        'import { Container } from "dotnet:Contracts"; import type { int } from "dotnet";
+/** @dotnet */ export class Bad extends Container<int> { override Get():number{return 0;} }' = 'Override Bad.Get must match the inherited CLR signature'
+        'import { Empty } from "dotnet:Example"; import type { int } from "dotnet";
+/** @dotnet */ export class Bad extends Empty<int> {}' = 'Invalid CLR base type'
+        'import { Shelf } from "dotnet:Example"; import type { int } from "dotnet";
+/** @dotnet */ export class Bad extends Shelf<int> { override Read(): int {return 0;} }' = 'Cannot override nonvirtual or sealed CLR member Shelf'
+        'import type { int } from "dotnet";
+/** @dotnet */ export class A<T> { constructor(public Prop: T) {} }
+/** @dotnet */ export class B extends A<int> { override Prop: int = 4; }' = 'would hide inherited storage'
+        'import { Choices } from "dotnet:Example"; import type { int } from "dotnet";
+/** @dotnet */ export class Bad extends Choices<int> { override Choose(x: int): int { return x; } }' = 'Ambiguous CLR override Bad.Choose'
+        'import { BaseBox } from "dotnet:Example"; import type { int } from "dotnet";
+/** @dotnet */ export class Bad extends BaseBox<int> {}' = 'must implement abstract member BaseBox'
         'import { Intermediate } from "dotnet:Example"; import type { int } from "dotnet";
 /** @dotnet */ export class Hidden extends Intermediate { override get Value(): int {return 1;} override set Value(n: int){} }
 new Hidden(7);' = 'TS2674'

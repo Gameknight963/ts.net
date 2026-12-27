@@ -10,17 +10,41 @@ internal static partial class CompilerFunctions
         MlirClrType[] types = compiler.DotnetClasses;
         ILookup<string, DotnetReference> declared = compiler.DotnetReferences
             .Where(m => m.ClassType != null && !m.StaticAccessor && m.DeclaredHere).ToLookup(m => m.ClassType);
+        DotnetTypeInstances instances = new(types);
+        // Compare the inherited signatures as seen by the subclass. Keep the
+        // original generic slots on references used to emit calls.
+        IEnumerable<DotnetReference> InheritedMembers(int parent)
+        {
+            MlirClrType type = types[parent - 1];
+            if (type.Definition == 0) return declared[MlirClrType.StorageName(parent)];
+            string owner = MlirClrType.StorageName(type.Definition);
+            return declared[owner].Select(member =>
+            {
+                MlirMethodExport method = member.Method;
+                string[] slots = Enumerable.Range(0, method.GenericParameters.Length).Select(i => "!clr.m" + i).ToArray();
+                MlirClrCall call = instances.Bind(new(method, slots, null, member.Member, owner, TypeArguments: type.TypeArguments));
+                return member with { Method = method with
+                {
+                    Result = call.Resolve(method.Result),
+                    Parameters = method.Parameters.Select(p => p with { Type = call.Resolve(p.Type) }).ToArray(),
+                    Bounds = method.Bounds?.Select(row => row.Select(bound =>
+                        MlirClrType.ImportIndex(call.Resolve(MlirClrType.StorageName(bound)))).ToArray()).ToArray()
+                } };
+            });
+        }
+
         ILookup<int, KeyValuePair<int, MlirMethodExport>> bodies = compiler.DotnetMemberBodies.ToLookup(entry => entry.Value.InstanceType);
         for (int i = 0; i < types.Length; i++)
         {
             MlirClrType type = types[i];
             if (!type.IsExportedType || type.BaseType == 0) continue;
             int[] ancestors = MlirClrType.Hierarchy(types, type.BaseType, false).ToArray();
+            Dictionary<int, DotnetReference[]> inherited = ancestors.ToDictionary(parent => parent, parent => InheritedMembers(parent).ToArray());
             foreach (int parent in ancestors)
             {
                 if (parent == i + 1) throw new CompilationException("Circular CLR base type");
                 foreach (string name in type.DeclaredFields.Keys)
-                    if (declared[MlirClrType.StorageName(parent)].Any(m =>
+                    if (inherited[parent].Any(m =>
                             m.Member == ClrMember.FieldGet && m.Method.Method == name ||
                             m.Member == ClrMember.Getter && m.Method.Method == "get_" + name))
                         throw new CompilationException($"Field {type.Name}.{name} would hide inherited storage");
@@ -28,12 +52,23 @@ internal static partial class CompilerFunctions
             foreach ((int symbol, MlirMethodExport method) in bodies[i + 1])
             {
                 if (method.Method == ".ctor") continue;
-                DotnetReference[] candidates = ancestors.SelectMany(parent => declared[MlirClrType.StorageName(parent)])
-                    .Where(m => m.Member is ClrMember.Method or ClrMember.Getter or ClrMember.Setter &&
-                        m.Method.Method == method.Method && m.Method.Access != MethodAttributes.Private).ToArray();
-                if (candidates.Length == 0) continue;
-                DotnetReference match = candidates.FirstOrDefault(m => m.Method.GenericParameters.Length == method.GenericParameters.Length &&
-                    m.Method.Parameters.Select(p => p.Type).SequenceEqual(method.Parameters.Select(p => p.Type)));
+                DotnetReference match = null;
+                bool foundName = false;
+                foreach (int parent in ancestors)
+                {
+                    foreach (DotnetReference candidate in inherited[parent])
+                    {
+                        if (candidate.Member is not (ClrMember.Method or ClrMember.Getter or ClrMember.Setter) ||
+                            candidate.Method.Method != method.Method || candidate.Method.Access == MethodAttributes.Private) continue;
+                        foundName = true;
+                        if (candidate.Method.GenericParameters.Length != method.GenericParameters.Length ||
+                            !candidate.Method.Parameters.Select(p => p.Type).SequenceEqual(method.Parameters.Select(p => p.Type))) continue;
+                        if (match != null) throw new CompilationException($"Ambiguous CLR override {type.Name}.{method.Method}");
+                        match = candidate;
+                    }
+                    if (match != null) break;
+                }
+                if (!foundName) continue;
                 if (match != null && match.Method.DeclaringType == 0 && !match.Overridable)
                     throw new CompilationException($"Cannot override nonvirtual or sealed CLR member {match.Method.Type}.{method.Method}");
                 if (match == null || match.HasSpecialConstraints || match.Method.Access != method.Access ||
@@ -50,7 +85,7 @@ internal static partial class CompilerFunctions
             foreach (int parent in ancestors.TakeWhile(id => types[id - 1].IsAbstract))
             {
                 MlirClrType ancestor = types[parent - 1];
-                DotnetReference[] methods = declared[MlirClrType.StorageName(parent)].ToArray();
+                DotnetReference[] methods = inherited[parent];
                 if (methods.Count(m => m.AbstractMember) != ancestor.AbstractMemberCount)
                     throw new CompilationException($"Some abstract members of {ancestor.Name} are unavailable");
                 foreach (DotnetReference required in methods.Where(m => m.AbstractMember))
