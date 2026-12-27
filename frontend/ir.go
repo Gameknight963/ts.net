@@ -58,6 +58,7 @@ type irBuilder struct {
 	dotnetGlobalAttributes map[string][]string
 	dotnetAnnotations      map[*ast.Node]*dotnetAnnotations
 	dotnetReturnAttributes map[int][]string
+	dotnetAttributeTypes   []*ast.Node
 	dotnetImports          map[*ast.Node]int
 	dotnetBindings         map[*ast.Symbol]bool
 	dotnetExtensions       map[*ast.Node][]int
@@ -2139,6 +2140,10 @@ func exportIR(s *session) (result []byte, err error) {
 	b.prepareAttributes(files)
 	b.prepareDotnetExports(files)
 	b.prepareDotnetContracts()
+	attributeTypes := make([]int, len(b.dotnetAttributeTypes))
+	for i, argument := range b.dotnetAttributeTypes {
+		attributeTypes[i] = b.explicitDotnetArgument(argument)
+	}
 	b.checkDotnetAssignments(files)
 	b.dotnetGenerics = map[int][]int{}
 	b.dotnetBounds = map[int][][]int{}
@@ -2290,7 +2295,7 @@ func exportIR(s *session) (result []byte, err error) {
 	b.normalizeDynamicBindings()
 	var data bytes.Buffer
 	put := func(v int) { _ = binary.Write(&data, binary.LittleEndian, int32(v)) }
-	put(0x4152496c)
+	put(0x4152496d)
 	put(len(b.texts))
 	for _, text := range b.texts {
 		put(len(text))
@@ -2440,6 +2445,10 @@ func exportIR(s *session) (result []byte, err error) {
 				put(arg)
 			}
 		}
+	}
+	put(len(attributeTypes))
+	for _, kind := range attributeTypes {
+		put(kind)
 	}
 	for _, contract := range b.dotnetContracts {
 		putStrings(b.attributeTags(contract.node))

@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/microsoft/typescript-go/internal/ast"
@@ -43,6 +44,14 @@ func (b *irBuilder) attributeCall(call *ast.Node) *ast.Node {
 	return nil
 }
 
+func (b *irBuilder) attributeTypeOf(n *ast.Node) *ast.Node {
+	if decl := b.attributeCall(n); decl != nil && decl.Kind == ast.KindFunctionDeclaration && decl.Name().Text() == "typeOf" &&
+		b.dotnetProviders[b.dotnetImports[decl]] == "dotnet" && len(n.TypeArguments()) == 1 {
+		return n.TypeArguments()[0]
+	}
+	return nil
+}
+
 func (b *irBuilder) attributeConstant(n *ast.Node) string {
 	switch n.Kind {
 	case ast.KindStringLiteral, ast.KindNoSubstitutionTemplateLiteral:
@@ -56,10 +65,43 @@ func (b *irBuilder) attributeConstant(n *ast.Node) string {
 		return "null"
 	case ast.KindNumericLiteral:
 		return n.Text()
+	case ast.KindBigIntLiteral:
+		return strings.ReplaceAll(strings.TrimSuffix(n.Text(), "n"), "_", "")
+	case ast.KindCallExpression:
+		if typ := b.attributeTypeOf(n); typ != nil {
+			// Contracts are registered after we discover attributed exports.
+			b.dotnetAttributeTypes = append(b.dotnetAttributeTypes, typ)
+			return `{"$type":` + strconv.Itoa(len(b.dotnetAttributeTypes)-1) + "}"
+		}
+	case ast.KindPropertyAccessExpression:
+		if b.attributeImport(n) {
+			if symbol := b.attributeSymbol(n); symbol != nil && len(symbol.Declarations) == 1 {
+				decl := symbol.Declarations[0]
+				if id := b.dotnetImports[decl]; id != 0 && decl.Kind == ast.KindEnumMember {
+					return `{"$enum":` + strconv.Itoa(id) + "}"
+				}
+			}
+		}
+	case ast.KindObjectLiteralExpression:
+		seen := map[string]bool{}
+		var values []string
+		for _, property := range n.AsObjectLiteralExpression().Properties.Nodes {
+			if property.Kind != ast.KindPropertyAssignment || property.Name().Kind != ast.KindIdentifier && property.Name().Kind != ast.KindStringLiteral {
+				panic("expected a named CLR attribute argument")
+			}
+			key := property.Name().Text()
+			if seen[key] || strings.HasPrefix(key, "$") {
+				panic("invalid or duplicate named CLR attribute argument")
+			}
+			seen[key] = true
+			name, _ := json.Marshal(key)
+			values = append(values, string(name)+":"+b.attributeConstant(property.Initializer()))
+		}
+		return "{" + strings.Join(values, ",") + "}"
 	case ast.KindPrefixUnaryExpression:
 		unary := n.AsPrefixUnaryExpression()
-		if unary.Operator == ast.KindMinusToken && unary.Operand.Kind == ast.KindNumericLiteral {
-			return "-" + unary.Operand.Text()
+		if unary.Operator == ast.KindMinusToken && (unary.Operand.Kind == ast.KindNumericLiteral || unary.Operand.Kind == ast.KindBigIntLiteral) {
+			return "-" + b.attributeConstant(unary.Operand)
 		}
 	case ast.KindArrayLiteralExpression:
 		return "[" + b.attributeArguments(n.AsArrayLiteralExpression().Elements.Nodes) + "]"
@@ -184,10 +226,8 @@ func (b *irBuilder) prepareAttributes(files []*ast.SourceFile) {
 // Resolve declarations, never evaluate the expression used to name a target.
 func (b *irBuilder) attributeTarget(n *ast.Node) *ast.Node {
 	if n.Kind == ast.KindCallExpression {
-		if decl := b.attributeCall(n); decl != nil && b.dotnetImports[decl] != 0 &&
-			decl.Kind == ast.KindFunctionDeclaration && decl.Name().Text() == "typeOf" &&
-			b.dotnetProviders[b.dotnetImports[decl]] == "dotnet" && len(n.TypeArguments()) == 1 {
-			typ := b.c.GetTypeFromTypeNode(n.TypeArguments()[0])
+		if argument := b.attributeTypeOf(n); argument != nil {
+			typ := b.c.GetTypeFromTypeNode(argument)
 			if typ != nil && typ.Symbol() != nil && len(typ.Symbol().Declarations) == 1 {
 				declaration := typ.Symbol().Declarations[0]
 				if declaration.Kind == ast.KindInterfaceDeclaration || declaration.Kind == ast.KindClassDeclaration {

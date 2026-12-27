@@ -90,7 +90,7 @@ internal static partial class CompilerFunctions
             r = IrReader.create(NativeFrontend.Read(path.Decode(), experimentalDecorators, project, declarations, callerInfo, c));
         }
         finally { if (referenceTypes == null && declarations != null) File.Delete(declarations); }
-        if (r.integer() != 0x4152496c) { print("tsnetc: unsupported frontend IR version"); exit(1); }
+        if (r.integer() != 0x4152496d) { print("tsnetc: unsupported frontend IR version"); exit(1); }
         int count = r.id();
         for (int i = 0; i < count; i++) { r.text(c); }
         count = r.id(); c.next_type = (int)count; c.types = count == 0 ? 0 : 1;
@@ -386,6 +386,9 @@ internal static partial class CompilerFunctions
                 throw new CompilationException("Invalid CLR array type");
             arrays.Add((Tsnet.Mlir.MlirClrType.Rectangular(type, rank), depth, [1, .. ArgumentFlags(element, encoded != element)]));
         }
+        c.DotnetAttributeTypes = new string[r.id()];
+        for (int i = 0; i < c.DotnetAttributeTypes.Length; i++)
+            c.DotnetAttributeTypes[i] = ClrType(r.id());
         Dictionary<int, (int Symbol, int Call, bool Forward)> constructors = [];
         Dictionary<int, string[]> annotations = [];
         Dictionary<(int Owner, bool Static, string Name), string[]> fieldTags = [];

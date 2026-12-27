@@ -371,6 +371,10 @@ attribute("called");
     if ($LASTEXITCODE -or $result -cne 'decorated|called') { throw "Ordinary decorators or calls were erased: $result" }
 
     $invalidFramework = @{
+        'import { ObsoleteAttribute } from "dotnet:System"; @ObsoleteAttribute({ Unknown: "bad" }) export class Bad {}' = 'TS2769'
+        'import { ObsoleteAttribute } from "dotnet:System"; @ObsoleteAttribute({ DiagnosticId: String(1) }) export class Bad {}' = 'must be constants'
+        'import { ObsoleteAttribute } from "dotnet:System"; const value = { DiagnosticId: "ID" }; @ObsoleteAttribute({ ...value }) export class Bad {}' = 'expected a named CLR attribute argument'
+        'import { ObsoleteAttribute } from "dotnet:System"; @ObsoleteAttribute({ ["DiagnosticId"]: "ID" }) export class Bad {}' = 'expected a named CLR attribute argument'
         'import { attribute, target } from "dotnet"; import { ObsoleteAttribute } from "dotnet:System"; export function run(id: string): void {} attribute(target.parameter(run, "missing"), ObsoleteAttribute());' = 'unknown CLR parameter'
         'import { attribute } from "dotnet"; import { ObsoleteAttribute } from "dotnet:System"; export class C { f(a: string): void; f(a: number): void; f(a: unknown): void {} } attribute(C.prototype.f, ObsoleteAttribute());' = 'ambiguous CLR attribute target'
         'import { attribute } from "dotnet"; import { SerializableAttribute } from "dotnet:System"; export function run(): void {} attribute(run, SerializableAttribute());' = 'cannot be applied to Method'

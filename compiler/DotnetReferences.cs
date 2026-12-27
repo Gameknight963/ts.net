@@ -987,11 +987,12 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
             }
             if (!type.IsAbstract && type.Arity == 0 && (type.IsAttributeRoot || bases.Any(id => types[id - 1].IsAttributeRoot)))
             {
+                string options = AttributeOptions(index + 1, types, members);
                 foreach (DotnetReference ctor in members[owner])
                 {
                     if (ctor.Member != ClrMember.Constructor || !ctor.DeclaredHere ||
-                        ctor.Method.Access != MethodAttributes.Public || ctor.Defaults != null) continue;
-                    string signature = ctor.Declaration(types)["constructor".Length..^1];
+                        ctor.Method.Access != MethodAttributes.Public) continue;
+                    string signature = ctor.Declaration(types, attributeOptions: options)["constructor".Length..^1];
                     yield return $"/** @tsnetAttribute {owner}#{constructorIds[ctor]} */";
                     yield return $"export function {leaf}{signature}: import(\"dotnet\").ClrAttribute;";
                 }
@@ -1367,7 +1368,7 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
         }
     }
 
-    string Declaration(MlirClrType[] types, bool receiverSyntax = false, bool delegateConstructor = false)
+    string Declaration(MlirClrType[] types, bool receiverSyntax = false, bool delegateConstructor = false, string attributeOptions = null)
     {
         if (ObjectConversion != ClrObjectConversion.None)
             return $"declare module \"dotnet\" {{ export function {Method.Method}<T0>(value: {TypeName(Method.Parameters[0].Type, types)}): {TypeName(Method.Result, types)}; }}";
@@ -1394,18 +1395,24 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
                 constraints.Add(ConstraintName(MlirClrType.StorageName(parent), types, "!clr.m" + index, DeclaringArguments));
             return constraints.Count == 0 ? name : name + " extends " + string.Join(" & ", constraints);
         }
-        string initializer = Initializers == null ? null : "{ " + string.Join(" ", Initializers.Select(pair =>
-            pair.Key + (RequiredNames.Contains(pair.Key) ? "" : "?") + ": " +
-            TypeName(pair.Value.Method.Parameters[0].Type, types, pair.Value.DeclaringArguments) + ";")) + " }";
+        string initializer = attributeOptions;
+        if (attributeOptions == "") initializer = null;
+        else if (attributeOptions == null && Initializers != null)
+            initializer = "{ " + string.Join(" ", Initializers.Select(pair =>
+                pair.Key + (RequiredNames.Contains(pair.Key) ? "" : "?") + ": " +
+                TypeName(pair.Value.Method.Parameters[0].Type, types, pair.Value.DeclaringArguments) + ";")) + " }";
+        bool optionalInitializer = attributeOptions != null || RequiredNames?.Count == 0;
         string parameters = string.Join(", ", VisibleParameters.Select(Parameter));
         if (initializer != null && RestElement == null)
         {
             string argument = "__init";
             while (Method.Parameters.Any(p => p.Name == argument)) argument += "_";
-            parameters += (parameters.Length == 0 ? "" : ", ") + argument + (RequiredNames.Count == 0 ? "?" : "") + ": " + initializer;
+            parameters += (parameters.Length == 0 ? "" : ", ") + argument + (optionalInitializer ? "?" : "") + ": " + initializer;
         }
         string Parameter(MlirExportParameter parameter, int position)
         {
+            if (attributeOptions != null && MlirClrType.IsArray(parameter.Type) && RestElement == null)
+                return parameter.Name + ": " + AttributeInput(parameter.Type, types);
             if (parameter.Direction != ParameterAttributes.None && MlirClrType.ReferenceElement(parameter.Type) is string referent)
                 return $"{parameter.Name}: import(\"dotnet\").{parameter.Direction}<{TypeName(referent, types, DeclaringArguments)}>";
             if (receiverSyntax && position == 0)
@@ -1425,7 +1432,7 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
             if (flags is [2, ..] && MlirClrType.SupportsNullAnnotation(RestElement)) element = $"({element} | null)";
             string rest = RequireRestArgument ? $"{element}, ...{element}[]" : $"...{element}[]";
             if (initializer != null)
-                return $"...{parameter.Name}: [{rest}, {initializer}]" + (RequiredNames.Count == 0 ? $" | [{rest}]" : "");
+                return $"...{parameter.Name}: [{rest}, {initializer}]" + (optionalInitializer ? $" | [{rest}]" : "");
             return RequireRestArgument ? $"...{parameter.Name}: [{rest}]" : $"...{parameter.Name}: {element}[]";
         }
         string returnType = Method.ReadOnlyReturn && MlirClrType.ReferenceElement(Method.Result) is string element

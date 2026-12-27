@@ -106,10 +106,18 @@ internal sealed partial record DotnetReference
     {
         string owner = source.DotnetClasses[id - 1].OwnerName(id);
         JsonProperty[] named = [];
-        if (arguments is [.., { ValueKind: JsonValueKind.Object } last] && !last.TryGetProperty("$type", out _))
+        if (arguments is [.., { ValueKind: JsonValueKind.Object } last] &&
+            !last.TryGetProperty("$type", out _) && !last.TryGetProperty("$enum", out _) &&
+            (selected == null || selected.RestElement != null || arguments.Length == selected.Method.Parameters.Length + 1))
         {
             named = last.EnumerateObject().ToArray();
             arguments = arguments[..^1];
+        }
+        if (selected?.RestElement != null)
+        {
+            int fixedCount = selected.Method.Parameters.Length - 1;
+            if (arguments.Length < fixedCount) throw new CompilationException($"Missing constructor arguments for {name}");
+            arguments = [.. arguments[..fixedCount], JsonSerializer.SerializeToElement(arguments[fixedCount..])];
         }
         if (named.Length > ushort.MaxValue) throw new CompilationException($"Too many named arguments on {name}");
 
@@ -164,6 +172,39 @@ internal sealed partial record DotnetReference
         }
     }
 
+    static string AttributeInput(string type, MlirClrType[] types) =>
+        MlirClrType.IsArray(type) && MlirClrType.RectangularRank(type) == 0
+            ? "readonly (" + AttributeInput(MlirClrType.ArrayElementSignature(type[9..^1]), types) + ")[] | null"
+            : TypeName(type, types) + (MlirClrType.SupportsNullAnnotation(type) ? " | null" : "");
+
+    static string AttributeOptions(int id, MlirClrType[] types, ILookup<string, DotnetReference> members)
+    {
+        HashSet<string> seen = [];
+        List<string> options = [];
+        foreach (int index in MlirClrType.Hierarchy(types, id, false))
+        {
+            MlirClrType type = types[index - 1];
+            foreach (IGrouping<string, DotnetReference> group in members[Qualify(type.ImportNamespace, type.Name)]
+                .Where(m => m.DeclaredHere && m.Member is ClrMember.Getter or ClrMember.Setter or ClrMember.FieldGet or ClrMember.FieldSet)
+                .GroupBy(m => m.Member is ClrMember.Getter or ClrMember.Setter ? m.Method.Method[4..] : m.Method.Method))
+            {
+                if (!seen.Add(group.Key) || WritableAttributeMember(group) is not DotnetReference setter) continue;
+                string signature = setter.Method.Parameters[0].Type;
+                if (AttributeCode(types, signature) != 0)
+                    options.Add(group.Key + "?: " + AttributeInput(signature, types));
+            }
+        }
+        return options.Count == 0 ? "" : "{ " + string.Join("; ", options) + " }";
+    }
+
+    static DotnetReference WritableAttributeMember(IEnumerable<DotnetReference> members)
+    {
+        DotnetReference setter = members.FirstOrDefault(m => !m.StaticAccessor && m.Method.Access == MethodAttributes.Public &&
+            m.Member is ClrMember.Setter or ClrMember.FieldSet && m.Method.Parameters.Length == 1);
+        return setter != null && members.Any(m => !m.StaticAccessor && m.Method.Access == MethodAttributes.Public &&
+            m.Member is ClrMember.Getter or ClrMember.FieldGet && m.Method.Result == setter.Method.Parameters[0].Type) ? setter : null;
+    }
+
     static (string Type, bool Field) AttributeMember(Compiler source, int id, string name)
     {
         foreach (int index in MlirClrType.Hierarchy(source.DotnetClasses, id, false))
@@ -180,10 +221,7 @@ internal sealed partial record DotnetReference
                 (m.Member is ClrMember.Setter or ClrMember.Getter && m.Method.Method[4..] == name ||
                  m.Member is ClrMember.FieldSet or ClrMember.FieldGet && m.Method.Method == name)).ToArray();
             if (members.Length == 0) continue;
-            DotnetReference setter = members.FirstOrDefault(m => !m.StaticAccessor && m.Method.Access == MethodAttributes.Public &&
-                m.Member is ClrMember.Setter or ClrMember.FieldSet && m.Method.Parameters.Length == 1);
-            if (setter == null || !members.Any(m => !m.StaticAccessor && m.Method.Access == MethodAttributes.Public &&
-                m.Member is ClrMember.Getter or ClrMember.FieldGet && m.Method.Result == setter.Method.Parameters[0].Type)) break;
+            if (WritableAttributeMember(members) is not DotnetReference setter) break;
             return (setter.Method.Parameters[0].Type, setter.Member == ClrMember.FieldSet);
         }
         throw new CompilationException($"Expected a writable public attribute field or property named '{name}'");
@@ -192,13 +230,43 @@ internal sealed partial record DotnetReference
     static string AttributeTypeName(MlirClrType type) =>
         Qualify(type.Namespace, type.Name) + (type.IsExportedType ? "" : ", " + type.Assembly);
 
-    static SerializationTypeCode AttributeCode(Compiler source, string type)
+    // System.Type constants are serialized CLR names. Assembly names belong
+    // after any array suffix and inside the brackets for generic arguments.
+    static string AttributeTypeToken(Compiler source, string signature, string suffix = "")
+    {
+        if (MlirClrType.IsArray(signature))
+        {
+            int rank = Math.Max(1, MlirClrType.RectangularRank(signature));
+            return AttributeTypeToken(source, MlirClrType.ArrayElementSignature(signature[(7 + 2 * rank)..^1]),
+                "[" + new string(',', rank - 1) + "]" + suffix);
+        }
+        int index = MlirClrType.EnumIndex(signature, out int enumeration) ? enumeration :
+            Math.Max(MlirClrType.ImportIndex(signature), MlirClrType.StructIndex(signature));
+        if (index > 0)
+        {
+            MlirClrType type = source.DotnetClasses[index - 1];
+            string name = Qualify(type.Namespace, type.Name);
+            if (type.TypeArguments != null)
+                name += "[" + string.Join(",", type.TypeArguments.Select(arg => "[" + AttributeTypeToken(source, arg) + "]")) + "]";
+            return name + suffix + (type.IsExportedType ? "" : ", " + type.Assembly);
+        }
+        return "System." + (signature switch
+        {
+            "i32" => "Int32", "f64" => "Double", "i1" => "Boolean", "!tsnet.string" => "String", "void" => "Void",
+            "byte" => "Byte", "sbyte" => "SByte", "short" => "Int16", "ushort" => "UInt16", "char" => "Char",
+            "float" => "Single", "uint" => "UInt32", "i64" => "Int64", "ui64" => "UInt64",
+            "nint" => "IntPtr", "nuint" => "UIntPtr",
+            _ => throw new CompilationException("Attribute typeOf requires a closed CLR type")
+        }) + suffix;
+    }
+
+    static SerializationTypeCode AttributeCode(MlirClrType[] types, string type)
     {
         if (MlirClrType.EnumIndex(type, out _)) return SerializationTypeCode.Enum;
         int index = MlirClrType.ImportIndex(type);
         if (index > 0)
         {
-            MlirClrType reference = source.DotnetClasses[index - 1];
+            MlirClrType reference = types[index - 1];
             if (reference.IsSystemObject) return SerializationTypeCode.TaggedObject;
             if (reference.Namespace == "System" && reference.Name == "Type" && FrameworkAssembly(reference.Assembly))
                 return SerializationTypeCode.Type;
@@ -219,7 +287,7 @@ internal sealed partial record DotnetReference
 
     static void WriteAttributeType(Compiler source, BlobBuilder blob, string type)
     {
-        SerializationTypeCode code = AttributeCode(source, type);
+        SerializationTypeCode code = AttributeCode(source.DotnetClasses, type);
         if (code == 0) throw new CompilationException("Unsupported CLR attribute member type");
         blob.WriteByte((byte)code);
         if (code == SerializationTypeCode.SZArray)
@@ -228,11 +296,32 @@ internal sealed partial record DotnetReference
             blob.WriteSerializedString(AttributeTypeName(source.DotnetClasses[index - 1]));
     }
 
+    static void WriteEnumConstant(BlobBuilder blob, MlirClrType enumeration, object literal)
+    {
+        // The importer widens sub-32-bit enum constants to Int32.
+        if (enumeration.EnumUnderlying is "byte" or "sbyte")
+            blob.WriteByte(unchecked((byte)(int)literal));
+        else if (enumeration.EnumUnderlying is "ushort" or "short")
+            blob.WriteUInt16(unchecked((ushort)(int)literal));
+        else blob.WriteConstant(literal);
+    }
+
     // Negative means inapplicable. Prefer the default literal type, then
     // conversions to the declared scalar type, then boxing.
     static int WriteConstant(Compiler source, BlobBuilder blob, string type, JsonElement value)
     {
-        SerializationTypeCode code = AttributeCode(source, type);
+        SerializationTypeCode code = AttributeCode(source.DotnetClasses, type);
+        if (value.ValueKind == JsonValueKind.Object && value.TryGetProperty("$enum", out JsonElement tokenId))
+        {
+            if (tokenId.ValueKind != JsonValueKind.Number || !tokenId.TryGetInt32(out int method) ||
+                method <= 0 || method > source.DotnetReferences.Length || value.EnumerateObject().Count() != 1) return -1;
+            DotnetReference member = source.DotnetReferences[method - 1];
+            if (member.Literal == null || !MlirClrType.EnumIndex(member.Method.Result, out int owner)) return -1;
+            if (code == SerializationTypeCode.TaggedObject) WriteAttributeType(source, blob, member.Method.Result);
+            else if (type != member.Method.Result) return -1;
+            WriteEnumConstant(blob, source.DotnetClasses[owner - 1], member.Literal);
+            return code == SerializationTypeCode.TaggedObject ? 2 : 0;
+        }
         if (code == SerializationTypeCode.TaggedObject)
         {
             string boxed = value.ValueKind switch
@@ -257,7 +346,7 @@ internal sealed partial record DotnetReference
         if (code == SerializationTypeCode.SZArray)
         {
             string element = MlirClrType.ArrayElementSignature(type[9..^1]);
-            if (AttributeCode(source, element) == 0) return -1;
+            if (AttributeCode(source.DotnetClasses, element) == 0) return -1;
             if (value.ValueKind == JsonValueKind.Null) { blob.WriteInt32(-1); return 0; }
             if (value.ValueKind != JsonValueKind.Array) return -1;
             blob.WriteInt32(value.GetArrayLength());
@@ -274,7 +363,13 @@ internal sealed partial record DotnetReference
         {
             if (value.ValueKind == JsonValueKind.Null) { blob.WriteSerializedString(null); return 0; }
             if (value.ValueKind != JsonValueKind.Object || !value.TryGetProperty("$type", out JsonElement token) ||
-                token.ValueKind != JsonValueKind.String || value.EnumerateObject().Count() != 1) return -1;
+                value.EnumerateObject().Count() != 1) return -1;
+            if (token.ValueKind == JsonValueKind.Number && token.TryGetInt32(out int slot) && slot >= 0 && slot < source.DotnetAttributeTypes.Length)
+            {
+                blob.WriteSerializedString(AttributeTypeToken(source, source.DotnetAttributeTypes[slot]));
+                return source.DotnetClasses[MlirClrType.ImportIndex(type) - 1].IsSystemObject ? 2 : 0;
+            }
+            if (token.ValueKind != JsonValueKind.String) return -1;
             string name = token.GetString();
             MlirClrType[] matches = source.DotnetClasses.Where(t => t.Definition == 0 && Qualify(t.ImportNamespace, t.Name) == name).ToArray();
             if (matches.Length == 1) blob.WriteSerializedString(AttributeTypeName(matches[0]));
@@ -295,12 +390,7 @@ internal sealed partial record DotnetReference
                 object literal = source.DotnetReferences.FirstOrDefault(m => m.ClassType == enumeration.OwnerName(index) &&
                     m.Method.Method == member && m.Literal != null)?.Literal;
                 if (literal == null) return -1;
-                // The importer widens sub-32-bit enum constants to Int32.
-                if (enumeration.EnumUnderlying is "byte" or "sbyte")
-                    blob.WriteByte(unchecked((byte)(int)literal));
-                else if (enumeration.EnumUnderlying is "ushort" or "short")
-                    blob.WriteUInt16(unchecked((ushort)(int)literal));
-                else blob.WriteConstant(literal);
+                WriteEnumConstant(blob, enumeration, literal);
                 return 1;
             }
             return WriteConstant(source, blob, enumeration.EnumUnderlying, value) < 0 ? -1 : 1;

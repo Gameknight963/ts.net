@@ -161,6 +161,7 @@ internal sealed class Compiler
     internal DotnetReference[] DotnetReferences = [];
     internal readonly DotnetReference.ImportDiagnostics ImportErrors = new();
     internal readonly Dictionary<int, (int Member, int Line, int[] Expressions)> DotnetCallers = [];
+    internal string[] DotnetAttributeTypes = [];
     internal Tsnet.Mlir.MlirAssemblyAttributes DotnetAssemblyAttributes;
     internal Tsnet.Mlir.MlirClrType[] DotnetClasses = [];
     internal readonly HashSet<int> DotnetBaseCalls = [];

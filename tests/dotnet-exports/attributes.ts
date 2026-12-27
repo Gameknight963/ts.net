@@ -1,8 +1,8 @@
-import { typeOf, type int, type Ref, attribute as apply, target as destination } from "dotnet";
-import { Attribute, STAThreadAttribute, CLSCompliantAttribute, ObsoleteAttribute as Old } from "dotnet:System";
+import { typeOf, type int, type Ref, attribute as apply, target as destination, type Vector } from "dotnet";
+import { Attribute, ValueTuple_2 as Pair, STAThreadAttribute, CLSCompliantAttribute, ObsoleteAttribute as Old } from "dotnet:System";
 import { GetCustomAttribute } from "dotnet:System.Reflection.CustomAttributeExtensions";
 import { MaybeNullAttribute } from "dotnet:System.Diagnostics.CodeAnalysis";
-import { type DetailsAttribute, LabelAttribute, Label, DeferredAttribute, ArgumentAttribute } from "dotnet:Example";
+import { DetailsAttribute, Level, LabelAttribute, Label, DeferredAttribute, ArgumentAttribute, RelatedAttribute } from "dotnet:Example";
 
 apply(destination.entryPoint, STAThreadAttribute());
 apply(destination.assembly, CLSCompliantAttribute(true));
@@ -15,6 +15,12 @@ export interface IPlayer {
 export class Player {
     constructor() {}
 
+    @DetailsAttribute(0.25, [1, 2], {
+        Category: "inherited", Level: Level.High, Levels: [Level.Low, Level.High],
+        Owner: typeOf<Player>(), Mask: 18446744073709551615n, Labels: ["a", null]
+    })
+    @RelatedAttribute(typeOf<string>(), typeOf<Player>(), typeOf<int>(),
+        typeOf<Vector<string>>(), typeOf<Pair<int, string>>(), { Category: "related" })
     @LabelAttribute("decorated", -1, true)
     Find(id: string): string { return id; }
     static Read(): string { return "static"; }
@@ -22,7 +28,7 @@ export class Player {
 
 export function main(): string { return new Player().Find(new Label().Render<string>("separate class")); }
 
-apply(main, Old("main"));
+apply(main, Old("main", { DiagnosticId: "EX001" }));
 apply(typeOf<IPlayer>(), Old("interface"));
 apply(Player, DeferredAttribute());
 apply(destination.constructor(Player), LabelAttribute("new", 0, true));

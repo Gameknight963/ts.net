@@ -27,6 +27,11 @@ public sealed class DetailsAttribute(double weight, byte[] codes) : MethodTagAtt
     public static int Shared;
 }
 
+public sealed class RelatedAttribute(params Type[] types) : MethodTagAttribute
+{
+    public Type[] Types { get; } = types;
+}
+
 public sealed class ChoiceAttribute : Attribute
 {
     public ChoiceAttribute(int value) { Selected = "int"; }
@@ -64,8 +69,14 @@ public static class AttributeTests
             throw new Exception("Incorrect entry point, assembly or module attributes");
         Type player = assembly.GetType("RefVectors.Player", true);
         MethodInfo find = player.GetMethod("Find");
+        if (find.GetCustomAttribute<DetailsAttribute>() is not
+            { Weight: 0.25, Codes: [1, 2], Category: "inherited", Level: Level.High, Levels: [Level.Low, Level.High],
+              Mask: ulong.MaxValue, Labels: ["a", null] } playerDetails || playerDetails.Owner != player ||
+            find.GetCustomAttribute<RelatedAttribute>() is not { Category: "related" } related ||
+            !related.Types.SequenceEqual([typeof(string), player, typeof(int), typeof(string[]), typeof((int, string))]))
+            throw new Exception("Incorrect arguments on attribute factories");
         MethodInfo main = assembly.GetType("RefVectors.Attributes", true).GetMethod("main");
-        if (main.GetCustomAttribute<ObsoleteAttribute>()?.Message != "main" ||
+        if (main.GetCustomAttribute<ObsoleteAttribute>() is not { Message: "main", DiagnosticId: "EX001" } ||
             main.CreateDelegate<Func<string>>()() != "label=separate class" ||
             assembly.GetType("RefVectors.IPlayer", true).GetCustomAttribute<ObsoleteAttribute>()?.Message != "interface" ||
             !player.IsDefined(typeof(DeferredAttribute), false) ||
