@@ -25,6 +25,7 @@ public class Parent
 {
     public int Count;
     public Parent(int initial) => Count = initial;
+    public Parent(double initial) => Count = (int)initial + 100;
     public Parent(string text) => Count = text.Length + 10;
     public virtual int Value() => Count;
     public int Read() => Value();
@@ -62,6 +63,14 @@ public static class Vectors
         Type boxes = api.Assembly.GetType("Config.Boxes", true);
         Func<string, Parent> makeChild = boxes.GetMethod("makeChild").CreateDelegate<Func<string, Parent>>();
         Parent child = makeChild("test");
+        Type forwarded = api.Assembly.GetType("Config.Forwarded", true);
+        foreach ((Type type, object input, int expected) in new (Type, object, int)[]
+            { (typeof(int), 7, 7), (typeof(double), 7.5, 107), (typeof(string), "test", 14) })
+        {
+            Parent instance = (Parent)forwarded.GetConstructor([type]).Invoke([input]);
+            if (instance.Count != expected || instance.Value() != expected + 1)
+                throw new Exception("Incorrect forwarded constructor or initializer order");
+        }
         Func<int, Source> makeSource = boxes.GetMethod("makeSource").CreateDelegate<Func<int, Source>>();
         Source dataSource = makeSource(7);
         if (dataSource.Run() != 21) throw new Exception("Missing inherited abstract implementation");

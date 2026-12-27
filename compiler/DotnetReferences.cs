@@ -358,7 +358,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
             else
             {
                 int child = node.children;
-                if (method.Member == ClrMember.Method) child = Get(child).next;
+                if (method.Member == ClrMember.Method || compiler.DotnetBaseCalls.Contains(id)) child = Get(child).next;
                 List<string> actual = [];
                 for (; child != 0; child = Get(child).next)
                 {

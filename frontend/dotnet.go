@@ -292,7 +292,7 @@ func (b *irBuilder) dotnetBaseConstructor(n *ast.Node) int {
 	if ctor.access == 1 {
 		panic("private CLR base constructor")
 	}
-	method := b.dotnetImports[ctor.body]
+	method := b.dotnetConstructorMethod(base, b.c.GetResolvedSignature(n).Declaration())
 	return b.emitDotnetCall(n, dotnetCall{method: method}, n.Expression(), n.AsCallExpression().Arguments.Nodes)
 }
 
@@ -308,7 +308,9 @@ func (b *irBuilder) lowerDotnetCall(n *ast.Node) int {
 					if list := n.AsNewExpression().Arguments; list != nil {
 						args = list.Nodes
 					}
-					return b.emitDotnetCall(n, dotnetCall{method: b.dotnetImports[decl]}, nil, args)
+					contract := b.dotnetContract(b.dotnetClasses[decl])
+					method := b.dotnetConstructorMethod(contract, b.c.GetResolvedSignature(n).Declaration())
+					return b.emitDotnetCall(n, dotnetCall{method: method}, nil, args)
 				}
 			}
 		}
@@ -829,6 +831,9 @@ func (b *irBuilder) vectorType(t *checker.Type, depth int) int {
 // TypeScript erases numeric aliases to number. Resolve the declaration rather
 // than reserving the spelling "int" in user programs.
 func (b *irBuilder) numericAnnotation(n *ast.Node) int {
+	if n != nil && n.Kind == ast.KindImportType && n.AsImportTypeNode().Qualifier != nil {
+		return numericAlias(b.c.GetSymbolAtLocation(n.AsImportTypeNode().Qualifier))
+	}
 	if n == nil || n.Kind != ast.KindTypeReference {
 		return 0
 	}

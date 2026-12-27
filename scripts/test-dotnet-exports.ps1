@@ -149,7 +149,7 @@ try {
         dotnet $compiler @options -r "$output/Consumer.dll" -r "$output/RefVectors.dll" --emit-mlir "$output/GenericUse.mlir" "$source/generic-imports.ts" "$output/GenericUse.dll"
         if ($LASTEXITCODE) { throw "Generic imports failed in $mode" }
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/GenericUse.dll") -join '|'
-        if ($LASTEXITCODE -or $actual -cne 'book! book! >book! book!|next 8 8|1 1 1 9|6 1 5|12 12 42 1 3 3|20 19 ok ok next!|ok 19 1|42 true|10 11|nested nested 25|alpha 17|25 77|paired left 5 5|6 5 updated 1.25 9 two|-3|21|17 17 15 16|21|15') {
+        if ($LASTEXITCODE -or $actual -cne 'book! book! >book! book!|next 8 8|1 1 1 9|6 1 5|12 12 42 1 3 3|20 19 ok ok next!|ok 19 1|42 true|10 11|nested nested 25|alpha 17|25 77|paired left 5 5|6 5 updated 1.25 9 two|-3|21|17 17 15 16|21|15|139 8 108 15') {
             throw "Incorrect generic calls in ${mode}: $actual"
         }
         dotnet $compiler @options -r "$output/Consumer.dll" --emit-mlir "$output/Callers.mlir" "$source/callers.ts" "$output/Callers.dll"
@@ -300,6 +300,12 @@ import type { ManagedSample } from "dotnet:Example";
     }
 
     $invalid = @{
+        'import { Intermediate } from "dotnet:Example"; import type { int } from "dotnet";
+/** @dotnet */ export class Hidden extends Intermediate { override get Value(): int {return 1;} override set Value(n: int){} }
+new Hidden(7);' = 'TS2674'
+        'import { Parent } from "dotnet:Example";
+/** @dotnet */ export class Derived extends Parent {}
+new Derived(false);' = 'TS2769'
         'import { Intermediate, Source } from "dotnet:Example"; import type { int } from "dotnet";
 /** @dotnet */ export class Bad extends Intermediate { constructor(n:int){super(n);} }' = 'must implement abstract member Source.get_Value'
         'import { Intermediate, Source } from "dotnet:Example"; import type { int } from "dotnet";

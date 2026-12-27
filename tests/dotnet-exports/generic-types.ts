@@ -128,3 +128,23 @@ export class Data extends Intermediate {
 
 /** @dotnet Config.Boxes */
 export function makeSource(count: int): Source { return new Data(count); }
+
+/** @dotnet Config.Copy */
+export class Copy extends Parent {
+    private seen: int = this.Count;
+    override Value(): int { return this.seen + 1; }
+}
+
+/** @dotnet Config.Forwarded */
+export class Forwarded extends Copy {}
+
+/** @dotnet Config.Explicit */
+export class Explicit extends Forwarded {
+    constructor(count: int) { super(count); }
+}
+
+/** @dotnet Config.Boxes */
+export function forward(count: int, value: number, text: string): int {
+    return new Forwarded(count).Value() + new Forwarded(value).Value()
+        + new Forwarded(text).Value() + new Explicit(count).Value();
+}
