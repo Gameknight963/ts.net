@@ -181,7 +181,7 @@ try {
             '4','1','1','5','10','6','14','12','zero','true','3','-1','2',
             'a/b/c','123','4','true','2.5','one','many','string','number',
             '255','0','255','0','-1','-128','255','255','0','32767','0','-32768','255',
-            'early write','true','false','true true 1','true','false 31','true','false 1') -join "`n"
+            'early write','true','false','true true 1','true','false 31','true','false 1','true','true 12','12','true 16 12') -join "`n"
         if ($LASTEXITCODE -or $actual -cne $expectedInstances -or $managedInstances -cne $expectedInstances) {
             throw "Incorrect instance calls in ${mode}: $actual"
         }

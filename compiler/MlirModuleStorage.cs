@@ -59,6 +59,21 @@ internal sealed partial class MlirCapturePlan
         foreach (var declaration in Declarations.Values)
             declarationCounts[declaration.Storage.symbol]++;
 
+        // All var declarations of a module symbol share one hoisted slot,
+        // even when none of the declarations are direct module statements.
+        if (compiler.DotnetTypes.Count != 0)
+        {
+            foreach (IGrouping<int, MlirLexicalBinding> group in Declarations.Values
+                .Where(d => declarationCounts[d.Storage.symbol] > 1 && Captured.Contains(d.Storage.symbol))
+                .GroupBy(d => d.Storage.symbol))
+            {
+                string signature = compiler.DotnetTypes.GetValueOrDefault(group.Key);
+                if (MlirClrType.ImportIndex(signature) > 0 && group.All(d => d.Scope == 0 && d.IsVar && !d.IsParameter &&
+                    d.Source is { kind: NodeKind.Variable, left: not 0, right: 0 }))
+                    StaticBindings.Add(group.Key, signature);
+            }
+        }
+
         bool ClosedModuleObject(int declaration, Node node)
         {
             if (node is not { kind: NodeKind.Variable, constant: true, left: not 0 } ||

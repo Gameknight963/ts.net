@@ -161,3 +161,22 @@ function localMeter(input: Example.Meter): number {
     return second.Value;
 }
 console.log(beforeInitializer(), localMeter(later));
+
+function beforeSelection(): boolean { return selected === undefined; }
+function selectEarly(): void { selected = new Example.Meter(); selected.Value = 12; }
+function replacement(): Example.Meter {
+    console.log(selected.Value);
+    return new Example.Meter();
+}
+/** @dotnet Example.Operations */
+export function selection(): Example.Meter { return selected; }
+console.log(beforeSelection());
+selectEarly();
+var selected: Example.Meter;
+const original: Example.Meter = selection();
+if (beforeSelection()) { var selected: Example.Meter = new Example.Meter(); }
+console.log(selection() === original, selection().Value);
+var selected: Example.Meter = replacement();
+selected.Value = 16;
+var selected: Example.Meter;
+console.log(selected !== original, selection().Value, original.Value);

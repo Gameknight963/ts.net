@@ -599,6 +599,10 @@ internal static class Consumer
             counter.Value = 0;
             change(counter, false);
             if (counter.Value != 0) throw new Exception("void export ignored early return");
+            Func<Example.Meter> selection = operations.GetMethod("selection").CreateDelegate<Func<Example.Meter>>();
+            Example.Meter selected = selection();
+            if (selected.Value != 16 || !ReferenceEquals(selection(), selected))
+                throw new Exception("Repeated module declarations lost the selected reference");
             return;
         }
         if (Registry.Count != 5 || Registry.Initial != 8 || typeof(Registry).GetProperty("Initial").CanWrite)
