@@ -345,7 +345,9 @@ internal static class Consumer
             MyLib.Generic.replaceSecond("test", ids, id) != id || ids[1] != id ||
             MyLib.Generic.replaceSecond(1, texts, "changed") != "changed" || texts[1] != "changed")
             throw new Exception("Generic array access failed");
-        if (MyLib.Generic.identity(42) != 42 || MyLib.Generic.identity(token) != token ||
+        if (MyLib.Generic.selectLocal(false, Guid.Empty, Guid.AllBitsSet) != Guid.AllBitsSet ||
+            MyLib.Generic.selectLocal(true, "first", "second") != "first" ||
+            MyLib.Generic.identity(42) != 42 || MyLib.Generic.identity(token) != token ||
             MyLib.Generic.relay(token) != token || MyLib.Generic.echo("test") != "test" || MyLib.Generic.invert(true) ||
             MyLib.Generic.second(3, "text") != "text" || MyLib.Generic.pick(false, 1, 2) != 2 ||
             MyLib.Generic.pick(true, token, new object()) != token)

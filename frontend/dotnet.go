@@ -618,7 +618,7 @@ func (b *irBuilder) recordDotnetBinding(n *ast.Node, symbol int, exported bool) 
 	if kind == 0 && !exported && typ == nil && n.Kind == ast.KindVariableDeclaration && n.Name() != nil {
 		kind = numericAlias(b.c.GetTypeAtLocation(n.Name()).Alias().Symbol())
 	}
-	if kind == 0 && (len(b.dotnetClasses) != 0 || typ != nil || len(b.dotnetImports) != 0) {
+	if kind == 0 && (len(b.dotnetClasses) != 0 || typ != nil || len(b.dotnetImports) != 0 || len(b.dotnetExports) != 0) {
 		var checked *checker.Type
 		if n.Kind == ast.KindFunctionDeclaration {
 			checked = b.c.GetReturnTypeOfSignature(b.c.GetSignatureFromDeclaration(n))
@@ -626,6 +626,16 @@ func (b *irBuilder) recordDotnetBinding(n *ast.Node, symbol int, exported bool) 
 			checked = b.c.GetTypeAtLocation(n.Name())
 		}
 		kind = b.dotnetClassType(checked)
+		if kind == 0 && n.Kind == ast.KindVariableDeclaration && checked != nil && checked.Flags()&checker.TypeFlagsTypeParameter != 0 {
+			for parent := n.Parent; parent != nil; parent = parent.Parent {
+				if ast.IsFunctionLike(parent) {
+					if _, ok := b.dotnetExports[parent]; ok {
+						kind = b.clrArgument(checked)
+					}
+					break
+				}
+			}
+		}
 		if kind == 0 {
 			kind = b.vectorType(checked, 0)
 		}

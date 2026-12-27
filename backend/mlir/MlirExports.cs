@@ -106,7 +106,17 @@ public sealed record MlirClrCall(MlirMethodExport Definition, string[] Arguments
 {
     public bool HasReceiver => Owner != null && Member != ClrMember.Constructor;
     public string Result => Member == ClrMember.Constructor ? Owner! : MlirClrType.StackType(Resolve(Definition.Result));
-    public IEnumerable<string> Inputs() => SignatureInputs().Select(MlirClrType.StackType);
+    public IEnumerable<string> Inputs()
+    {
+        bool receiver = ReceiverParameter >= 0;
+        foreach (string input in SignatureInputs())
+        {
+            yield return MlirClrType.StackType(input);
+            if (!receiver) continue;
+            yield return "!clr.m" + ReceiverParameter;
+            receiver = false;
+        }
+    }
     public IEnumerable<string> SignatureInputs()
     {
         if (HasReceiver) yield return ReceiverParameter < 0 ? Owner! : MlirClrType.ParameterSlot(ReceiverParameter);

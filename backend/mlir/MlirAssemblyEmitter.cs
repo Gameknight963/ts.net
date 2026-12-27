@@ -1211,6 +1211,7 @@ internal static partial class MlirAssemblyEmitter
             }
             int Local(Storage storage) { int slot = f.NextLocal++; plan.Local(f.Method, IlType(storage)); return slot; }
             var refOrigins = new Dictionary<int, (int Slot, bool IsArgument)>();
+            Dictionary<int, int> genericDefaults = [];
             var scalarLocals = ScalarLocalSlots(f.Source.Blocks);
             void Define(MlirValue value, int parameter = -1, bool local = false)
             {
@@ -2011,9 +2012,26 @@ internal static partial class MlirAssemblyEmitter
                                     callee.ReceiverInterface <= 0 || !importedTypes[callee.ReceiverInterface - 1].IsInterface ||
                                     !bounds[parameter].Any(id => MlirClrType.CanUpcast(importedTypes, id, callee.ReceiverInterface)))
                                     throw Unsupported("Invalid constrained interface receiver");
-                                Ins(0xfe0d, f.Values[receiver].Slot);
-                                for (int i = 1; i < op.Operands.Length; i++) Load(op.Operands[i]);
-                                Ins(0xfe16, AssemblyPlan.MethodParameter(parameter));
+                                int generic = AssemblyPlan.MethodParameter(parameter);
+                                if (op.Operands.Length == 2) Ins(0xfe0d, f.Values[receiver].Slot);
+                                else
+                                {
+                                    // Arguments may reassign the receiver. Classes keep the original
+                                    // reference, while mutable structs need the live variable's address.
+                                    if (!genericDefaults.TryGetValue(parameter, out int zero))
+                                        genericDefaults[parameter] = zero = Local(new(Kind.MethodParameter, Parameter: parameter));
+                                    int live = f.NextLabel++, ready = f.NextLabel++;
+                                    Ins(0xfe0c, zero);
+                                    Ins(0x8c, generic);
+                                    Ins(0x3a, live);
+                                    Ins(0xfe0d, f.Values[op.Operands[1]].Slot);
+                                    Ins(0x38, ready);
+                                    Ins(-1, live);
+                                    Ins(0xfe0d, f.Values[receiver].Slot);
+                                    Ins(-1, ready);
+                                }
+                                for (int i = 2; i < op.Operands.Length; i++) Load(op.Operands[i]);
+                                Ins(0xfe16, generic);
                                 Ins(0x6f, callee.Method);
                             } else if (callee.PackArrayIndices) {
                                 Load(op.Operands[0]);

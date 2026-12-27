@@ -92,6 +92,20 @@ public static class Vectors
         if (advanceValue(original, original).Value != 10 || original.Value != 8 || snapshot(original).Value != 8 ||
             advanceReference(left, right) != left || left.Value != 1 || right.Value != 100)
             throw new Exception("Constrained call changed value or receiver identity");
+        System.Reflection.MethodInfo rebind = api.GetMethod("rebind");
+        System.Reflection.MethodInfo copyUpdate = api.GetMethod("copyAndUpdate");
+        Func<MeterValue, MeterValue, MeterValue> rebindStruct = rebind.MakeGenericMethod(typeof(MeterValue))
+            .CreateDelegate<Func<MeterValue, MeterValue, MeterValue>>();
+        Func<MeterValue, MeterValue, MeterValue> copyStruct = copyUpdate.MakeGenericMethod(typeof(MeterValue))
+            .CreateDelegate<Func<MeterValue, MeterValue, MeterValue>>();
+        Func<Meter, Meter, Meter> rebindClass = rebind.MakeGenericMethod(typeof(Meter))
+            .CreateDelegate<Func<Meter, Meter, Meter>>();
+        Func<Meter, Meter, Meter> copyClass = copyUpdate.MakeGenericMethod(typeof(Meter))
+            .CreateDelegate<Func<Meter, Meter, Meter>>();
+        if (rebindStruct(original, default).Value != 3 || copyStruct(original, default).Value != 10 ||
+            rebindClass(left, right) != right || left.Value != 3 || copyClass(left, right) != right ||
+            left.Value != 5 || right.Value != 100)
+            throw new Exception("Argument reassignment changed the wrong receiver");
         Func<Access[], Access, Access> swap = api.GetMethod("swapAccess").CreateDelegate<Func<Access[], Access, Access>>();
         Access[] permissions = Permissions();
         if (swap(permissions, Access.All) != Access.Read || permissions[0] != Access.All)

@@ -2241,7 +2241,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 // Captured var cells were initialized when their source scope
                 // was entered. A continuation must not reset that shared cell.
                 if (Captured(symbol) || parameterSymbols.Contains(symbol) || owner.captures.Enabled && owner.captures.RootFunctions.ContainsKey(symbol)) continue;
-                if (!IsImportedClass(symbol)) Store(symbol, Undefined(), initialize: true);
+                if (!IsImportedClass(symbol) && !IsClrTypeParameter(symbol)) Store(symbol, Undefined(), initialize: true);
                 initialized.Add(symbol);
             }
         }
@@ -2496,7 +2496,12 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             }
             foreach (var slot in slots)
             {
-                if (IsClrTypeParameter(slot.Key) || Captured(slot.Key) || owner.captures.IdentityCatchBindings.Contains(slot.Key) ||
+                if (IsClrTypeParameter(slot.Key))
+                {
+                    Line($"%s{slot.Key} = \"tsnet.local\"() : () -> {GenericSlot(slot.Key)}");
+                    continue;
+                }
+                if (Captured(slot.Key) || owner.captures.IdentityCatchBindings.Contains(slot.Key) ||
                     owner.captures.StringOrRegExpParameters.Contains(slot.Key) ||
                     IsPrimitiveParameter(slot.Key) && !owner.captures.LocalArrowCells.ContainsKey(slot.Key) ||
                     owner.captures.NumberStringIterationBindings.Contains(slot.Key) ||
@@ -2542,13 +2547,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     var argument = Unpack(new($"%a{p.symbol}", owner.ParameterType(p)));
                     if (owner.captures.RegexCallbackParameters.Contains(p.symbol))
                         argument = argument with { Defined = null };
-                    if (owner.clrReceiverSlots.TryGetValue(p.symbol, out string receiverSlot))
-                    {
-                        Line($"%s{p.symbol} = \"tsnet.local\"() : () -> {receiverSlot}");
-                        StoreVectorElement(new($"%s{p.symbol}", receiverSlot), new("%zero_index", "index"), argument);
-                        continue;
-                    }
-                    if (IsClrTypeParameter(p.symbol) || owner.captures.PlainClasses.Receivers.ContainsKey(p.symbol) ||
+                    if (owner.captures.PlainClasses.Receivers.ContainsKey(p.symbol) ||
                         owner.captures.StringOrRegExpParameters.Contains(p.symbol) ||
                         IsPrimitiveParameter(p.symbol) && !owner.captures.LocalArrowCells.ContainsKey(p.symbol))
                     {
@@ -2729,8 +2728,11 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 var slot = LocalArrayReference(node);
                 return Instruction($"memref.load {slot.Name}[%zero_index] : {slot.Type}", owner.StorageType(node));
             }
-            if (owner.clrReceiverSlots.TryGetValue(node.symbol, out string receiverSlot))
+            if (IsClrTypeParameter(node.symbol))
             {
+                if (Captured(node.symbol)) throw Error(node, "Cannot capture an open CLR type parameter");
+                Ready(node);
+                string receiverSlot = GenericSlot(node.symbol);
                 string element = receiverSlot[9..^1];
                 Value receiverValue = Instruction($"memref.load %s{node.symbol}[%zero_index] : {receiverSlot}", element);
                 string signature = MlirClrType.ArrayElementSignature(element);
@@ -2781,6 +2783,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 value = value with { Defined = Instruction($"memref.load %d{node.symbol}[%zero_index] : memref<1xi1>", "i1").Name };
             return value;
         }
+        string GenericSlot(int symbol) => MlirClrType.ParameterSlot(int.Parse(C.DotnetTypes[symbol].AsSpan(6)));
         bool IsClrTypeParameter(int symbol) => C.DotnetTypes.GetValueOrDefault(symbol)?.StartsWith("!clr.m", StringComparison.Ordinal) == true;
         bool IsImportedClass(int symbol) => MlirClrType.ImportIndex(C.DotnetTypes.GetValueOrDefault(symbol)) > 0;
 
@@ -2804,8 +2807,16 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
 
         Value Store(int symbol, Value value, bool initialize = false)
         {
-            if (IsClrTypeParameter(symbol)) throw new CompilationException("Reassigning a generic @dotnet parameter is unsupported");
-            var binding = Binding(symbol);
+            Node binding = Binding(symbol);
+            if (IsClrTypeParameter(symbol))
+            {
+                if (Captured(symbol)) throw Error(binding, "Cannot capture an open CLR type parameter");
+                if (!initialize) CheckSwitchBinding(symbol);
+                Value item = Expect(value, C.DotnetTypes[symbol], binding);
+                StoreVectorElement(new($"%s{symbol}", GenericSlot(symbol)), new("%zero_index", "index"), item);
+                if (initialize && switchBindings.ContainsKey(symbol)) SetSwitchBindingReady(symbol, Boolean(true));
+                return item;
+            }
             if (IsImportedClass(symbol) && Captured(symbol)) throw Error(binding, "Unsupported captured CLR instance");
             if (Captured(symbol) && IsClrVector(C.DotnetTypes.GetValueOrDefault(symbol)))
                 throw Error(binding, "Cannot capture a CLR vector binding");
@@ -4667,7 +4678,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         Line($"\"tsnet.static_initialize\"({instance.Name}) {{slot = \"{n.symbol}\"}} : ({instance.Type}) -> ()");
                         break;
                     }
-                    if (!IsVar(n) && IsImportedClass(n.symbol) && MissingInitializer(n) && !Captured(n.symbol))
+                    if (!IsVar(n) && (IsImportedClass(n.symbol) || IsClrTypeParameter(n.symbol)) && MissingInitializer(n) && !Captured(n.symbol))
                     {
                         if (DeferredClrReference(n.symbol)) DeclareMissingClrReference(n.symbol);
                         initialized.Add(n.symbol);

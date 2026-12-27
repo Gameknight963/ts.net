@@ -25,6 +25,19 @@ export function readInterface<T extends Meter>(input: T): number {
 export function area<T extends Shape>(input: T): number { return input.Area(); }
 
 /** @dotnet Config.Meters */
+export function rebind<T extends IValue>(input: T, next: T): T {
+    input.Value = (input = next, 3);
+    return input;
+}
+
+/** @dotnet Config.Meters */
+export function copyAndUpdate<T extends IMeasurement>(input: T, next: T): T {
+    let copy = input;
+    copy.Value += (copy = next, 2);
+    return copy;
+}
+
+/** @dotnet Config.Meters */
 export function advance<T extends IMeasurement>(input: T, other: T): T {
     input.Value++;
     other.Value = 100;

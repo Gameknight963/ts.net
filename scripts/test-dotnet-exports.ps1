@@ -263,6 +263,7 @@ try {
         'import { Library } from "dotnet:Example"; Library.Format("hello", undefined);' = 'TS2345'
         '/** @dotnet */ function local(a: number): number { return a; }' = 'exported'
         '/** @dotnet */ export function missing(a: string[]): number { return a.length; }' = 'explicit int'
+        '/** @dotnet */ export function bad<T,U>(a:T,b:U):T { a=b; return a; }' = 'TS2322'
         '/** @dotnet */ export function constrained<T extends number>(x: T): T { return x; }' = 'generic constraints'
         '/** @dotnet */ export function invalid(value: void): void {}' = 'only valid as a return type'
         'import { Numeric } from "dotnet:Example"; import type { int } from "dotnet"; Numeric.Mixed(1 as int, 1 as int);' = 'No unique CLR overload'

@@ -13,6 +13,15 @@ export function replaceSecond<T, U>(other: T, items: Vector<U>, next: U): U {
 }
 
 /** @dotnet MyLib.Generic */
+export function selectLocal<T>(flag: boolean, first: T, second: T): T {
+    let selected: T;
+    if (flag) selected = first;
+    else selected = second;
+    first = selected;
+    return first;
+}
+
+/** @dotnet MyLib.Generic */
 export function identity<T>(value: T): T { return value; }
 
 /** @dotnet MyLib.Generic */

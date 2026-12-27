@@ -8,7 +8,6 @@ internal sealed partial class MlirFrontend
 {
     readonly Dictionary<string, MlirExternalBinding> clrBindings = [];
     readonly Dictionary<int, string> clrTargets = [];
-    readonly Dictionary<int, string> clrReceiverSlots = [];
     readonly Dictionary<int, int> clrInitializers = [];
     readonly Dictionary<int, object> exportDefaults = [];
     static string NullSymbol(string type) => "__clr_null_" + MlirClrType.ImportIndex(type);
@@ -42,7 +41,6 @@ internal sealed partial class MlirFrontend
                 {
                     parameter = int.Parse(inputType.AsSpan(6));
                     symbol += "_receiver" + parameter;
-                    clrReceiverSlots[input.symbol] = MlirClrType.ParameterSlot(parameter);
                 }
             }
             clrTargets.Add(id, symbol);
@@ -263,8 +261,9 @@ internal sealed partial class MlirFrontend
         Value ReceiverSlot(int id, string type)
         {
             Node name = N(id);
-            if (name.kind != NodeKind.Name || owner.clrReceiverSlots.GetValueOrDefault(name.symbol) != type)
+            if (name.kind != NodeKind.Name || Captured(name.symbol) || !IsClrTypeParameter(name.symbol) || GenericSlot(name.symbol) != type)
                 throw Error(name, "Expected a generic receiver parameter");
+            Ready(name);
             return new($"%s{name.symbol}", type);
         }
 
@@ -281,6 +280,7 @@ internal sealed partial class MlirFrontend
             {
                 inputs.Add(inputs.Count == 0 && read.ReceiverParameter >= 0 ? ReceiverSlot(child, type) :
                     ClrArgument(Expression(child), type, node));
+                if (inputs.Count == 1 && read.ReceiverParameter >= 0) inputs.Add(Read(N(child)));
                 child = N(child).next;
             }
             Value previous = Call(getter, read.Result, inputs.ToArray());
@@ -405,6 +405,7 @@ internal sealed partial class MlirFrontend
             int id = node.children;
             int i = 0;
             Value assigned = default;
+            Value snapshot = default;
             foreach (string type in call.SignatureInputs())
             {
                 if (call.Local != null && call.Definition.Parameters[i].Default is object fallback &&
@@ -441,11 +442,13 @@ internal sealed partial class MlirFrontend
                 }
                 if (id == 0 || N(id).kind == NodeKind.Spread) throw Error(node, "CLR calls require positional arguments");
                 Value value = i == 0 && call.ReceiverParameter >= 0 ? ReceiverSlot(id, type) : Expression(id);
+                if (i == 0 && call.ReceiverParameter >= 0) snapshot = Read(N(id));
                 assigned = value;
                 inputs[i++] = ClrArgument(value, type, node);
                 id = N(id).next;
             }
             if (id != initializer) throw Error(node, "Too many CLR arguments");
+            if (call.ReceiverParameter >= 0) inputs = [inputs[0], snapshot, .. inputs.AsSpan(1)];
             string result = call.Result;
             if (result == "void")
             {
