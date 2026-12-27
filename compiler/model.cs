@@ -149,6 +149,7 @@ internal sealed class Compiler
     internal readonly Dictionary<int, string> DotnetExactSignatures = [];
     internal readonly Dictionary<int, int> DotnetOwners = [];
     internal readonly Dictionary<int, int[]> DotnetGenerics = [];
+    internal readonly Dictionary<int, int[][]> DotnetBounds = [];
     internal DotnetReference[] DotnetReferences = [];
     internal readonly Dictionary<int, (int Member, int Line, int[] Expressions)> DotnetCallers = [];
     internal Tsnet.Mlir.MlirClrType[] DotnetClasses = [];

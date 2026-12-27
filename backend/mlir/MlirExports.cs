@@ -2,7 +2,7 @@ namespace Tsnet.Mlir;
 
 public enum ClrMember { Static, Constructor, Method, Getter, Setter, FieldGet, FieldSet }
 public sealed record MlirClrType(string Assembly, string Namespace, string Name, int BaseType = 0,
-    bool IsInterface = false, int[]? Interfaces = null, string? EnumUnderlying = null)
+    bool IsInterface = false, int[]? Interfaces = null, string? EnumUnderlying = null, bool IsSealed = false)
 {
     public bool IsEnum => EnumUnderlying != null;
     // Local classes use compiler-generated names. Imported classes carry the

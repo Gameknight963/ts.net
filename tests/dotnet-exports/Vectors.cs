@@ -56,6 +56,21 @@ public static class Vectors
     public static void CheckCovariance(string path)
     {
         Type api = System.Reflection.Assembly.LoadFrom(path).GetType("Config.Meters", true);
+        System.Reflection.MethodInfo forward = api.GetMethod("forward");
+        Type[] parameters = forward.GetGenericArguments();
+        if (parameters[0].GetGenericParameterConstraints().Length != 0 ||
+            !parameters[1].GetGenericParameterConstraints().SequenceEqual(new[] { typeof(Meter), typeof(Contracts.IValue) }))
+            throw new Exception("Incorrect generic constraints");
+        Func<string, DerivedMeter, DerivedMeter> relay = forward.MakeGenericMethod(typeof(string), typeof(DerivedMeter))
+            .CreateDelegate<Func<string, DerivedMeter, DerivedMeter>>();
+        DerivedMeter input = new();
+        if (relay("test", input) != input) throw new Exception("Constrained forwarding lost identity");
+        try
+        {
+            forward.MakeGenericMethod(typeof(string), typeof(Similar));
+            throw new Exception("CLR accepted an unrelated type");
+        }
+        catch (ArgumentException) { }
         Func<Access[], Access, Access> swap = api.GetMethod("swapAccess").CreateDelegate<Func<Access[], Access, Access>>();
         Access[] permissions = Permissions();
         if (swap(permissions, Access.All) != Access.Read || permissions[0] != Access.All)

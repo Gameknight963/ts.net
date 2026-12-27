@@ -1,5 +1,12 @@
 import type { Vector, RectangularArray } from "dotnet";
-import { Access, Small, Signed, DerivedMeter, Meter, Vectors, VectorReader } from "dotnet:Example";
+import type { IValue } from "dotnet:Contracts";
+import { Library, Access, Small, Signed, DerivedMeter, Meter, Vectors, VectorReader } from "dotnet:Example";
+
+/** @dotnet Config.Meters */
+export function constrained<T extends Meter>(input: T): T { return Library.AsMeter<T>(input); }
+
+/** @dotnet Config.Meters */
+export function forward<U, T extends Meter & IValue>(ignored: U, input: T): T { return constrained<T>(input); }
 
 /** @dotnet Config.Meters */
 export function swapAccess(items: Vector<Access>, next: Access): Access {
@@ -41,6 +48,7 @@ export function putCell(rows: RectangularArray<Vector<DerivedMeter>, 2>, next: V
 
 const derived: Vector<DerivedMeter> = Vectors.Meters();
 const wide: Vector<Meter> = derived;
+forward("test", derived[0]).Value = 12;
 const replacement: DerivedMeter = new DerivedMeter();
 replacement.Value = 42;
 const permissions: Vector<Access> = Vectors.Permissions();

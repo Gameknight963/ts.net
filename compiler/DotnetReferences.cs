@@ -254,26 +254,31 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                 throw new CompilationException($"TypeScript and CLR overload results differ for {method.Owner}.{method.Method.Method}. Specify the argument type explicitly.");
             compiler.DotnetCalls[id] = (selected + 1, local, arguments);
         }
-        foreach ((int reference, int _, string[] arguments) in compiler.DotnetCalls.Values)
-            if (reference != 0 && methods[reference - 1].Bounds != null)
-                methods[reference - 1].CheckBounds(compiler, arguments);
     }
 
-    void CheckBounds(Compiler compiler, string[] arguments)
+    internal static void CheckBounds(Compiler compiler, int caller, DotnetReference import, MlirClrCall call)
     {
-        for (int i = 0; i < Bounds.Length; i++)
+        MlirMethodExport method = call.Definition;
+        if (import?.Bounds == null && method.Bounds == null) return;
+        string[] arguments = call.Arguments;
+        for (int i = 0; i < arguments.Length; i++)
         {
-            GenericBound bound = Bounds[i];
+            GenericBound bound = import?.Bounds?[i] ?? new(0, method.Bounds[i]);
             string type = arguments[i];
             int index = MlirClrType.ImportIndex(type);
+            int[] inherited = type.StartsWith("!clr.m", StringComparison.Ordinal) &&
+                compiler.DotnetBounds.TryGetValue(caller, out int[][] constraints)
+                ? constraints[int.Parse(type.AsSpan(6))] : [];
             bool scalar = Numeric(type) || type == "i1" || MlirClrType.EnumIndex(type, out _);
-            bool reference = index > 0 || type == "!tsnet.string" || type.StartsWith("memref<?x", StringComparison.Ordinal);
+            bool reference = index > 0 || type == "!tsnet.string" || type.StartsWith("memref<?x", StringComparison.Ordinal) ||
+                inherited.Any(id => !compiler.DotnetClasses[id - 1].IsInterface);
             if (bound.Flags.HasFlag(GenericParameterAttributes.NotNullableValueTypeConstraint) && !scalar)
                 Reject("a non-nullable value type");
             if (bound.Flags.HasFlag(GenericParameterAttributes.ReferenceTypeConstraint) && !reference)
                 Reject("a reference type");
             foreach (int parent in bound.Bases)
-                if (!MlirClrType.CanUpcast(compiler.DotnetClasses, index, parent))
+                if (!MlirClrType.CanUpcast(compiler.DotnetClasses, index, parent) &&
+                    !inherited.Any(id => MlirClrType.CanUpcast(compiler.DotnetClasses, id, parent)))
                     Reject(ClassName(compiler.DotnetClasses[parent - 1]));
             if (bound.Flags.HasFlag(GenericParameterAttributes.DefaultConstructorConstraint) && !scalar &&
                 (index == 0 || !compiler.DotnetReferences.Any(m => m.Member == ClrMember.Constructor &&
@@ -281,7 +286,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                 Reject("a public parameterless constructor with no outstanding required members");
 
             void Reject(string requirement) => throw new CompilationException(
-                $"{Owner}.{Method.Method} in {Assembly} requires {requirement} for {Method.GenericParameters[i]}");
+                $"{import?.Owner ?? method.Type}.{method.Method} in {import?.Assembly ?? "current assembly"} requires {requirement} for {method.GenericParameters[i]}");
         }
     }
 
@@ -758,7 +763,8 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                 int index = typeId - 1;
                 int[] interfaces = type.GetInterfaceImplementations()
                     .Select(i => ClassId(reader.GetInterfaceImplementation(i).Interface)).Where(id => id != 0).Distinct().ToArray();
-                types[index] = types[index] with { BaseType = ClassId(type.BaseType), IsInterface = isInterface, Interfaces = interfaces };
+                types[index] = types[index] with { BaseType = ClassId(type.BaseType), IsInterface = isInterface,
+                    IsSealed = (type.Attributes & TypeAttributes.Sealed) != 0, Interfaces = interfaces };
             }
             // Literal fields have no storage. Read the Constant table even for
             // owners such as Int32 whose instances we cannot import.

@@ -666,6 +666,26 @@ func (b *irBuilder) recordDotnetBinding(n *ast.Node, symbol int, exported bool) 
 	}
 }
 
+func (b *irBuilder) genericBounds(parameter *ast.Node) []int {
+	constraint := parameter.AsTypeParameterDeclaration().Constraint
+	if constraint == nil {
+		return nil
+	}
+	parts := []*ast.Node{constraint}
+	if constraint.Kind == ast.KindIntersectionType {
+		parts = constraint.AsIntersectionTypeNode().Types.Nodes
+	}
+	var bounds []int
+	for _, part := range parts {
+		id := b.dotnetClassType(b.c.GetTypeFromTypeNode(part))
+		if id == 0 {
+			panic("@dotnet generic constraints require imported classes or interfaces")
+		}
+		bounds = append(bounds, id-dotnetClass)
+	}
+	return bounds
+}
+
 func (b *irBuilder) prepareDotnetExports(files []*ast.SourceFile) {
 	b.dotnetExports = map[*ast.Node]string{}
 	b.dotnetTypes = map[int]int{}
@@ -691,8 +711,8 @@ func (b *irBuilder) prepareDotnetExports(files []*ast.SourceFile) {
 					}
 					for _, p := range n.TypeParameters() {
 						t := p.AsTypeParameterDeclaration()
-						if t.Constraint != nil || t.DefaultType != nil {
-							panic("@dotnet does not support generic constraints or defaults")
+						if t.DefaultType != nil {
+							panic("@dotnet does not support generic defaults")
 						}
 					}
 					if _, found := b.dotnetExports[n]; found {

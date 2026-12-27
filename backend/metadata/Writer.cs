@@ -30,7 +30,7 @@ sealed class AssemblyPlan
         public SortedDictionary<int, int>? ParameterFlags;
         public Dictionary<int, string>? ParameterNames;
         public Dictionary<int, object>? ParameterDefaults;
-        public List<string> GenericParameters = [];
+        public List<(string Name, int[] Bounds)> GenericParameters = [];
         public string Name = name;
         public List<ExceptionRegion> ExceptionRegions = [];
         public List<int> Locals = [];
@@ -121,7 +121,7 @@ sealed class AssemblyPlan
                     types.Add(type); typeRows.Add(id, type); break;
                 case 25: typeRows[id].Namespace = Text(reader); break;
                 case 27: typeRows[id].EnclosingType = reader.ReadInt32(); break;
-                case 28: methodRows[id].GenericParameters.Add(Text(reader)); break;
+                case 28: methodRows[id].GenericParameters.Add((Text(reader), Parameters(reader))); break;
                 case 26:
                     MethodRow named = methodRows[id];
                     int position = reader.ReadInt32();
@@ -550,7 +550,12 @@ sealed class AssemblyPlan
                 MethodDefinitionHandle methodHandle = metadata.AddMethodDefinition((MethodAttributes)method.Attributes, method.Implementation, metadata.GetOrAddString(method.Name),
                     Signature(method, false), Body(method, bodies), firstParameter);
                 for (int i = 0; i < method.GenericParameters.Count; i++)
-                    metadata.AddGenericParameter(methodHandle, GenericParameterAttributes.None, metadata.GetOrAddString(method.GenericParameters[i]), i);
+                {
+                    (string name, int[] bounds) = method.GenericParameters[i];
+                    GenericParameterHandle parameter = metadata.AddGenericParameter(methodHandle,
+                        GenericParameterAttributes.None, metadata.GetOrAddString(name), i);
+                    foreach (int bound in bounds) metadata.AddGenericParameterConstraint(parameter, Handle(bound));
+                }
                 methodIndex++;
             }
         }

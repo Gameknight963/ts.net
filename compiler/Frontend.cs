@@ -54,7 +54,7 @@ internal static partial class CompilerFunctions
             r = IrReader.create(NativeFrontend.Read(path.Decode(), experimentalDecorators, project, declarations, callerInfo));
         }
         finally { if (referenceTypes == null && declarations != null) File.Delete(declarations); }
-        if (r.integer() != 0x4152495e) { print("tsnetc: unsupported frontend IR version"); exit(1); }
+        if (r.integer() != 0x4152495f) { print("tsnetc: unsupported frontend IR version"); exit(1); }
         int count = r.id();
         for (int i = 0; i < count; i++) { r.text(c); }
         count = r.id(); c.next_type = (int)count; c.types = count == 0 ? 0 : 1;
@@ -248,7 +248,23 @@ internal static partial class CompilerFunctions
             string type = ClrType(r.id());
             int owner = r.id();
             int arity = r.id();
-            if (arity != 0) c.DotnetGenerics.Add(symbol, Enumerable.Range(0, arity).Select(_ => r.id()).ToArray());
+            if (arity != 0)
+            {
+                int[] names = new int[arity];
+                int[][] bounds = new int[arity][];
+                for (int j = 0; j < arity; j++)
+                {
+                    names[j] = r.id();
+                    int[] ids = Enumerable.Range(0, r.id()).Select(_ => r.id()).ToArray();
+                    if (ids.Any(id => id <= 0 || id > c.DotnetClasses.Length ||
+                            c.DotnetClasses[id - 1] is { IsEnum: true } or { IsSealed: true }) ||
+                        ids.Count(id => !c.DotnetClasses[id - 1].IsInterface) > 1)
+                        throw new CompilationException("CLR generic constraints require interfaces and at most one non-sealed class");
+                    bounds[j] = ids.Distinct().OrderBy(id => c.DotnetClasses[id - 1].IsInterface).ToArray();
+                }
+                c.DotnetGenerics.Add(symbol, names);
+                if (bounds.Any(row => row.Length > 0)) c.DotnetBounds.Add(symbol, bounds);
+            }
             if (symbol == 0 || symbol > c.next_symbol || !c.DotnetTypes.TryAdd(symbol, Tsnet.Mlir.MlirClrType.StackType(type)))
                 throw new CompilationException("Invalid CLR binding");
             if (type != c.DotnetTypes[symbol]) c.DotnetExactSignatures.Add(symbol, type);

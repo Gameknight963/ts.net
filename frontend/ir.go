@@ -49,6 +49,7 @@ type irBuilder struct {
 	dotnetExports         map[*ast.Node]string
 	dotnetOwners          map[int]int
 	dotnetGenerics        map[int][]int
+	dotnetBounds          map[int][][]int
 	dotnetImports         map[*ast.Node]int
 	dotnetBindings        map[*ast.Symbol]bool
 	dotnetExtensions      map[*ast.Node][]int
@@ -1996,6 +1997,7 @@ func exportIR(s *session) (result []byte, err error) {
 	b.c = c
 	b.prepareDotnetExports(files)
 	b.dotnetGenerics = map[int][]int{}
+	b.dotnetBounds = map[int][][]int{}
 	unusedDeclarations, pureNamespaces := b.unusedModuleDeclarations(s.file, files)
 	b.prepareNativeShapeViews(files, unusedDeclarations)
 	b.prepareJSONModules(files)
@@ -2029,6 +2031,7 @@ func exportIR(s *session) (result []byte, err error) {
 				b.dotnetOwners[symbol] = b.text(owner)
 				for _, p := range n.TypeParameters() {
 					b.dotnetGenerics[symbol] = append(b.dotnetGenerics[symbol], b.text(p.Name().Text()))
+					b.dotnetBounds[symbol] = append(b.dotnetBounds[symbol], b.genericBounds(p))
 				}
 			}
 			typ := b.functionResultType(n)
@@ -2145,7 +2148,7 @@ func exportIR(s *session) (result []byte, err error) {
 	b.normalizeDynamicBindings()
 	var data bytes.Buffer
 	put := func(v int) { _ = binary.Write(&data, binary.LittleEndian, int32(v)) }
-	put(0x4152495e)
+	put(0x4152495f)
 	put(len(b.texts))
 	for _, text := range b.texts {
 		put(len(text))
@@ -2251,8 +2254,13 @@ func exportIR(s *session) (result []byte, err error) {
 			put(kind)
 			put(b.dotnetOwners[symbol])
 			put(len(b.dotnetGenerics[symbol]))
-			for _, name := range b.dotnetGenerics[symbol] {
+			for i, name := range b.dotnetGenerics[symbol] {
 				put(name)
+				bounds := b.dotnetBounds[symbol][i]
+				put(len(bounds))
+				for _, bound := range bounds {
+					put(bound)
+				}
 			}
 		}
 	}

@@ -197,6 +197,8 @@ try {
     }
 
     $invalid = @{
+        "import { DerivedMeter } from 'dotnet:Example';`n/** @dotnet */ export function sealedBound<T extends DerivedMeter>(x: T): T { return x; }" = 'non-sealed class'
+        "import { Meter, Counter } from 'dotnet:Example';`n/** @dotnet */ export function twoBases<T extends Meter & Counter>(x: T): T { return x; }" = 'at most one'
         'import { Vectors } from "dotnet:Example"; Vectors.FirstRow<string>(Vectors.Grid());' = 'TS2345'
         'import { Vectors, Library } from "dotnet:Example"; import type { Vector, int } from "dotnet"; Library.Choose<Vector<int>>(true, Vectors.Numbers(), Vectors.Fractions());' = 'TS2345'
         'import { Meter } from "dotnet:Example"; let item: Meter; console.log(item.Value);' = 'TS2454'

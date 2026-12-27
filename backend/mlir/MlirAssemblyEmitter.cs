@@ -12,7 +12,7 @@ public sealed record MlirExternalBinding(string Assembly, string Namespace, stri
 }
 public sealed record MlirExportParameter(string Name, string Type, object? Default = null);
 public sealed record MlirMethodExport(string Namespace, string Type, string Method, MlirExportParameter[] Parameters,
-    string Result, string[] GenericParameters, bool Extension = false);
+    string Result, string[] GenericParameters, bool Extension = false, int[][]? Bounds = null);
 public sealed class MlirStringRepresentationException(string message) : Exception(message);
 
 // A deliberately limited IL lowering, not an optimizer. Only verified snapshots
@@ -677,7 +677,9 @@ internal static partial class MlirAssemblyEmitter
                     f.Method = plan.Method(5, owner, exported.Method, IlType(ClrStorage(exported.Result)),
                         exported.Parameters.Select(p => IlType(ClrStorage(p.Type))).ToArray(), flags: 0x96);
                     if (exported.Extension) plan.ExtensionMethod(f.Method);
-                    foreach (string parameter in exported.GenericParameters) plan.GenericParameter(f.Method, parameter);
+                    for (int i = 0; i < exported.GenericParameters.Length; i++)
+                        plan.GenericParameter(f.Method, exported.GenericParameters[i],
+                            exported.Bounds?[i].Select(id => ImportedType(id, false)).ToArray() ?? []);
                     for (int i = 0; i < exported.Parameters.Length; i++)
                     {
                         plan.ParameterName(f.Method, i + 1, exported.Parameters[i].Name);
@@ -2695,7 +2697,12 @@ internal static partial class MlirAssemblyEmitter
         public int DefineType(string name, int parent, int flags = 0x181) => DefineType(ReserveType(), name, parent, flags);
         public void Namespace(int type, string name) { writer.Write(25); writer.Write(type); Text(name); }
         public void NestedType(int type, int enclosing) { writer.Write(27); writer.Write(type); writer.Write(enclosing); }
-        public void GenericParameter(int method, string name) { writer.Write(28); writer.Write(method); Text(name); }
+        public void GenericParameter(int method, string name, int[]? bounds = null)
+        {
+            writer.Write(28); writer.Write(method); Text(name);
+            writer.Write(bounds?.Length ?? 0);
+            if (bounds != null) foreach (int id in bounds) writer.Write(id);
+        }
         public void ParameterName(int method, int index, string name) { writer.Write(26); writer.Write(method); writer.Write(index); Text(name); }
         public void ParameterDefault(int method, int index, object value)
         {

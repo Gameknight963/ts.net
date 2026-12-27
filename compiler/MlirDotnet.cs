@@ -121,7 +121,8 @@ internal sealed partial class MlirFrontend
             if (extension && inputs[0].Default != null) throw Error(function, "An extension receiver cannot have a default");
             exports.Add(FunctionName(function), new MlirMethodExport(
                 space, type, name, inputs, SignatureType(symbol),
-                Source.DotnetGenerics.GetValueOrDefault(symbol, []).Select(Text).ToArray(), extension));
+                Source.DotnetGenerics.GetValueOrDefault(symbol, []).Select(Text).ToArray(), extension,
+                Source.DotnetBounds.GetValueOrDefault(symbol)));
         }
         return exports;
 
@@ -372,6 +373,7 @@ internal sealed partial class MlirFrontend
             MlirClrCall call = owner.clrBindings[symbol].ClrCall;
             int reference = C.DotnetCalls[callId].Reference;
             DotnetReference import = reference == 0 ? null : C.DotnetReferences[reference - 1];
+            DotnetReference.CheckBounds(C, function?.symbol ?? 0, import, call);
             object[] defaults = import?.Defaults;
             Value[] inputs = new Value[call.Definition.Parameters.Length + (call.HasReceiver ? 1 : 0)];
             int supplied = inputs.Length - (defaults?.Length ?? 0);
