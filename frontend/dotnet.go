@@ -270,7 +270,19 @@ func (b *irBuilder) extensionCandidates(target, selected *ast.Node) []int {
 }
 
 func (b *irBuilder) dotnetBaseConstructor(n *ast.Node) int {
-	base := b.dotnetContract(b.dotnetContract(b.dotnetClasses[b.dotnetBodyClass]).base)
+	id := b.dotnetContract(b.dotnetClasses[b.dotnetBodyClass]).base
+	if id < dotnetLocal {
+		sig := b.c.GetResolvedSignature(n)
+		if sig == nil || sig.Declaration() == nil {
+			panic("missing CLR base constructor")
+		}
+		decl := sig.Declaration()
+		if decl.Kind != ast.KindConstructor || b.dotnetClasses[decl.Parent] != id || b.dotnetImports[decl] == 0 {
+			panic("CLR base constructor is not accessible")
+		}
+		return b.emitDotnetCall(n, dotnetCall{method: b.dotnetImports[decl]}, n.Expression(), n.AsCallExpression().Arguments.Nodes)
+	}
+	base := b.dotnetContract(id)
 	ctor := base.members[base.ctor]
 	if ctor.access == 1 {
 		panic("private CLR base constructor")
@@ -455,7 +467,7 @@ func dotnetNamedAccess(n *ast.Node) bool {
 func (b *irBuilder) checkDotnetAccess(decl, class, access *ast.Node) {
 	if b.dotnetBodyClass != nil && ast.HasModifier(decl, ast.ModifierFlagsProtected) && dotnetNamedAccess(access) &&
 		(access.Expression().Kind == ast.KindThisKeyword || access.Expression().Kind == ast.KindSuperKeyword) {
-		for id := b.dotnetClasses[b.dotnetBodyClass]; id != 0; {
+		for id := b.dotnetClasses[b.dotnetBodyClass]; id >= dotnetLocal; {
 			if id == b.dotnetClasses[class] {
 				return
 			}

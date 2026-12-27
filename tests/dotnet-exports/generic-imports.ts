@@ -3,7 +3,7 @@ import type { Container, Shape } from "dotnet:Contracts";
 import { BookShelf, Shelf, Folder, IFolder, IReader_1 as IReader, TwoReaders, Box, IBox, Inventory, Stock, Pair_2 as Pair } from "dotnet:Example";
 import { IProducer, ISink, Producer, Sink, Shapes, Unit, ValueBox } from "dotnet:Example";
 import { Projection, Empty, Factory, RefHolder, ValueHolder } from "dotnet:Example";
-import { Boxes, Priority } from "dotnet:Config";
+import { Boxes, Child, Priority } from "dotnet:Config";
 
 const shelf: BookShelf = new BookShelf();
 const parent: Container<Box<string>> = shelf;
@@ -69,3 +69,5 @@ const priority: Box<Priority> = Boxes.priority(Priority.Low);
 console.log(priority.Value);
 const exportedBox: IBox<int> = Boxes.makeView(20);
 console.log(exportedBox.Value);
+const child: Child = new Child("typed");
+console.log(child.Read(), child.Value(), child.Count, Boxes.makeChild("base").Read());

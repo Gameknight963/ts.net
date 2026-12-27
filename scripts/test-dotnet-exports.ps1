@@ -149,7 +149,7 @@ try {
         dotnet $compiler @options -r "$output/Consumer.dll" -r "$output/RefVectors.dll" --emit-mlir "$output/GenericUse.mlir" "$source/generic-imports.ts" "$output/GenericUse.dll"
         if ($LASTEXITCODE) { throw "Generic imports failed in $mode" }
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/GenericUse.dll") -join '|'
-        if ($LASTEXITCODE -or $actual -cne 'book! book! >book! book!|next 8 8|1 1 1 9|6 1 5|12 12 42 1 3 3|20 19 ok ok next!|ok 19 1|42 true|10 11|nested nested 25|alpha 17|25 77|paired left 5 5|6 5 updated 1.25 9 two|-3|21') {
+        if ($LASTEXITCODE -or $actual -cne 'book! book! >book! book!|next 8 8|1 1 1 9|6 1 5|12 12 42 1 3 3|20 19 ok ok next!|ok 19 1|42 true|10 11|nested nested 25|alpha 17|25 77|paired left 5 5|6 5 updated 1.25 9 two|-3|21|17 17 15 16') {
             throw "Incorrect generic calls in ${mode}: $actual"
         }
         dotnet $compiler @options -r "$output/Consumer.dll" --emit-mlir "$output/Callers.mlir" "$source/callers.ts" "$output/Callers.dll"
@@ -300,6 +300,14 @@ import type { ManagedSample } from "dotnet:Example";
     }
 
     $invalid = @{
+        'import { Unit } from "dotnet:Example";
+/** @dotnet */ export class Bad extends Unit { constructor() { super(); } }' = 'Invalid CLR base type'
+        'import type { int } from "dotnet";
+import { Parent } from "dotnet:Example";
+/** @dotnet */ export class Bad extends Parent { constructor() { super(1); } override Read(): int { return 3; } }' = 'Cannot override nonvirtual or sealed CLR member Parent.Read'
+        'import type { int } from "dotnet";
+import { FixedParent } from "dotnet:Example";
+/** @dotnet */ export class Bad extends FixedParent { constructor() { super(); } override Value(): int { return 3; } }' = 'Cannot override nonvirtual or sealed CLR member FixedParent.Value'
         'import type { int } from "dotnet";
 /** @dotnet */ export class Base { Read(): int {return 1;} }
 /** @dotnet */ export class Derived extends Base { constructor(){super();} override Read():number{return 2;} }' = 'Override Derived.Read must match the inherited CLR signature'

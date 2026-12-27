@@ -1,6 +1,6 @@
 import type { int } from "dotnet";
 import type { Container, Shape } from "dotnet:Contracts";
-import { BookShelf, Box, IBox, IProducer, ISink, Drawing, Projection, Unit, Pair_2 as Pair, MeterValue } from "dotnet:Example";
+import { Parent, BookShelf, Box, IBox, IProducer, ISink, Drawing, Projection, Unit, Pair_2 as Pair, MeterValue } from "dotnet:Example";
 
 /** @dotnet Config.Boxes */
 export function widen(source: IProducer<Unit>): IProducer<Shape> {
@@ -108,3 +108,12 @@ export enum Priority { Low = -3, Normal = 0, High = 9 }
 export function priority(value: Priority): Box<Priority> {
     return new Box<Priority>(value);
 }
+
+/** @dotnet Config.Child */
+export class Child extends Parent {
+    constructor(text: string) { super(text); }
+    override Value(): int { return super.Value() + 2; }
+}
+
+/** @dotnet Config.Boxes */
+export function makeChild(text: string): Parent { return new Child(text); }

@@ -147,11 +147,12 @@ func (b *irBuilder) prepareDotnetContracts() {
 						panic("@dotnet interfaces can only extend CLR interfaces")
 					}
 					if class && clause.AsHeritageClause().Token == ast.KindExtendsKeyword {
-						if kind < dotnetLocal+len(b.dotnetEnums) || kind >= dotnetArray || len(contract.node.TypeParameters()) != 0 {
-							panic("expected a non-generic exported CLR base class")
+						if kind >= dotnetArray || len(contract.node.TypeParameters()) != 0 {
+							panic("expected a non-generic CLR base class")
 						}
-						base := b.dotnetContract(kind).node
-						if base.Kind != ast.KindClassDeclaration || !b.directDotnetName(parent.Expression(), base) {
+						symbol := b.c.GetTypeAtLocation(parent).Symbol()
+						if symbol == nil || len(symbol.Declarations) != 1 || symbol.Declarations[0].Kind != ast.KindClassDeclaration ||
+							!b.directDotnetName(parent.Expression(), symbol.Declarations[0]) {
 							panic("extend a CLR class by its declared name")
 						}
 						contract.base = kind
@@ -279,6 +280,9 @@ func (b *irBuilder) prepareDotnetContracts() {
 		for depth := 0; parent.base != 0; depth++ {
 			if depth >= len(b.dotnetContracts) {
 				panic("circular CLR inheritance")
+			}
+			if parent.base < dotnetLocal {
+				panic("call the imported base constructor explicitly")
 			}
 			parent = b.dotnetContract(parent.base)
 			inherited := parent.members[parent.ctor]

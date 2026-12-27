@@ -21,6 +21,20 @@ public sealed class VectorReader : BaseReader
     public int Count(Meter[] meters) => meters.Length;
 }
 
+public class Parent
+{
+    public int Count;
+    public Parent(int initial) => Count = initial;
+    public Parent(string text) => Count = text.Length + 10;
+    public virtual int Value() => Count;
+    public int Read() => Value();
+}
+
+public class FixedParent() : Parent(0)
+{
+    public sealed override int Value() => Count;
+}
+
 public static class Vectors
 {
     delegate ref MeterValue Slot(Device device);
@@ -31,6 +45,11 @@ public static class Vectors
     static void CheckBoxes(Type api)
     {
         Type boxes = api.Assembly.GetType("Config.Boxes", true);
+        Func<string, Parent> makeChild = boxes.GetMethod("makeChild").CreateDelegate<Func<string, Parent>>();
+        Parent child = makeChild("test");
+        if (child.Count != 14 || child.Value() != 16 || child.Read() != 16 ||
+            child.GetType().GetMethod("Value").GetBaseDefinition().DeclaringType != typeof(Parent))
+            throw new Exception("Incorrect imported base constructor or override");
         Func<int, IBox<int>> makeView = boxes.GetMethod("makeView").CreateDelegate<Func<int, IBox<int>>>();
         IBox<int> exported = makeView(5);
         if (exported.Value != 6 || exported.GetType().FullName != "Config.IntBox")

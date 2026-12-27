@@ -23,6 +23,7 @@ public sealed record MlirClrType(string Assembly, string Namespace, string Name,
     public IReadOnlySet<string>? ImplementedProperties { get; init; }
     public IReadOnlyDictionary<string, MlirFieldExport>? StaticFields { get; init; }
     public static string BackingField(string name) => $"<{name}>k__BackingField";
+    public bool IsAbstract { get; init; }
     public int AbstractMemberCount { get; init; }
     public bool IsExportedType => Definition == 0 && (EnumMembers != null || InterfaceMethods != null || DeclaredFields != null);
     public bool IsEnum => EnumUnderlying != null;

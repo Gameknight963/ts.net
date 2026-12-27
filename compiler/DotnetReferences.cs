@@ -20,6 +20,8 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
     internal string ReadOnlyReturnAssembly { get; init; }
     internal bool ReadOnlyField { get; init; }
     internal int LocalBody { get; init; }
+    internal bool Overridable { get; init; }
+    internal bool DeclaredHere => DeclarationOwner == null && Defaults == null;
     internal bool AbstractMember { get; init; }
     internal bool ZeroInitialize { get; init; }
     bool SetsRequiredMembers { get; init; }
@@ -1225,6 +1227,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                     AbstractMemberCount = isInterface ? type.GetMethods().Count(id =>
                         (reader.GetMethodDefinition(id).Attributes & MethodAttributes.Abstract) != 0) : 0,
                     ParameterAttributes = attributes.Any(value => value != GenericParameterAttributes.None) ? attributes : null,
+                    IsAbstract = (type.Attributes & TypeAttributes.Abstract) != 0,
                     IsSealed = (type.Attributes & TypeAttributes.Sealed) != 0, Interfaces = interfaces };
             }
             // Literal fields have no storage. Read the Constant table even for
@@ -1368,6 +1371,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                     Enumerable.Range(0, arity).Select(i => "T" + i).ToArray(), extension, bounds?.Select(bound => bound.Bases).ToArray(), ReadOnlyReturn: readOnly != null), member,
                     member == ClrMember.Static ? null : classType, !instance && member != ClrMember.Static, Indexer: indexer)
                     {
+                        Overridable = (method.Attributes & (MethodAttributes.Virtual | MethodAttributes.Final)) == MethodAttributes.Virtual,
                         AbstractMember = isInterface && (method.Attributes & MethodAttributes.Abstract) != 0,
                         Bounds = bounds, RestElement = rest, InitOnlyAssembly = initOnly, ReadOnlyReturnAssembly = readOnly,
                         SetsRequiredMembers = member == ClrMember.Constructor && HasAttribute(method.GetCustomAttributes(),
