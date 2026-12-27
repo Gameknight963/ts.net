@@ -354,6 +354,10 @@ export function leak(input: Window): Window {
     if (!$LASTEXITCODE -or $diagnostic -notmatch 'local or out parameter') { throw "Unexpected ref struct escape result: $diagnostic" }
 
     $invalidFramework = @{
+        'import { attribute, target } from "dotnet"; import { STAThreadAttribute } from "dotnet:System"; attribute(target.assembly, STAThreadAttribute());' = 'cannot be applied to Assembly'
+        'import { attribute, target } from "dotnet"; import { STAThreadAttribute as STA } from "dotnet:System"; attribute(target.entryPoint, STA()); attribute(target.entryPoint, STA());' = 'Duplicate attribute'
+        'import { STAThreadAttribute } from "dotnet:System"; STAThreadAttribute();' = 'top-level attribute directive'
+        'import { attribute, target } from "dotnet"; import { CLSCompliantAttribute } from "dotnet:System"; attribute(target.module, CLSCompliantAttribute(console.log() === undefined));' = 'must be constants'
         'import type { int, Ref } from "dotnet"; import { Span } from "dotnet:System";
 /** @dotnet ref struct Config.Unsafe */
 export class Unsafe {

@@ -8,6 +8,8 @@ using System.Security.Cryptography;
 
 sealed class AssemblyPlan
 {
+    // Plan IDs for ordinary custom attribute parents are positive.
+    public const int AssemblyTarget = 0, ModuleTarget = -1;
     sealed record ExternalType(int Id, string Assembly, string Namespace, string Name);
     sealed class TypeRow(int id, int attributes, string name, int parent)
     {
@@ -635,7 +637,7 @@ sealed class AssemblyPlan
 
     public byte[] Build(bool debug = false, Version? assemblyVersion = null, string? keyFile = null)
     {
-        metadata.AddModule(0, metadata.GetOrAddString(name + ".dll"), metadata.GetOrAddGuid(Guid.NewGuid()), default, default);
+        ModuleDefinitionHandle module = metadata.AddModule(0, metadata.GetOrAddString(name + ".dll"), metadata.GetOrAddGuid(Guid.NewGuid()), default, default);
         using RSACryptoServiceProvider? key = keyFile == null ? null : new() { PersistKeyInCsp = false };
         BlobHandle publicKey = key == null ? default : metadata.GetOrAddBlob(PublicKey(key, keyFile!));
         AssemblyDefinitionHandle definition = metadata.AddAssembly(metadata.GetOrAddString(name), assemblyVersion ?? new Version(1, 0, 0, 0),
@@ -812,7 +814,12 @@ sealed class AssemblyPlan
         }
         if (extensions.Count > 0) AddExtensionAttributes(definition, assemblies["System.Runtime"]);
         foreach ((int target, int constructor, byte[] blob) in customAttributes)
-            metadata.AddCustomAttribute(Handle(target), Handle(constructor), metadata.GetOrAddBlob(blob));
+            metadata.AddCustomAttribute(target switch
+            {
+                AssemblyTarget => definition,
+                ModuleTarget => module,
+                _ => Handle(target)
+            }, Handle(constructor), metadata.GetOrAddBlob(blob));
         foreach(var source in functionSources)
         {
             var blob = new BlobBuilder(); blob.WriteUInt16(1); blob.WriteSerializedString(source.Source); blob.WriteUInt16(0);

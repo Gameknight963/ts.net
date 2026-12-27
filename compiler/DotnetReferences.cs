@@ -898,6 +898,9 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
                 current = current[..split];
             }
         }
+        Dictionary<DotnetReference, int> constructorIds = new(ReferenceEqualityComparer.Instance);
+        for (int i = 0; i < references.Length; i++)
+            if (references[i].Member == ClrMember.Constructor) constructorIds[references[i]] = i + 1;
         ILookup<string, string> nested = owners.Where(name => name.Contains('+')).ToLookup(name => name[..name.LastIndexOf('+')]);
         foreach (DotnetReference reference in published.Where(r => r.Member == ClrMember.Static))
             yield return reference.Declaration(types);
@@ -981,6 +984,17 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
                     }
                 }
                 return hidden.ToArray();
+            }
+            if (!type.IsAbstract && type.Arity == 0 && bases.Any(id => types[id - 1].IsAttributeRoot))
+            {
+                foreach (DotnetReference ctor in members[owner])
+                {
+                    if (ctor.Member != ClrMember.Constructor || !ctor.DeclaredHere ||
+                        ctor.Method.Access != MethodAttributes.Public || ctor.Defaults != null) continue;
+                    string signature = ctor.Declaration(types)["constructor".Length..^1];
+                    yield return $"/** @tsnetAttribute {owner}#{constructorIds[ctor]} */";
+                    yield return $"export function {leaf}{signature}: import(\"dotnet\").ClrAttribute;";
+                }
             }
             if (type.BaseType != 0)
             {

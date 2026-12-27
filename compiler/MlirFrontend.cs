@@ -1104,7 +1104,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             return (lowered, session.CompileAssembly(lowered, assemblyName, bindings, frontend.clrExports,
                 pipeline: candidatePipeline, allowUnregisteredDialects: compiler.DotnetGenerics.Count != 0 || compiler.DotnetClasses.Length != 0,
                 entryFunction: "__tsnet_body", useRuntimeEntry: !typed, noDynamic: typed, debug: debug, importedTypes: compiler.DotnetClasses,
-                constants: frontend.clrConstants, assemblyVersion: assemblyVersion, keyFile: keyFile));
+                constants: frontend.clrConstants, assemblyVersion: assemblyVersion, keyFile: keyFile,
+                assemblyAttributes: compiler.DotnetAssemblyAttributes));
 
             void CheckMethodVariants(MlirCapturePlan plan)
             {

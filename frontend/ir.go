@@ -43,38 +43,40 @@ type irLabel struct {
 	statement *ast.Node
 }
 type irBuilder struct {
-	dotnetTypes           map[int]dotnetBindingType
-	dotnetArrays          []dotnetArrayType
-	dotnetInstances       map[*checker.Type]int
-	dotnetTypeArguments   map[int][]int
-	dotnetArrayIDs        map[dotnetArrayType]int
-	dotnetExports         map[*ast.Node]string
-	dotnetOwners          map[int]int
-	dotnetTupleNames      map[int][]string
-	dotnetAttributes      map[int][]string
-	dotnetGenerics        map[int][]int
-	dotnetBounds          map[int][][]int
-	dotnetImports         map[*ast.Node]int
-	dotnetBindings        map[*ast.Symbol]bool
-	dotnetExtensions      map[*ast.Node][]int
-	dotnetProviders       map[int]string
-	dotnetClasses         map[*ast.Node]int
-	dotnetEnums           []dotnetEnum
-	dotnetContracts       []dotnetContract
-	dotnetConstructor     *ast.Node
-	dotnetBodyClass       *ast.Node
-	dotnetSuperCall       *ast.Node
-	dotnetAssignments     []int
-	dotnetCalls           []dotnetCall
-	dotnetCallerInfo      bool
-	dotnetArgumentTypes   []int
-	jsxCalls              map[*ast.Node]*ast.CallExpression
-	calleeSummaries       *calleeSummaries
-	mutableNumberMethods  bool
-	mutableArrayMethods   bool
-	mutableObjectMethods  bool
-	mutableConsoleLog     bool
-	mutablePerformanceNow bool
+	dotnetTypes            map[int]dotnetBindingType
+	dotnetArrays           []dotnetArrayType
+	dotnetInstances        map[*checker.Type]int
+	dotnetTypeArguments    map[int][]int
+	dotnetArrayIDs         map[dotnetArrayType]int
+	dotnetExports          map[*ast.Node]string
+	dotnetOwners           map[int]int
+	dotnetTupleNames       map[int][]string
+	dotnetAttributes       map[int][]string
+	dotnetGenerics         map[int][]int
+	dotnetBounds           map[int][][]int
+	dotnetFactories        map[*ast.Node]string
+	dotnetGlobalAttributes map[string][]string
+	dotnetImports          map[*ast.Node]int
+	dotnetBindings         map[*ast.Symbol]bool
+	dotnetExtensions       map[*ast.Node][]int
+	dotnetProviders        map[int]string
+	dotnetClasses          map[*ast.Node]int
+	dotnetEnums            []dotnetEnum
+	dotnetContracts        []dotnetContract
+	dotnetConstructor      *ast.Node
+	dotnetBodyClass        *ast.Node
+	dotnetSuperCall        *ast.Node
+	dotnetAssignments      []int
+	dotnetCalls            []dotnetCall
+	dotnetCallerInfo       bool
+	dotnetArgumentTypes    []int
+	jsxCalls               map[*ast.Node]*ast.CallExpression
+	calleeSummaries        *calleeSummaries
+	mutableNumberMethods   bool
+	mutableArrayMethods    bool
+	mutableObjectMethods   bool
+	mutableConsoleLog      bool
+	mutablePerformanceNow  bool
 
 	moduleObjectInitializers map[*ast.Node][]moduleObjectInitializer
 	moduleObjectReads        map[*ast.Node]int
@@ -2132,6 +2134,7 @@ func exportIR(s *session) (result []byte, err error) {
 	c, release = s.program.GetTypeCheckerForFileExclusive(context.Background(), s.file)
 	defer release()
 	b.c = c
+	b.prepareAttributes(files)
 	b.prepareDotnetExports(files)
 	b.prepareDotnetContracts()
 	b.checkDotnetAssignments(files)
@@ -2285,7 +2288,7 @@ func exportIR(s *session) (result []byte, err error) {
 	b.normalizeDynamicBindings()
 	var data bytes.Buffer
 	put := func(v int) { _ = binary.Write(&data, binary.LittleEndian, int32(v)) }
-	put(0x4152496a)
+	put(0x4152496b)
 	put(len(b.texts))
 	for _, text := range b.texts {
 		put(len(text))
@@ -2418,6 +2421,9 @@ func exportIR(s *session) (result []byte, err error) {
 			putName(parameter.Name().Text())
 		}
 	}
+	putStrings(b.dotnetGlobalAttributes["assembly"])
+	putStrings(b.dotnetGlobalAttributes["module"])
+	putStrings(b.dotnetGlobalAttributes["entryPoint"])
 	put(len(b.dotnetArrays))
 	for i, array := range b.dotnetArrays {
 		put(array.rank)

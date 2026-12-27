@@ -58,6 +58,10 @@ public static class AttributeTests
 {
     public static void Check(Assembly assembly)
     {
+        if (assembly.EntryPoint?.GetCustomAttribute<STAThreadAttribute>() == null ||
+            assembly.GetCustomAttribute<CLSCompliantAttribute>()?.IsCompliant != true ||
+            assembly.ManifestModule.GetCustomAttribute<CLSCompliantAttribute>()?.IsCompliant != false)
+            throw new Exception("Incorrect entry point, assembly or module attributes");
         Type service = assembly.GetType("Jobs.Service", true);
         if (service.GetField("Number").GetCustomAttribute<ChoiceAttribute>()?.Selected != "int" ||
             service.GetField("<Ratio>k__BackingField", BindingFlags.Static | BindingFlags.NonPublic)

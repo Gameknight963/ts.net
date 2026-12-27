@@ -1,4 +1,9 @@
-import { typeOf, type int, type Ref } from "dotnet";
+import { typeOf, type int, type Ref, attribute as apply, target as destination } from "dotnet";
+import { STAThreadAttribute, CLSCompliantAttribute, ObsoleteAttribute as Old } from "dotnet:System";
+
+apply(destination.entryPoint, STAThreadAttribute());
+apply(destination.assembly, CLSCompliantAttribute(true));
+apply(destination.module, CLSCompliantAttribute(false));
 import { Attribute } from "dotnet:System";
 import { GetCustomAttribute } from "dotnet:System.Reflection.CustomAttributeExtensions";
 import type { DetailsAttribute, LabelAttribute } from "dotnet:Example";
@@ -56,6 +61,8 @@ export function optional(/** @dotnetAttribute Example.ArgumentAttribute("count")
  * @dotnetAttribute Example.LabelAttribute("read", 10, true)
  */
 export function reflect(): string {
+    const marker: Old = new Old("constructed");
+    if (marker.Message !== "constructed") return "wrong attribute constructor";
     const tag: TagAttribute | null = GetCustomAttribute<TagAttribute>(typeOf<Service>());
     const label: LabelAttribute | null = GetCustomAttribute<LabelAttribute>(typeOf<Service>().GetMethod("Read")!);
     const details: DetailsAttribute | null = GetCustomAttribute<DetailsAttribute>(typeOf<Service>().GetMethod("Run")!);

@@ -1,5 +1,20 @@
 /// <reference lib="esnext.disposable" />
 declare module "dotnet" {
+    const attributeBrand: unique symbol;
+    export interface ClrAttribute {
+        readonly [attributeBrand]: never;
+        (value: unknown, context: unknown): void;
+    }
+    export function attribute(declaration: unknown, annotation: ClrAttribute): void;
+    export const target: {
+        readonly entryPoint: unique symbol;
+        readonly assembly: unique symbol;
+        readonly module: unique symbol;
+        readonly constructor: (type: abstract new (...args: never[]) => unknown) => unknown;
+        parameter(method: Function, name: string): unknown;
+        returnValue(method: Function): unknown;
+    };
+
     const tupleNames: unique symbol;
     interface TupleNames<Names extends readonly (string | null)[]> {
         readonly [tupleNames]?: never;

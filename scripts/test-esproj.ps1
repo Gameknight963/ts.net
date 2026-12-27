@@ -199,9 +199,13 @@ export function add(value: int): int { return Api.Get().Value + value; }
     if ($LASTEXITCODE) { throw 'Failed to restore ASP.NET Core framework reference' }
 
     Set-Content "$directory/article.tsx" @'
-import type { Ptr, byte } from "dotnet";
+import { attribute, target, type Ptr, type byte } from "dotnet";
+import { STAThreadAttribute as STA } from "dotnet:System";
+import { Thread, ApartmentState } from "dotnet:System.Threading";
 import { Utf8StringMarshaller } from "dotnet:System.Runtime.InteropServices.Marshalling";
 
+attribute(target.entryPoint, STA());
+console.log(Thread.CurrentThread.GetApartmentState() === ApartmentState.STA);
 const data: Ptr<byte> = Utf8StringMarshaller.ConvertToUnmanaged("abc");
 data[1] = 66;
 console.log(data[0], data[1], data[2], data[3], Utf8StringMarshaller.ConvertToManaged(data));
@@ -214,7 +218,8 @@ Utf8StringMarshaller.Free(data);
     dotnet build $project --no-restore -c Release -p:TsnetNoDynamic=true -p:TsnetAllowUnsafe=true -v:q
     if ($LASTEXITCODE) { throw 'Failed to compile with TsnetAllowUnsafe' }
     $bytes = & dotnet "$output/Article.dll"
-    if ($LASTEXITCODE -or $bytes -cne '97 66 99 0 aBc') { throw "Unexpected UTF-8 buffer: $bytes" }
+    if ($env:OS -eq 'Windows_NT' -and $bytes[0] -cne 'true') { throw "Generated entry point did not start in STA: $bytes" }
+    if ($LASTEXITCODE -or $bytes.Count -ne 2 -or $bytes[1] -cne '97 66 99 0 aBc') { throw "Unexpected UTF-8 buffer: $bytes" }
 
     Set-Content "$directory/article.tsx" ($source + @'
 

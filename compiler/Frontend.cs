@@ -90,7 +90,7 @@ internal static partial class CompilerFunctions
             r = IrReader.create(NativeFrontend.Read(path.Decode(), experimentalDecorators, project, declarations, callerInfo, c));
         }
         finally { if (referenceTypes == null && declarations != null) File.Delete(declarations); }
-        if (r.integer() != 0x4152496a) { print("tsnetc: unsupported frontend IR version"); exit(1); }
+        if (r.integer() != 0x4152496b) { print("tsnetc: unsupported frontend IR version"); exit(1); }
         int count = r.id();
         for (int i = 0; i < count; i++) { r.text(c); }
         count = r.id(); c.next_type = (int)count; c.types = count == 0 ? 0 : 1;
@@ -336,6 +336,7 @@ internal static partial class CompilerFunctions
         byte[] SignatureFlags(int id, int mode) =>
             mode == 5 && MlirClrType.IsGenericSlot(ClrType(id)) ? [2] :
             mode == 5 || id >= firstArray && mode == 0 ? ArgumentFlags(id, mode == 5) : null;
+        string[] assemblyTags = r.Strings(), moduleTags = r.Strings(), entryTags = r.Strings();
         DotnetTypeInstances instances = new(c.DotnetClasses);
         List<(string Signature, int Caller, int Contract, int Member)> constructions = [];
         count = r.id();
@@ -405,6 +406,11 @@ internal static partial class CompilerFunctions
             c.DotnetReferences = members.ToArray();
         }
         c.DotnetClasses = instances.All();
+        if (assemblyTags.Length + moduleTags.Length + entryTags.Length != 0)
+            c.DotnetAssemblyAttributes = new(
+                DotnetReference.BindAttributes(c, assemblyTags, AttributeTargets.Assembly),
+                DotnetReference.BindAttributes(c, moduleTags, AttributeTargets.Module),
+                DotnetReference.BindAttributes(c, entryTags, AttributeTargets.Method));
         if (contractCount > 0 && c.DotnetClasses.Any(t => t is { IsStruct: true, DeclaredFields: not null }))
             new DotnetTypeInstances(c.DotnetClasses).ValidateStructFields(importedCount + enumCount);
         foreach (int element in pointerElements)

@@ -326,7 +326,7 @@ internal static partial class MlirAssemblyEmitter
         IReadOnlyDictionary<string, MlirExternalBinding>? bindings, string? entryFunction, bool useRuntimeEntry, bool noDynamic,
         bool optimizeStops = false, bool debug = false, IReadOnlyDictionary<string, MlirMethodExport>? exports = null,
         IReadOnlyList<MlirClrType>? importedTypes = null, IReadOnlyList<MlirConstantExport>? constants = null,
-        Version? assemblyVersion = null, string? keyFile = null)
+        Version? assemblyVersion = null, string? keyFile = null, MlirAssemblyAttributes? assemblyAttributes = null)
     {
         if (module.Version != 3 || module.IndexBits != 64 || IntPtr.Size != 8)
             throw Unsupported("Requires snapshot version 3 and the 64-bit index target");
@@ -1026,6 +1026,9 @@ internal static partial class MlirAssemblyEmitter
         string entryName = "__tsnet_entry";
         while (byName.ContainsKey(entryName)) entryName += "_";
         int entry = plan.Method(5, program, entryName, -6, []);
+        WriteAttributes(AssemblyPlan.AssemblyTarget, assemblyAttributes?.Assembly);
+        WriteAttributes(AssemblyPlan.ModuleTarget, assemblyAttributes?.Module);
+        WriteAttributes(entry, assemblyAttributes?.EntryPoint);
         bool typedPromiseEntry = noDynamic && functions.Any(function => function.Source.Blocks.IsEmpty &&
             bindings != null && bindings.TryGetValue(function.Name, out var binding) && IsTypedPromiseBinding(binding));
         if (useRuntimeEntry && entryFunction == null)

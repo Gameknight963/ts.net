@@ -38,7 +38,8 @@ internal sealed partial record DotnetReference
         string name = open < 0 ? annotation : annotation[..open].Trim();
         if (name.Length == 0 || open >= 0 && !annotation.EndsWith(')'))
             throw new CompilationException($"Invalid @dotnetAttribute {annotation}");
-        return name;
+        int separator = name.IndexOf('#');
+        return separator < 0 ? name : name[..separator];
     }
 
     static JsonElement AttributeArguments(string annotation)
@@ -87,12 +88,21 @@ internal sealed partial record DotnetReference
             if (!multiple && bound.Any(item => item.Type == id))
                 throw new CompilationException($"Duplicate attribute {name}");
 
-            bound.Add(BindAttribute(source, id, name, AttributeArguments(annotation).EnumerateArray().ToArray()));
+            DotnetReference selected = null;
+            if (annotation.Length > name.Length && annotation[name.Length] == '#')
+            {
+                int open = annotation.IndexOf('(');
+                if (open <= name.Length + 1 || !int.TryParse(annotation.AsSpan(name.Length + 1, open - name.Length - 1), out int method) ||
+                    method <= 0 || method > source.DotnetReferences.Length)
+                    throw new CompilationException($"Invalid constructor for {name}");
+                selected = source.DotnetReferences[method - 1];
+            }
+            bound.Add(BindAttribute(source, id, name, AttributeArguments(annotation).EnumerateArray().ToArray(), selected));
         }
         return bound.ToArray();
     }
 
-    static MlirCustomAttribute BindAttribute(Compiler source, int id, string name, JsonElement[] arguments)
+    static MlirCustomAttribute BindAttribute(Compiler source, int id, string name, JsonElement[] arguments, DotnetReference selected)
     {
         string owner = source.DotnetClasses[id - 1].OwnerName(id);
         JsonProperty[] named = [];
@@ -106,6 +116,7 @@ internal sealed partial record DotnetReference
         List<(string[] Parameters, BlobBuilder Blob, int[] Ranks)> matches = [];
         foreach (DotnetReference member in source.DotnetReferences)
         {
+            if (selected != null && !ReferenceEquals(member, selected)) continue;
             if (member.ClassType != owner || member.Member != ClrMember.Constructor || !member.DeclaredHere ||
                 member.Method.Access != MethodAttributes.Public || member.Method.Parameters.Length != arguments.Length) continue;
             string[] parameters = member.Method.Parameters.Select(p => p.Type).ToArray();

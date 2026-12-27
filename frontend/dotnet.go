@@ -60,6 +60,7 @@ func (b *irBuilder) prepareDotnetImports(s *session) {
 	b.dotnetCallerInfo = os.Getenv("TSNET_CALLER_INFO") == "1"
 	b.dotnetBindings = map[*ast.Symbol]bool{}
 	b.dotnetClasses = map[*ast.Node]int{}
+	b.dotnetFactories = map[*ast.Node]string{}
 	b.dotnetExtensions = map[*ast.Node][]int{}
 	b.dotnetProviders = map[int]string{}
 	extension := func(decl *ast.Node) bool {
@@ -97,6 +98,10 @@ func (b *irBuilder) prepareDotnetImports(s *session) {
 				continue
 			}
 			if decl.Kind == ast.KindFunctionDeclaration {
+				if tags := dotnetTags(decl, "tsnetAttribute"); len(tags) == 1 {
+					b.dotnetFactories[decl] = tags[0]
+					continue
+				}
 				b.dotnetImports[decl] = len(b.dotnetImports) + 1
 				b.dotnetProviders[b.dotnetImports[decl]] = module.Name().Text()
 			} else if decl.Kind == ast.KindVariableStatement {
@@ -552,6 +557,9 @@ func (b *irBuilder) lowerDotnetCall(n *ast.Node) int {
 		return 0
 	}
 	decl := signature.Declaration()
+	if b.dotnetFactories[decl] != "" || dotnetHelper(decl, "attribute") {
+		panic("CLR attributes require a decorator or top-level attribute directive")
+	}
 	if n.Kind == ast.KindCallExpression && decl.Kind == ast.KindFunctionType && b.dotnetImports[decl] != 0 {
 		return b.emitDotnetCall(n, dotnetCall{method: b.dotnetImports[decl]}, n.Expression(), n.AsCallExpression().Arguments.Nodes)
 	}
