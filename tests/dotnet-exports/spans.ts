@@ -53,3 +53,17 @@ export function edit(items: Window): int {
     items.Set(0, items.Get(0) + 1);
     return items.Count;
 }
+
+/** @dotnet readonly ref struct Config.BufferView */
+export class BufferView {
+    constructor(private readonly items: Span<int>) {}
+    count(): int { return this.items.Length; }
+    update(i: int, value: int): void { this.items[i].value = value; }
+}
+
+/** @dotnet Config.Windows */
+export function change(items: Span<int>): int {
+    const view: BufferView = new BufferView(items);
+    view.update(1, 21);
+    return view.count();
+}

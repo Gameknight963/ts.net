@@ -9,6 +9,7 @@ import (
 
 type dotnetContract struct {
 	valueType   bool
+	byRefLike   bool
 	readOnly    bool
 	node        *ast.Node
 	owner       string

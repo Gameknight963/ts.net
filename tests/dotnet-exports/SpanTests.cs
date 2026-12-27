@@ -28,6 +28,7 @@ public static class SpanTests
     delegate Span<int> Single(ref int value);
     delegate ReadOnlySpan<int> Observe(in int value);
     delegate Window Wrap(Span<int> items);
+    delegate int Change(Span<int> items);
     delegate int Edit(Window items);
     delegate int Sum(ReadOnlySpan<int> buffer);
     delegate ref int Item(Span<int> buffer);
@@ -65,6 +66,11 @@ public static class SpanTests
         Window window = wrap(data);
         if (edit(window) != data.Length || data[0] != 3 || window.Get(0) != 3 ||
             !wrap.Method.ReturnType.IsByRefLike) throw new Exception("Incorrect imported ref struct alias");
+        Type buffer = assembly.GetType("Config.BufferView", true);
+        Change change = api.GetMethod("change").CreateDelegate<Change>();
+        if (!buffer.IsByRefLike || !buffer.IsDefined(typeof(System.Runtime.CompilerServices.IsReadOnlyAttribute)) ||
+            buffer.GetField("items", BindingFlags.Instance | BindingFlags.NonPublic)?.FieldType != typeof(Span<int>) ||
+            change(data) != 3 || data[1] != 21) throw new Exception("Incorrect exported ref struct");
         int[] heap = [1, 2, 3];
         if (array(heap) != 7 || heap[1] != 3) throw new Exception("Incorrect array-backed span");
         try

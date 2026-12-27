@@ -79,7 +79,7 @@ internal sealed partial record DotnetReference
                 throw new CompilationException($"{name} must be a concrete System.Attribute subclass");
             if (FrameworkAssembly(attribute.Assembly) &&
                 (attribute.Namespace == "System.Runtime.InteropServices" ||
-                 attribute.Name is "IsReadOnlyAttribute" or "MethodImplAttribute" or "SerializableAttribute" or "SpecialNameAttribute"))
+                 attribute.Name is "IsByRefLikeAttribute" or "IsReadOnlyAttribute" or "MethodImplAttribute" or "SerializableAttribute" or "SpecialNameAttribute"))
                 throw new CompilationException($"{name} requires dedicated CLR metadata");
             (AttributeTargets targets, bool multiple) = bases.Select(type => type.AttributeUsage)
                 .FirstOrDefault(usage => usage != null) ?? (AttributeTargets.All, false);

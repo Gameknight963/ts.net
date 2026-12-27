@@ -397,7 +397,8 @@ internal static partial class CompilerFunctions
                 throw new CompilationException($"Readonly struct {contract.Name} cannot declare writable member {name}");
             if (!contract.IsInterface && property is 1 or 2)
             {
-                if (MlirClrType.ByRefLike(type, types)) throw new CompilationException("A ref struct cannot be stored in a field");
+                if (MlirClrType.ByRefLike(type, types) && (isStatic || !contract.IsByRefLike))
+                    throw new CompilationException("A ref struct cannot be stored in a field outside a ref struct instance");
                 FieldAttributes attributes = (FieldAttributes)access;
                 if (property == 1) attributes |= FieldAttributes.InitOnly;
                 (isStatic ? staticFields : fields).Add(name, new(type, attributes, returnFlags, resultNames));

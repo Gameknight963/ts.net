@@ -22,6 +22,11 @@ internal static partial class MlirAssemblyEmitter
             MlirMethodExport? method = exports?.GetValueOrDefault(Text(function.NameHex));
             bool returnsReference = function.Outputs is [{ Kind: "clr_array_ref" }];
             MlirClrType? returnedStruct = function.Outputs is [MlirType outputType] ? RefStruct(outputType) : null;
+            bool writesReceiver = method is { InstanceType: > 0, ReadOnlyReceiver: false } && importedTypes != null &&
+                importedTypes[method.InstanceType - 1].IsByRefLike;
+            bool mayEscape = returnsReference || returnedStruct != null || writesReceiver;
+            bool readOnlyEscape = !writesReceiver && (method?.ReadOnlyReturn == true ||
+                returnedStruct is { Namespace: "System", Name: "ReadOnlySpan`1" } && MlirClrType.FrameworkAssembly(returnedStruct.Assembly));
             if (returnsReference && method == null) throw Unsupported("Only CLR exports can return managed references");
             Dictionary<int, MlirOperation> origins = [];
             HashSet<int> readOnly = [];
@@ -35,15 +40,15 @@ internal static partial class MlirAssemblyEmitter
                     ?? throw Unsupported("Unknown CLR reference result");
                 if (target.ReadOnlyReturn) readOnly.Add(result.Id);
             }
-            if (returnsReference || returnedStruct != null || readOnly.Count != 0)
+            if (mayEscape || readOnly.Count != 0)
             {
                 foreach (MlirOperation op in Operations(function.Blocks))
                 {
                     if (returnsReference && op.Name == "func.return")
                         CheckEscape(op.Operands.Single(), []);
-                    // Copies and slices may carry the borrow to either kind of
-                    // return. Check each source before calls can be inlined.
-                    if ((returnsReference || returnedStruct != null) && op.Name == "func.call" && importedTypes != null)
+                    // A copy or slice can carry a borrowed address into a return
+                    // value or a field of this. Check sources before inlining.
+                    if (mayEscape && op.Name == "func.call" && importedTypes != null)
                     {
                         MlirClrCall? call = bindings?.GetValueOrDefault(Callee(op))?.ClrCall;
                         // Even a void method can save an argument in its receiver.
@@ -91,9 +96,7 @@ internal static partial class MlirAssemblyEmitter
                     if (i < method.ReceiverCount) throw Unsupported("Cannot return a CLR reference into a struct receiver");
                     ParameterAttributes direction = method.Parameters[i - method.ReceiverCount].Direction;
                     if (direction == ParameterAttributes.Out) break;
-                    if (direction == ParameterAttributes.In && !method.ReadOnlyReturn &&
-                        !(returnedStruct is { Namespace: "System", Name: "ReadOnlySpan`1" } &&
-                          MlirClrType.FrameworkAssembly(returnedStruct.Assembly)))
+                    if (direction == ParameterAttributes.In && !readOnlyEscape)
                         throw Unsupported("Cannot return a writable reference to an in parameter");
                     return;
                 }

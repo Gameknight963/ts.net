@@ -737,6 +737,7 @@ internal static partial class MlirAssemblyEmitter
                 if (definition.PackingSize != 0 || definition.Size != 0)
                     plan.TypeLayout(type, definition.PackingSize, definition.Size);
                 if (definition.IsReadOnlyStruct) plan.ReadOnlyMarker(type);
+                if (definition.IsByRefLike) plan.ByRefLikeMarker(type);
                 WriteAttributes(type, definition.CustomAttributes);
                 if (definition.IsClosure)
                 {
@@ -3233,6 +3234,13 @@ internal static partial class MlirAssemblyEmitter
             writer.Write(blob.Length);
             writer.Write(blob);
         }
+        public void ByRefLikeMarker(int target)
+        {
+            int attribute = Ref("System.Runtime", "System.Runtime.CompilerServices", "IsByRefLikeAttribute");
+            int constructor = Method(6, attribute, ".ctor", -1, [], flags: 1);
+            CustomAttribute(target, constructor, -1, [1, 0, 0, 0]);
+        }
+
         int readOnlyConstructor;
         public void ReadOnlyMarker(int target)
         {

@@ -289,8 +289,8 @@ internal static partial class CompilerFunctions
                     string[] parameters = new string[r.id()];
                     for (int j = 0; j < parameters.Length; j++) parameters[j] = r.Name();
                     if (parameters.Length > 0) owner += "`" + parameters.Length;
-                    types.Add(new(assemblyName, space, owner, IsInterface: kind == 0, IsSealed: kind is 2 or 3 or 4, IsStruct: kind is 3 or 4)
-                        { TypeParameters = parameters, IsDelegate = kind == 2, IsReadOnlyStruct = kind == 4 });
+                    types.Add(new(assemblyName, space, owner, IsInterface: kind == 0, IsSealed: kind >= 2, IsStruct: kind >= 3)
+                        { TypeParameters = parameters, IsDelegate = kind == 2, IsReadOnlyStruct = kind is 4 or 6, IsByRefLike = kind is 5 or 6 });
                     continue;
                 }
                 bool unsigned = r.id() != 0;

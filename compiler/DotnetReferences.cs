@@ -667,9 +667,10 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
         if (returnsSpan && call.AddressableStruct)
         {
             int receiver = MlirClrType.StructIndex(call.ReceiverParameter ?? call.Owner);
-            if (receiver == 0 || types[receiver - 1] is not
+            bool copiedField = receiver != 0 && types[receiver - 1].IsByRefLike && call.Member == ClrMember.FieldGet;
+            if (!copiedField && (receiver == 0 || types[receiver - 1] is not
                 { Namespace: "System", Name: "Span`1" or "ReadOnlySpan`1" or "Memory`1" or "ReadOnlyMemory`1" } owner ||
-                !FrameworkAssembly(owner.Assembly))
+                !FrameworkAssembly(owner.Assembly)))
                 throw new CompilationException("A returned span could reference a temporary struct receiver");
         }
         foreach (MlirExportParameter parameter in method.Parameters)

@@ -164,7 +164,7 @@ try {
         dotnet $compiler @options -r "$output/Consumer.dll" -r "$output/RefVectors.dll" -r "$framework/System.Runtime.dll" --emit-mlir "$output/SpanImports.mlir" "$source/span-imports.ts" "$output/SpanImports.dll"
         if ($LASTEXITCODE) { throw "Span import compilation failed in $mode" }
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/SpanImports.dll") -join '|'
-        if ($LASTEXITCODE -or $actual -cne '6 1 5|12 12 42 1 3 3|3 8 12|0 0') { throw "Incorrect imported spans in ${mode}: $actual" }
+        if ($LASTEXITCODE -or $actual -cne '6 1 5|12 12 42 1 3 3|3 8 12|0 0|2 55') { throw "Incorrect imported spans in ${mode}: $actual" }
         dotnet $compiler @options -r "$output/Consumer.dll" -r "$output/RefVectors.dll" --emit-mlir "$output/GenericUse.mlir" "$source/generic-imports.ts" "$output/GenericUse.dll"
         if ($LASTEXITCODE) { throw "Generic imports failed in $mode" }
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/GenericUse.dll") -join '|'
@@ -354,6 +354,34 @@ export function leak(input: Window): Window {
     if (!$LASTEXITCODE -or $diagnostic -notmatch 'local or out parameter') { throw "Unexpected ref struct escape result: $diagnostic" }
 
     $invalidFramework = @{
+        'import type { int, Ref } from "dotnet"; import { Span } from "dotnet:System";
+/** @dotnet ref struct Config.Unsafe */
+export class Unsafe {
+    items: Span<int>;
+    constructor() {
+        const temp: Ref<int> = { value: 42 };
+        this.items = new Span<int>(temp);
+    }
+}' = 'local or out parameter'
+        'import type { int, Ref } from "dotnet"; import { Span } from "dotnet:System";
+/** @dotnet ref struct Config.Unsafe */
+export class Unsafe {
+    constructor(public items: Span<int>) {}
+    reset(): void {
+        const temp: Ref<int> = { value: 42 };
+        this.items = new Span<int>(temp);
+    }
+}' = 'local or out parameter'
+        'import type { int } from "dotnet";
+/** @dotnet ref struct Config.Borrowed */
+export class Borrowed { constructor(public value: int) {} }
+/** @dotnet Config.Container */
+export class Container { constructor(public field: Borrowed) {} }' = 'cannot be stored in a field'
+        'import type { int } from "dotnet";
+/** @dotnet struct Config.Spoof
+ * @dotnetAttribute System.Runtime.CompilerServices.IsByRefLikeAttribute()
+ */
+export class Spoof { constructor(public value: int) {} }' = 'requires dedicated CLR metadata'
         'import type { int, Ref, In } from "dotnet";
 import type { Span, ReadOnlySpan } from "dotnet:System";
 

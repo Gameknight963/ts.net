@@ -2404,7 +2404,7 @@ func exportIR(s *session) (result []byte, err error) {
 		switch contract.node.Kind {
 		case ast.KindClassDeclaration:
 			if contract.valueType {
-				put(3 + boolInt(contract.readOnly))
+				put(3 + boolInt(contract.readOnly) + 2*boolInt(contract.byRefLike))
 			} else {
 				put(1)
 			}

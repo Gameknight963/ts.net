@@ -175,6 +175,7 @@ internal sealed class DotnetTypeInstances
                 unmanaged = type.IsUnmanaged;
             }
             active.Remove(id);
+            unmanaged &= !type.IsByRefLike;
             complete.Add(id, unmanaged);
             return unmanaged;
         }
