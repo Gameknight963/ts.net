@@ -1,4 +1,4 @@
-﻿import type { int, Vector } from "dotnet";
+import type { int, Vector, Ref, In } from "dotnet";
 import { Span, ReadOnlySpan } from "dotnet:System";
 
 /** @dotnet Config.Windows */
@@ -20,3 +20,12 @@ export function array(items: Vector<int>): int {
     bump(new Span<int>(items));
     return sum(new ReadOnlySpan<int>(items));
 }
+
+/** @dotnet Config.Windows */
+export function first(items: Span<int>): Ref<int> { return items[0]; }
+
+/** @dotnet Config.Windows */
+export function view(items: ReadOnlySpan<int>): In<int> { return items[0]; }
+
+/** @dotnet Config.Windows */
+export function next(items: Span<int>): Ref<int> { return first(items.Slice(1)); }

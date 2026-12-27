@@ -324,7 +324,35 @@ import type { CellPair } from "dotnet:Config";
         if (!$LASTEXITCODE -or $diagnostic -notmatch 'unmanaged element') { throw "Unexpected $element pointer result: $diagnostic" }
     }
 
+    Set-Content "$root/invalid.ts" @'
+import type { int } from "dotnet";
+import type { Span } from "dotnet:System";
+import { LocalBuffer } from "dotnet:Example";
+/** @dotnet Config.Windows */
+export function bad(): Span<int> { const buffer: LocalBuffer = new LocalBuffer(); return buffer.View().Slice(0); }
+'@
+    try {
+        $ErrorActionPreference = 'Continue'
+        $diagnostic = (& dotnet $compiler --no-dynamic -r "$client/Consumer.dll" -r "$framework/System.Runtime.dll" "$root/invalid.ts" "$root/Invalid.dll" 2>&1) -join "`n"
+    } finally { $ErrorActionPreference = 'Stop' }
+    if (!$LASTEXITCODE -or $diagnostic -notmatch 'temporary struct receiver') { throw "Unexpected span escape result: $diagnostic" }
+
     $invalidFramework = @{
+        'import type { int, Ref, In } from "dotnet";
+import type { Span, ReadOnlySpan } from "dotnet:System";
+
+/** @dotnet Config.Windows */
+export function first(items: Span<int>): Ref<int> { return items[0]; }
+
+/** @dotnet Config.Windows */
+export function view(items: ReadOnlySpan<int>): Ref<int> { return items[0]; }' = 'Cannot use a readonly result as a writable reference'
+        'import type { int, Ref } from "dotnet";
+import { Span } from "dotnet:System";
+/** @dotnet Config.Windows */
+export function local(): Ref<int> {
+    const temporary: Ref<int> = { value: 1 };
+    return new Span<int>(temporary)[0];
+}' = 'Cannot create a span from a managed reference'
         'import { Span } from "dotnet:System"; import type { int, Ref } from "dotnet";
 /** @dotnet Config.Bad */ export function bad(): Span<int> { const slot: Ref<int> = { value: 5 }; return new Span<int>(slot).Slice(0); }' = 'Cannot create a span from a managed reference'
         'import type { Span } from "dotnet:System"; import type { int, Vector } from "dotnet";

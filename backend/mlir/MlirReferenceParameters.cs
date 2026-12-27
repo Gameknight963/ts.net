@@ -51,9 +51,16 @@ internal static partial class MlirAssemblyEmitter
                 if (origins.TryGetValue(id, out MlirOperation? origin))
                 {
                     if (origin.Name != "func.call") throw Unsupported("Cannot return a CLR reference to a local or out parameter");
-                    foreach (int input in origin.Operands)
+                    // Span indexing aliases the underlying buffer. The compiler
+                    // checked its lifetime when the span was constructed.
+                    MlirClrCall? call = bindings?.GetValueOrDefault(Callee(origin))?.ClrCall;
+                    int first = call is { StructReceiver: true, Definition.SpanElement: true } ? 1 : 0;
+                    for (int i = first; i < origin.Operands.Length; i++)
+                    {
+                        int input = origin.Operands[i];
                         if (origins.ContainsKey(input) || function.Blocks[0].Arguments.Any(a => a.Id == input && a.Type.Kind == "clr_array_ref"))
                             CheckEscape(input, visited);
+                    }
                     return;
                 }
                 for (int i = 0; i < function.Blocks[0].Arguments.Length; i++)

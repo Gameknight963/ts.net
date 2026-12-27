@@ -660,7 +660,18 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
             throw new CompilationException("A ref struct cannot be a generic method argument or boxed");
         // A by-value span may be returned through a chain of local copies. Do not
         // allow it to originate from a local managed address or a raw pointer.
+        if (MlirClrType.ReferenceElement(call.Result) is string result &&
+            MlirClrType.ByRefLike(MlirClrType.ArrayElementSignature(result), types))
+            throw new CompilationException("Returning a ref struct by reference requires lifetime tracking");
         bool returnsSpan = MlirClrType.ByRefLike(call.Result, types);
+        if (returnsSpan && call.AddressableStruct)
+        {
+            int receiver = MlirClrType.StructIndex(call.ReceiverParameter ?? call.Owner);
+            if (receiver == 0 || types[receiver - 1] is not
+                { Namespace: "System", Name: "Span`1" or "ReadOnlySpan`1" or "Memory`1" or "ReadOnlyMemory`1" } owner ||
+                !FrameworkAssembly(owner.Assembly))
+                throw new CompilationException("A returned span could reference a temporary struct receiver");
+        }
         foreach (MlirExportParameter parameter in method.Parameters)
         {
             string input = call.Resolve(parameter.Type);
@@ -1895,6 +1906,9 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
                         {
                             Access = family ? MethodAttributes.Family : MethodAttributes.Public,
                             TupleNames = tupleNames, ReturnNullability = resultFlags,
+                            SpanElement = structure && types[typeId - 1].IsByRefLike && indexer && name == "get_Item" &&
+                                owner is "Span`1" or "ReadOnlySpan`1" && space == "System" && FrameworkAssembly(identity) &&
+                                parameters is [{ Type: "i32" }] && result == MlirClrType.Reference("!clr.t0"),
                             ReadOnlyReceiver = instance && structure && member is ClrMember.Method or ClrMember.Getter &&
                                 (readOnlyStruct || ReadOnlyMarker(method.GetCustomAttributes())),
                             EventName = eventMethods.GetValueOrDefault(id),
