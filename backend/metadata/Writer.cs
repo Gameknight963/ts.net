@@ -323,6 +323,7 @@ sealed class AssemblyPlan
                 case 0x72:
                 case 0x7e:
                 case 0x7f: // ldsflda
+                case 0xfe1c: // sizeof
                 case 0xfe06:
                 case 0xfe09:
                 case 0xfe0a:
@@ -479,6 +480,7 @@ sealed class AssemblyPlan
                 case 0xa4:
                 case 0xa5:
                 case 0xfe06:
+                case 0xfe1c:
                 case 0xfe15:
                 case 0xfe16:
                     if (operand == 0) throw new InvalidDataException($"Missing IL operand in {method.Name}, opcode {instruction.Code:x}");

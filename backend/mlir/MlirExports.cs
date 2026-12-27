@@ -2,7 +2,7 @@ namespace Tsnet.Mlir;
 
 public enum ClrMember { Static, Constructor, Method, Getter, Setter, FieldGet, FieldSet, FieldAddress, ElementAddress }
 public sealed record MlirClrType(string Assembly, string Namespace, string Name, int BaseType = 0,
-    bool IsInterface = false, int[]? Interfaces = null, string? EnumUnderlying = null, bool IsSealed = false, bool IsStruct = false)
+    bool IsInterface = false, int[]? Interfaces = null, string? EnumUnderlying = null, bool IsSealed = false, bool IsStruct = false, bool IsUnmanaged = false)
 {
     public bool IsEnum => EnumUnderlying != null;
     // Local classes use compiler-generated names. Imported classes carry the
@@ -22,12 +22,22 @@ public sealed record MlirClrType(string Assembly, string Namespace, string Name,
     public const string NativeUInt = "!tsnet.clr_class<\"native:u\">";
     internal const string PointerPrefix = "ptr:";
     const string PointerStorage = "!tsnet.clr_class<\"" + PointerPrefix;
-    public static string? Pointer(string? element) =>
+    public static string? Pointer(string? element, IReadOnlyList<MlirClrType> types)
+    {
+        int index = StructIndex(element);
+        if (index > 0) return index <= types.Count && types[index - 1].IsUnmanaged
+            ? PointerStorage + StructPrefix + index + "\">" : null;
+        return SimplePointer(element);
+    }
+
+    internal static string? SimplePointer(string? element) =>
         element is "byte" or "sbyte" or "short" or "ushort" or "char" or "i32" or "uint" or "i64" or "ui64" or "nint" or "nuint" or "i1" or "f64" or "float" ||
         element != null && EnumIndex(element, out _) ? PointerStorage + element + "\">" : null;
     public static string? PointerElement(string? type) =>
         type != null && type.StartsWith(PointerStorage, StringComparison.Ordinal) && type.EndsWith("\">", StringComparison.Ordinal)
-            ? type[PointerStorage.Length..^2] : null;
+            ? DecodePointer(type[PointerStorage.Length..^2]) : null;
+    internal static string DecodePointer(string name) => name.StartsWith(StructPrefix, StringComparison.Ordinal)
+        ? StructStorage + name[StructPrefix.Length..] + "\">" : name;
     const string ReferenceSuffix = ", \"tsnet.byref\">";
     public static string Reference(string element) => $"memref<1x{ElementStorage(element)}{ReferenceSuffix}";
     public static string? ReferenceElement(string? type) =>
@@ -135,7 +145,7 @@ public sealed record MlirClrType(string Assembly, string Namespace, string Name,
 }
 
 public sealed record MlirClrCall(MlirMethodExport Definition, string[] Arguments, string? Local,
-    ClrMember Member = ClrMember.Static, string? Owner = null, string? VolatileAssembly = null, string? InitOnlyAssembly = null, int ReceiverParameter = -1, string? ReadOnlyReturnAssembly = null, bool ZeroInitialize = false)
+    ClrMember Member = ClrMember.Static, string? Owner = null, string? VolatileAssembly = null, string? InitOnlyAssembly = null, int ReceiverParameter = -1, string? ReadOnlyReturnAssembly = null, bool ZeroInitialize = false, string? PointerReceiver = null)
 {
     public bool HasReceiver => Owner != null && Member != ClrMember.Constructor;
     public bool StructReceiver => HasReceiver && MlirClrType.StructIndex(Owner) > 0;
@@ -158,7 +168,7 @@ public sealed record MlirClrCall(MlirMethodExport Definition, string[] Arguments
     }
     public IEnumerable<string> SignatureInputs()
     {
-        if (HasReceiver) yield return StructReceiver ? MlirClrType.Reference(Owner!) :
+        if (HasReceiver) yield return StructReceiver ? PointerReceiver ?? MlirClrType.Reference(Owner!) :
             ReceiverParameter < 0 ? Owner! : MlirClrType.ParameterSlot(ReceiverParameter);
         foreach (MlirExportParameter p in Definition.Parameters) yield return Resolve(p.Type);
     }
@@ -219,6 +229,7 @@ internal static partial class MlirAssemblyEmitter
     }
 
     static bool MatchesClrCall(Function function, MlirClrCall call) =>
+        (call.PointerReceiver == null || call.StructReceiver && MlirClrType.PointerElement(call.PointerReceiver) == call.Owner) &&
         call.Arguments.Length == call.Definition.GenericParameters.Length &&
         function.Output == ClrStorage(call.Result) &&
         function.Inputs.SequenceEqual(call.Inputs().Select(ClrStorage));
@@ -261,7 +272,7 @@ internal static partial class MlirAssemblyEmitter
 
     static Storage PointerStorage(string type)
     {
-        if (MlirClrType.Pointer(type) == null) throw Unsupported("Expected an unmanaged pointer element");
+        if (MlirClrType.StructIndex(type) == 0 && MlirClrType.SimplePointer(type) == null) throw Unsupported("Expected an unmanaged pointer element");
         Storage element = ClrStorage(type);
         return new(Kind.Pointer, Element: element.Kind, Parameter: element.Parameter);
     }

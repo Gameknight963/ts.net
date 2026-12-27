@@ -249,7 +249,7 @@ internal static partial class CompilerFunctions
             string type = ClrType(r.id());
             int passing = r.id();
             if (passing == 4)
-                type = Tsnet.Mlir.MlirClrType.Pointer(type) ?? throw new CompilationException("Ptr requires an unmanaged element type");
+                type = Tsnet.Mlir.MlirClrType.Pointer(type, c.DotnetClasses) ?? throw new CompilationException("Ptr requires an unmanaged element type");
             else if (passing != 0)
             {
                 if (passing > 3 || type == "void") throw new CompilationException("Invalid CLR reference");

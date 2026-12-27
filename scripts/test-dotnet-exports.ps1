@@ -83,7 +83,9 @@ try {
         dotnet $compiler @options --allow-unsafe -r "$output/Pointers.dll" -r "$output/Consumer.dll" --emit-mlir "$output/PointerImports.mlir" "$source/pointer-imports.ts" "$output/PointerImports.dll"
         if ($LASTEXITCODE) { throw "Pointer imports failed in $mode" }
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/PointerImports.dll") -join "`n"
-        if ($LASTEXITCODE -or $actual -cne "2 1 22 0`n37 37`ntrue true") { throw "Incorrect pointer access in ${mode}: $actual" }
+        if ($LASTEXITCODE -or $actual -cne "2 1 22 0`n37 37`ntrue true`n43 8") { throw "Incorrect pointer access in ${mode}: $actual" }
+        $managed = (& dotnet "$client/Consumer.dll" samples "$output/PointerImports.dll") -join "`n"
+        if ($LASTEXITCODE -or $managed -cne $actual) { throw "Incorrect struct pointer exports in ${mode}: $managed" }
         dotnet $compiler @options -r "$output/Lib.dll" -r "$output/Consumer.dll" --emit-mlir "$output/Overloads.mlir" "$source/overloads.ts" "$output/Overloads.dll"
         if ($LASTEXITCODE) { throw "Numeric overload compilation failed in $mode" }
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/Overloads.dll") -join "`n"
@@ -237,7 +239,21 @@ import type { Ptr } from "dotnet";
     }
     if (!$LASTEXITCODE -or $diagnostic -notmatch 'unmanaged element') { throw "Unexpected managed pointer result: $diagnostic" }
 
+    Set-Content "$root/invalid.ts" @'
+import type { Ptr } from "dotnet";
+import type { ManagedSample } from "dotnet:Example";
+/** @dotnet */ export function bad(p: Ptr<ManagedSample>): ManagedSample { return p.value; }
+'@
+    try {
+        $ErrorActionPreference = 'Continue'
+        $diagnostic = (& dotnet $compiler --allow-unsafe -r "$client/Consumer.dll" "$root/invalid.ts" "$root/Invalid.dll" 2>&1) -join "`n"
+    } finally {
+        $ErrorActionPreference = 'Stop'
+    }
+    if (!$LASTEXITCODE -or $diagnostic -notmatch 'unmanaged element') { throw "Unexpected struct pointer result: $diagnostic" }
+
     $invalid = @{
+        "import type { Ptr } from 'dotnet'; import type { Sample } from 'dotnet:Example';`n/** @dotnet */ export function bad(p: Ptr<Sample>): Sample { return p.value; }" = '--allow-unsafe'
         'import { Device } from "dotnet:Example"; const device: Device = new Device(); device.Original.Count = 3;' = 'readonly CLR field'
         "import { Reading } from 'dotnet:Example'; import type { In } from 'dotnet';`n/** @dotnet */ export function bad(input: In<Reading>): void { input.value.Meter.Value++; }" = 'readonly CLR input'
         "import type { In } from 'dotnet'; import { MeterValue } from 'dotnet:Example';`n/** @dotnet */ export function bad(x: In<MeterValue>): void { x.value.Count = 2; }" = 'readonly CLR input'

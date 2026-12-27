@@ -121,6 +121,14 @@ internal sealed partial class MlirFrontend
         return symbol;
     }
 
+    string PointerReceiver(string method, string pointer)
+    {
+        string symbol = method + "_pointer";
+        MlirExternalBinding binding = clrBindings[method];
+        clrBindings.TryAdd(symbol, binding with { ClrCall = binding.ClrCall with { PointerReceiver = pointer } });
+        return symbol;
+    }
+
     string FieldAddress(string getter)
     {
         string symbol = getter + "_address";
@@ -410,10 +418,11 @@ internal sealed partial class MlirFrontend
                     return Expect(ManagedReference(binding), type, node);
                 if (write) throw Error(node, "Cannot assign to a member of a readonly CLR input");
             }
-            else if (node.kind == NodeKind.Index)
+            else if (node.kind == NodeKind.Index || node.kind == NodeKind.Property && owner.Text(node.name) == "value")
             {
                 Reference reference = PropertyReference(node);
                 Value array = reference.Receiver;
+                if (MlirClrType.PointerElement(array.Type) != null) return array;
                 if (!IsClrVector(array.Type) || !reference.Numeric || MlirClrType.StructIndex(array.Type[9..^1]) == 0)
                     throw Error(node, "Expected a CLR vector of structs");
                 Value index = ToInt32(NumericValue(reference.Key, node));
@@ -433,6 +442,7 @@ internal sealed partial class MlirFrontend
                 Value receiver = field.StructReceiver
                     ? StructReceiver(node.children, MlirClrType.Reference(field.Owner), write)
                     : ClrArgument(Expression(node.children), field.Owner, node);
+                if (MlirClrType.PointerElement(receiver.Type) != null) address = owner.PointerReceiver(address, receiver.Type);
                 return Call(address, type, receiver);
             }
             else if (write) throw Error(node, "Expected an addressable CLR struct receiver");
@@ -477,6 +487,11 @@ internal sealed partial class MlirFrontend
                 }
                 else inputs.Add(ClrArgument(Expression(child), type, node));
                 child = N(child).next;
+            }
+            if (read.StructReceiver && MlirClrType.PointerElement(inputs[0].Type) != null)
+            {
+                getter = owner.PointerReceiver(getter, inputs[0].Type);
+                setter = owner.PointerReceiver(setter, inputs[0].Type);
             }
             Value previous = Call(getter, read.Result, inputs.ToArray());
             if (read.Result == "i32") previous = ExplicitInteger(previous, read.Resolve(read.Definition.Result));
@@ -640,7 +655,12 @@ internal sealed partial class MlirFrontend
                 Value value = i == 0 && call.StructReceiver
                     ? StructReceiver(id, type, call.Member is ClrMember.FieldSet or ClrMember.Setter)
                     : i == 0 && call.ReceiverParameter >= 0 ? ReceiverSlot(id, type, out snapshot) : ContextualExpression(id, type);
-                inputs[i++] = ClrArgument(value, type, node);
+                if (i == 0 && call.StructReceiver && MlirClrType.PointerElement(value.Type) != null)
+                {
+                    symbol = owner.PointerReceiver(symbol, value.Type);
+                    inputs[i++] = value;
+                }
+                else inputs[i++] = ClrArgument(value, type, node);
                 assigned = type == "float" ? inputs[i - 1] : value;
                 id = N(id).next;
             }

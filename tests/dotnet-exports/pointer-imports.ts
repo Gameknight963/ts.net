@@ -1,5 +1,5 @@
 import type { Ptr, int } from "dotnet";
-import { Buffers, Small } from "dotnet:Example";
+import { Buffers, Small, Sample } from "dotnet:Example";
 import { Pointers } from "dotnet:Config";
 
 const buffer: Ptr<int> = Buffers.Allocate();
@@ -16,3 +16,17 @@ const flags: Ptr<Small> = Buffers.AllocateFlags();
 flags[1] = Small.Max;
 console.log(flags.value === Small.Zero, flags.add(1).value === Small.Max);
 Buffers.FreeFlags(flags);
+
+/** @dotnet Config.Samples */
+export function copy(p: Ptr<Sample>): Ptr<Sample> {
+    p[1] = p.value;
+    p.add(1).value.Code++;
+    p[1].Reading.Meter.Increment();
+    return p.add(2).sub(1);
+}
+
+const samples: Ptr<Sample> = Buffers.AllocateSamples();
+const copied: Ptr<Sample> = copy(samples);
+const sample: Sample = copied.value;
+console.log(sample.Code, sample.Reading.Meter.Value);
+Buffers.FreeSamples(samples);

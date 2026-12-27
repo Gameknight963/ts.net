@@ -306,6 +306,11 @@ internal static class Consumer
 {
     static void Main(string[] args)
     {
+        if (args.Length == 2 && args[0] == "samples")
+        {
+            Example.Buffers.CheckSamples(args[1]);
+            return;
+        }
         if (args.Length == 2 && args[0] == "scalars")
         {
             Type api = System.Reflection.Assembly.LoadFrom(args[1]).GetType("Config.Scalars", true);

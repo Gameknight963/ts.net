@@ -547,7 +547,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         }
         DeclarePointerOperations();
         foreach ((string symbol, MlirExternalBinding binding) in clrBindings)
-            if (binding.ClrCall is { Member: ClrMember.ElementAddress or ClrMember.FieldAddress } address)
+            if (binding.ClrCall is {} address && (address.PointerReceiver != null || address.Member is ClrMember.ElementAddress or ClrMember.FieldAddress))
                 DeclareClrSignature(symbol, address);
         module.AppendLine("}");
         return module.ToString();

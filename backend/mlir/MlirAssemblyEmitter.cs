@@ -143,7 +143,7 @@ internal static partial class MlirAssemblyEmitter
         "clr_class" when Text(t.DataHex) == "native:i" => new(Kind.NativeInt),
         "clr_class" when Text(t.DataHex) == "native:u" => new(Kind.NativeUInt),
         "clr_class" when Text(t.DataHex).StartsWith(MlirClrType.PointerPrefix, StringComparison.Ordinal) =>
-            PointerStorage(Text(t.DataHex)[MlirClrType.PointerPrefix.Length..]),
+            PointerStorage(MlirClrType.DecodePointer(Text(t.DataHex)[MlirClrType.PointerPrefix.Length..])),
         "clr_class" when Text(t.DataHex).StartsWith(MlirClrType.StructPrefix, StringComparison.Ordinal) =>
             new(Kind.ImportedStruct, Parameter: int.Parse(Text(t.DataHex).AsSpan(MlirClrType.StructPrefix.Length))),
         "clr_class" when Text(t.DataHex).StartsWith(MlirClrType.ImportPrefix, StringComparison.Ordinal) =>
@@ -385,6 +385,9 @@ internal static partial class MlirAssemblyEmitter
         Dictionary<Storage, int> pointerTypes = [];
         int PointerType(Storage element)
         {
+            if (element.Kind == Kind.ImportedStruct && (importedTypes == null || element.Parameter < 1 ||
+                element.Parameter > importedTypes.Count || !importedTypes[element.Parameter - 1].IsUnmanaged))
+                throw Unsupported("Expected an unmanaged pointer element");
             if (!pointerTypes.TryGetValue(element, out int pointer))
                 pointerTypes.Add(element, pointer = plan.Pointer(IlType(element)));
             return pointer;
@@ -511,6 +514,8 @@ internal static partial class MlirAssemblyEmitter
         int genericRecordSort = 0;
         int genericRecordMapKeys = 0;
         int numericRecordKey = 0, optionalNumericRecordKey = 0;
+        int containsReferences = 0, invalidLayout = 0;
+        Dictionary<int, int> pointerGuards = [];
         int StableRecordSort(int record)
         {
             if (recordSorts.TryGetValue(record, out int method)) return method;
@@ -1320,6 +1325,9 @@ internal static partial class MlirAssemblyEmitter
                 }
             }
             Allocate(f.Source.Blocks);
+            foreach (Storage pointer in f.Values.Values.Select(value => value.Type)
+                .Where(type => type is { Kind: Kind.Pointer, Element: Kind.ImportedStruct }).Distinct())
+                CheckPointerLayout(pointer.Item());
             // Keep the stack view out of the caller before a slow callback
             // resumes and may replace the collection's backing blocks.
             if (f.Values.Values.Any(value => value.Type.Kind == Kind.CollectionView))
@@ -1355,6 +1363,29 @@ internal static partial class MlirAssemblyEmitter
                 });
             }
 
+            void CheckPointerLayout(Storage element)
+            {
+                if (element.Kind != Kind.ImportedStruct) return;
+                // A reference assembly may omit private fields. Ask the executing
+                // CLR about the actual layout before accessing unmanaged memory.
+                int type = IlType(element);
+                if (!pointerGuards.TryGetValue(type, out int guard))
+                {
+                    if (containsReferences == 0)
+                    {
+                        int helpers = plan.Ref("System.Runtime", "System.Runtime.CompilerServices", "RuntimeHelpers");
+                        containsReferences = plan.Method(6, helpers, "IsReferenceOrContainsReferences", -2, [], flags: 0, generic: true);
+                        int exception = plan.Ref("System.Runtime", "System", "InvalidOperationException");
+                        invalidLayout = plan.Method(6, exception, ".ctor", -1, [], flags: 1);
+                    }
+                    pointerGuards[type] = guard = plan.SpecializeMethod(containsReferences, type);
+                }
+                int valid = f.NextLabel++;
+                Ins(0x28, guard); Ins(0x39, valid);
+                Ins(0x73, invalidLayout); Ins(0x7a);
+                Ins(-1, valid);
+            }
+
             void EmitPointer(PointerOperation operation, Storage element, ImmutableArray<int> arguments)
             {
                 Load(arguments[0]);
@@ -1371,14 +1402,17 @@ internal static partial class MlirAssemblyEmitter
                     Kind.Int8 or Kind.UInt8 or Kind.Boolean => 1,
                     Kind.Int16 or Kind.UInt16 or Kind.Char => 2,
                     Kind.Int32 or Kind.UInt32 or Kind.Single => 4,
-                    Kind.Double or Kind.Int64 or Kind.UInt64 or Kind.NativeInt or Kind.NativeUInt => 8,
+                    Kind.Double or Kind.Int64 or Kind.UInt64 => 8,
+                    Kind.NativeInt or Kind.NativeUInt or Kind.ImportedStruct => 0,
                     _ => throw Unsupported("Unsupported CLR pointer element")
                 };
                 Load(arguments[1]);
                 Ins(0xd3); // conv.i before scaling signed offsets
                 if (width != 1)
                 {
-                    Ins(0x20, width);
+                    if (width != 0) Ins(0x20, width);
+                    else if (kind == Kind.ImportedStruct) Ins(0xfe1c, IlType(element));
+                    else Ins(0xfe1c, plan.Ref("System.Runtime", "System", "IntPtr"));
                     Ins(0x5a);
                 }
                 Ins(operation == PointerOperation.Add ? 0x58 : 0x59);

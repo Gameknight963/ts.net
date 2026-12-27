@@ -44,10 +44,29 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
         // Index types before decoding signatures so references work in either
         // assembly order. The import syntax cannot distinguish duplicate names.
         string[] files = paths.ToArray();
-        classes = files.SelectMany(Classes).Distinct().GroupBy(t => (t.Namespace, t.Name))
+        Dictionary<MlirClrType, List<MlirClrType>> dependencies = [];
+        classes = files.SelectMany(path => Classes(path, dependencies)).Distinct().GroupBy(t => (t.Namespace, t.Name))
             .Where(g => g.Count() == 1).Select(g => g.Single()).ToArray();
         Dictionary<MlirClrType, int> ids = new();
         for (int i = 0; i < classes.Length; i++) ids.Add(classes[i] with { EnumUnderlying = null, IsStruct = false }, i + 1);
+        // A struct qualifies only after every instance field has been proved
+        // unmanaged. Cycles, missing assemblies and unknown field shapes stay out.
+        HashSet<MlirClrType> unmanaged = [];
+        foreach (MlirClrType key in ids.Keys)
+            if (classes[ids[key] - 1].IsEnum) unmanaged.Add(key);
+        bool changed;
+        do
+        {
+            changed = false;
+            foreach ((MlirClrType key, List<MlirClrType> fields) in dependencies)
+                if (ids.ContainsKey(key) && !unmanaged.Contains(key) && fields.All(unmanaged.Contains))
+                    changed |= unmanaged.Add(key);
+        } while (changed);
+        foreach (MlirClrType key in unmanaged)
+        {
+            int index = ids[key] - 1;
+            if (classes[index].IsStruct) classes[index] = classes[index] with { IsUnmanaged = true };
+        }
         MlirClrType[] definitions = classes;
         Dictionary<int, HashSet<string>> requirements = [];
         DotnetReference[] members = files.SelectMany(path => Methods(path, ids, definitions, requirements)).ToArray();
@@ -755,7 +774,60 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
         };
     }
 
-    static IEnumerable<MlirClrType> Classes(string path)
+    static MlirClrType TypeIdentity(MetadataReader reader, string identity, EntityHandle handle)
+    {
+        if (handle.IsNil) return null;
+        MlirClrType type;
+        if (handle.Kind == HandleKind.TypeDefinition)
+        {
+            TypeDefinition local = reader.GetTypeDefinition((TypeDefinitionHandle)handle);
+            if (!PublicType(reader, local, out string localSpace, out string localName)) return null;
+            type = new(identity, localSpace, localName);
+        }
+        else if (handle.Kind == HandleKind.TypeReference)
+        {
+            TypeReference external = reader.GetTypeReference((TypeReferenceHandle)handle);
+            string name = reader.GetString(external.Name);
+            int remaining = reader.TypeReferences.Count;
+            while (external.ResolutionScope.Kind == HandleKind.TypeReference)
+            {
+                if (--remaining == 0) return null;
+                external = reader.GetTypeReference((TypeReferenceHandle)external.ResolutionScope);
+                name = reader.GetString(external.Name) + "+" + name;
+            }
+            if (external.ResolutionScope.Kind != HandleKind.AssemblyReference) return null;
+            AssemblyReference assembly = reader.GetAssemblyReference((AssemblyReferenceHandle)external.ResolutionScope);
+            type = new(assembly.GetAssemblyName().FullName, reader.GetString(external.Namespace), name);
+        }
+        else return null;
+        return type;
+    }
+
+    static List<MlirClrType> FieldDependencies(MetadataReader reader, string identity, TypeDefinition type)
+    {
+        List<MlirClrType> dependencies = [];
+        foreach (FieldDefinitionHandle handle in type.GetFields())
+        {
+            FieldDefinition field = reader.GetFieldDefinition(handle);
+            if ((field.Attributes & FieldAttributes.Static) != 0) continue;
+            BlobReader signature = reader.GetBlobReader(field.Signature);
+            if (signature.ReadSignatureHeader().Kind != SignatureKind.Field) return null;
+            SignatureTypeCode code = signature.ReadSignatureTypeCode();
+            while (code is SignatureTypeCode.OptionalModifier or SignatureTypeCode.RequiredModifier)
+            {
+                signature.ReadTypeHandle();
+                code = signature.ReadSignatureTypeCode();
+            }
+            if (IntegerType(code) != null || code is SignatureTypeCode.Boolean or SignatureTypeCode.Single or
+                SignatureTypeCode.Double or SignatureTypeCode.Pointer) continue;
+            if (code != SignatureTypeCode.TypeHandle ||
+                TypeIdentity(reader, identity, signature.ReadTypeHandle()) is not MlirClrType dependency) return null;
+            dependencies.Add(dependency);
+        }
+        return dependencies;
+    }
+
+    static IEnumerable<MlirClrType> Classes(string path, Dictionary<MlirClrType, List<MlirClrType>> dependencies)
     {
         using FileStream stream = File.OpenRead(path);
         using PEReader pe = new(stream);
@@ -802,6 +874,8 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                     "Double" or "TypedReference" or "ArgIterator" or "RuntimeArgumentHandle" or "Enum") continue;
                 if (type.GetCustomAttributes().Any(attribute =>
                     MarkerAssembly(reader, identity, AttributeType(reader, attribute), "System.Runtime.CompilerServices", "IsByRefLikeAttribute") != null)) continue;
+                if (FieldDependencies(reader, identity, type) is List<MlirClrType> fields)
+                    dependencies[new(identity, space, name)] = fields;
                 yield return new(identity, space, name, IsStruct: true);
                 continue;
             }
@@ -1125,34 +1199,8 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
             return index == 0 ? null : types[index - 1].SignatureName(index);
         }
 
-        int ClassId(EntityHandle handle)
-        {
-            if (handle.IsNil) return 0;
-            MlirClrType type;
-            if (handle.Kind == HandleKind.TypeDefinition)
-            {
-                TypeDefinition local = reader.GetTypeDefinition((TypeDefinitionHandle)handle);
-                if (!PublicType(reader, local, out string localSpace, out string localName)) return 0;
-                type = new(identity, localSpace, localName);
-            }
-            else if (handle.Kind == HandleKind.TypeReference)
-            {
-                TypeReference external = reader.GetTypeReference((TypeReferenceHandle)handle);
-                string name = reader.GetString(external.Name);
-                int remaining = reader.TypeReferences.Count;
-                while (external.ResolutionScope.Kind == HandleKind.TypeReference)
-                {
-                    if (--remaining == 0) return 0;
-                    external = reader.GetTypeReference((TypeReferenceHandle)external.ResolutionScope);
-                    name = reader.GetString(external.Name) + "+" + name;
-                }
-                if (external.ResolutionScope.Kind != HandleKind.AssemblyReference) return 0;
-                AssemblyReference assembly = reader.GetAssemblyReference((AssemblyReferenceHandle)external.ResolutionScope);
-                type = new(assembly.GetAssemblyName().FullName, reader.GetString(external.Namespace), name);
-            }
-            else return 0;
-            return ids.GetValueOrDefault(type);
-        }
+        int ClassId(EntityHandle handle) => TypeIdentity(reader, identity, handle) is MlirClrType type
+            ? ids.GetValueOrDefault(type) : 0;
 
         string ReadArray(ref BlobReader signature, SignatureTypeCode shape, int arity, int depth = 1)
         {
@@ -1180,7 +1228,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
 
         string ReadType(ref BlobReader signature, int arity) => signature.ReadSignatureTypeCode() switch
         {
-            SignatureTypeCode.Pointer => MlirClrType.Pointer(ReadType(ref signature, arity)),
+            SignatureTypeCode.Pointer => MlirClrType.Pointer(ReadType(ref signature, arity), types),
             SignatureTypeCode shape when shape is SignatureTypeCode.Array or SignatureTypeCode.SZArray =>
                 ReadArray(ref signature, shape, arity),
             SignatureTypeCode.Single => "float", SignatureTypeCode.Double => "f64", SignatureTypeCode.Boolean => "i1",

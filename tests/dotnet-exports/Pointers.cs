@@ -6,8 +6,52 @@ using System.Runtime.InteropServices;
 
 namespace Example;
 
+[StructLayout(LayoutKind.Explicit, Size = 24)]
+public struct Sample
+{
+    [FieldOffset(0)] public int Code;
+    [FieldOffset(8)] public Reading Reading;
+    public static string Name = "ignored static reference";
+}
+
+public struct NamedSample(string label)
+{
+    public readonly string Label => label;
+}
+
+public struct ManagedSample
+{
+    public NamedSample Item;
+}
+
 public static unsafe class Buffers
 {
+    unsafe delegate Sample* Copy(Sample* input);
+
+    internal static void CheckSamples(string path)
+    {
+        MethodInfo method = Assembly.LoadFrom(path).GetType("Config.Samples", true).GetMethod("copy");
+        Copy copy = method.CreateDelegate<Copy>();
+        Sample* values = stackalloc Sample[3];
+        values[0] = new Sample { Code = 20, Reading = new Reading { Meter = new MeterValue(10) } };
+        values[2] = new Sample { Code = 99 };
+        if (copy(values) != values + 1 || values[1].Code != 21 || values[1].Reading.Meter.Value != 11 ||
+            values[0].Code != 20 || values[0].Reading.Meter.Value != 10 || values[2].Code != 99)
+            throw new Exception("Incorrect struct pointer stride or mutation");
+        OpCode[] body = IlInstructions.Read(method.GetMethodBody().GetILAsByteArray()).Select(i => i.Code).ToArray();
+        if (!body.Contains(OpCodes.Sizeof) || !body.Contains(OpCodes.Ldobj) || !body.Contains(OpCodes.Stobj) ||
+            body.Contains(OpCodes.Box)) throw new Exception("Expected typed struct pointer operations");
+    }
+
+    public static Sample* AllocateSamples()
+    {
+        Sample* values = (Sample*)NativeMemory.AllocZeroed(3, (nuint)sizeof(Sample));
+        values[0].Code = 42;
+        values[0].Reading.Meter.Value = 7;
+        return values;
+    }
+    public static void FreeSamples(Sample* values) => NativeMemory.Free(values);
+
     public static int Calls { get; private set; }
     public static int* Allocate() => (int*)NativeMemory.AllocZeroed(4, sizeof(int));
     public static void Free(int* buffer) => NativeMemory.Free(buffer);
