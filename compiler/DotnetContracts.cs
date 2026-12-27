@@ -102,6 +102,67 @@ internal static partial class CompilerFunctions
         }
     }
 
+    static void CheckOperators(Compiler compiler)
+    {
+        MlirClrType[] types = compiler.DotnetClasses;
+        foreach (IGrouping<int, MlirMethodExport> group in compiler.DotnetMemberBodies.Values
+            .Where(m => m.Operator).GroupBy(m => m.DeclaringType))
+        {
+            int owner = group.Key;
+            string containing = MlirClrType.StorageName(owner);
+            HashSet<(string From, string To)> conversions = [];
+            foreach (MlirMethodExport method in group)
+            {
+                string name = method.Method;
+                bool isChecked = name.StartsWith("op_Checked", StringComparison.Ordinal);
+                string operation = isChecked ? "op_" + name[10..] : name;
+                string[] parameters = method.Parameters.Select(p => p.Type).ToArray();
+                bool conversion = operation is "op_Implicit" or "op_Explicit";
+                int arity = operation switch
+                {
+                    "op_Implicit" or "op_Explicit" or "op_True" or "op_False" or "op_UnaryNegation" or
+                    "op_UnaryPlus" or "op_LogicalNot" or "op_OnesComplement" or "op_Increment" or "op_Decrement" => 1,
+                    "op_Addition" or "op_Subtraction" or "op_Multiply" or "op_Division" or "op_Modulus" or
+                    "op_BitwiseAnd" or "op_BitwiseOr" or "op_ExclusiveOr" or "op_LeftShift" or "op_RightShift" or
+                    "op_UnsignedRightShift" or "op_LessThan" or "op_GreaterThan" or "op_LessThanOrEqual" or
+                    "op_GreaterThanOrEqual" or "op_Equality" or "op_Inequality" => 2,
+                    _ => 0
+                };
+                string label = $"{method.Type}.{name}";
+                if (arity == 0 || isChecked && operation is not ("op_Addition" or "op_Subtraction" or "op_Multiply" or
+                    "op_Division" or "op_UnaryNegation" or "op_Increment" or "op_Decrement" or "op_Explicit"))
+                    throw new CompilationException($"Unsupported CLR operator {label}");
+                if (parameters.Length != arity || method.Result == "void" ||
+                    (conversion ? (parameters[0] == containing) == (method.Result == containing) : !parameters.Contains(containing)))
+                    throw new CompilationException($"Invalid operands or result for CLR operator {label}");
+                if (conversion)
+                {
+                    int other = MlirClrType.ImportIndex(parameters[0] == containing ? method.Result : parameters[0]);
+                    if (other != 0 && (types[other - 1].IsInterface ||
+                        MlirClrType.CanUpcast(types, owner, other) || MlirClrType.CanUpcast(types, other, owner)))
+                        throw new CompilationException($"Cannot convert to or from a base class, derived class or interface in {label}");
+                    if (!isChecked && !conversions.Add((parameters[0], method.Result)))
+                        throw new CompilationException($"Duplicate conversion for {label}");
+                }
+                if ((operation is "op_LeftShift" or "op_RightShift" or "op_UnsignedRightShift") && parameters[0] != containing ||
+                    (operation is "op_True" or "op_False") && method.Result != "i1" ||
+                    (operation is "op_Increment" or "op_Decrement") && !MlirClrType.CanUpcast(types, MlirClrType.ImportIndex(method.Result), owner))
+                    throw new CompilationException($"Invalid CLR operator signature for {label}");
+                string pair = isChecked ? operation : operation switch
+                {
+                    "op_True" => "op_False", "op_False" => "op_True",
+                    "op_Equality" => "op_Inequality", "op_Inequality" => "op_Equality",
+                    "op_LessThan" => "op_GreaterThan", "op_GreaterThan" => "op_LessThan",
+                    "op_LessThanOrEqual" => "op_GreaterThanOrEqual", "op_GreaterThanOrEqual" => "op_LessThanOrEqual",
+                    _ => null
+                };
+                if (pair != null && !group.Any(m => m.Method == pair && m.Result == method.Result &&
+                    m.Parameters.Select(p => p.Type).SequenceEqual(parameters)))
+                    throw new CompilationException($"CLR operator {label} requires a matching {pair}");
+            }
+        }
+    }
+
     static void CheckImplementedContracts(Compiler compiler)
     {
         MlirClrType[] types = compiler.DotnetClasses;
@@ -271,6 +332,7 @@ internal static partial class CompilerFunctions
                 throw new CompilationException($"Invalid visibility on {contract.Name}.{name}");
             // 1/2 describe a field or interface property. 3/4 carry a getter or setter body.
             int property = reader.id();
+            string operatorName = property == 7 ? reader.Name() : null;
             if (!contract.IsInterface && property is 1 or 2)
             {
                 FieldAttributes attributes = (FieldAttributes)access;
@@ -309,6 +371,12 @@ internal static partial class CompilerFunctions
                     throw new CompilationException($"CLR accessors for {contract.Name}.{name} must have the same type");
                 propertyTypes[name] = (storage, isStatic);
                 Add((getter ? "get_" : "set_") + name, parameters, type, getter ? ClrMember.Getter : ClrMember.Setter, symbol: symbol);
+            }
+            else if (property == 7)
+            {
+                if (!isStatic || contract.IsInterface || access != MethodAttributes.Public || generics.Length != 0)
+                    throw new CompilationException($"CLR operator {contract.Name}.{name} must be public, static and non-generic");
+                Add(operatorName, parameters, type, ClrMember.Static, symbol: symbol, operatorAlias: name);
             }
             else if (property == 6)
             {
@@ -370,19 +438,26 @@ internal static partial class CompilerFunctions
             DeclaredFields = contract.IsInterface || contract.IsDelegate ? null : fields, ParameterBounds = typeBounds,
             StaticFields = staticFields };
 
-        void Add(string name, MlirExportParameter[] parameters, string result, ClrMember kind, string[] generics = null, int[][] bounds = null, int symbol = 0, string eventName = null, bool indexer = false)
+        void Add(string name, MlirExportParameter[] parameters, string result, ClrMember kind, string[] generics = null, int[][] bounds = null, int symbol = 0, string eventName = null, bool indexer = false, string operatorAlias = null)
         {
             string inputs = string.Join("|", parameters.Select(p => p.Type));
+            if (operatorAlias != null && name is "op_Implicit" or "op_Explicit" or "op_CheckedExplicit")
+                inputs += "->" + result;
             if (!signatures.Add((name, generics?.Length ?? 0, inputs)))
                 throw new CompilationException($"Duplicate CLR {category} member {contract.Name}.{name}");
             MlirMethodExport signature = new(contract.Namespace, contract.Name, name, parameters, result, generics ?? [], Bounds: bounds)
-                { Access = access, EventName = eventName, Accessor = indexer || kind is ClrMember.Getter or ClrMember.Setter, DeclaringType = symbol == 0 ? 0 : index + 1, StaticMember = isStatic };
+                {
+                    Access = access, EventName = eventName, Operator = operatorAlias != null,
+                    Accessor = indexer || kind is ClrMember.Getter or ClrMember.Setter,
+                    DeclaringType = symbol == 0 ? 0 : index + 1, StaticMember = isStatic
+                };
             if (symbol != 0) bodies.Add(symbol, signature);
             methods.Add(signature);
             members.Add(new(contract.Assembly, signature, kind, owner, StaticAccessor: isStatic, Indexer: indexer)
                 {
                     AbstractMember = contract.IsInterface,
                     DelegateInvoke = contract.IsDelegate,
+                    ConversionName = operatorAlias,
                     LocalBody = isStatic ? symbol : 0,
                     RestElement = parameters is [.., { ParamArray: true } last] ? MlirClrType.ArrayElementSignature(last.Type[9..^1]) : null
                 });

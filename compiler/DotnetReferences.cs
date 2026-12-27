@@ -12,7 +12,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
     // actual MemberRef still belongs to its base class or interface.
     string DeclarationOwner { get; init; }
     string[] DeclaringArguments { get; init; }
-    string ConversionName { get; init; }
+    internal string ConversionName { get; init; }
     string ExposedName => ConversionName ?? Method.Method;
     internal string RestElement { get; init; }
     internal string VolatileAssembly { get; init; }

@@ -398,6 +398,8 @@ internal static partial class MlirAssemblyEmitter
             string name = $"{export.Type}.{export.Method}";
             names.Add((export.Namespace, export.Type, export.Method));
             string inputs = string.Join(",", export.Parameters.Select(parameter => parameter.Type));
+            if (export.Operator && export.Method is "op_Implicit" or "op_Explicit" or "op_CheckedExplicit")
+                inputs += "->" + export.Result;
             if (!signatures.Add((export.Namespace, export.Type, export.Method, export.GenericParameters.Length, inputs)))
                 throw Unsupported($"Duplicate @dotnet export {name}");
             IEnumerable<Storage> parameters = export.Parameters.Select(parameter => ClrStorage(MlirClrType.StackType(parameter.Type)));

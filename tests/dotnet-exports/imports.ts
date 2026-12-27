@@ -90,3 +90,6 @@ const entries: Example.Entries = new Example.Entries();
 const keys: MyLib.IEntries = entries;
 keys.set_Entry(2, 3, "updated");
 console.log(grid.get_Item(2, 3), offset[2], keys.get_Entry(4), keys.get_Entry("b"), entries.Last);
+const path: MyLib.Distance = MyLib.Distance.op_Implicit(2);
+const both: MyLib.Distance = MyLib.Distance.op_Addition(path, new MyLib.Distance(40));
+console.log(MyLib.Distance.op_ExplicitToInt32(both), MyLib.Distance.op_ExplicitToDouble(path), MyLib.Distance.op_LessThan(path, both));

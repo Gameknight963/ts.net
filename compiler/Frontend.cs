@@ -361,6 +361,7 @@ internal static partial class CompilerFunctions
         c.DotnetClasses = instances.All();
         if (c.DotnetMemberBodies.Count != 0)
         {
+            CheckOperators(c);
             CheckImplementedContracts(c);
             CheckOverrides(c);
             foreach ((int symbol, Tsnet.Mlir.MlirMethodExport method) in c.DotnetMemberBodies)

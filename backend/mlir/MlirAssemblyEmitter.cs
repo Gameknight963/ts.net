@@ -24,6 +24,7 @@ public sealed record MlirMethodExport(string Namespace, string Type, string Meth
 {
     public System.Reflection.MethodAttributes Access { get; init; } = System.Reflection.MethodAttributes.Public;
     public bool Accessor { get; init; }
+    public bool Operator { get; init; }
     public bool Indexer => Accessor && Parameters.Length > (Result == "void" ? 1 : 0);
     public string? EventName { get; init; }
     public int DeclaringType { get; init; }
@@ -816,7 +817,7 @@ internal static partial class MlirAssemblyEmitter
                     int attributes = (int)exported.Access | (exported.InstanceType == 0 ? 0x90 : exported.Method == ".ctor" ? 0x1880 :
                         exported.Access is System.Reflection.MethodAttributes.Private or System.Reflection.MethodAttributes.Assembly ? 0x80 :
                         exported.Override ? 0xc0 : 0x1c0);
-                    if (exported.Accessor || exported.EventName != null) attributes |= (int)System.Reflection.MethodAttributes.SpecialName;
+                    if (exported.Accessor || exported.EventName != null || exported.Operator) attributes |= (int)System.Reflection.MethodAttributes.SpecialName;
                     f.Method = plan.Method(5, owner, exported.Method, IlType(ClrStorage(exported.Result)),
                         exported.Parameters.Select(p => IlType(ClrStorage(p.Type))).ToArray(), flags: attributes);
                     if (exported.EventName != null)

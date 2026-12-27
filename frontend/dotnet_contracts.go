@@ -1,6 +1,8 @@
 package main
 
 import (
+	"strings"
+
 	"github.com/microsoft/typescript-go/internal/ast"
 	"github.com/microsoft/typescript-go/internal/checker"
 )
@@ -21,6 +23,7 @@ type dotnetContractMember struct {
 	property, writable bool
 	static             bool
 	event, indexer     bool
+	operator           string
 	access             int
 	body               *ast.Node
 	forward            *ast.Node
@@ -178,14 +181,22 @@ func (b *irBuilder) prepareDotnetContracts() {
 		for _, n := range members {
 			member := dotnetContractMember{access: dotnetAccess(n)}
 			for _, directive := range dotnetDirectives(n) {
-				if directive != "event" && directive != "indexer" {
+				if directive != "event" && directive != "indexer" && directive != "operator" && !strings.HasPrefix(directive, "operator ") {
 					continue
 				}
-				if n.Kind != ast.KindMethodDeclaration && n.Kind != ast.KindMethodSignature || member.event || member.indexer {
-					panic("expected one @dotnet event or indexer directive on a method")
+				if n.Kind != ast.KindMethodDeclaration && n.Kind != ast.KindMethodSignature || member.event || member.indexer || member.operator != "" {
+					panic("expected one @dotnet event, indexer or operator directive on a method")
 				}
-				member.event = directive == "event"
-				member.indexer = directive == "indexer"
+				switch directive {
+				case "event":
+					member.event = true
+				case "indexer":
+					member.indexer = true
+				case "operator":
+					member.operator = n.Name().Text()
+				default:
+					member.operator = strings.TrimSpace(strings.TrimPrefix(directive, "operator "))
+				}
 			}
 			if class {
 				member.static = ast.HasModifier(n, ast.ModifierFlagsStatic)

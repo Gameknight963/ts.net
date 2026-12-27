@@ -791,6 +791,14 @@ internal static class Consumer
         if (channel.Fire(42) != "fallback" || typeof(SingleChannel).GetEvent("Other") != null ||
             typeof(IChannel<int>).GetEvent("Changed").EventHandlerType != typeof(Transform<int, string>))
             throw new Exception("Incorrect removal or event metadata");
+        Distance shortPath = 2;
+        Distance longPath = 40;
+        Distance maximumDistance = int.MaxValue;
+        if ((int)(shortPath + longPath) != 42 || (double)shortPath != 2.5 || (-shortPath).Value != -2 ||
+            !(shortPath < longPath) || !(longPath > shortPath) ||
+            unchecked(maximumDistance + shortPath).Value != int.MinValue + 1 || checked(maximumDistance + shortPath).Value != int.MaxValue ||
+            typeof(Distance).GetMethod("op_Modulus").IsSpecialName || !typeof(Distance).GetMethod("op_Addition").IsSpecialName)
+            throw new Exception("Incorrect user-defined operators");
         Grid grid = new();
         IGrid<int> view = grid;
         view[1, 2] = 10;

@@ -1,5 +1,32 @@
 import type { int, Vector } from "dotnet";
 
+/** @dotnet MyLib.Distance */
+export class Distance {
+    constructor(public readonly Value: int) {}
+    /** @dotnet operator */
+    static op_Addition(left: Distance, right: Distance): Distance {
+        return new Distance(left.Value + right.Value);
+    }
+    /** @dotnet operator */
+    static op_CheckedAddition(left: Distance, right: Distance): Distance {
+        const result: int = left.Value + right.Value;
+        return new Distance(result < left.Value ? left.Value : result);
+    }
+    /** @dotnet operator */
+    static op_UnaryNegation(value: Distance): Distance { return new Distance(-value.Value); }
+    /** @dotnet operator */
+    static op_Implicit(value: int): Distance { return new Distance(value); }
+    /** @dotnet operator op_Explicit */
+    static asInt(value: Distance): int { return value.Value; }
+    /** @dotnet operator op_Explicit */
+    static asDouble(value: Distance): number { return value.Value + 0.5; }
+    /** @dotnet operator */
+    static op_LessThan(a: Distance, b: Distance): boolean { return a.Value < b.Value; }
+    /** @dotnet operator */
+    static op_GreaterThan(a: Distance, b: Distance): boolean { return a.Value > b.Value; }
+    static op_Modulus(a: Distance, b: Distance): int { return a.Value % b.Value; }
+}
+
 /** @dotnet MyLib.IAdder */
 export interface Adder {
     Offset: int;

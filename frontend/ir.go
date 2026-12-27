@@ -2410,6 +2410,9 @@ func exportIR(s *session) (result []byte, err error) {
 					put(5)
 				case member.indexer:
 					put(6)
+				case member.operator != "":
+					put(7)
+					putName(member.operator)
 				default:
 					put(0)
 				}
