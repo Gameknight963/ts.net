@@ -180,7 +180,7 @@ internal static partial class CompilerFunctions
                 int id = contract.Definition != 0 ? contract.Definition : parent;
                 string signature = types[id - 1].OwnerName(id);
                 DotnetReference[] required = members.Where(member => member.ClassType == signature &&
-                    member.AbstractMember && member.Defaults == null).ToArray();
+                    member.AbstractMember && member.DeclaredHere).ToArray();
                 if (required.Length != types[id - 1].AbstractMemberCount)
                     throw new CompilationException($"Cannot implement {contract.Name} because some abstract signatures are unavailable");
                 foreach (DotnetReference declaration in required)

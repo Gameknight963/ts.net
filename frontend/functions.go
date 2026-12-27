@@ -113,6 +113,15 @@ func (b *irBuilder) blockStatements(statements []*ast.Node) int {
 		}
 	}
 	if b.hasUsingDeclarations(ordered) {
+		if disposers := b.dotnetDisposers(ordered); disposers != nil {
+			scope := usingScope{builder: b, disposers: disposers}
+			for _, statement := range ordered {
+				if !scope.acquire(statement) {
+					scope.append(b.lower(statement))
+				}
+			}
+			return scope.first
+		}
 		previous := b.usingStack
 		b.usingStack = b.newUsingStack()
 		body := b.list(ordered)

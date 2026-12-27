@@ -179,6 +179,9 @@ func (b *irBuilder) prepareDotnetContracts() {
 			members = contract.node.Members()
 		}
 		for _, n := range members {
+			if class && b.dotnetDisposeAlias(n) {
+				continue
+			}
 			member := dotnetContractMember{access: dotnetAccess(n)}
 			for _, directive := range dotnetDirectives(n) {
 				if directive != "event" && directive != "indexer" && directive != "operator" && !strings.HasPrefix(directive, "operator ") {
@@ -567,7 +570,7 @@ func (b *irBuilder) dotnetInitializeFields(class, constructor *ast.Node, body in
 	}
 	fields := func() {
 		for _, field := range class.Members() {
-			if field.Kind == ast.KindPropertyDeclaration && field.Initializer() != nil &&
+			if field.Kind == ast.KindPropertyDeclaration && field.Initializer() != nil && !b.dotnetDisposeAlias(field) &&
 				ast.HasModifier(field, ast.ModifierFlagsStatic) == (constructor == nil) {
 				store(field, field.Initializer())
 			}

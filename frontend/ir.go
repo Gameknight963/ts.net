@@ -94,6 +94,7 @@ type irBuilder struct {
 	moduleRegistry        int
 	typedErrorType        int
 	usingFor              *ast.Node
+	managedUsing          *ast.Node
 	usingAsync            map[int]bool
 	usingStack            int
 	dynamicNumericReturns map[*ast.Node]bool
@@ -1410,6 +1411,15 @@ func (b *irBuilder) lower(n *ast.Node) int {
 		}
 	case ast.KindCallExpression:
 		call := n.AsCallExpression()
+		if len(b.dotnetImports) != 0 && call.Expression.Kind == ast.KindElementAccessExpression &&
+			len(call.Arguments.Nodes) == 0 && !ast.IsOptionalChain(n) {
+			index := call.Expression.AsElementAccessExpression()
+			if b.isDisposeSymbol(index.ArgumentExpression) {
+				if dispose := b.dotnetDisposer(index.Expression); dispose.method != 0 {
+					return b.emitDotnetCall(n, dispose, index.Expression, nil)
+				}
+			}
+		}
 		if call.Expression.Kind == ast.KindImportKeyword {
 			return b.dynamicImport(n)
 		}
@@ -2180,27 +2190,23 @@ func exportIR(s *session) (result []byte, err error) {
 			b.awaitReturnOwner = file.AsNode()
 		}
 		previousUsing := b.usingStack
+		scope := usingScope{builder: b, block: block}
 		if b.hasUsingDeclarations(file.Statements.Nodes) {
-			b.usingStack = b.newUsingStack()
-		}
-		child := 0
-		appendStatement := func(id int) {
-			if id == 0 {
-				return
+			scope.disposers = b.dotnetDisposers(file.Statements.Nodes)
+			if scope.disposers == nil {
+				b.usingStack = b.newUsingStack()
 			}
-			if child == 0 {
-				b.nodes[block-1].children = id
-			} else {
-				b.nodes[child-1].next = id
-			}
-			child = id
 		}
+		appendStatement := scope.append
 		var exportAssignment *ast.Node
 		for _, n := range file.Statements.Nodes {
 			if n.Kind == ast.KindFunctionDeclaration {
 				continue
 			}
 			if b.omittedClassMembers[n] || b.typeOnlyAssignments[n] {
+				continue
+			}
+			if scope.acquire(n) {
 				continue
 			}
 			if effects, omitted := unusedDeclarations[n]; omitted {

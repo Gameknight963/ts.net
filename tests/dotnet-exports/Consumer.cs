@@ -582,6 +582,13 @@ internal static class Consumer
         if (args.Length == 2 && args[0] == "scalars")
         {
             Type api = System.Reflection.Assembly.LoadFrom(args[1]).GetType("Config.Scalars", true);
+            Type owned = api.Assembly.GetType("Resources.Owned", true);
+            IDisposable resource = (IDisposable)Activator.CreateInstance(owned);
+            if (owned.GetInterfaceMap(typeof(IDisposable)).TargetMethods[0].Name != "Dispose")
+                throw new Exception("Missing CLR Dispose implementation");
+            using (resource)
+                if ((bool)owned.GetField("Closed").GetValue(resource)) throw new Exception("Already closed");
+            if (!(bool)owned.GetField("Closed").GetValue(resource)) throw new Exception("Resource still open");
             Func<int, Func<int, string>, Action<string>, string> format =
                 api.GetMethod("format").CreateDelegate<Func<int, Func<int, string>, Action<string>, string>>();
             Func<Func<int, int>> doubling = api.GetMethod("doubling").CreateDelegate<Func<Func<int, int>>>();

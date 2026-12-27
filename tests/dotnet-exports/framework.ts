@@ -134,3 +134,26 @@ export function rejected(): string {
     }
 }
 console.log(rejected());
+
+/** @dotnet Resources.Owned */
+export class Owned implements IDisposable {
+    readonly [Symbol.dispose]: () => void = this.Dispose;
+    Closed: boolean = false;
+    Dispose(): void { this.Closed = true; }
+}
+
+/** @dotnet Config.Scalars */
+export function writable(stream: MemoryStream): boolean {
+    using resource: MemoryStream = stream;
+    return resource.CanWrite;
+}
+
+/** @dotnet Config.Scalars */
+export function release(value: Owned): boolean {
+    using resource: Owned = value;
+    return resource.Closed;
+}
+
+const opened: MemoryStream = new MemoryStream();
+const owned: Owned = new Owned();
+console.log(writable(opened), opened.CanWrite, release(owned), owned.Closed);

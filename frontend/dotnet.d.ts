@@ -1,3 +1,4 @@
+/// <reference lib="esnext.disposable" />
 declare module "dotnet" {
     // Separate optional keys keep the aliases assignable to one another and
     // to ordinary numbers while preserving annotations for overload selection.

@@ -799,6 +799,8 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
     public static IEnumerable<string> Declarations(DotnetReference[] references, MlirClrType[] types, DotnetForwarders library = null)
     {
         ILookup<string, DotnetReference> statics = references.Where(r => r.Member == ClrMember.Static).ToLookup(r => r.Owner);
+        int disposable = Array.FindIndex(types, t => t.IsInterface && t.Namespace == "System" &&
+            t.Name == "IDisposable" && FrameworkAssembly(t.Assembly)) + 1;
         ILookup<string, DotnetReference> members = references.Where(r => r.Member != ClrMember.Static).ToLookup(r => r.Owner);
         HashSet<int> extended = references.Where(r => r.Method.Extension)
             .Select(r => MlirClrType.ImportIndex(r.Method.Parameters[0].Type)).Where(id => id > 0).ToHashSet();
@@ -924,9 +926,18 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                 yield return $"type {alias}{parameters} = {string.Join(" & ", interfaces)};";
                 contracts = " extends " + alias + TypeParameters(type, types, declaration: false);
             }
+            string dispose = null;
+            if (disposable > 0 && MlirClrType.CanUpcast(types, index + 1, disposable))
+                dispose = ClassName(types[disposable - 1]);
+            else if (members[owner].Any(m => m.Member == ClrMember.Method && m.Method.Method == "Dispose" &&
+                m.Method.Access == MethodAttributes.Public && m.Method.Parameters.Length == 0 &&
+                m.Method.GenericParameters.Length == 0 && m.Method.Result == "void"))
+                dispose = "this";
+            string disposal = dispose == null ? null : $"readonly [Symbol.dispose]: {dispose}[\"Dispose\"];";
             if (type.IsInterface)
             {
                 yield return $"export interface {leaf}{parameters}{contracts} {{";
+                if (disposal != null) yield return disposal;
                 // A TypeScript class must be able to implement the interface.
                 // The CLR checker verifies identity at each actual conversion.
                 yield return $"readonly __tsnetBrand{index}?: never;";
@@ -938,6 +949,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
             if (interfaces.Count != 0) yield return $"export interface {leaf}{parameters}{contracts} {{}}";
             yield return $"export class {leaf}{parameters}{heritage} {{";
             yield return $"private __tsnetBrand{index}: never;";
+            if (disposal != null) yield return disposal;
             if (type.IsStruct) yield return "readonly __tsnetValueType: never;";
             DotnetReference invoke = members[owner].FirstOrDefault(m => m.DelegateInvoke && m.Defaults == null);
             if (invoke != null) yield return invoke.Declaration(types, delegateConstructor: true);
@@ -1287,7 +1299,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
         return reader.GetAssemblyReference((AssemblyReferenceHandle)marker.ResolutionScope).GetAssemblyName().FullName;
     }
 
-    static bool FrameworkException(string assembly)
+    static bool FrameworkAssembly(string assembly)
     {
         if (assembly == null) return false;
         AssemblyName identity = new(assembly);
@@ -1461,8 +1473,8 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                 types[index] = types[index] with { BaseType = types[index].IsStruct ? 0 : ParentId(type.BaseType), IsInterface = isInterface,
                     // A library can directly derive from System.Exception even
                     // when the framework declarations were not requested.
-                    IsExceptionRoot = space == "System" && owner == "Exception" && FrameworkException(identity) ||
-                        !type.BaseType.IsNil && FrameworkException(MarkerAssembly(reader, identity, type.BaseType, "System", "Exception")),
+                    IsExceptionRoot = space == "System" && owner == "Exception" && FrameworkAssembly(identity) ||
+                        !type.BaseType.IsNil && FrameworkAssembly(MarkerAssembly(reader, identity, type.BaseType, "System", "Exception")),
                     IsDelegate = !type.BaseType.IsNil && MarkerAssembly(reader, identity, type.BaseType, "System", "MulticastDelegate") != null,
                     ParameterBounds = TypeBounds(type),
                     AbstractMemberCount = (type.Attributes & TypeAttributes.Abstract) != 0 ? type.GetMethods().Count(id =>
