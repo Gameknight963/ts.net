@@ -1,5 +1,11 @@
 /// <reference lib="esnext.disposable" />
 declare module "dotnet" {
+    const tupleNames: unique symbol;
+    interface TupleNames<Names extends readonly (string | null)[]> {
+        readonly [tupleNames]?: never;
+    }
+    export type NamedTuple<T, Names extends readonly (string | null)[]> = T & TupleNames<Names>;
+
     // Separate optional keys keep the aliases assignable to one another and
     // to ordinary numbers while preserving annotations for overload selection.
     interface Keys {

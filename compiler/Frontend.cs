@@ -392,6 +392,8 @@ internal static partial class CompilerFunctions
                 type = Tsnet.Mlir.MlirClrType.Reference(type);
             }
             int owner = r.id();
+            int labelCount = r.id();
+            if (labelCount != 0) c.DotnetTupleNames.Add(symbol, Enumerable.Range(0, labelCount).Select(_ => r.id()).ToArray());
             int arity = r.id();
             if (arity != 0)
             {

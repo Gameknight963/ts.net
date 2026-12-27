@@ -50,6 +50,7 @@ type irBuilder struct {
 	dotnetArrayIDs        map[dotnetArrayType]int
 	dotnetExports         map[*ast.Node]string
 	dotnetOwners          map[int]int
+	dotnetTupleNames      map[int][]int
 	dotnetGenerics        map[int][]int
 	dotnetBounds          map[int][][]int
 	dotnetImports         map[*ast.Node]int
@@ -2483,6 +2484,10 @@ func exportIR(s *session) (result []byte, err error) {
 			put(binding.kind)
 			put(binding.mode)
 			put(b.dotnetOwners[symbol])
+			put(len(b.dotnetTupleNames[symbol]))
+			for _, name := range b.dotnetTupleNames[symbol] {
+				put(name)
+			}
 			put(len(b.dotnetGenerics[symbol]))
 			for i, name := range b.dotnetGenerics[symbol] {
 				put(name)

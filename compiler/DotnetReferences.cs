@@ -1173,6 +1173,15 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
 
     string Declaration(MlirClrType[] types, bool receiverSyntax = false, bool delegateConstructor = false)
     {
+        string Named(string type, int position)
+        {
+            if (Method.TupleNames?.TryGetValue(position, out string[] labels) != true) return type;
+            string signature = position == 0 ? Method.Result : Method.Parameters[position - 1].Type;
+            labels = TupleLabels(signature, types, labels, exporting: false);
+            string names = string.Join(", ", labels.Select(label => label == null ? "null" :
+                $"\"{System.Text.Json.JsonEncodedText.Encode(label)}\""));
+            return $"import(\"dotnet\").NamedTuple<{type}, [{names}]>";
+        }
         string generics = Method.GenericParameters.Length == 0 ? "" : "<" + string.Join(", ", Method.GenericParameters.Select(Generic)) + ">";
         string Generic(string name, int index)
         {
@@ -1204,7 +1213,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
             if (receiverSyntax) parameter = parameter with { Name = "arg" + position };
             if (RestElement == null || position != Method.Parameters.Length - 1)
             {
-                string input = OverloadParameters?[position] ?? TypeName(parameter.Type, types, DeclaringArguments);
+                string input = Named(OverloadParameters?[position] ?? TypeName(parameter.Type, types, DeclaringArguments), position + 1);
                 if (ImplicitArguments?.TryGetValue(position, out DotnetReference[] operators) == true)
                     input += " | " + string.Join(" | ", operators.Select(m => TypeName(m.Method.Parameters[0].Type, types)).Distinct());
                 return $"{parameter.Name}: {input}";
@@ -1217,6 +1226,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
         }
         string returnType = Method.ReadOnlyReturn && MlirClrType.ReferenceElement(Method.Result) is string element
             ? $"import(\"dotnet\").In<{TypeName(element, types, DeclaringArguments)}>" : TypeName(Method.Result, types, DeclaringArguments);
+        returnType = Named(returnType, 0);
         string result = ": " + returnType;
         string name = Member is ClrMember.Getter or ClrMember.Setter ? Method.Method[4..] : ExposedName;
         if (Member == ClrMember.Static) name = BindingName(name);
@@ -1307,6 +1317,68 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
         if (marker.ResolutionScope.Kind != HandleKind.AssemblyReference ||
             !reader.StringComparer.Equals(marker.Namespace, space) || !reader.StringComparer.Equals(marker.Name, name)) return null;
         return reader.GetAssemblyReference((AssemblyReferenceHandle)marker.ResolutionScope).GetAssemblyName().FullName;
+    }
+
+    // C# names all logical elements first, then inserts unnamed slots for
+    // the physical Rest tuples that carry elements eight and beyond.
+    internal static string[] TupleLabels(string signature, MlirClrType[] types, string[] labels, bool exporting)
+    {
+        List<string> result = [];
+        int position = 0;
+        Visit(signature, false);
+        if (!exporting) return position == labels.Length ? result.ToArray() : labels;
+        if (position == 0) throw new CompilationException("NamedTuple requires System.ValueTuple");
+        if (position != labels.Length) throw new CompilationException("Incorrect number of tuple element names");
+        return result.ToArray();
+
+        string[] Elements(string type)
+        {
+            int index = MlirClrType.StructIndex(type);
+            if (index == 0) return null;
+            MlirClrType tuple = types[index - 1];
+            return tuple.Namespace == "System" && tuple.Name == "ValueTuple`" + tuple.Arity &&
+                FrameworkAssembly(tuple.Assembly) ? tuple.TypeArguments : null;
+        }
+
+        void Visit(string type, bool rest)
+        {
+            string[] elements = Elements(type);
+            if (elements == null) return;
+            int count = elements.Length;
+            string[] tail = elements;
+            while (tail.Length == 8)
+            {
+                tail = Elements(tail[7]);
+                if (tail == null)
+                {
+                    if (exporting) throw new CompilationException("The last argument of a long tuple must be a System.ValueTuple");
+                    return;
+                }
+                count += tail.Length - 1;
+            }
+            HashSet<string> used = new(StringComparer.Ordinal);
+            for (int i = 1; i <= count; i++)
+            {
+                if (rest && exporting)
+                {
+                    result.Add(null);
+                    continue;
+                }
+                if (position >= labels.Length)
+                {
+                    if (exporting) throw new CompilationException("Incorrect number of tuple element names");
+                    return;
+                }
+                string label = labels[position++];
+                if (rest) continue;
+                result.Add(label);
+                if (!exporting || label == null) continue;
+                if (!Identifier(label) || !used.Add(label) || label is "Rest" or "ToString" or "GetHashCode" or "Equals" or "Deconstruct" ||
+                    label.StartsWith("Item", StringComparison.Ordinal) && int.TryParse(label.AsSpan(4), out int item) && item != i)
+                    throw new CompilationException($"Invalid or duplicate tuple element name '{label}'");
+            }
+            for (int i = 0; i < elements.Length; i++) Visit(elements[i], i == 7);
+        }
     }
 
     static bool FrameworkAssembly(string assembly)
@@ -1628,13 +1700,18 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                     parameters.Add(new("arg" + i, input));
                 }
                 if (parameters.Count != count || signature.RemainingBytes != 0) continue;
+                Dictionary<int, string[]> tupleNames = null;
                 // Param rows are optional. Sequence zero describes the return
                 // value, and a compiler can omit names at any position.
                 foreach (ParameterHandle parameterHandle in method.GetParameters())
                 {
                     Parameter parameter = reader.GetParameter(parameterHandle);
                     int position = parameter.SequenceNumber - 1;
-                    if (position < 0 || position >= count) continue;
+                    if (position >= count) continue;
+                    if (MlirClrType.StructIndex(position < 0 ? result : parameters[position].Type) != 0 &&
+                        TupleNames(parameter.GetCustomAttributes()) is string[] labels)
+                        (tupleNames ??= []).Add(parameter.SequenceNumber, labels);
+                    if (position < 0) continue;
                     if (MlirClrType.ReferenceElement(parameters[position].Type) != null)
                     {
                         ParameterAttributes direction = parameter.Attributes & (ParameterAttributes.In | ParameterAttributes.Out);
@@ -1655,6 +1732,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                     Enumerable.Range(0, arity).Select(i => "T" + i).ToArray(), extension, bounds?.Select(bound => bound.Bases).ToArray(), ReadOnlyReturn: readOnly != null)
                         {
                             Access = family ? MethodAttributes.Family : MethodAttributes.Public,
+                            TupleNames = tupleNames,
                             EventName = eventMethods.GetValueOrDefault(id),
                             Operator = (method.Attributes & MethodAttributes.SpecialName) != 0 && name.StartsWith("op_", StringComparison.Ordinal)
                         }, member,
@@ -1787,6 +1865,24 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                     if (target.SequenceNumber != 0 && !target.Name.IsNil && reader.GetString(target.Name) == name)
                         return new CallerInfo(CallerKind.Expression, target.SequenceNumber - 1, fallback);
                 }
+            }
+            return null;
+        }
+
+        string[] TupleNames(CustomAttributeHandleCollection attributes)
+        {
+            foreach (CustomAttributeHandle attr in attributes)
+            {
+                EntityHandle marker = AttributeType(reader, attr);
+                if (marker.IsNil || !FrameworkAssembly(MarkerAssembly(reader, identity, marker,
+                    "System.Runtime.CompilerServices", "TupleElementNamesAttribute"))) continue;
+                BlobReader blob = reader.GetBlobReader(reader.GetCustomAttribute(attr).Value);
+                if (blob.ReadUInt16() != 1) throw new BadImageFormatException("Invalid tuple attribute");
+                int length = blob.ReadInt32();
+                if (length <= 0 || length > blob.RemainingBytes - 2) throw new BadImageFormatException("Invalid tuple name count");
+                string[] names = new string[length];
+                for (int i = 0; i < names.Length; i++) names[i] = blob.ReadSerializedString();
+                return names;
             }
             return null;
         }

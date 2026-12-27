@@ -420,6 +420,9 @@ func (b *irBuilder) lowerDotnetBodies(last int) {
 			b.symbols = append(b.symbols, irSymbol{name: name, typ: result, function: id})
 			symbol := len(b.symbols)
 			member.symbol = symbol
+			if n.Kind == ast.KindMethodDeclaration || n.Kind == ast.KindGetAccessor {
+				b.recordTupleNames(n.Type(), symbol)
+			}
 			b.dotnetTypes[symbol] = dotnetBindingType{kind: member.result}
 			b.dotnetOwners[symbol] = b.text(contract.owner)
 			b.nodes[id-1].name = name

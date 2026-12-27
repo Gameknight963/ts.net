@@ -31,6 +31,7 @@ public sealed record MlirMethodExport(string Namespace, string Type, string Meth
     public bool StaticMember { get; init; }
     public bool Override { get; init; }
     public bool SetsRequiredMembers { get; init; }
+    public IReadOnlyDictionary<int, string?[]>? TupleNames { get; init; }
     public int InstanceType => StaticMember ? 0 : DeclaringType;
     public int ReceiverCount => InstanceType == 0 ? 0 : 1;
 }
@@ -843,6 +844,9 @@ internal static partial class MlirAssemblyEmitter
                         plan.ParameterName(f.Method, i + 1, exported.Parameters[i].Name);
                         if (exported.Parameters[i].Default is object value) plan.ParameterDefault(f.Method, i + 1, value);
                     }
+                    if (exported.TupleNames != null)
+                        foreach ((int position, string?[] labels) in exported.TupleNames)
+                            plan.TupleNames(f.Method, position, labels);
                 }
                 else if (f.Source.Visibility == "private" && instanceCaptureTargets.Contains(f.Name) &&
                     f.Inputs.Length != 0 && f.Inputs[0].Kind == Kind.ClrRecord)
@@ -3156,6 +3160,14 @@ internal static partial class MlirAssemblyEmitter
         public void ParameterDirection(int method, int index, System.Reflection.ParameterAttributes direction)
         {
             writer.Write(18); writer.Write(method); writer.Write(index); writer.Write((int)direction);
+        }
+        public void TupleNames(int method, int index, string?[] names)
+        {
+            writer.Write(42);
+            writer.Write(method);
+            writer.Write(index);
+            writer.Write(names.Length);
+            foreach (string? name in names) Text(name ?? "");
         }
         public void ParameterName(int method, int index, string name) { writer.Write(26); writer.Write(method); writer.Write(index); Text(name); }
         public void ImplementInterface(int owner, int contract)

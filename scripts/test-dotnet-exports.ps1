@@ -66,6 +66,7 @@ try {
     $framework = "$($pack.Path)/ref/$($pack.TargetFramework)"
     & "$PSScriptRoot/test-dotnet-forwarding.ps1" -Framework $framework
     & "$PSScriptRoot/test-dotnet-binary.ps1" -Framework $framework
+    & "$PSScriptRoot/test-dotnet-tuples.ps1" -Framework $framework
     # Checking all assemblies together catches inheritance conflicts that are
     # invisible when a base type or interface is in a different assembly.
     $frameworkReferences = foreach ($file in Get-ChildItem $framework -Filter '*.dll') {
@@ -290,6 +291,20 @@ import type { ManagedSample } from "dotnet:Example";
     if (!$LASTEXITCODE -or $diagnostic -notmatch 'unmanaged element') { throw "Unexpected struct pointer result: $diagnostic" }
 
     $invalidFramework = @{
+        'import { ValueTuple_1 as One, ValueTuple_8 as Long } from "dotnet:System"; import type { NamedTuple, int } from "dotnet";
+type Eight = Long<int, int, int, int, int, int, int, One<int>>;
+/** @dotnet */ export function bad(pair: NamedTuple<Eight, ["a", "b", "c", "d", "e", "f", "g", "a"]>): void {}' = 'Invalid or duplicate tuple element name'
+        'import { ValueTuple_8 as Long } from "dotnet:System"; import type { NamedTuple, int } from "dotnet";
+type Invalid = Long<int, int, int, int, int, int, int, int>;
+/** @dotnet */ export function bad(pair: NamedTuple<Invalid, ["a", "b", "c", "d", "e", "f", "g", "h"]>): void {}' = 'last argument of a long tuple'
+        'import { ValueTuple_2 as Pair, Memory } from "dotnet:System"; import type { NamedTuple, int } from "dotnet";
+/** @dotnet */ export function bad(pair: NamedTuple<Pair<int,string>, ["same", "same"]>): void {}' = 'Invalid or duplicate tuple element name'
+        'import { ValueTuple_2 as Pair, Memory } from "dotnet:System"; import type { NamedTuple, int } from "dotnet";
+/** @dotnet */ export function bad(pair: NamedTuple<Pair<int,string>, ["short"]>): void {}' = 'Incorrect number of tuple element names'
+        'import { ValueTuple_2 as Pair, Memory } from "dotnet:System"; import type { NamedTuple, int } from "dotnet";
+/** @dotnet */ export function bad(pair: NamedTuple<Pair<int,string>, ["Rest", null]>): void {}' = 'Invalid or duplicate tuple element name'
+        'import { ValueTuple_2 as Pair, Memory } from "dotnet:System"; import type { NamedTuple, int } from "dotnet";
+/** @dotnet */ export function bad(pair: NamedTuple<Memory<int>, ["one", "two"]>): void {}' = 'NamedTuple requires System.ValueTuple'
         'import { Nullable_1 as Nullable } from "dotnet:System"; import type { int } from "dotnet"; const bad: Nullable<Nullable<int>> = new Nullable<Nullable<int>>(); console.log(bad.HasValue);' = 'non-nullable value type'
         'import { Task, Task_1 } from "dotnet:System.Threading.Tasks"; const bad: Task_1<string> = Task.FromResult<number>(2);' = 'TS2322'
         'import { IAsyncDisposable } from "dotnet:System"; class Empty implements IAsyncDisposable {}' = 'DisposeAsync'

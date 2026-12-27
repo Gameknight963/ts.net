@@ -200,7 +200,29 @@ func (b *irBuilder) dotnetInstance(t *checker.Type, decl *ast.Node, definition i
 	return id
 }
 
+// Tuple names annotate the signature, not the constructed CLR type.
+func (b *irBuilder) namedTuple(t *checker.Type) (*checker.Type, *checker.Type) {
+	if t == nil || t.Flags()&checker.TypeFlagsIntersection == 0 || len(t.Types()) != 2 {
+		return nil, nil
+	}
+	for i, part := range t.Types() {
+		if part.Symbol() == nil || part.Symbol().Name != "TupleNames" || part.ObjectFlags()&checker.ObjectFlagsReference == 0 {
+			continue
+		}
+		for _, decl := range part.Symbol().Declarations {
+			if decl.Kind == ast.KindInterfaceDeclaration && decl.Parent.Kind == ast.KindModuleBlock &&
+				decl.Parent.Parent.Kind == ast.KindModuleDeclaration && decl.Parent.Parent.Name().Text() == "dotnet" {
+				return t.Types()[1-i], b.c.GetTypeArguments(part)[0]
+			}
+		}
+	}
+	return nil, nil
+}
+
 func (b *irBuilder) dotnetClassType(t *checker.Type) int {
+	if tuple, _ := b.namedTuple(t); tuple != nil {
+		t = tuple
+	}
 	if t != nil && t.Alias().Symbol() != nil {
 		for _, decl := range t.Alias().Symbol().Declarations {
 			if id := b.dotnetClasses[decl]; id != 0 {
@@ -1131,11 +1153,39 @@ func (b *irBuilder) refType(t *checker.Type) dotnetBindingType {
 	return dotnetBindingType{}
 }
 
+func (b *irBuilder) recordTupleNames(typ *ast.Node, symbol int) {
+	if typ == nil || len(b.dotnetClasses) == 0 {
+		return
+	}
+	_, labels := b.namedTuple(b.c.GetTypeFromTypeNode(typ))
+	if labels == nil {
+		return
+	}
+	if !checker.IsTupleType(labels) || len(b.c.GetTypeArguments(labels)) == 0 {
+		panic("NamedTuple requires a tuple of element names")
+	}
+	if b.dotnetTupleNames == nil {
+		b.dotnetTupleNames = map[int][]int{}
+	}
+	for _, argument := range b.c.GetTypeArguments(labels) {
+		name := 0
+		if argument.Flags()&checker.TypeFlagsStringLiteral != 0 {
+			name = b.text(argument.AsLiteralType().Value().(string))
+		} else if argument.Flags()&checker.TypeFlagsNull == 0 {
+			panic("NamedTuple element names must be string literals or null")
+		}
+		b.dotnetTupleNames[symbol] = append(b.dotnetTupleNames[symbol], name)
+	}
+}
+
 func (b *irBuilder) recordDotnetBinding(n *ast.Node, symbol int, exported bool) {
 	if symbol == 0 {
 		return
 	}
 	typ := n.Type()
+	if n.Kind == ast.KindFunctionDeclaration || n.Kind == ast.KindParameter {
+		b.recordTupleNames(typ, symbol)
+	}
 	var mode int
 	kind := b.numericAnnotation(typ)
 	if kind == 0 && !exported && typ == nil && n.Kind == ast.KindVariableDeclaration && n.Name() != nil {

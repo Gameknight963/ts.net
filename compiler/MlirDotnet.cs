@@ -218,7 +218,7 @@ internal sealed partial class MlirFrontend
                 throw new CompilationException("An @dotnet export was removed during compilation");
             if (Source.DotnetMemberBodies.TryGetValue(symbol, out MlirMethodExport instance))
             {
-                exports.Add(FunctionName(function), instance);
+                exports.Add(FunctionName(function), instance with { TupleNames = TupleNames(function, instance.ReceiverCount) });
                 continue;
             }
             if (owner == 0)
@@ -263,9 +263,28 @@ internal sealed partial class MlirFrontend
                 space, type, name, inputs, SignatureType(symbol),
                 Source.DotnetGenerics.GetValueOrDefault(symbol, []).Select(Text).ToArray(), extension,
                 Source.DotnetBounds.GetValueOrDefault(symbol),
-                Source.DotnetDirections.GetValueOrDefault(symbol) == System.Reflection.ParameterAttributes.In));
+                Source.DotnetDirections.GetValueOrDefault(symbol) == System.Reflection.ParameterAttributes.In)
+                { TupleNames = TupleNames(function) });
         }
         return exports;
+
+        Dictionary<int, string[]> TupleNames(Node function, int receiverCount = 0)
+        {
+            if (Source.DotnetTupleNames.Count == 0) return null;
+            Dictionary<int, string[]> labels = null;
+            int position = 0;
+            foreach (Node slot in SourceParameters(function).Skip(receiverCount).Prepend(function))
+            {
+                if (Source.DotnetTupleNames.TryGetValue(slot.symbol, out int[] names))
+                {
+                    string[] values = names.Select(id => id == 0 ? null : Text(id)).ToArray();
+                    (labels ??= []).Add(position, DotnetReference.TupleLabels(
+                        SignatureType(slot.symbol), Source.DotnetClasses, values, exporting: true));
+                }
+                position++;
+            }
+            return labels;
+        }
 
         MlirExportParameter[] ParametersOf(Node function) => SourceParameters(function).Select(parameter =>
             new MlirExportParameter(Text(parameter.name), SignatureType(parameter.symbol), DefaultValue(parameter),

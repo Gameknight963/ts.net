@@ -34,6 +34,7 @@ sealed class AssemblyPlan
         public bool ParamArray;
         public SortedDictionary<int, int>? ParameterFlags;
         public Dictionary<int, string>? ParameterNames;
+        public Dictionary<int, string?[]>? TupleNames;
         public Dictionary<int, object>? ParameterDefaults;
         public List<(string Name, int[] Bounds)> GenericParameters = [];
         public string Name = name;
@@ -197,6 +198,20 @@ sealed class AssemblyPlan
                 case 32: extensions.Add(id); break;
                 case 39: setsRequiredMembers.Add(id); break;
                 case 40: methodRows[id].ParamArray = true; break;
+                case 42:
+                    MethodRow tuple = methodRows[id];
+                    int tuplePosition = reader.ReadInt32(), nameCount = reader.ReadInt32();
+                    if (tuplePosition < 0 || tuplePosition > tuple.Parameters.Length || nameCount < 1)
+                        throw new InvalidDataException("Invalid tuple annotation");
+                    string?[] labels = new string?[nameCount];
+                    for (int i = 0; i < labels.Length; i++)
+                    {
+                        string label = Text(reader);
+                        if (label.Length != 0) labels[i] = label;
+                    }
+                    (tuple.TupleNames ??= []).Add(tuplePosition, labels);
+                    (tuple.ParameterFlags ??= []).TryAdd(tuplePosition, 0);
+                    break;
                 case 36: valueTypes.Add(id); break;
                 case 41:
                     typeRows[id].Events.Add((Text(reader), reader.ReadInt32(), reader.ReadInt32(), reader.ReadInt32()));
@@ -661,7 +676,7 @@ sealed class AssemblyPlan
         }
         var il = new BlobBuilder();
         var bodies = new MethodBodyStreamEncoder(il);
-        MemberReferenceHandle readOnly = default, paramArray = default;
+        MemberReferenceHandle readOnly = default, paramArray = default, tupleNames = default;
         fieldIndex = methodIndex = 1;
         List<(EntityHandle Owner, List<(string Name, int[] Bounds)> Parameters)> genericOwners = [];
         foreach (var type in types)
@@ -733,6 +748,24 @@ sealed class AssemblyPlan
                         {
                             if (readOnly.IsNil) readOnly = MarkerConstructor(assemblies["System.Runtime"], "IsReadOnlyAttribute");
                             metadata.AddCustomAttribute(parameter, readOnly, metadata.GetOrAddBlob(new byte[] { 1, 0, 0, 0 }));
+                        }
+                        if (method.TupleNames?.TryGetValue(annotation.Key, out string?[]? labels) == true)
+                        {
+                            if (tupleNames.IsNil)
+                            {
+                                TypeReferenceHandle attribute = metadata.AddTypeReference(assemblies["System.Runtime"],
+                                    metadata.GetOrAddString("System.Runtime.CompilerServices"), metadata.GetOrAddString("TupleElementNamesAttribute"));
+                                BlobBuilder signature = new();
+                                new BlobEncoder(signature).MethodSignature(isInstanceMethod: true).Parameters(1,
+                                    result => result.Void(), parameters => parameters.AddParameter().Type().SZArray().String());
+                                tupleNames = metadata.AddMemberReference(attribute, metadata.GetOrAddString(".ctor"), metadata.GetOrAddBlob(signature));
+                            }
+                            BlobBuilder value = new();
+                            value.WriteUInt16(1);
+                            value.WriteInt32(labels.Length);
+                            foreach (string? label in labels) value.WriteSerializedString(label);
+                            value.WriteUInt16(0);
+                            metadata.AddCustomAttribute(parameter, tupleNames, metadata.GetOrAddBlob(value));
                         }
                         if (method.ParamArray && annotation.Key == method.Parameters.Length)
                         {
