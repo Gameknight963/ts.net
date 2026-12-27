@@ -52,6 +52,8 @@ console.log(Counter.Limit + 1);
 console.log(Example.Counter.Enabled);
 console.log(Library.Label === 'a"b\\c\u03bb');
 console.log(Library.Ratio);
+const absent: null = Library.Absent;
+console.log(absent === null, Counter.Empty ?? "none", Library.Nothing === null);
 console.log(delta + Example.Library.Nested.Offset);
 const options: Example.Options = new Example.Options();
 console.log(options.Scale());

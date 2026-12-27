@@ -292,7 +292,15 @@ internal static partial class CompilerFunctions
             else if (reference > c.DotnetReferences.Length || (reference == 0) != (local != 0) ||
                 local != 0 && !c.DotnetGenerics.ContainsKey(local))
                 throw new CompilationException("Invalid CLR call");
-            c.DotnetCalls.Add(node, (reference, local, Enumerable.Range(0, arity).Select(_ => ClrType(r.id())).ToArray()));
+            if (reference > 0 && reference <= c.DotnetReferences.Length && c.DotnetReferences[reference - 1].Literal is DBNull)
+            {
+                // A null constant has no field storage or receiver. Give flow analysis
+                // the same node it sees for a source-level null literal.
+                if (arity != 0 || get_node(node, c).children != 0) throw new CompilationException("Invalid CLR null constant");
+                set_node_kind(node, NodeKind.Null, c);
+                set_node_left(node, 0, c);
+            }
+            else c.DotnetCalls.Add(node, (reference, local, Enumerable.Range(0, arity).Select(_ => ClrType(r.id())).ToArray()));
             int member = r.id();
             if (member != 0)
             {

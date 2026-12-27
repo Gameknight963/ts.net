@@ -133,7 +133,7 @@ try {
         if ($LASTEXITCODE) { throw "C# call to void export failed: $mode" }
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/Instances.dll") -join "`n"
         $expectedInstances = @('9','true','20','3','8','3','false','0','14','14','10','15','16','23','23','3',
-            '12','12','13','20','-2147483648','true','true','1.25','-8','10.5','14','-14','hello!','10','14',
+            '12','12','13','20','-2147483648','true','true','1.25','true none true','-8','10.5','14','-14','hello!','10','14',
             '4','1','1','5','10','6','14','12','zero','true','3','-1','2',
             'a/b/c','123','4','true','2.5','one','many','string','number',
             '255','0','255','0','-1','-128','255','255','0','32767','0','-32768','255',
@@ -257,6 +257,7 @@ try {
         'import { Wide } from "dotnet:Example"; console.log(Wide.Zero);' = 'TS2305'
         'import { Settings } from "dotnet:Example"; Settings.Ambiguous(1);' = 'No unique CLR overload'
         'import { ReadOnlyTable } from "dotnet:Example"; /** @dotnet */ export function bad<T extends ReadOnlyTable>(x:T):void { x[0]="bad"; }' = 'TS2542'
+        'import { Library } from "dotnet:Example"; const invalid: string = Library.Absent;' = 'TS2322'
         'import { ReadOnlyTable } from "dotnet:Example"; new ReadOnlyTable()[0] = "bad";' = 'TS2542'
         'import { Hidden } from "dotnet:Example.Library"; new Hidden();' = 'TS2305'
         'import { GlobalContainer } from "dotnet:"; import { Box } from "dotnet:Example.Library"; new GlobalContainer().Read(new Box(1));' = 'TS2741'

@@ -667,6 +667,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
         type = MlirClrType.ArrayElementSignature(type);
         return type switch
         {
+            "!tsnet.null" => "null",
             "i32" => "import(\"dotnet\").int",
             "byte" or "sbyte" or "short" or "ushort" or "char" => $"import(\"dotnet\").{type}",
             "f64" => "number", "i1" => "boolean", "!tsnet.string" => "string", "void" => "void",
@@ -778,9 +779,10 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                 BlobReader signature = reader.GetBlobReader(field.Signature);
                 if (!Identifier(name) || signature.ReadSignatureHeader().Kind != SignatureKind.Field) continue;
                 string fieldType = ReadType(ref signature, 0);
-                object literal = ReadConstant(field.GetDefaultValue(), fieldType);
+                object literal = reader.GetConstant(field.GetDefaultValue()).TypeCode == ConstantTypeCode.NullReference
+                    ? DBNull.Value : ReadConstant(field.GetDefaultValue(), fieldType);
                 if (literal != null)
-                    yield return new(identity, new(space, owner, name, [], fieldType, []),
+                    yield return new(identity, new(space, owner, name, [], literal is DBNull ? "!tsnet.null" : fieldType, []),
                         classType == null || isInterface ? ClrMember.Static : ClrMember.FieldGet, isInterface ? null : classType, true, literal);
             }
             if (typeId > 0 && types[typeId - 1].IsEnum) continue;

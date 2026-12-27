@@ -211,6 +211,7 @@ namespace Example
 
     public sealed class Counter
     {
+        public const Counter Empty = null;
         public const int Limit = int.MaxValue;
         public const bool Enabled = true;
         public static int Total { get; set; } = 5;
@@ -247,6 +248,8 @@ namespace Example
         public static int Conflict(bool flag = false) => flag ? 2 : 3;
         public static int Caller([System.Runtime.CompilerServices.CallerLineNumber] int line = 0) => line;
         public const string Label = "a\"b\\c\u03bb";
+        public const string Absent = null;
+        public const object Nothing = null;
         public const double Ratio = 1.25;
         public static class Nested
         {
