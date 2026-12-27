@@ -11,6 +11,8 @@ public static unsafe class Buffers
     public static int Calls { get; private set; }
     public static int* Allocate() => (int*)NativeMemory.AllocZeroed(4, sizeof(int));
     public static void Free(int* buffer) => NativeMemory.Free(buffer);
+    public static Small* AllocateFlags() => (Small*)NativeMemory.AllocZeroed(2, sizeof(Small));
+    public static void FreeFlags(Small* flags) => NativeMemory.Free(flags);
     public static int* Observe(int* buffer)
     {
         Calls++;

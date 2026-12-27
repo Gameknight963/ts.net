@@ -77,7 +77,7 @@ try {
         dotnet $compiler @options --allow-unsafe -r "$output/Pointers.dll" -r "$output/Consumer.dll" --emit-mlir "$output/PointerImports.mlir" "$source/pointer-imports.ts" "$output/PointerImports.dll"
         if ($LASTEXITCODE) { throw "Pointer imports failed in $mode" }
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/PointerImports.dll") -join "`n"
-        if ($LASTEXITCODE -or $actual -cne "2 1 22 0`n37 37") { throw "Incorrect pointer access in ${mode}: $actual" }
+        if ($LASTEXITCODE -or $actual -cne "2 1 22 0`n37 37`ntrue true") { throw "Incorrect pointer access in ${mode}: $actual" }
         dotnet $compiler @options -r "$output/Lib.dll" -r "$output/Consumer.dll" --emit-mlir "$output/Overloads.mlir" "$source/overloads.ts" "$output/Overloads.dll"
         if ($LASTEXITCODE) { throw "Numeric overload compilation failed in $mode" }
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/Overloads.dll") -join "`n"
