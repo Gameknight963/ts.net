@@ -247,13 +247,21 @@ internal static partial class CompilerFunctions
             string type = resolve(reader.id());
             int symbol = reader.id();
             bool paramArray = false;
+            int origin = 0;
             if (name == ".ctor" && baseType != 0)
             {
                 constructors.Add(members.Count, (symbol, reader.id(), reader.id() != 0));
+                origin = reader.id();
                 paramArray = reader.id() != 0;
             }
             isStatic = reader.id() != 0;
             access = (MethodAttributes)reader.id();
+            if (origin != 0)
+            {
+                if (origin > members.Count || members[origin - 1].Member != ClrMember.Constructor)
+                    throw new CompilationException("Invalid forwarded constructor");
+                access = members[origin - 1].Method.Access;
+            }
             if (name == "<Initialize>" ? access != MethodAttributes.Assembly || !isStatic :
                 access is not (MethodAttributes.Public or MethodAttributes.Private or MethodAttributes.Family))
                 throw new CompilationException($"Invalid visibility on {contract.Name}.{name}");

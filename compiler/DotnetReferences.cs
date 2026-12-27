@@ -324,16 +324,21 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
             return "f64";
         }
 
+        static CompilationException Inaccessible(DotnetReference member) => member.Member == ClrMember.Constructor
+            ? new CompilationException($"Protected CLR constructor for {member.Owner} can only be called from a derived constructor")
+            : new CompilationException($"Protected CLR member {member.Owner}.{member.Method.Method} requires a derived receiver");
+
         bool Accessible(int id, DotnetReference member)
         {
             if (member.Method.Access != MethodAttributes.Family) return true;
             int owner = MlirClrType.ImportIndex(member.ClassType);
             MlirClrType[] types = compiler.DotnetClasses;
-            if (owner == 0 || types[owner - 1].IsExportedType) return true; // Local access was checked in the frontend.
             int caller = callerClasses.GetValueOrDefault(id);
+            if (member.Member == ClrMember.Constructor)
+                return owner != 0 && caller != 0 && (owner == caller || compiler.DotnetBaseCalls.Contains(id) && Derives(caller, owner));
+            if (owner == 0 || types[owner - 1].IsExportedType) return true; // Local access was checked in the frontend.
             if (caller == 0 || !Derives(caller, owner)) return false;
             if (compiler.DotnetBaseCalls.Contains(id)) return true;
-            if (member.Member == ClrMember.Constructor) return false;
             int receiver = MlirClrType.ImportIndex(compiler.DotnetReceiverTypes.GetValueOrDefault(id));
             return Derives(receiver, caller);
 
@@ -359,7 +364,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                 if (!update && !assignment)
                 {
                     if (!Accessible(id, method))
-                        throw new CompilationException($"Protected CLR member {method.Owner}.{method.Method.Method} requires a derived receiver");
+                        throw Inaccessible(method);
                     continue;
                 }
                 candidates = [reference - 1];
@@ -368,7 +373,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
             {
                 candidates = candidates.Where(i => Accessible(id, methods[i])).DistinctBy(i => methods[i].ExactSignature).ToArray();
                 if (candidates.Length == 0)
-                    throw new CompilationException($"Protected CLR member {method.Owner}.{method.Method.Method} requires a derived receiver");
+                    throw Inaccessible(method);
             }
             int selected;
             if (update || assignment)
@@ -794,11 +799,11 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
             if (!members[owner].Any(m => m.Member == ClrMember.Constructor)) yield return "protected constructor(unavailable: never);";
             // TypeScript requires uniform visibility for overloads. The compiler
             // checks each candidate's real accessibility before selecting one.
-            HashSet<string> publicMethods = members[owner].Where(m => m.Member == ClrMember.Method &&
+            HashSet<string> publicMethods = members[owner].Where(m => m.Member is ClrMember.Method or ClrMember.Constructor &&
                 m.Method.Access == MethodAttributes.Public).Select(m => m.Method.Method).ToHashSet();
             foreach (DotnetReference member in members[owner])
                 yield return (member.Method.Access == MethodAttributes.Family &&
-                    (member.Member != ClrMember.Method || !publicMethods.Contains(member.Method.Method)) ? "protected " : "") +
+                    (member.Member is not (ClrMember.Method or ClrMember.Constructor) || !publicMethods.Contains(member.Method.Method)) ? "protected " : "") +
                     (member.StaticAccessor ? "static " : "") + member.Declaration(types);
             foreach (string indexSignature in NumericIndices(members[owner].Where(m => m.Method.Access == MethodAttributes.Public), types)) yield return indexSignature;
             foreach (string name in statics[owner].Select(s => s.ExposedName).Distinct())
@@ -1331,12 +1336,6 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
             }
             bool needsDefault = typeId != 0 && types[typeId - 1].IsStruct;
             bool abstractType = (type.Attributes & TypeAttributes.Abstract) != 0;
-            bool publicConstructor = !abstractType && type.GetMethods().Any(handle =>
-            {
-                MethodDefinition candidate = reader.GetMethodDefinition(handle);
-                return (candidate.Attributes & MethodAttributes.MemberAccessMask) == MethodAttributes.Public &&
-                    reader.StringComparer.Equals(candidate.Name, ".ctor");
-            });
             foreach (MethodDefinitionHandle id in type.GetMethods())
             {
                 MethodDefinition method = reader.GetMethodDefinition(id);
@@ -1347,11 +1346,9 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                         needsDefault = false;
                 }
                 MethodAttributes access = method.Attributes & MethodAttributes.MemberAccessMask;
-                bool protectedConstructor = !publicConstructor && reader.StringComparer.Equals(method.Name, ".ctor") &&
-                    access is MethodAttributes.Family or MethodAttributes.FamORAssem or MethodAttributes.Public;
                 bool instance = (method.Attributes & MethodAttributes.Static) == 0;
-                bool family = protectedConstructor || instance && !isInterface && !reader.StringComparer.Equals(method.Name, ".ctor") &&
-                    access is MethodAttributes.Family or MethodAttributes.FamORAssem;
+                bool family = instance && !isInterface && (access is MethodAttributes.Family or MethodAttributes.FamORAssem ||
+                    abstractType && access == MethodAttributes.Public && reader.StringComparer.Equals(method.Name, ".ctor"));
                 if (access != MethodAttributes.Public && !family) continue;
                 if (!instance && (genericOwner || isInterface && accessors.ContainsKey(id))) continue;
                 if (instance && classType == null) continue;

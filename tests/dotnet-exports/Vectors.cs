@@ -68,6 +68,14 @@ public interface IIdentify
     int Identify();
 }
 
+public class Mixed
+{
+    public readonly int Code;
+    public Mixed(string name) => Code = name.Length;
+    protected Mixed(int code) => Code = code;
+    protected Mixed() => Code = 99;
+}
+
 public abstract class Host : IIdentify
 {
     protected int Identify() => 1;
@@ -112,6 +120,11 @@ public static class Vectors
         Contracts.Container<int> counter = counted(9);
         if (counter.Get() != 10 || counter.Get(0) != 10 || counter.GetType().BaseType.BaseType != typeof(Contracts.Container<int>))
             throw new Exception("Incorrect generic base dispatch");
+        Type alias = api.Assembly.GetType("Config.Alias", true);
+        if (alias.GetConstructors().Length != 1 || alias.GetConstructor([typeof(string)]) == null ||
+            alias.GetConstructor(System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance,
+                null, [typeof(int)], null)?.IsFamily != true)
+            throw new Exception("Incorrect visibility for mixed constructor overloads");
         Type workerType = api.Assembly.GetType("Config.Worker", true);
         Host worker = (Host)Activator.CreateInstance(workerType);
         System.Reflection.MethodInfo transform = workerType.GetMethod("Transform",

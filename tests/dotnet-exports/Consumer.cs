@@ -503,6 +503,11 @@ namespace Example
     }
 }
 
+internal sealed class CustomDerived(int input) : Derived(input)
+{
+    public override int Value() => base.Value() + start;
+}
+
 internal static class Consumer
 {
     static void Main(string[] args)
@@ -663,6 +668,9 @@ internal static class Consumer
             typeof(Leaf).GetField("Count").DeclaringType != typeof(Raw) ||
             typeof(RestrictedChild).GetConstructors().Length != 0 || new PublicChild(27).Code != 27)
             throw new Exception("Incorrect inherited constructor or initialization order");
+        Basis custom = new CustomDerived(3);
+        if (custom.Value() != 16 || custom.Score != 18)
+            throw new Exception("C# override through TypeScript base failed");
         Derived derived = new(3);
         Basis basis = derived;
         if (derived.Twice != 8 || basis.Value() != 12 || basis.Score != 14 || derived.Compare() != 8 ||

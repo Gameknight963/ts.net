@@ -1,6 +1,6 @@
 import type { int } from "dotnet";
 import { Container, type Shape } from "dotnet:Contracts";
-import { Host, Values, Series, NamedItem, Item, BaseBox, Parent, Source, Intermediate, BookShelf, Box, IBox, IProducer, ISink, Drawing, Projection, Unit, Pair_2 as Pair, MeterValue } from "dotnet:Example";
+import { Mixed, Host, Values, Series, NamedItem, Item, BaseBox, Parent, Source, Intermediate, BookShelf, Box, IBox, IProducer, ISink, Drawing, Projection, Unit, Pair_2 as Pair, MeterValue } from "dotnet:Example";
 
 /** @dotnet Config.Boxes */
 export function widen(source: IProducer<Unit>): IProducer<Shape> {
@@ -250,3 +250,14 @@ export function run(input: int): int {
     second.Copy(first);
     return second.Run(input) + second.Select(input);
 }
+
+/** @dotnet Config.Alias */
+export class Alias extends Mixed {}
+
+/** @dotnet Config.UseCode */
+export class UseCode extends Alias {
+    constructor(code: int) { super(code); }
+}
+
+/** @dotnet Config.Boxes */
+export function createWithCode(value: int): Mixed { return new UseCode(value); }

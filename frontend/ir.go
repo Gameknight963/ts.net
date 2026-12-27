@@ -2378,6 +2378,13 @@ func exportIR(s *session) (result []byte, err error) {
 			if member.name == ".ctor" && contract.base != 0 {
 				put(member.baseCall)
 				put(boolInt(member.forward != nil))
+				// Mixed public/protected overloads share one ambient visibility.
+				// Preserve the specific CLR constructor that supplied this signature.
+				origin := 0
+				if member.forward != nil && b.dotnetClasses[member.forward.Parent] < dotnetLocal {
+					origin = b.dotnetImports[member.forward]
+				}
+				put(origin)
 				put(boolInt(member.paramArray))
 			}
 			put(boolInt(member.static))
