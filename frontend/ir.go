@@ -1838,7 +1838,8 @@ func (b *irBuilder) lower(n *ast.Node) int {
 				b.nodes[wrapper-1].children = body
 			}
 			row.right = wrapper
-			if kind != 0 && row.third != 0 {
+			_, exported := b.dotnetExports[awaitOwner(n)]
+			if (kind != 0 || exported) && row.third != 0 {
 				// A CLR try/catch/finally has two nested protected regions.
 				inner := b.node(51, n, "try")
 				b.nodes[inner-1].left, b.nodes[inner-1].right = row.left, wrapper

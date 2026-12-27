@@ -1780,9 +1780,9 @@ internal static partial class MlirAssemblyEmitter
                             {
                                 Arity(0, 0);
                                 if (protectedOp?.Name != "tsnet.try_catch" ||
-                                    protectedOp.Regions[1].Blocks[0].Arguments.Length != 1 ||
+                                    !protectedOp.Operands.IsEmpty ||
                                     !protectedOp.Regions[1].Blocks.Any(candidate => ReferenceEquals(candidate, block)))
-                                    throw Unsupported("Rethrow requires a typed CLR catch handler");
+                                    throw Unsupported("Rethrow requires a CLR catch handler");
                                 Ins(0xfe1a);
                                 break;
                             }

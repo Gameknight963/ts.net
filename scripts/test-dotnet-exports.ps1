@@ -607,6 +607,7 @@ import { FixedParent } from "dotnet:Example";
         'import { Money } from "dotnet:Example"; Money.op_Addition(new Money(1), 2147483648);' = 'No exact implicit CLR conversion'
         'import { Receipt } from "dotnet:Example"; Receipt.Ambiguous(42);' = 'TS2769'
         'import { Counter } from "dotnet:Example"; throw new Counter(1);' = 'expected a CLR System.Exception'
+        'import { Counter } from "dotnet:Example"; try {} catch (e) { if (!(e instanceof Counter) || e.Value === 0) throw e; }' = 'Expected a CLR System.Exception in catch guard'
         'import { Counter } from "dotnet:Example"; try {} catch (e) { if (!(e instanceof Counter)) throw e; }' = 'Expected a CLR System.Exception in catch guard'
         'import { Invoice } from "dotnet:Example"; new Invoice(1.5);' = 'No exact implicit CLR conversion'
         'import { Money, Receipt } from "dotnet:Example"; Receipt.AmountOnly(new Money(1));' = 'TS2739'

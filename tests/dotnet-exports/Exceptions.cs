@@ -84,6 +84,23 @@ public static class ExceptionTests
         catch (Failure error) when (ReferenceEquals(error, accepted) && accepted.Calls == 1 && Provider.Predicates == 1) { }
         try { predicate(accepted); throw new Exception("Lost predicate error"); }
         catch (Failure error) when (error.Message == "predicate" && Provider.Predicates == 2) { }
+        Func<Failure, bool, bool> again = api.GetMethod("again").CreateDelegate<Func<Failure, bool, bool>>();
+        Action<Failure, Failure, bool> shadow = api.GetMethod("shadow").CreateDelegate<Action<Failure, Failure, bool>>();
+        System.Reflection.MethodBody bare = again.Method.GetMethodBody();
+        if (bare.ExceptionHandlingClauses.Count != 2 || bare.ExceptionHandlingClauses[0].CatchType != typeof(Exception) ||
+            bare.ExceptionHandlingClauses[1].Flags != System.Reflection.ExceptionHandlingClauseOptions.Finally)
+            throw new Exception("Expected a bare catch and a finally");
+        Failure untyped = new("untyped");
+        if (!again(untyped, false) || untyped.Calls != 1) throw new Exception("Missing finally after handled error");
+        try { again(untyped, true); throw new Exception("Missing bare rethrow"); }
+        catch (Failure error) when (ReferenceEquals(error, untyped) && error.StackTrace.Contains("Provider.Raise"))
+        {
+            if (untyped.Calls != 2) throw new Exception("Missing finally after rethrow");
+        }
+        try { shadow(original, denied, true); throw new Exception("Missing inner rethrow"); }
+        catch (Failure error) when (ReferenceEquals(error, denied)) { }
+        try { shadow(original, denied, false); throw new Exception("Missing outer rethrow"); }
+        catch (Failure error) when (ReferenceEquals(error, original)) { }
         System.Reflection.MethodBody body = guarded.Method.GetMethodBody();
         if (body.ExceptionHandlingClauses.Count != 2 ||
             body.ExceptionHandlingClauses[0].CatchType != typeof(DerivedFailure) ||

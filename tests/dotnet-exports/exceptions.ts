@@ -99,6 +99,28 @@ export function predicate(error: Failure): void {
 }
 
 /** @dotnet Errors.Api */
+export function again(error: Failure, propagate: boolean): boolean {
+    try { Provider.Raise(error); }
+    catch (e: unknown) {
+        if (propagate) throw e;
+        return true;
+    } finally { error.Record(); }
+    return false;
+}
+
+/** @dotnet Errors.Api */
+export function shadow(first: Failure, second: Failure, propagate: boolean): void {
+    try { Provider.Raise(first); }
+    catch (e: unknown) {
+        try { Provider.Raise(second); }
+        catch (e: unknown) {
+            if (propagate) throw e;
+        }
+        throw e;
+    }
+}
+
+/** @dotnet Errors.Api */
 export function nested(first: Failure, second: Failure): void {
     try { Provider.Raise(first); }
     catch (ex: unknown) {

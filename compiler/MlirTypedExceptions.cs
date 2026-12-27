@@ -7,7 +7,8 @@ internal sealed partial class MlirCapturePlan
 {
     internal readonly record struct IdentityCatch(int Expected, int Tail);
     internal readonly Dictionary<int, IdentityCatch> IdentityCatches = [];
-    internal readonly HashSet<int> IdentityCatchBindings = [];
+    internal readonly Dictionary<int, (int Symbol, int Body)> RethrowHandlers = [];
+    internal readonly HashSet<int> ElidedCatchBindings = [];
     internal readonly HashSet<int> ObjectThrowTokens = [];
     readonly HashSet<int> pendingVisitorThrowTokens = [];
 
@@ -35,8 +36,38 @@ internal sealed partial class MlirCapturePlan
             if (wrapper.kind != NodeKind.Block || !is_text(wrapper.name, "scope", c) ||
                 binding is not { kind: NodeKind.Variable, symbol: not 0, left: not 0, right: 0, third: 0, fourth: 0 } ||
                 N(binding.left) is not { kind: NodeKind.CatchValue, symbol: 0 } || N(body) is not { kind: NodeKind.Block, next: 0 } ||
-                branch is not { kind: NodeKind.If, left: not 0, right: not 0, third: 0, fourth: 0, children: 0 } ||
-                !new[] { id, handler, declaration, binding.left, body, guard, branch.left, branch.right }.All(node => incoming[node] == 1))
+                !new int[] { id, handler, declaration, binding.left, body }.All(node => incoming[node] == 1))
+                continue;
+
+            // A bare CLR handler can rethrow the current exception without
+            // materializing an untyped catch variable.
+            if (names.Contains(binding.symbol) && !Captured.Contains(binding.symbol) &&
+                names[binding.symbol].All(IsDirectRethrow))
+            {
+                int owner = Parents.at(id);
+                while (owner != 0 && N(owner).kind != NodeKind.Function) owner = Parents.at(owner);
+                if (owner != 0 && c.DotnetOwners.ContainsKey(N(owner).symbol))
+                {
+                    RethrowHandlers.Add(handler, (binding.symbol, body));
+                    ElidedCatchBindings.Add(binding.symbol);
+                    continue;
+                }
+            }
+
+            bool IsDirectRethrow(int read)
+            {
+                int parent = Parents.at(read);
+                if (incoming[read] != 1 || N(parent).kind != NodeKind.Throw || N(parent).left != read) return false;
+                while (parent != body)
+                {
+                    if (parent == 0 || incoming[parent] != 1 || N(parent).kind is NodeKind.Function or NodeKind.Try) return false;
+                    parent = Parents.at(parent);
+                }
+                return true;
+            }
+
+            if (branch is not { kind: NodeKind.If, left: not 0, right: not 0, third: 0, fourth: 0, children: 0 } ||
+                !new int[] { guard, branch.left, branch.right }.All(node => incoming[node] == 1))
                 continue;
 
             var comparison = N(branch.left);
@@ -97,7 +128,7 @@ internal sealed partial class MlirCapturePlan
             foreach (var guard in group)
             {
                 IdentityCatches.Add(guard.Handler, new(guard.Expected, guard.Tail));
-                IdentityCatchBindings.Add(guard.Caught);
+                ElidedCatchBindings.Add(guard.Caught);
             }
         }
     }
@@ -119,6 +150,12 @@ internal sealed partial class MlirCapturePlan
             {
                 pending.Push(node.left);
                 PushStatements(identity.Tail);
+                continue;
+            }
+            if (node.kind == NodeKind.Try && RethrowHandlers.TryGetValue(node.right, out (int Symbol, int Body) rethrow))
+            {
+                pending.Push(node.left);
+                pending.Push(rethrow.Body);
                 continue;
             }
             if (node.kind == NodeKind.Return) hasReturn = true;
@@ -168,7 +205,8 @@ internal sealed partial class MlirFrontend
             string catchType = ClrCatchType(node);
             bool guarded = owner.captures.IdentityCatches.TryGetValue(node.right, out var identity);
             bool finalizer = node.right == 0 && node.third != 0;
-            int handler = finalizer ? node.third : guarded ? identity.Tail : node.right;
+            (int Symbol, int Body) rethrow = owner.captures.RethrowHandlers.GetValueOrDefault(node.right);
+            int handler = finalizer ? node.third : guarded ? identity.Tail : rethrow.Body != 0 ? rethrow.Body : node.right;
             // A recognized identity catch can have an empty tail: its guard
             // rethrows non-matching values and intentionally swallows the token.
             if (!owner.NoDynamic && catchType == null || protectedScope != null || (handler == 0 && !guarded) || !finalizer && node.third != 0 ||
@@ -210,6 +248,7 @@ internal sealed partial class MlirFrontend
             bool tryContinues = Region(() => Statement(node.left));
             Line("}, {");
             Value? previousCatch = caughtValue;
+            clrCatchSymbol = rethrow.Symbol;
             if (catchType != null)
             {
                 string argument = "%v" + nextValue++;

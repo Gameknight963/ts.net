@@ -175,9 +175,9 @@ mlir::LogicalResult ThrowOp::verify() {
         if (op->getNumOperands() == 0) {
             mlir::Operation *parent = op->getParentOp();
             if (mlir::isa_and_nonnull<TryCatchOp>(parent) && op->getParentRegion() == &parent->getRegion(1) &&
-                parent->getRegion(1).front().getNumArguments() == 1)
+                parent->getNumOperands() == 0)
                 return mlir::success();
-            return emitOpError("rethrow requires a typed CLR catch handler");
+            return emitOpError("rethrow requires a CLR catch handler");
         }
         if (op->getNumOperands() == 1) {
             mlir::Type type = op->getOperand(0).getType();

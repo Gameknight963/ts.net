@@ -2560,7 +2560,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     Line($"%s{slot.Key} = \"tsnet.local\"() : () -> {ReceiverSlotType(slot.Key)}");
                     continue;
                 }
-                if (Captured(slot.Key) || owner.captures.IdentityCatchBindings.Contains(slot.Key) ||
+                if (Captured(slot.Key) || owner.captures.ElidedCatchBindings.Contains(slot.Key) ||
                     owner.captures.StringOrRegExpParameters.Contains(slot.Key) ||
                     IsPrimitiveParameter(slot.Key) && !owner.captures.LocalArrowCells.ContainsKey(slot.Key) ||
                     owner.captures.NumberStringIterationBindings.Contains(slot.Key) ||
