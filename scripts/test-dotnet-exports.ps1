@@ -132,7 +132,7 @@ try {
         dotnet $compiler @options -r "$output/Consumer.dll" -r "$output/RefVectors.dll" --emit-mlir "$output/GenericUse.mlir" "$source/generic-imports.ts" "$output/GenericUse.dll"
         if ($LASTEXITCODE) { throw "Generic imports failed in $mode" }
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/GenericUse.dll") -join '|'
-        if ($LASTEXITCODE -or $actual -cne 'book! book! >book! book!|next 8 8|1 1 1 9|10 11|nested nested 25|alpha 17|25 77|6 1 5|12 12 42 1 3 3|paired left 5 5|6 5 updated 1.25 9 two') {
+        if ($LASTEXITCODE -or $actual -cne 'book! book! >book! book!|next 8 8|1 1 1 9|6 1 5|12 12 42 1 3 3|20 19 ok ok next!|10 11|nested nested 25|alpha 17|25 77|paired left 5 5|6 5 updated 1.25 9 two') {
             throw "Incorrect generic calls in ${mode}: $actual"
         }
         dotnet $compiler @options -r "$output/Consumer.dll" --emit-mlir "$output/Callers.mlir" "$source/callers.ts" "$output/Callers.dll"
@@ -259,6 +259,8 @@ import type { ManagedSample } from "dotnet:Example";
     if (!$LASTEXITCODE -or $diagnostic -notmatch 'unmanaged element') { throw "Unexpected struct pointer result: $diagnostic" }
 
     $invalid = @{
+        'import type { int } from "dotnet"; import { Box, Inventory } from "dotnet:Example"; Inventory.ValueOf<Box<int>, number>(new Box<int>(1));' = 'IBox<number>'
+        'import { Box, Inventory } from "dotnet:Example"; Inventory.ValueOf<Box<string>, number>(new Box<string>("x"));' = 'TS2344'
         'import type { Shape } from "dotnet:Contracts"; import { IBox, Box, Unit } from "dotnet:Example"; const mutable: IBox<Shape> = new Box<Unit>(new Unit()); mutable.Value = new Unit();' = 'Unsupported conversion between imported CLR classes'
         'import type { Shape } from "dotnet:Contracts"; import { ISink, Sink, Unit } from "dotnet:Example"; const wrong: ISink<Shape> = new Sink<Unit>(); wrong.Accept(new Unit());' = 'Unsupported conversion between imported CLR classes'
         'import type { int } from "dotnet"; import { Producer, IProducer } from "dotnet:Example"; const wrong: IProducer<number> = new Producer<int>(1); console.log(wrong.Produce());' = 'Unsupported conversion between imported CLR classes'

@@ -32,8 +32,10 @@ internal sealed partial class MlirFrontend
             DotnetReference import = reference == 0 ? null : Source.DotnetReferences[reference - 1];
             Node call = get_node(id, Source);
             int parameter = -1;
-            if (import is { StaticAccessor: false, Member: ClrMember.Getter or ClrMember.Setter or ClrMember.Method } &&
-                MlirClrType.ImportIndex(import.ClassType) is > 0 and int ownerIndex && Source.DotnetClasses[ownerIndex - 1].IsInterface)
+            int receiverType = Source.DotnetReceiverTypes.GetValueOrDefault(id);
+            if (import is { StaticAccessor: false, Member: ClrMember.Getter or ClrMember.Setter or ClrMember.Method or ClrMember.FieldGet or ClrMember.FieldSet } &&
+                MlirClrType.ImportIndex(import.ClassType) is > 0 and int ownerIndex &&
+                Source.DotnetClasses[ownerIndex - 1] is { IsInterface: true } or { Arity: > 0 })
             {
                 int receiver = call.kind == NodeKind.Update || call.kind == NodeKind.Assign && call.children == 0
                     ? get_node(call.left, Source).children : call.children;
@@ -45,11 +47,24 @@ internal sealed partial class MlirFrontend
                     inputType = MlirClrType.ReferenceElement(inputType) is string element ? MlirClrType.ArrayElementSignature(element) : null;
                 if (inputType?.StartsWith("!clr.m", StringComparison.Ordinal) == true)
                 {
-                    parameter = int.Parse(inputType.AsSpan(6));
-                    symbol += "_receiver" + parameter;
+                    int position = int.Parse(inputType.AsSpan(6));
+                    MlirClrType owner = Source.DotnetClasses[ownerIndex - 1];
+                    if (owner.IsInterface)
+                    {
+                        parameter = position;
+                        symbol += "_receiver" + position;
+                    }
+                    if (owner.Arity > 0)
+                    {
+                        int parent = id;
+                        while (parent != 0 && get_node(parent, Source).kind != NodeKind.Function)
+                            parent = captures.Parents.at(parent);
+                        if (parent == 0 || !Source.DotnetBounds.TryGetValue(get_node(parent, Source).symbol, out int[][] bounds) ||
+                            position >= bounds.Length) throw Error(call, "Missing CLR generic constraint");
+                        receiverType = instances.DeclaringType(bounds[position], ownerIndex);
+                    }
                 }
             }
-            int receiverType = Source.DotnetReceiverTypes.GetValueOrDefault(id);
             if (receiverType != 0) symbol += "_type" + receiverType;
             clrTargets.Add(id, symbol);
             Declare(symbol, import, target, arguments, parameter, receiverType);
@@ -95,7 +110,7 @@ internal sealed partial class MlirFrontend
             int definition = Math.Max(MlirClrType.StructIndex(call.Owner), MlirClrType.ImportIndex(call.Owner));
             if (definition > 0 && Source.DotnetClasses[definition - 1].Arity != 0)
             {
-                int owner = instances.DeclaringType(receiverType, definition);
+                int owner = instances.DeclaringType([receiverType], definition);
                 MlirClrType instance = Source.DotnetClasses[owner - 1];
                 call = call with { Owner = instance.OwnerName(owner), TypeArguments = instance.TypeArguments };
             }

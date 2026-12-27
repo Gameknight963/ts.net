@@ -48,6 +48,14 @@ public static class Vectors
         narrow(sink).Accept(source.Produce());
         if (!ReferenceEquals(widen(source), source) || !ReferenceEquals(sink.Last, widen(source).Produce()))
             throw new Exception("Generic variance changed the producer or its result");
+        System.Reflection.MethodInfo increment = boxes.GetMethod("increment");
+        Func<ValueBox, int> incrementCopy = increment.MakeGenericMethod(typeof(ValueBox)).CreateDelegate<Func<ValueBox, int>>();
+        ValueBox value = new(14);
+        Func<Box<string>, string> read = boxes.GetMethod("read").MakeGenericMethod(typeof(Box<string>), typeof(string))
+            .CreateDelegate<Func<Box<string>, string>>();
+        if (increment.GetGenericArguments()[0].GetGenericParameterConstraints().Single() != typeof(IBox<int>) ||
+            incrementCopy(value) != 15 || value.Value != 14 || read(new("hi")) != "hi")
+            throw new Exception("Incorrect constructed interface constraint");
         Box<int> box = new(40);
         if (!ReferenceEquals(asView(box), box) || box.Value != 41)
             throw new Exception("Generic interface conversion lost identity or mutation");

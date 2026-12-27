@@ -288,7 +288,10 @@ internal static partial class CompilerFunctions
                 for (int j = 0; j < arity; j++)
                 {
                     names[j] = r.id();
-                    int[] ids = Enumerable.Range(0, r.id()).Select(_ => r.id()).ToArray();
+                    // Bounds are encoded relative to the first CLR definition.
+                    // A constructed interface uses the same table as an array.
+                    int[] ids = Enumerable.Range(0, r.id()).Select(_ =>
+                        MlirClrType.ImportIndex(ClrType(checked(r.id() + 65536)))).ToArray();
                     if (ids.Any(id => id <= 0 || id > c.DotnetClasses.Length ||
                             c.DotnetClasses[id - 1] is { IsEnum: true } or { IsSealed: true }) ||
                         ids.Count(id => !c.DotnetClasses[id - 1].IsInterface) > 1)

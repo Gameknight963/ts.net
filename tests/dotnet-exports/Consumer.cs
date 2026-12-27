@@ -71,6 +71,11 @@ namespace Example
         T Value { get; set; }
     }
 
+    public struct ValueBox(int value) : IBox<int>
+    {
+        public int Value { get; set; } = value;
+    }
+
     public interface IProducer<out T> { T Produce(); }
     public interface ISink<in T> { void Accept(T value); }
     public sealed class Producer<T>(T item) : IProducer<T>
@@ -120,6 +125,7 @@ namespace Example
 
     public static class Inventory
     {
+        public static U ValueOf<T, U>(T item) where T : IBox<U> => item.Value;
         public static Box<int>[] Items() => [new(23)];
         public static IBox<int> AsInterface(Box<int> box) => box;
         public static void Replace(ref Box<int> box) => box = new(77);

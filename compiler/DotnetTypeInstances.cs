@@ -41,6 +41,10 @@ internal sealed class DotnetTypeInstances
         Resolve(call.Definition.Result, call.TypeArguments, call.Arguments, resolved);
         foreach (MlirExportParameter parameter in call.Definition.Parameters)
             Resolve(parameter.Type, call.TypeArguments, call.Arguments, resolved);
+        if (call.Definition.Bounds != null)
+            foreach (int[] bounds in call.Definition.Bounds)
+                foreach (int bound in bounds)
+                    Resolve(MlirClrType.StorageName(bound), call.TypeArguments, call.Arguments, resolved);
         return call with { ResolvedTypes = resolved };
     }
 
@@ -83,10 +87,10 @@ internal sealed class DotnetTypeInstances
         }
     }
 
-    public int DeclaringType(int receiver, int definition)
+    public int DeclaringType(IEnumerable<int> receivers, int definition)
     {
         int owner = 0;
-        foreach (int id in MlirClrType.Hierarchy(types, receiver, types[definition - 1].IsInterface))
+        foreach (int id in receivers.SelectMany(receiver => MlirClrType.Hierarchy(types, receiver, types[definition - 1].IsInterface)).Distinct())
         {
             MlirClrType type = types[id - 1];
             if (type.Definition != definition) continue;

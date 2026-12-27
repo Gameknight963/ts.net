@@ -1,7 +1,7 @@
 import type { int, Ref, Vector } from "dotnet";
 import type { Container, Shape } from "dotnet:Contracts";
 import { BookShelf, Shelf, Folder, IFolder, IReader_1 as IReader, TwoReaders, Box, IBox, Inventory, Stock, Pair_2 as Pair } from "dotnet:Example";
-import { IProducer, ISink, Producer, Sink, Shapes, Unit } from "dotnet:Example";
+import { IProducer, ISink, Producer, Sink, Shapes, Unit, ValueBox } from "dotnet:Example";
 import { Boxes } from "dotnet:Config";
 
 const shelf: BookShelf = new BookShelf();
@@ -25,6 +25,9 @@ const units: IProducer<Unit> = shapes;
 const exact: IProducer<Shape> = shapes;
 console.log(source.Produce().Area(), target.Last.Area(), units.Produce().Area(), exact.Produce().Area());
 
+const copy: ValueBox = new ValueBox(19);
+const word: Box<string> = new Box<string>("ok");
+console.log(Boxes.increment<ValueBox>(copy), copy.Value, Boxes.read<Box<string>, string>(word), Inventory.ValueOf<Box<string>, string>(word), Boxes.first<BookShelf>(shelf));
 const stock: Stock = new Stock();
 console.log(stock.Count, stock.View().Count.Value);
 

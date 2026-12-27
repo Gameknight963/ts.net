@@ -382,10 +382,13 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                 Reject("a non-nullable value type");
             if (bound.Flags.HasFlag(GenericParameterAttributes.ReferenceTypeConstraint) && !reference)
                 Reject("a reference type");
-            foreach (int parent in bound.Bases)
-                if (!MlirClrType.CanUpcast(compiler.DotnetClasses, index, parent) &&
+            foreach (int constraint in bound.Bases)
+            {
+                int parent = MlirClrType.ImportIndex(call.Resolve(MlirClrType.StorageName(constraint)));
+                if (!MlirClrType.CanUpcast(compiler.DotnetClasses, Math.Max(index, MlirClrType.StructIndex(type)), parent) &&
                     !inherited.Any(id => MlirClrType.CanUpcast(compiler.DotnetClasses, id, parent)))
-                    Reject(ClassName(compiler.DotnetClasses[parent - 1]));
+                    Reject(ClassName(compiler.DotnetClasses[parent - 1], compiler.DotnetClasses));
+            }
             if (bound.Flags.HasFlag(GenericParameterAttributes.DefaultConstructorConstraint) && !scalar &&
                 (index == 0 || !compiler.DotnetReferences.Any(m => m.Member == ClrMember.Constructor &&
                     m.ClassType == type && m.Method.Parameters.Length == 0 && m.RequiredNames is null or { Count: 0 })))
@@ -807,7 +810,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                 constraints.Add("(number | bigint | boolean | { readonly __tsnetValueType: never })");
             if (bound.Flags.HasFlag(GenericParameterAttributes.ReferenceTypeConstraint))
                 constraints.Add("(object | string)");
-            foreach (int parent in bound.Bases) constraints.Add(ClassName(types[parent - 1]));
+            foreach (int parent in bound.Bases) constraints.Add(ClassName(types[parent - 1], types, DeclaringArguments));
             return constraints.Count == 0 ? name : name + " extends " + string.Join(" & ", constraints);
         }
         string initializer = Initializers == null ? null : "{ " + string.Join(" ", Initializers.Select(pair =>
@@ -1068,7 +1071,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
             bool isInterface = (type.Attributes & TypeAttributes.Interface) != 0;
             bool genericOwner = type.GetGenericParameters().Count != 0;
             if (genericOwner && classType == null) continue;
-            if (classType != null && !types[typeId - 1].IsStruct)
+            if (classType != null && !types[typeId - 1].IsEnum)
             {
                 int index = typeId - 1;
                 int[] interfaces = type.GetInterfaceImplementations()
@@ -1076,7 +1079,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                 GenericParameterAttributes[] variance = genericOwner && isInterface
                     ? type.GetGenericParameters().Select(p => reader.GetGenericParameter(p).Attributes & GenericParameterAttributes.VarianceMask).ToArray()
                     : [];
-                types[index] = types[index] with { BaseType = ParentId(type.BaseType), IsInterface = isInterface,
+                types[index] = types[index] with { BaseType = types[index].IsStruct ? 0 : ParentId(type.BaseType), IsInterface = isInterface,
                     Variance = variance.Any(v => v != GenericParameterAttributes.None) ? variance : null,
                     IsSealed = (type.Attributes & TypeAttributes.Sealed) != 0, Interfaces = interfaces };
             }
@@ -1218,7 +1221,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                 bool extension = member == ClrMember.Static && count > 0 &&
                     HasAttribute(method.GetCustomAttributes(), "System.Runtime.CompilerServices", "ExtensionAttribute");
                 DotnetReference full = new(identity, new(space, owner, name, parameters.ToArray(), result,
-                    Enumerable.Range(0, arity).Select(i => "T" + i).ToArray(), extension, ReadOnlyReturn: readOnly != null), member,
+                    Enumerable.Range(0, arity).Select(i => "T" + i).ToArray(), extension, bounds?.Select(bound => bound.Bases).ToArray(), ReadOnlyReturn: readOnly != null), member,
                     member == ClrMember.Static ? null : classType, !instance && member != ClrMember.Static, Indexer: indexer)
                     {
                         Bounds = bounds, RestElement = rest, InitOnlyAssembly = initOnly, ReadOnlyReturnAssembly = readOnly,
@@ -1263,7 +1266,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                     EntityHandle type = reader.GetGenericParameterConstraint(constraint).Type;
                     if (parameter.Attributes.HasFlag(GenericParameterAttributes.NotNullableValueTypeConstraint) &&
                         MarkerAssembly(reader, identity, type, "System", "ValueType") != null) continue;
-                    int parent = ClassId(type);
+                    int parent = ParentId(type, parameters.Count);
                     if (parent == 0) return false;
                     bases.Add(parent);
                 }
@@ -1374,11 +1377,11 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
             return index == 0 ? null : types[index - 1].SignatureName(index);
         }
 
-        int ParentId(EntityHandle handle)
+        int ParentId(EntityHandle handle, int arity = 0)
         {
             if (handle.Kind != HandleKind.TypeSpecification) return ClassId(handle);
             BlobReader signature = reader.GetBlobReader(reader.GetTypeSpecification((TypeSpecificationHandle)handle).Signature);
-            string name = ReadType(ref signature, 0);
+            string name = ReadType(ref signature, arity);
             return signature.RemainingBytes == 0 ? MlirClrType.ImportIndex(name) : 0;
         }
 

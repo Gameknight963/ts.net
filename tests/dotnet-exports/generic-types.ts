@@ -20,6 +20,22 @@ export function asView(box: Box<int>): IBox<int> {
 }
 
 /** @dotnet Config.Boxes */
+export function increment<T extends IBox<int>>(box: T): int {
+    box.Value++;
+    return box.Value;
+}
+
+/** @dotnet Config.Boxes */
+export function read<T extends IBox<U>, U>(box: T): U {
+    return box.Value;
+}
+
+/** @dotnet Config.Boxes */
+export function first<T extends Container<Box<string>>>(shelf: T): string {
+    return shelf.Get().Value;
+}
+
+/** @dotnet Config.Boxes */
 export function asBase(shelf: BookShelf): Container<Box<string>> {
     shelf.Item = new Box<string>("updated");
     return shelf;
