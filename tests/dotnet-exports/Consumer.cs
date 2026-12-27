@@ -298,6 +298,7 @@ internal static class Consumer
             return;
         }
         object token = new();
+        Example.Vectors.Check();
         if (!Config.Values.local() || Config.Values.add(6) != 3 || Config.Values.text() != "" ||
             Config.Values.text(flag: true) != "set" || Config.Values.scale() != 3 ||
             Config.Values.choose(token, new object()) != token)

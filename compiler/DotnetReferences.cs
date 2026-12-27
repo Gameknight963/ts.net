@@ -261,7 +261,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
     MethodSignature SignatureOf(IEnumerable<MlirExportParameter> parameters) => new(Method.Method, Method.GenericParameters.Length,
         string.Join(",", parameters.Select(p => MlirClrType.StackType(p.Type) switch
         {
-            "i32" => "f64", "memref<?xi32>" => "memref<?xf64>", _ => p.Type
+            "i32" => "f64", "memref<?xi32>" when RestElement != null => "memref<?xf64>", _ => p.Type
         })));
 
     // TypeScript replaces the whole overload set when a subclass declares
@@ -600,6 +600,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
             "i32" => "import(\"dotnet\").int",
             "byte" or "sbyte" or "short" or "ushort" => $"import(\"dotnet\").{type}",
             "f64" => "number", "i1" => "boolean", "!tsnet.string" => "string", "void" => "void",
+            _ when type.StartsWith("memref<?x", StringComparison.Ordinal) => $"import(\"dotnet\").Vector<{TypeName(type[9..^1], types)}>",
             _ when MlirClrType.EnumIndex(type, out int e) => ClassName(types[e - 1]),
             _ when MlirClrType.ImportIndex(type) is > 0 and int index => ClassName(types[index - 1]),
             _ => "T" + type[6..]
@@ -979,8 +980,21 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
             return ids.GetValueOrDefault(type);
         }
 
+        string ReadVector(ref BlobReader signature)
+        {
+            return signature.ReadSignatureTypeCode() switch
+            {
+                SignatureTypeCode.Int32 => "memref<?xi32>",
+                SignatureTypeCode.Double => "memref<?xf64>",
+                SignatureTypeCode.Boolean => "memref<?xi1>",
+                SignatureTypeCode.String => "memref<?x!tsnet.string>",
+                _ => null
+            };
+        }
+
         string ReadType(ref BlobReader signature, int arity) => signature.ReadSignatureTypeCode() switch
         {
+            SignatureTypeCode.SZArray => ReadVector(ref signature),
             SignatureTypeCode.Double => "f64", SignatureTypeCode.Boolean => "i1",
             SignatureTypeCode.String => "!tsnet.string", SignatureTypeCode.Void => "void",
             SignatureTypeCode.TypeHandle => ClassType(signature.ReadTypeHandle()),

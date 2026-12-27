@@ -1,5 +1,6 @@
 import type { int as Int32 } from "dotnet";
 import "./defaults";
+import "./vectors";
 import { add, identity, mixed, multiply, quotient, remainder, second } from "./math";
 
 /** @dotnet MyLib.Numbers */

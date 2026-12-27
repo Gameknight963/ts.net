@@ -158,6 +158,29 @@ internal sealed partial class MlirFrontend
 
     sealed partial class Body
     {
+        static bool IsClrVector(string type) => type is "memref<?xi32>" or "memref<?xf64>" or
+            "memref<?xi1>" or "memref<?x!tsnet.string>";
+
+        Value ReadVector(Reference reference, Node node)
+        {
+            Value array = reference.Receiver;
+            if (!reference.Numeric) return ExplicitInteger(VectorLength(array));
+            Value index = ToInt32(NumericValue(reference.Key, node));
+            Value value = LoadFixedArrayItem(array, index, array.Type[9..^1]);
+            return value.Type == "i32" ? ExplicitInteger(value) : value;
+        }
+
+        Value WriteVector(Reference reference, Value value, Node node)
+        {
+            if (!reference.Numeric) throw Error(node, "A CLR vector has a fixed length");
+            Value array = reference.Receiver;
+            Value index = ToInt32(NumericValue(reference.Key, node));
+            Value offset = Instruction($"arith.index_cast {index.Name} : i32 to index", "index");
+            Value item = ClrArgument(value, array.Type[9..^1], node);
+            Line($"memref.store {item.Name}, {array.Name}[{offset.Name}] : {array.Type}");
+            return item.Type == "i32" ? ExplicitInteger(item) : item;
+        }
+
         Value ClrConstant(object literal) => literal switch
         {
             byte or sbyte or short or ushort => ExplicitInteger(Integer(System.Convert.ToInt32(literal))),

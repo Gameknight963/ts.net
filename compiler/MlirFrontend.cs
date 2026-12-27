@@ -1277,7 +1277,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         Reference PropertyReference(Node node, Value? capturedReceiver = null, bool deferLengthCheck = false)
         {
             var receiver = capturedReceiver ?? Expression(node.left);
-            if (IsTypedArray(receiver.Type)) return TypedArrayReference(receiver, node, deferLengthCheck);
+            if (IsTypedArray(receiver.Type) || IsClrVector(receiver.Type)) return TypedArrayReference(receiver, node, deferLengthCheck);
             if (receiver.Type == StringOrByteViewStorage && node.kind == NodeKind.Property &&
                 node.fourth == 0 && owner.Text(node.name) == "length") return new(receiver, default, false);
             receiver = Convert(receiver, "!tsnet.value", node);
@@ -1332,6 +1332,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         }
         Value PropertyRead(Reference reference, Node node)
         {
+            if (IsClrVector(reference.Receiver.Type)) return ReadVector(reference, node);
             if (IsTypedArray(reference.Receiver.Type)) return TypedArrayRead(reference, node);
             if (reference.Receiver.Type == StringOrByteViewStorage)
                 return Call("__tsnet_text_or_bytes_length", "f64", reference.Receiver);
@@ -1851,7 +1852,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         old = Call("__tsnet_numeric_value", "!tsnet.value", Convert(old, "!tsnet.value", node));
                         value = Call("__tsnet_numeric_step", "!tsnet.value", old, Integer(op == "++" ? 1 : -1));
                     }
-                    PropertyStore(reference, value, node);
+                    if (IsClrVector(reference.Receiver.Type)) value = WriteVector(reference, value, node);
+                    else PropertyStore(reference, value, node);
                     return node.constant ? value : old;
                 }
                 if (op is "&&=" or "||=" or "??=")
@@ -1864,6 +1866,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         }
         Value StorePropertyResult(Reference reference, Value value, Node target, Node node)
         {
+            if (IsClrVector(reference.Receiver.Type)) return WriteVector(reference, value, node);
             if (owner.StorageType(target) == "!tsnet.string" &&
                 (value.Addition != null || get_type(node.type, C).kind == TypeKind.String))
                 value = Convert(value, "!tsnet.string", node);
@@ -1885,6 +1888,11 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         }
         void PropertyStore(Reference reference, Value value, Node node)
         {
+            if (IsClrVector(reference.Receiver.Type))
+            {
+                WriteVector(reference, value, node);
+                return;
+            }
             if (reference.Receiver.Type == StringOrByteViewStorage)
                 throw RejectTyped(node, "The string or byte array length is read-only");
             if (IsTypedArray(reference.Receiver.Type))
@@ -2481,7 +2489,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     IsPrimitiveParameter(slot.Key) && !owner.captures.LocalArrowCells.ContainsKey(slot.Key) ||
                     owner.captures.NumberStringIterationBindings.Contains(slot.Key) ||
                     owner.captures.PrimitiveLocals.Contains(slot.Key) || owner.captures.PrimitiveIndexLocals.Contains(slot.Key)) continue;
-                if (owner.captures.FixedViewArrayBindings.ContainsKey(slot.Key) ||
+                if (IsClrVector(C.DotnetTypes.GetValueOrDefault(slot.Key)) ||
+                    owner.captures.FixedViewArrayBindings.ContainsKey(slot.Key) ||
                     owner.captures.RawStringArrayBindings.Contains(slot.Key) ||
                     owner.captures.TypedArrayBindings.GetValueOrDefault(slot.Key) == MlirCapturePlan.RawNumberStringArrayStorage ||
                     owner.captures.VisitorStateFields.ContainsKey(slot.Key)) continue;
@@ -2744,6 +2753,12 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             if (IsClrTypeParameter(symbol)) throw new CompilationException("Reassigning a generic @dotnet parameter is unsupported");
             var binding = Binding(symbol);
             if (IsImportedClass(symbol) && Captured(symbol)) throw Error(binding, "Unsupported captured CLR instance");
+            if (IsClrVector(C.DotnetTypes.GetValueOrDefault(symbol)))
+            {
+                if (Captured(symbol) || !initialize) throw Error(binding, "Cannot capture or reassign a CLR vector binding");
+                packedValues[symbol] = Expect(value, C.DotnetTypes[symbol], binding);
+                return value;
+            }
             if (owner.captures.NumericArrayLocals.Contains(symbol) && (value.Type != "f64" || value.Addition != null))
                 throw RejectTyped(binding, "The numeric array local requires a numeric value");
             if (owner.captures.PlainClasses.Instances.TryGetValue(symbol, out var record))

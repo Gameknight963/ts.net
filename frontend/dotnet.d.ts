@@ -17,6 +17,14 @@ declare module "dotnet" {
     export type short = Numeric<"short">;
     export type ushort = Numeric<"ushort">;
 
+    const vectorKind: unique symbol;
+    type ElementKind<T> = Keys["int"] extends keyof T ? "int" : T extends number ? "double" : T;
+    export interface Vector<T, K extends ElementKind<T> = ElementKind<T>> {
+        readonly [vectorKind]: K;
+        readonly length: int;
+        [index: number]: T;
+    }
+
     const signature: unique symbol;
     export type Overload<K extends keyof Keys, Excluded extends keyof Keys> =
         number & { readonly [signature]?: K } & { readonly [P in Keys[Excluded]]?: never };

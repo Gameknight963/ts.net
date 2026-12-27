@@ -90,6 +90,12 @@ try {
             $ErrorActionPreference = 'Stop'
         }
         if ($LASTEXITCODE -ne 1 -or $early -notmatch 'before initialization') { throw "Invalid cycle result in ${mode}: $early" }
+        dotnet $compiler @options -r "$output/Consumer.dll" -r "$output/Lib.dll" --emit-mlir "$output/Vectors.mlir" "$source/vector-imports.ts" "$output/Vectors.dll"
+        if ($LASTEXITCODE) { throw "Vector compilation failed in $mode" }
+        $actual = (& dotnet exec --runtimeconfig $runtime "$output/Vectors.dll") -join "`n"
+        if ($LASTEXITCODE -or $actual -cne "$expected`nint double true`n1 5 3 3.75 true one!") {
+            throw "Incorrect .NET vectors in ${mode}: $actual"
+        }
         dotnet $compiler @options -r "$output/Consumer.dll" --emit-mlir "$output/Callers.mlir" "$source/callers.ts" "$output/Callers.dll"
         if ($LASTEXITCODE) { throw "Caller information compilation failed in $mode" }
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/Callers.dll") -join ';'
@@ -133,7 +139,7 @@ try {
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/Framework.dll") -join "`n"
         if ($LASTEXITCODE -or $actual -cne "one/three`n0`ntrue`none`ntrue`nfalse") { throw "Unexpected framework calls in ${mode}: $actual" }
     }
-    foreach ($name in 'state', 'state-cycle', 'Overloads', 'Volatile', 'Initializers', 'Extensions', 'Callers') {
+    foreach ($name in 'state', 'state-cycle', 'Overloads', 'Volatile', 'Initializers', 'Extensions', 'Callers', 'Vectors') {
         if ((Get-FileHash "$root/default/$name.mlir").Hash -ne (Get-FileHash "$root/typed/$name.mlir").Hash) {
             throw "Default and --no-dynamic module initialization differ for $name"
         }
@@ -154,7 +160,7 @@ try {
     $editor = "$root/refs.d.ts"
     dotnet $compiler --emit-reference-types "$root/overloads.d.ts" -r "$client/Consumer.dll" -r "$client/Lib.dll"
     if ($LASTEXITCODE) { throw 'Failed to emit overloaded declarations' }
-    tsc.cmd --noEmit --strict --target es2022 --module commonjs frontend/dotnet.d.ts "$root/overloads.d.ts" "$source/overloads.ts" "$source/extensions.ts" "$source/initializers.ts"
+    tsc.cmd --noEmit --strict --target es2022 --module commonjs frontend/dotnet.d.ts "$root/overloads.d.ts" "$source/overloads.ts" "$source/extensions.ts" "$source/initializers.ts" "$source/vector-imports.ts"
     if ($LASTEXITCODE) { throw 'The editor and compiler disagree on numeric overload results' }
     Set-Content "$root/editor.ts" 'const value: number = 42;'
     dotnet $compiler --emit-reference-types $editor -r "$client/Consumer.dll" "$root/editor.ts" "$root/Editor.dll"
@@ -186,6 +192,10 @@ try {
     }
 
     $invalid = @{
+        'import { Vectors } from "dotnet:Example"; Vectors.Same([1,2], Vectors.Numbers());' = 'TS2741'
+        'import { Vectors } from "dotnet:Example"; Vectors.Same(Vectors.Fractions(), Vectors.Numbers());' = 'TS2345'
+        'import { Vectors } from "dotnet:Example"; Vectors.Numbers().length = 5;' = 'TS2540'
+        'import { Vectors } from "dotnet:Example"; Vectors.Numbers()[0] = "bad";' = 'TS2322'
         '/** @dotnet */ export function unrepresentable(a: number = Math.random()): number { return a; }' = 'require scalar literals'
         '/** @dotnet */ export function middle(a: number = 1, b: number): number { return b; }' = 'defaults must be trailing'
         "import type { byte } from 'dotnet';`n/** @dotnet */ export function overflow(a: byte = 256): byte { return a; }" = 'outside the CLR parameter range'

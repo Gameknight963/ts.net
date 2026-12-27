@@ -461,7 +461,32 @@ const (
 	dotnetUShort  = 9
 	dotnetGeneric = 10
 	dotnetClass   = 1 << 16
+	dotnetVector  = 1 << 24
 )
+
+func (b *irBuilder) vectorType(t *checker.Type) int {
+	if t == nil || t.ObjectFlags()&checker.ObjectFlagsReference == 0 || t.Symbol() == nil {
+		return 0
+	}
+	for _, decl := range t.Symbol().Declarations {
+		if decl.Kind != ast.KindInterfaceDeclaration || decl.Name().Text() != "Vector" ||
+			decl.Parent.Kind != ast.KindModuleBlock || decl.Parent.Parent.Name().Text() != "dotnet" {
+			continue
+		}
+		args := b.c.GetTypeArguments(t)
+		if len(args) != 2 {
+			return 0
+		}
+		element := numericAlias(args[0].Alias().Symbol())
+		if element == 0 {
+			element = b.clrArgument(args[0])
+		}
+		if element >= dotnetInt && element <= dotnetString {
+			return dotnetVector + element
+		}
+	}
+	return 0
+}
 
 // TypeScript erases numeric aliases to number. Resolve the declaration rather
 // than reserving the spelling "int" in user programs.
@@ -511,11 +536,16 @@ func (b *irBuilder) recordDotnetBinding(n *ast.Node, symbol int, exported bool) 
 	if kind == 0 && !exported && typ == nil && n.Kind == ast.KindVariableDeclaration && n.Name() != nil {
 		kind = numericAlias(b.c.GetTypeAtLocation(n.Name()).Alias().Symbol())
 	}
-	if len(b.dotnetClasses) != 0 && kind == 0 {
+	if kind == 0 && (len(b.dotnetClasses) != 0 || typ != nil || len(b.dotnetImports) != 0) {
+		var checked *checker.Type
 		if n.Kind == ast.KindFunctionDeclaration {
-			kind = b.dotnetClassType(b.c.GetReturnTypeOfSignature(b.c.GetSignatureFromDeclaration(n)))
+			checked = b.c.GetReturnTypeOfSignature(b.c.GetSignatureFromDeclaration(n))
 		} else if n.Name() != nil {
-			kind = b.dotnetClassType(b.c.GetTypeAtLocation(n.Name()))
+			checked = b.c.GetTypeAtLocation(n.Name())
+		}
+		kind = b.dotnetClassType(checked)
+		if kind == 0 {
+			kind = b.vectorType(checked)
 		}
 	}
 	fn := n

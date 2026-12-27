@@ -97,7 +97,7 @@ internal sealed partial class MlirFrontend
             bool rawSource = mapping.StringInput && source.Type == MlirCapturePlan.RawStringArrayStorage;
             if (!rawSource) source = Expect(source, storage, N(mapping.Source));
             string indexType = mapping.StringInput ? "i32" : "f64";
-            var length = rawSource ? RawStringArraySize(source) : Call(
+            var length = rawSource ? VectorLength(source) : Call(
                 mapping.StringInput ? "__tsnet_string_array_iteration_length" : "__tsnet_numeric_array_length",
                 indexType, source);
             var result = rawResult ? NewRawStringArray(length) :

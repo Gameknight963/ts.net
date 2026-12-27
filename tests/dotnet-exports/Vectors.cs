@@ -1,0 +1,32 @@
+using System;
+
+namespace Example;
+
+public static class Vectors
+{
+    public static int[] Numbers() => [1, 2, 3];
+    public static double[] Fractions() => [1.25, 2.5];
+    public static string[] Labels() => ["one", "two"];
+    public static bool[] Flags() => [false, true];
+    public static string Kind(int[] numbers) => "int";
+    public static string Kind(double[] numbers) => "double";
+    public static bool Same(int[] first, int[] second) => ReferenceEquals(first, second);
+
+    public static void Check()
+    {
+        int[] values = [1, 2, int.MaxValue];
+        if (!ReferenceEquals(values, Config.Vectors.bump(values)) || values is not [2, 3, int.MinValue])
+            throw new Exception("Integer vector identity or write failed");
+        values[0] = int.MaxValue;
+        if (Config.Vectors.increment(values, 0) != int.MinValue || values[0] != int.MinValue)
+            throw new Exception("Integer vector update did not wrap");
+        try { Config.Vectors.increment(values, values.Length); throw new Exception("Missing CLR bounds check"); }
+        catch (IndexOutOfRangeException) { }
+        double[] numbers = Fractions();
+        bool[] flags = Flags();
+        string[] labels = Labels();
+        Config.Vectors.assign(numbers, flags, labels);
+        if (numbers[0] != 3.75 || !flags[0] || labels[0] != "one!")
+            throw new Exception("Array mutation failed");
+    }
+}

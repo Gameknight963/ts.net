@@ -271,6 +271,7 @@ internal static partial class CompilerFunctions
         {
             1 => "i32", 2 => "f64", 3 => "i1", 4 => "!tsnet.string", 5 => "void",
             6 => "byte", 7 => "sbyte", 8 => "short", 9 => "ushort",
+            > (1 << 24) and <= (1 << 24) + 4 => $"memref<?x{ClrType(kind - (1 << 24))}>",
             int index when index > 65536 && index - 65536 <= c.DotnetClasses.Length =>
                 c.DotnetClasses[index - 65537].SignatureName(index - 65536),
             int index when index >= 10 && index < 65536 => "!clr.m" + (index - 10),

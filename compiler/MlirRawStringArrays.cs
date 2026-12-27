@@ -109,7 +109,7 @@ internal sealed partial class MlirFrontend
                 MlirCapturePlan.RawStringArrayStorage);
         }
 
-        Value RawStringArraySize(Value array)
+        Value VectorLength(Value array)
         {
             var dimension = Instruction("arith.constant 0 : index", "index");
             var size = Instruction($"memref.dim {array.Name}, {dimension.Name} : {array.Type}", "index");
@@ -139,7 +139,7 @@ internal sealed partial class MlirFrontend
         }
 
         Value RawStringArrayLength(Node node) =>
-            FromInt32(RawStringArraySize(Expect(Expression(node.left),
+            FromInt32(VectorLength(Expect(Expression(node.left),
                 MlirCapturePlan.RawStringArrayStorage, node)), unsigned: true);
     }
 }
