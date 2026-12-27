@@ -433,6 +433,12 @@ sealed class AssemblyPlan
                 case 0xa5:
                 case 0xfe06:
                     if (operand == 0) throw new InvalidDataException($"Missing IL operand in {method.Name}, opcode {instruction.Code:x}");
+                    if (operand <= FirstMethodParameter && !handles.ContainsKey(operand))
+                    {
+                        BlobBuilder signature = new();
+                        EncodeType(new BlobEncoder(signature).TypeSpecificationSignature(), operand);
+                        handles.Add(operand, metadata.AddTypeSpecification(metadata.GetOrAddBlob(signature)));
+                    }
                     il.OpCode((ILOpCode)instruction.Code); il.Token(Handle(operand)); break;
                 default: il.OpCode((ILOpCode)instruction.Code); break;
             }

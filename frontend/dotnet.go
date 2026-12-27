@@ -270,20 +270,14 @@ func (b *irBuilder) lowerDotnetCall(n *ast.Node) int {
 		} else {
 			parameters := decl.Parameters()
 			if len(extensions) != 0 {
-				input := parameters[0].Type()
-				if input.Kind == ast.KindTypeReference && input.AsTypeReferenceNode().TypeName.Text() == t.Name().Text() {
-					kind = b.clrGenericArgument(b.c.GetTypeAtLocation(receiver))
-				}
+				kind = b.inferClrArgument(parameters[0].Type(), b.c.GetTypeAtLocation(receiver), t.Name().Text())
 				parameters = parameters[1:] // TypeScript keeps 'this' outside the ordinary argument list.
 			}
 			for j, p := range parameters {
 				if kind != 0 {
 					break
 				}
-				if p.Type().Kind == ast.KindTypeReference && p.Type().AsTypeReferenceNode().TypeName.Text() == t.Name().Text() {
-					kind = b.clrGenericArgument(b.c.GetTypeOfSymbol(signature.Parameters()[j]))
-					break
-				}
+				kind = b.inferClrArgument(p.Type(), b.c.GetTypeOfSymbol(signature.Parameters()[j]), t.Name().Text())
 			}
 		}
 		if kind == 0 {
@@ -433,6 +427,37 @@ func (b *irBuilder) emitDotnetCall(n *ast.Node, call dotnetCall, receiver *ast.N
 	return call.node
 }
 
+func (b *irBuilder) inferClrArgument(formal *ast.Node, actual *checker.Type, parameter string) int {
+	for formal != nil && actual != nil {
+		switch formal.Kind {
+		case ast.KindArrayType:
+			formal = formal.AsArrayTypeNode().ElementType
+			actual = b.c.GetElementTypeOfArrayType(actual)
+		case ast.KindTypeReference:
+			name := formal.AsTypeReferenceNode().TypeName
+			if name.Kind == ast.KindIdentifier && name.Text() == parameter {
+				if kind := numericAlias(actual.Alias().Symbol()); kind != 0 {
+					return kind
+				}
+				return b.clrGenericArgument(actual)
+			}
+			fallthrough
+		case ast.KindImportType:
+			if len(formal.TypeArguments()) == 0 || actual.ObjectFlags()&checker.ObjectFlagsReference == 0 {
+				return 0
+			}
+			args := b.c.GetTypeArguments(actual)
+			if len(args) == 0 {
+				return 0
+			}
+			formal, actual = formal.TypeArguments()[0], args[0]
+		default:
+			return 0
+		}
+	}
+	return 0
+}
+
 func (b *irBuilder) clrGenericArgument(t *checker.Type) int {
 	if array := b.vectorType(t, 0); array != 0 {
 		return array
@@ -529,7 +554,7 @@ func (b *irBuilder) vectorType(t *checker.Type, depth int) int {
 		if element == 0 {
 			element = b.clrArgument(args[0])
 		}
-		if element >= dotnetInt && element <= dotnetString || element >= dotnetByte && element <= dotnetUShort || element > dotnetClass {
+		if element >= dotnetInt && element <= dotnetString || element >= dotnetByte && element <= dotnetUShort || element >= dotnetGeneric && element != dotnetClass {
 			if decl.Name().Text() == "RectangularArray" {
 				if args[1].IsNumberLiteral() {
 					rank := args[1].AsLiteralType().Value().(jsnum.Number)

@@ -10,11 +10,14 @@ public sealed record MlirClrType(string Assembly, string Namespace, string Name,
     internal const string ImportPrefix = "import:";
     const string Prefix = "!tsnet.clr_class<\"" + ImportPrefix;
     public static string StorageName(int index) => Prefix + index + "\">";
+    internal const string MethodPrefix = "method:";
+    const string MethodStorage = "!tsnet.clr_class<\"" + MethodPrefix;
     internal const string EnumPrefix = "enum:";
     const string EnumStorage = "!tsnet.clr_class<\"" + EnumPrefix;
     public static string ArrayElementSignature(string element) => element switch
     {
         "ui8" => "byte", "si8" => "sbyte", "si16" => "short", "ui16" => "ushort",
+        _ when element.StartsWith(MethodStorage, StringComparison.Ordinal) => "!clr.m" + element[MethodStorage.Length..^2],
         _ when element.StartsWith(EnumStorage, StringComparison.Ordinal) => "!clr.e" + element[EnumStorage.Length..^2],
         _ => element
     };
@@ -23,6 +26,7 @@ public sealed record MlirClrType(string Assembly, string Namespace, string Name,
         string storage = element switch
         {
             "byte" => "ui8", "sbyte" => "si8", "short" => "si16", "ushort" => "ui16",
+            _ when element.StartsWith("!clr.m", StringComparison.Ordinal) => MethodStorage + element[6..] + "\">",
             _ when EnumIndex(element, out int index) => EnumStorage + index + "\">",
             _ => element
         };
@@ -101,7 +105,13 @@ public sealed record MlirClrCall(MlirMethodExport Definition, string[] Arguments
     }
     public string Resolve(string type)
     {
-        if (type.StartsWith("!clr.m", StringComparison.Ordinal)) type = Arguments[int.Parse(type.AsSpan(6))];
+        if (type.StartsWith("!clr.m", StringComparison.Ordinal)) return Arguments[int.Parse(type.AsSpan(6))];
+        if (type.StartsWith("memref<?x", StringComparison.Ordinal) && type.Contains(MlirClrType.MethodPrefix, StringComparison.Ordinal))
+        {
+            int rank = Math.Max(1, MlirClrType.RectangularRank(type));
+            string element = MlirClrType.ArrayElementSignature(type[(7 + 2 * rank)..^1]);
+            return MlirClrType.Rectangular(Resolve(element), rank);
+        }
         return type;
     }
 }
@@ -111,6 +121,7 @@ internal static partial class MlirAssemblyEmitter
     static bool ValidStorageConversion(Storage from, Storage to, IReadOnlyList<MlirClrType>? types) =>
         from.Kind == Kind.Int32 && to.Kind is Kind.UInt8 or Kind.Int8 or Kind.Int16 or Kind.UInt16 or Kind.ImportedEnum ||
         to.Kind == Kind.Int32 && from.Kind is Kind.UInt8 or Kind.Int8 or Kind.Int16 or Kind.UInt16 or Kind.ImportedEnum ||
+        from.Kind == Kind.MethodParameter && from == to ||
         ValidReferenceConversion(from, to, types);
 
     static bool ValidReferenceConversion(Storage from, Storage to, IReadOnlyList<MlirClrType>? types) =>
@@ -156,7 +167,7 @@ internal static partial class MlirAssemblyEmitter
     {
         if (rank is >= 2 and <= 32 && element is { Kind: Kind.Array, Length: -1 })
             return new(Kind.Array, Element: Kind.Array, Nested: new(element), Rank: rank);
-        if (rank is < 2 or > 32 || element.Kind is not (Kind.UInt8 or Kind.Int8 or Kind.UInt16 or Kind.Int16 or Kind.Int32 or Kind.Boolean or Kind.Double or Kind.String or Kind.ImportedClass or Kind.ImportedEnum))
+        if (rank is < 2 or > 32 || element.Kind is not (Kind.UInt8 or Kind.Int8 or Kind.UInt16 or Kind.Int16 or Kind.Int32 or Kind.Boolean or Kind.Double or Kind.String or Kind.ImportedClass or Kind.ImportedEnum or Kind.MethodParameter))
             throw Unsupported("Unsupported CLR rectangular array");
         return new(Kind.Array, Element: element.Kind, Parameter: element.Parameter, Rank: rank);
     }
@@ -175,6 +186,9 @@ internal static partial class MlirAssemblyEmitter
         _ when MlirClrType.RectangularRank(type) is > 1 and int rank => RectangularStorage(ClrStorage(MlirClrType.ArrayElementSignature(type[(7 + 2 * rank)..^1])), rank),
         _ when type.StartsWith("memref<?xmemref<?x", StringComparison.Ordinal) =>
             new(Kind.Array, Element: Kind.Array, Nested: new(ClrStorage(type[9..^1]))),
+        _ when type.StartsWith("memref<?x", StringComparison.Ordinal) &&
+            MlirClrType.ArrayElementSignature(type[9..^1]) is string method && method.StartsWith("!clr.m", StringComparison.Ordinal) =>
+            new(Kind.Array, Element: Kind.MethodParameter, Parameter: ClrStorage(method).Parameter),
         _ when type.StartsWith("memref<?x", StringComparison.Ordinal) &&
             MlirClrType.EnumIndex(MlirClrType.ArrayElementSignature(type[9..^1]), out int enumIndex) =>
             new(Kind.Array, Element: Kind.ImportedEnum, Parameter: enumIndex),

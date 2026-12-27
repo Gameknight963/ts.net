@@ -1,5 +1,5 @@
 import type { int, Vector, RectangularArray, byte, sbyte, short, ushort } from "dotnet";
-import { identity } from "dotnet:MyLib.Generic";
+import { identity, first, replaceSecond } from "dotnet:MyLib.Generic";
 import { Batch, Vectors, Meter, Library } from "dotnet:Example";
 import { Vectors as Exported } from "dotnet:Config";
 
@@ -51,3 +51,6 @@ const pickedTable: RectangularArray<Meter, 2> = Library.Choose(true, table, Vect
 picked[0].Value = 42;
 pickedTable.Get(0, 0).Value++;
 console.log(pickedRows[0][0].Value, table.Get(0, 0).Value, Vectors.Same(identity(numbers), numbers));
+console.log(first(numbers), first(picked).Value, first(bytes), replaceSecond("tag", numbers, large), numbers[1]);
+const collected: Vector<byte> = Vectors.Collect<byte>(256, 257);
+console.log(Vectors.TopLeft(table).Value, Vectors.FirstRow(rows)[0].Value, collected[1]);

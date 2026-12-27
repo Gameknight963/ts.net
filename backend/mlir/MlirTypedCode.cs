@@ -110,7 +110,7 @@ internal static partial class MlirAssemblyEmitter
     static void CheckTypedStorage(MlirType type, string function, MlirSourceLocation? source,
         IReadOnlyDictionary<string, MlirType> classLayouts)
     {
-        if (type.Kind == "clr_class" && (classLayouts.ContainsKey(Text(type.DataHex)) || Type(type).Kind is Kind.ImportedClass or Kind.ImportedEnum)) return;
+        if (type.Kind == "clr_class" && (classLayouts.ContainsKey(Text(type.DataHex)) || Type(type).Kind is Kind.ImportedClass or Kind.ImportedEnum or Kind.MethodParameter)) return;
         if (type.Kind is "memref" or "clr_array_ref" or "clr_list" or "clr_weak_map" && type.Element is {} element)
         {
             CheckTypedStorage(element, function, source, classLayouts);

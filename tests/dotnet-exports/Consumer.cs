@@ -324,6 +324,13 @@ internal static class Consumer
         Func<int, int> integer = MyLib.Numbers.select;
         Func<double, double> floating = MyLib.Numbers.select;
         if (integer(1) != 11 || floating(1) != 21) throw new Exception("Incorrect numeric export overload");
+        Guid[] ids = [Guid.Empty, Guid.Empty];
+        Guid id = Guid.NewGuid();
+        string[] texts = ["one", "two"];
+        if (MyLib.Generic.first(texts) != "one" || MyLib.Generic.first(new int[] { 5 }) != 5 ||
+            MyLib.Generic.replaceSecond("test", ids, id) != id || ids[1] != id ||
+            MyLib.Generic.replaceSecond(1, texts, "changed") != "changed" || texts[1] != "changed")
+            throw new Exception("Generic array access failed");
         if (MyLib.Generic.identity(42) != 42 || MyLib.Generic.identity(token) != token ||
             MyLib.Generic.relay(token) != token || MyLib.Generic.echo("test") != "test" || MyLib.Generic.invert(true) ||
             MyLib.Generic.second(3, "text") != "text" || MyLib.Generic.pick(false, 1, 2) != 2 ||

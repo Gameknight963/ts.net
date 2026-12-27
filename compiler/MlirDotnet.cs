@@ -168,7 +168,7 @@ internal sealed partial class MlirFrontend
             "memref<?xi32>" or "memref<?xf64>" or
             "memref<?xi1>" or "memref<?x!tsnet.string>" || type?.StartsWith("memref<?xmemref<?x", StringComparison.Ordinal) == true ||
             type?.StartsWith("memref<?x", StringComparison.Ordinal) == true && MlirClrType.RectangularRank(type) == 0 &&
-            (MlirClrType.ArrayClassIndex(type) > 0 || MlirClrType.EnumIndex(MlirClrType.ArrayElementSignature(type[9..^1]), out _));
+            (MlirClrType.ArrayClassIndex(type) > 0 || MlirClrType.ArrayElementSignature(type[9..^1]) != type[9..^1]);
 
         Value ReadVector(Reference reference, Node node)
         {
@@ -176,8 +176,12 @@ internal sealed partial class MlirFrontend
             if (!reference.Numeric) return ExplicitInteger(VectorLength(array));
             Value index = ToInt32(NumericValue(reference.Key, node));
             Value value = LoadFixedArrayItem(array, index, array.Type[9..^1]);
-            if (MlirClrType.ArrayElementSignature(value.Type) != value.Type)
-                value = Instruction($"builtin.unrealized_conversion_cast {value.Name} : {value.Type} to i32", "i32");
+            string signature = MlirClrType.ArrayElementSignature(value.Type);
+            if (signature != value.Type)
+            {
+                string stack = MlirClrType.StackType(signature);
+                value = Instruction($"builtin.unrealized_conversion_cast {value.Name} : {value.Type} to {stack}", stack);
+            }
             return value.Type == "i32" ? ExplicitInteger(value) : value;
         }
 
@@ -197,7 +201,7 @@ internal sealed partial class MlirFrontend
         {
             string element = array.Type[9..^1];
             Value stored = item.Type == element ? item :
-                Instruction($"builtin.unrealized_conversion_cast {item.Name} : i32 to {element}", element);
+                Instruction($"builtin.unrealized_conversion_cast {item.Name} : {item.Type} to {element}", element);
             Line($"memref.store {stored.Name}, {array.Name}[{offset.Name}] : {array.Type}");
         }
 
@@ -386,7 +390,7 @@ internal sealed partial class MlirFrontend
                 }
                 if (i == inputs.Length - 1 && import?.RestElement is string element)
                 {
-                    inputs[i] = ClrParams(ref id, initializer, type, element);
+                    inputs[i] = ClrParams(ref id, initializer, type, call.Resolve(element));
                     break;
                 }
                 if (i >= supplied)

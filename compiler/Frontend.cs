@@ -236,7 +236,7 @@ internal static partial class CompilerFunctions
             string type = ClrType(element);
             int depth = element >= firstArray ? arrays[element - firstArray].Depth + 1 : 1;
             if (rank is < 1 or > 32 || depth > 127 ||
-                element < firstArray && element is not (>= 1 and <= 4 or >= 6 and <= 9) &&
+                element < firstArray && element is not (>= 1 and <= 4 or >= 6 and < 65536) &&
                 Tsnet.Mlir.MlirClrType.ImportIndex(type) == 0 && !Tsnet.Mlir.MlirClrType.EnumIndex(type, out _))
                 throw new CompilationException("Invalid CLR array type");
             arrays.Add((Tsnet.Mlir.MlirClrType.Rectangular(type, rank), depth));

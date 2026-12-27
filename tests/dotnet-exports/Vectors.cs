@@ -33,6 +33,9 @@ public static class Vectors
     public static sbyte[] Signed() => [-128];
     public static short[] Shorts() => [32767];
     public static ushort[] Words() => [0];
+    public static T TopLeft<T>(T[,] items) => items[0, 0];
+    public static T[] FirstRow<T>(T[][] rows) => rows[0];
+    public static T[] Collect<T>(params T[] items) => items;
     public static int[] Numbers() => [1, 2, 3];
     public static int[][] Grid() => [[1], [2, 3]];
     public static int[,] Matrix() => new int[,] { { 1, 2, 3 }, { 4, 5, 6 } };

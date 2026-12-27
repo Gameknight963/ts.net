@@ -1,7 +1,16 @@
-import type { int, double } from "dotnet";
+import type { int, double, Vector } from "dotnet";
 
 /** @dotnet MyLib.Numbers */
 export function select(value: int): int { return value + 10; }
+
+/** @dotnet MyLib.Generic */
+export function first<T>(items: Vector<T>): T { return items[0]; }
+
+/** @dotnet MyLib.Generic */
+export function replaceSecond<T, U>(other: T, items: Vector<U>, next: U): U {
+    items[1] = next;
+    return items[1];
+}
 
 /** @dotnet MyLib.Generic */
 export function identity<T>(value: T): T { return value; }

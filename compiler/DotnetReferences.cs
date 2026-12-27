@@ -1004,13 +1004,14 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
             return ids.GetValueOrDefault(type);
         }
 
-        string ReadArray(ref BlobReader signature, SignatureTypeCode shape, int depth = 1)
+        string ReadArray(ref BlobReader signature, SignatureTypeCode shape, int arity, int depth = 1)
         {
             if (signature.RemainingBytes == 0 || depth > 127) return null;
             string element = signature.ReadSignatureTypeCode() switch
             {
                 SignatureTypeCode nested when nested is SignatureTypeCode.Array or SignatureTypeCode.SZArray =>
-                    ReadArray(ref signature, nested, depth + 1),
+                    ReadArray(ref signature, nested, arity, depth + 1),
+                SignatureTypeCode.GenericMethodParameter when signature.ReadCompressedInteger() is int index && index < arity => "!clr.m" + index,
                 SignatureTypeCode code when IntegerType(code) is string integer => integer,
                 SignatureTypeCode.Double => "f64",
                 SignatureTypeCode.Boolean => "i1",
@@ -1030,7 +1031,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
         string ReadType(ref BlobReader signature, int arity) => signature.ReadSignatureTypeCode() switch
         {
             SignatureTypeCode shape when shape is SignatureTypeCode.Array or SignatureTypeCode.SZArray =>
-                ReadArray(ref signature, shape),
+                ReadArray(ref signature, shape, arity),
             SignatureTypeCode.Double => "f64", SignatureTypeCode.Boolean => "i1",
             SignatureTypeCode.String => "!tsnet.string", SignatureTypeCode.Void => "void",
             SignatureTypeCode.TypeHandle => ClassType(signature.ReadTypeHandle()),
