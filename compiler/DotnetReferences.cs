@@ -624,8 +624,10 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
             {
                 // Repeating an ancestor makes TypeScript compare inherited
                 // overload sets for exact equality across multiple bases.
-                if (type.BaseType != 0 && MlirClrType.CanUpcast(types, type.BaseType, id) ||
-                    contractsById.Any(other => other != id && MlirClrType.CanUpcast(types, other, id))) continue;
+                // Distinct variant interfaces may have different explicit
+                // implementations. Only remove an exact inherited interface.
+                if (type.BaseType != 0 && MlirClrType.Hierarchy(types, type.BaseType, true).Contains(id) ||
+                    contractsById.Any(other => other != id && MlirClrType.Hierarchy(types, other, true).Contains(id))) continue;
                 MlirClrType contract = types[id - 1];
                 string alias = $"__tsnetInterface{index}_{id}";
                 (string contractModule, string contractLeaf) = ImportName(contract);
@@ -1071,7 +1073,11 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                 int index = typeId - 1;
                 int[] interfaces = type.GetInterfaceImplementations()
                     .Select(i => ParentId(reader.GetInterfaceImplementation(i).Interface)).Where(id => id != 0).Distinct().ToArray();
+                GenericParameterAttributes[] variance = genericOwner && isInterface
+                    ? type.GetGenericParameters().Select(p => reader.GetGenericParameter(p).Attributes & GenericParameterAttributes.VarianceMask).ToArray()
+                    : [];
                 types[index] = types[index] with { BaseType = ParentId(type.BaseType), IsInterface = isInterface,
+                    Variance = variance.Any(v => v != GenericParameterAttributes.None) ? variance : null,
                     IsSealed = (type.Attributes & TypeAttributes.Sealed) != 0, Interfaces = interfaces };
             }
             // Literal fields have no storage. Read the Constant table even for

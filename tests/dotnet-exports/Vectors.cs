@@ -39,6 +39,15 @@ public static class Vectors
         Func<BookShelf, Contracts.Container<Box<string>>> asBase = boxes.GetMethod("asBase")
             .CreateDelegate<Func<BookShelf, Contracts.Container<Box<string>>>>();
         Func<Box<int>, IBox<int>> asView = boxes.GetMethod("asView").CreateDelegate<Func<Box<int>, IBox<int>>>();
+        Func<IProducer<Unit>, IProducer<Contracts.Shape>> widen = boxes.GetMethod("widen")
+            .CreateDelegate<Func<IProducer<Unit>, IProducer<Contracts.Shape>>>();
+        Func<ISink<Contracts.Shape>, ISink<Unit>> narrow = boxes.GetMethod("narrow")
+            .CreateDelegate<Func<ISink<Contracts.Shape>, ISink<Unit>>>();
+        Producer<Unit> source = new(new Unit());
+        Sink<Contracts.Shape> sink = new();
+        narrow(sink).Accept(source.Produce());
+        if (!ReferenceEquals(widen(source), source) || !ReferenceEquals(sink.Last, widen(source).Produce()))
+            throw new Exception("Generic variance changed the producer or its result");
         Box<int> box = new(40);
         if (!ReferenceEquals(asView(box), box) || box.Value != 41)
             throw new Exception("Generic interface conversion lost identity or mutation");

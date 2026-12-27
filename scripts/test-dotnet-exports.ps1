@@ -132,7 +132,7 @@ try {
         dotnet $compiler @options -r "$output/Consumer.dll" -r "$output/RefVectors.dll" --emit-mlir "$output/GenericUse.mlir" "$source/generic-imports.ts" "$output/GenericUse.dll"
         if ($LASTEXITCODE) { throw "Generic imports failed in $mode" }
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/GenericUse.dll") -join '|'
-        if ($LASTEXITCODE -or $actual -cne 'book! book! >book! book!|next 8 8|10 11|nested nested 25|alpha 17|25 77|6 1 5|12 12 42 1 3 3|paired left 5 5|6 5 updated 1.25 9 two') {
+        if ($LASTEXITCODE -or $actual -cne 'book! book! >book! book!|next 8 8|1 1 1 9|10 11|nested nested 25|alpha 17|25 77|6 1 5|12 12 42 1 3 3|paired left 5 5|6 5 updated 1.25 9 two') {
             throw "Incorrect generic calls in ${mode}: $actual"
         }
         dotnet $compiler @options -r "$output/Consumer.dll" --emit-mlir "$output/Callers.mlir" "$source/callers.ts" "$output/Callers.dll"
@@ -177,7 +177,7 @@ try {
         dotnet $compiler @options @frameworkReferences --emit-mlir "$output/Framework.mlir" "$source/framework.ts" "$output/Framework.dll"
         if ($LASTEXITCODE) { throw "Framework compilation failed: $mode" }
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/Framework.dll") -join "`n"
-        if ($LASTEXITCODE -or $actual -cne "2 5 9 true`ntrue 7 false 0`none/three`n0`ntrue`none`ntrue`nfalse`ntrue 42 42`nfalse 0`ntrue 4294967295 0 0`n0 10`ntrue true`ntrue true`n-9007199254740993`n18446744073709551615`ntrue true`n3 true 1") { throw "Unexpected framework calls in ${mode}: $actual" }
+        if ($LASTEXITCODE -or $actual -cne "2 5 9 true`ntrue 7 false 0`none/three`n0`ntrue`none`ntrue`ntrue`nfalse`ntrue 42 42`nfalse 0`ntrue 4294967295 0 0`n0 10`ntrue true`ntrue true`n-9007199254740993`n18446744073709551615`ntrue true`n3 true 1") { throw "Unexpected framework calls in ${mode}: $actual" }
         $managed = (& dotnet "$client/Consumer.dll" scalars "$output/Framework.dll") -join "`n"
         if ($LASTEXITCODE -or $managed -cne $actual) { throw "C# calls to framework exports failed in ${mode}: $managed" }
     }
@@ -259,6 +259,9 @@ import type { ManagedSample } from "dotnet:Example";
     if (!$LASTEXITCODE -or $diagnostic -notmatch 'unmanaged element') { throw "Unexpected struct pointer result: $diagnostic" }
 
     $invalid = @{
+        'import type { Shape } from "dotnet:Contracts"; import { IBox, Box, Unit } from "dotnet:Example"; const mutable: IBox<Shape> = new Box<Unit>(new Unit()); mutable.Value = new Unit();' = 'Unsupported conversion between imported CLR classes'
+        'import type { Shape } from "dotnet:Contracts"; import { ISink, Sink, Unit } from "dotnet:Example"; const wrong: ISink<Shape> = new Sink<Unit>(); wrong.Accept(new Unit());' = 'Unsupported conversion between imported CLR classes'
+        'import type { int } from "dotnet"; import { Producer, IProducer } from "dotnet:Example"; const wrong: IProducer<number> = new Producer<int>(1); console.log(wrong.Produce());' = 'Unsupported conversion between imported CLR classes'
         'import { TwoReaders } from "dotnet:Example"; new TwoReaders().Load();' = 'Ambiguous CLR interface'
         'import type { int } from "dotnet"; import { Box, IBox } from "dotnet:Example"; const bad: IBox<string> = new Box<int>(1);' = 'TS2322'
         'import type { int } from "dotnet"; import { BookShelf, Shelf } from "dotnet:Example"; const mismatch: Shelf<int> = new BookShelf();' = 'TS2322'

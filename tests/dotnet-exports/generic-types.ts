@@ -1,6 +1,16 @@
 import type { int } from "dotnet";
-import type { Container } from "dotnet:Contracts";
-import { BookShelf, Box, IBox, Pair_2 as Pair, MeterValue } from "dotnet:Example";
+import type { Container, Shape } from "dotnet:Contracts";
+import { BookShelf, Box, IBox, IProducer, ISink, Unit, Pair_2 as Pair, MeterValue } from "dotnet:Example";
+
+/** @dotnet Config.Boxes */
+export function widen(source: IProducer<Unit>): IProducer<Shape> {
+    return source;
+}
+
+/** @dotnet Config.Boxes */
+export function narrow(sink: ISink<Shape>): ISink<Unit> {
+    return sink;
+}
 
 /** @dotnet Config.Boxes */
 export function asView(box: Box<int>): IBox<int> {

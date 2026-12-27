@@ -1,6 +1,7 @@
 import type { int, Ref, Vector } from "dotnet";
-import type { Container } from "dotnet:Contracts";
+import type { Container, Shape } from "dotnet:Contracts";
 import { BookShelf, Shelf, Folder, IFolder, IReader_1 as IReader, TwoReaders, Box, IBox, Inventory, Stock, Pair_2 as Pair } from "dotnet:Example";
+import { IProducer, ISink, Producer, Sink, Shapes, Unit } from "dotnet:Example";
 import { Boxes } from "dotnet:Config";
 
 const shelf: BookShelf = new BookShelf();
@@ -9,6 +10,20 @@ console.log(shelf.Read(), shelf.Get(0).Value, shelf.Get(">"), parent.Get().Value
 shelf.Item = new Box<string>("next");
 const other: Shelf<int> = new Shelf<int>(8);
 console.log(parent.Item.Value, other.Get().Value, other.Read());
+
+const unit: Unit = new Unit();
+const source: IProducer<Shape> = new Producer<Unit>(unit);
+const target: Sink<Shape> = new Sink<Shape>();
+const narrow: ISink<Unit> = target;
+narrow.Accept(unit);
+const nestedSink: Sink<ISink<Unit>> = new Sink<ISink<Unit>>();
+const acceptShapeSink: ISink<ISink<Shape>> = nestedSink;
+acceptShapeSink.Accept(target);
+nestedSink.Last.Accept(unit);
+const shapes: Shapes = new Shapes();
+const units: IProducer<Unit> = shapes;
+const exact: IProducer<Shape> = shapes;
+console.log(source.Produce().Area(), target.Last.Area(), units.Produce().Area(), exact.Produce().Area());
 
 const stock: Stock = new Stock();
 console.log(stock.Count, stock.View().Count.Value);

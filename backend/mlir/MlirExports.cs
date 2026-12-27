@@ -1,9 +1,12 @@
+using System.Reflection;
+
 namespace Tsnet.Mlir;
 
 public enum ClrMember { Static, Constructor, Method, Getter, Setter, FieldGet, FieldSet, FieldAddress, ElementAddress }
 public sealed record MlirClrType(string Assembly, string Namespace, string Name, int BaseType = 0,
     bool IsInterface = false, int[]? Interfaces = null, string? EnumUnderlying = null, bool IsSealed = false, bool IsStruct = false, bool IsUnmanaged = false, int Definition = 0, string[]? TypeArguments = null, string? DeclarationName = null)
 {
+    public GenericParameterAttributes[]? Variance { get; init; }
     public int Arity => Name.LastIndexOf('`') is >= 0 and int tick &&
         int.TryParse(Name.AsSpan(tick + 1), out int count) ? count : 0;
     public bool IsEnum => EnumUnderlying != null;
@@ -130,7 +133,46 @@ public sealed record MlirClrType(string Assembly, string Namespace, string Name,
     public static bool CanUpcast(IReadOnlyList<MlirClrType>? types, int source, int target)
     {
         if (types == null || target <= 0 || target > types.Count) return false;
-        return Hierarchy(types, source, types[target - 1].IsInterface).Contains(target);
+        HashSet<(int, int)>? active = null;
+        return Assignable(source, target);
+
+        bool Assignable(int from, int to)
+        {
+            MlirClrType destination = types[to - 1];
+            foreach (int id in Hierarchy(types, from, destination.IsInterface))
+            {
+                if (id == to) return true;
+                MlirClrType candidate = types[id - 1];
+                if (destination.Variance == null || destination.Definition == 0 ||
+                    destination.Definition != candidate.Definition) continue;
+                active ??= [];
+                if (!active.Add((id, to))) continue;
+                bool matches = Matches(candidate, destination);
+                active.Remove((id, to));
+                if (matches) return true;
+            }
+            return false;
+        }
+
+        bool Matches(MlirClrType candidate, MlirClrType destination)
+        {
+            for (int i = 0; i < destination.Variance!.Length; i++)
+            {
+                string from = candidate.TypeArguments![i];
+                string to = destination.TypeArguments![i];
+                if (from == to) continue;
+                GenericParameterAttributes direction = destination.Variance[i];
+                if (direction == GenericParameterAttributes.None) return false;
+                if (direction == GenericParameterAttributes.Contravariant) (from, to) = (to, from);
+                // Different arguments require a reference conversion. Primitive
+                // numeric conversions and boxing cannot establish variance.
+                if (!SameArrayShape(from, to)) return false;
+                int left = Math.Max(ImportIndex(from), ArrayClassIndex(from));
+                int right = Math.Max(ImportIndex(to), ArrayClassIndex(to));
+                if (left == 0 || right == 0 || !Assignable(left, right)) return false;
+            }
+            return true;
+        }
     }
 
     public static IEnumerable<int> Hierarchy(IReadOnlyList<MlirClrType> types, int source, bool interfaces)

@@ -71,6 +71,23 @@ namespace Example
         T Value { get; set; }
     }
 
+    public interface IProducer<out T> { T Produce(); }
+    public interface ISink<in T> { void Accept(T value); }
+    public sealed class Producer<T>(T item) : IProducer<T>
+    {
+        public T Produce() => item;
+    }
+    public sealed class Sink<T> : ISink<T>
+    {
+        public T Last { get; private set; }
+        public void Accept(T value) => Last = value;
+    }
+    public sealed class Shapes : IProducer<Unit>, IProducer<Contracts.Shape>
+    {
+        Unit IProducer<Unit>.Produce() => new();
+        Contracts.Shape IProducer<Contracts.Shape>.Produce() => new Square(3);
+    }
+
     public interface IReader<T>
     {
         T Load();

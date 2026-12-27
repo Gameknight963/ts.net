@@ -3,7 +3,7 @@ import type { long, ulong, nint, Ref, int, uint } from "dotnet";
 import { TryParse } from "dotnet:System.Int32";
 import { TryParse as parseUnsigned } from "dotnet:System.UInt32";
 import { Increment, Exchange } from "dotnet:System.Threading.Interlocked";
-import { Dictionary, ICollection, IList, List } from "dotnet:System.Collections.Generic";
+import { Dictionary, ICollection, IEnumerable as Sequence, IEnumerator as Cursor, IList, List } from "dotnet:System.Collections.Generic";
 import { IDisposable, String as Text, StringComparison } from "dotnet:System";
 import { IEnumerable, IEnumerator } from "dotnet:System.Collections";
 import { StringCollection, StringEnumerator } from "dotnet:System.Collections.Specialized";
@@ -41,7 +41,13 @@ console.log(specialized.Current);
 console.log(general.MoveNext());
 
 const stream: MemoryStream = new MemoryStream();
-const resource: IDisposable = stream;
+const resources: List<MemoryStream> = new List<MemoryStream>();
+resources.Add(stream);
+const sequence: Sequence<IDisposable> = resources;
+const cursor: Cursor<IDisposable> = sequence.GetEnumerator();
+console.log(cursor.MoveNext());
+const resource: IDisposable = cursor.Current;
+cursor.Dispose();
 resource.Dispose();
 console.log(stream.CanRead);
 
