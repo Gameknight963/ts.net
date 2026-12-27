@@ -11,6 +11,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
     // A signature may need to appear on a derived declaration while the
     // actual MemberRef still belongs to its base class or interface.
     string DeclarationOwner { get; init; }
+    string[] DeclaringArguments { get; init; }
     string ConversionName { get; init; }
     string ExposedName => ConversionName ?? Method.Method;
     internal string RestElement { get; init; }
@@ -89,7 +90,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
         }
         classes = instances.All();
         NameConversions(members, classes);
-        DotnetReference[] methods = WithInitializers(members, definitions, requirements)
+        DotnetReference[] methods = WithInitializers(members, classes, requirements)
             .GroupBy(m => (m.Owner, m.Member, m.ExactSignature))
             .Select(group => group.Any(m => m.Defaults == null) ? group.Where(m => m.Defaults == null) : group)
             .Where(group => group.Count() == 1).Select(group => group.Single())
@@ -106,7 +107,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
             if (group.Count() < 2) continue;
             foreach (int index in group) methods[index] = methods[index] with { RequireRestArgument = true };
         }
-        DotnetReference[] declarations = IncludeInheritedOverloads(methods, definitions)
+        DotnetReference[] declarations = IncludeInheritedOverloads(methods, classes)
             .GroupBy(m => (m.Owner, m.Member, m.Signature)).SelectMany(DeclareOverloads).ToArray();
         // Different value types put the setters into separate overload groups.
         // They still have to use the same key constraints as their getters.
@@ -202,9 +203,11 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
             HashSet<int> visited = [];
             for (int id = Math.Max(MlirClrType.ImportIndex(member.ClassType), MlirClrType.StructIndex(member.ClassType)); id > 0 && visited.Add(id); id = types[id - 1].BaseType)
             {
-                if (requirements.TryGetValue(id, out HashSet<string> names)) required.UnionWith(names);
-                foreach (DotnetReference write in writes[types[id - 1].OwnerName(id)])
-                    setters.TryAdd(write.Member == ClrMember.Setter ? write.Method.Method[4..] : write.Method.Method, write);
+                int definition = types[id - 1].Definition is > 0 and int parent ? parent : id;
+                if (requirements.TryGetValue(definition, out HashSet<string> names)) required.UnionWith(names);
+                foreach (DotnetReference write in writes[types[id - 1].OwnerName(definition)])
+                    setters.TryAdd(write.Member == ClrMember.Setter ? write.Method.Method[4..] : write.Method.Method,
+                        write with { DeclaringArguments = types[id - 1].TypeArguments });
             }
             if (required.Count == 0 && setters.Values.All(s => s.InitOnlyAssembly == null))
                 yield return member;
@@ -424,6 +427,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
         foreach (DotnetReference method in groups[null]) yield return method;
         for (int i = 0; i < types.Length; i++)
         {
+            if (types[i].Definition != 0) continue;
             string id = types[i].OwnerName(i + 1);
             foreach (DotnetReference method in groups[id]) yield return method;
             if (types[i].BaseType == 0 && types[i].Interfaces is not { Length: > 0 }) continue;
@@ -454,11 +458,19 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
             HashSet<string> contractNames = contracts.Select(m => m.Method.Method).ToHashSet();
             HashSet<string> properties = groups[id].Where(m => m.Member is ClrMember.Getter or ClrMember.Setter)
                 .Select(m => m.Method.Method[4..]).ToHashSet();
-            HashSet<(MethodSignature, string)> results = groups[id].Select(m => (m.ExactSignature, m.Method.Result)).ToHashSet();
+            (MethodSignature, string) InheritedSignature(DotnetReference m, string[] arguments)
+            {
+                string Name(string type) => TypeName(type, types, arguments);
+                return (new(m.ExposedName, m.Method.GenericParameters.Length,
+                    string.Join(",", m.VisibleParameters.Select(p => Name(p.Type)))), Name(m.Method.Result));
+            }
+            HashSet<(MethodSignature, string)> results = groups[id].Select(m => InheritedSignature(m, null)).ToHashSet();
             int parent = types[i].BaseType;
             for (int depth = 0; parent != 0 && depth < types.Length; depth++)
             {
-                foreach (DotnetReference method in groups[MlirClrType.StorageName(parent)])
+                int definition = types[parent - 1].Definition is > 0 and int source ? source : parent;
+                string[] arguments = types[parent - 1].TypeArguments;
+                foreach (DotnetReference method in groups[MlirClrType.StorageName(definition)])
                 {
                     // A class can satisfy an interface through a more specific
                     // inherited property. Give the class declaration priority
@@ -466,25 +478,25 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                     if (method.Member == ClrMember.Getter && !method.StaticAccessor &&
                         contractProperties.Contains(method.Method.Method[4..]) && properties.Add(method.Method.Method[4..]))
                     {
-                        yield return method with { DeclarationOwner = owner };
+                        yield return method with { DeclarationOwner = owner, DeclaringArguments = arguments };
                         foreach (DotnetReference setter in groups[method.ClassType])
                             if (setter.Member == ClrMember.Setter && !setter.StaticAccessor &&
                                 setter.Method.Method[4..] == method.Method.Method[4..])
-                                yield return setter with { DeclarationOwner = owner };
+                                yield return setter with { DeclarationOwner = owner, DeclaringArguments = arguments };
                         continue;
                     }
                     if (method.Member != ClrMember.Method ||
                         !(names.Contains(method.Method.Method) || contractNames.Contains(method.Method.Method)) ||
-                        !results.Add((method.ExactSignature, method.Method.Result))) continue;
+                        !results.Add(InheritedSignature(method, arguments))) continue;
                     names.Add(method.Method.Method);
-                    yield return method with { DeclarationOwner = owner };
+                    yield return method with { DeclarationOwner = owner, DeclaringArguments = arguments };
                 }
                 parent = types[parent - 1].BaseType;
             }
             // Explicit implementations may differ only by return type. Keep
             // the public overload first so class calls select it.
             foreach (DotnetReference method in contracts)
-                if (names.Contains(method.Method.Method) && results.Add((method.ExactSignature, method.Method.Result)))
+                if (names.Contains(method.Method.Method) && results.Add(InheritedSignature(method, null)))
                     yield return method with { DeclarationOwner = owner };
         }
     }
@@ -589,6 +601,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                     baseName = "__tsnetBase" + index;
                     yield return $"import {{ {parentLeaf} as {baseName} }} from \"dotnet:{parentModule}\";";
                 }
+                baseName += TypeArguments(parent, types);
                 string[] hidden = HiddenProperties(bases);
                 if (hidden.Length == 0) heritage = " extends " + baseName;
                 else interfaces.Add($"Omit<{baseName}, {string.Join(" | ", hidden)}>");
@@ -665,6 +678,16 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
         Dictionary<(string Module, string Name, string Signature), List<int>> aliases = [];
         ILookup<string, DotnetReference> members = references.Where(r => r.ClassType != null && !r.StaticAccessor)
             .ToLookup(r => r.Member is ClrMember.Getter or ClrMember.Setter ? r.Method.Method[4..] : r.Method.Method);
+        bool Inherits(int source, int target)
+        {
+            if (target <= 0) return false;
+            if (types[target - 1].Definition != 0) target = types[target - 1].Definition;
+            if (MlirClrType.CanUpcast(types, source, target)) return true;
+            if (types[target - 1].Arity == 0) return false;
+            for (int depth = 0; source > 0 && depth < types.Length; depth++, source = types[source - 1].BaseType)
+                if (types[source - 1].Definition == target) return true;
+            return false;
+        }
         for (int i = 0; i < references.Length; i++)
         {
             DotnetReference method = references[i];
@@ -676,8 +699,8 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
             if (index > 0)
             {
                 if (members[method.Method.Method].Any(other =>
-                    MlirClrType.CanUpcast(types, index, MlirClrType.ImportIndex(other.ClassType)) ||
-                    MlirClrType.CanUpcast(types, MlirClrType.ImportIndex(other.ClassType), index))) continue;
+                    Inherits(index, MlirClrType.ImportIndex(other.ClassType)) ||
+                    Inherits(MlirClrType.ImportIndex(other.ClassType), index))) continue;
                 (module, name) = ImportName(types[index - 1]);
                 name += TypeParameters(types[index - 1]);
             }
@@ -746,7 +769,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
             bool writable = members.Any(m => m.Indexer && m.Method.Method == "set_Item" &&
                 m.Method.Parameters is [MlirExportParameter key, MlirExportParameter value] &&
                 group.Any(g => g.Method.Parameters[0].Type == key.Type && g.Method.Result == value.Type));
-            yield return (writable ? "" : "readonly ") + $"[index: {group.Key}]: {TypeName(group.First().Method.Result, types)};";
+            yield return (writable ? "" : "readonly ") + $"[index: {group.Key}]: {TypeName(group.First().Method.Result, types, group.First().DeclaringArguments)};";
         }
     }
 
@@ -767,7 +790,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
         }
         string initializer = Initializers == null ? null : "{ " + string.Join(" ", Initializers.Select(pair =>
             pair.Key + (RequiredNames.Contains(pair.Key) ? "" : "?") + ": " +
-            TypeName(pair.Value.Method.Parameters[0].Type, types) + ";")) + " }";
+            TypeName(pair.Value.Method.Parameters[0].Type, types, pair.Value.DeclaringArguments) + ";")) + " }";
         string parameters = string.Join(", ", VisibleParameters.Select(Parameter));
         if (initializer != null && RestElement == null)
         {
@@ -778,21 +801,21 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
         string Parameter(MlirExportParameter parameter, int position)
         {
             if (parameter.Direction != ParameterAttributes.None && MlirClrType.ReferenceElement(parameter.Type) is string referent)
-                return $"{parameter.Name}: import(\"dotnet\").{parameter.Direction}<{TypeName(referent, types)}>";
+                return $"{parameter.Name}: import(\"dotnet\").{parameter.Direction}<{TypeName(referent, types, DeclaringArguments)}>";
             if (receiverSyntax && position == 0)
-                return $"this: {OverloadParameters?[position] ?? TypeName(parameter.Type, types)}";
+                return $"this: {OverloadParameters?[position] ?? TypeName(parameter.Type, types, DeclaringArguments)}";
             // A parameter rename must not distinguish otherwise identical providers.
             if (receiverSyntax) parameter = parameter with { Name = "arg" + position };
             if (RestElement == null || position != Method.Parameters.Length - 1)
-                return $"{parameter.Name}: {OverloadParameters?[position] ?? TypeName(parameter.Type, types)}";
-            string element = OverloadParameters?[position] ?? TypeName(RestElement, types);
+                return $"{parameter.Name}: {OverloadParameters?[position] ?? TypeName(parameter.Type, types, DeclaringArguments)}";
+            string element = OverloadParameters?[position] ?? TypeName(RestElement, types, DeclaringArguments);
             string rest = RequireRestArgument ? $"{element}, ...{element}[]" : $"...{element}[]";
             if (initializer != null)
                 return $"...{parameter.Name}: [{rest}, {initializer}]" + (RequiredNames.Count == 0 ? $" | [{rest}]" : "");
             return RequireRestArgument ? $"...{parameter.Name}: [{rest}]" : $"...{parameter.Name}: {element}[]";
         }
         string result = Method.ReadOnlyReturn && MlirClrType.ReferenceElement(Method.Result) is string element
-            ? $": import(\"dotnet\").In<{TypeName(element, types)}>" : ": " + TypeName(Method.Result, types);
+            ? $": import(\"dotnet\").In<{TypeName(element, types, DeclaringArguments)}>" : ": " + TypeName(Method.Result, types, DeclaringArguments);
         string name = Member is ClrMember.Getter or ClrMember.Setter ? Method.Method[4..] : ExposedName;
         if (receiverSyntax) return $"{name}{generics}({parameters}){result};";
         return Member switch
@@ -807,34 +830,38 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
 
     }
 
-    static string TypeName(string type, MlirClrType[] types)
+    static string TypeName(string type, MlirClrType[] types, string[] arguments = null)
     {
         type = MlirClrType.ArrayElementSignature(type);
         return type switch
         {
-            _ when MlirClrType.PointerElement(type) is string pointee => $"import(\"dotnet\").Ptr<{TypeName(pointee, types)}>",
-            _ when MlirClrType.ReferenceElement(type) is string element => $"import(\"dotnet\").Ref<{TypeName(element, types)}>",
+            _ when MlirClrType.PointerElement(type) is string pointee => $"import(\"dotnet\").Ptr<{TypeName(pointee, types, arguments)}>",
+            _ when MlirClrType.ReferenceElement(type) is string element => $"import(\"dotnet\").Ref<{TypeName(element, types, arguments)}>",
             "!tsnet.null" => "null",
             "i64" => "import(\"dotnet\").long", "ui64" => "import(\"dotnet\").ulong",
             "i32" => "import(\"dotnet\").int",
             "byte" or "sbyte" or "short" or "ushort" or "char" or "float" or "uint" or "nint" or "nuint" => $"import(\"dotnet\").{type}",
             "f64" => "number", "i1" => "boolean", "!tsnet.string" => "string", "void" => "void",
             _ when MlirClrType.RectangularRank(type) is > 1 and int rank =>
-                $"import(\"dotnet\").RectangularArray<{TypeName(type[(7 + 2 * rank)..^1], types)}, {rank}>",
-            _ when type.StartsWith("memref<?x", StringComparison.Ordinal) => $"import(\"dotnet\").Vector<{TypeName(type[9..^1], types)}>",
+                $"import(\"dotnet\").RectangularArray<{TypeName(type[(7 + 2 * rank)..^1], types, arguments)}, {rank}>",
+            _ when type.StartsWith("memref<?x", StringComparison.Ordinal) => $"import(\"dotnet\").Vector<{TypeName(type[9..^1], types, arguments)}>",
             _ when MlirClrType.EnumIndex(type, out int e) => ClassName(types[e - 1]),
-            _ when MlirClrType.StructIndex(type) is > 0 and int value => ClassName(types[value - 1], types),
-            _ when MlirClrType.ImportIndex(type) is > 0 and int index => ClassName(types[index - 1], types),
-            _ when type.StartsWith("!clr.t", StringComparison.Ordinal) => "TClass" + type[6..],
+            _ when MlirClrType.StructIndex(type) is > 0 and int value => ClassName(types[value - 1], types, arguments),
+            _ when MlirClrType.ImportIndex(type) is > 0 and int index => ClassName(types[index - 1], types, arguments),
+            _ when type.StartsWith("!clr.t", StringComparison.Ordinal) =>
+                arguments == null ? "TClass" + type[6..] : TypeName(arguments[int.Parse(type.AsSpan(6))], types),
             _ => "T" + type[6..]
         };
     }
 
-    static string ClassName(MlirClrType type, MlirClrType[] types = null)
+    static string TypeArguments(MlirClrType type, MlirClrType[] types, string[] arguments = null) =>
+        type.TypeArguments == null ? "" :
+            "<" + string.Join(", ", type.TypeArguments.Select(t => TypeName(t, types, arguments))) + ">";
+
+    static string ClassName(MlirClrType type, MlirClrType[] types = null, string[] arguments = null)
     {
         (string module, string leaf) = ImportName(type);
-        if (type.TypeArguments != null)
-            leaf += "<" + string.Join(", ", type.TypeArguments.Select(t => TypeName(t, types))) + ">";
+        leaf += TypeArguments(type, types, arguments);
         return $"import(\"dotnet:{module}\").{leaf}";
     }
 
@@ -1024,7 +1051,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                 int index = typeId - 1;
                 int[] interfaces = genericOwner ? [] : type.GetInterfaceImplementations()
                     .Select(i => ClassId(reader.GetInterfaceImplementation(i).Interface)).Where(id => id != 0).Distinct().ToArray();
-                types[index] = types[index] with { BaseType = genericOwner ? 0 : ClassId(type.BaseType), IsInterface = isInterface,
+                types[index] = types[index] with { BaseType = ParentId(type.BaseType), IsInterface = isInterface,
                     IsSealed = (type.Attributes & TypeAttributes.Sealed) != 0, Interfaces = interfaces };
             }
             // Literal fields have no storage. Read the Constant table even for
@@ -1319,6 +1346,14 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
         {
             int index = ClassId(handle);
             return index == 0 ? null : types[index - 1].SignatureName(index);
+        }
+
+        int ParentId(EntityHandle handle)
+        {
+            if (handle.Kind != HandleKind.TypeSpecification) return ClassId(handle);
+            BlobReader signature = reader.GetBlobReader(reader.GetTypeSpecification((TypeSpecificationHandle)handle).Signature);
+            string name = ReadType(ref signature, 0);
+            return signature.RemainingBytes == 0 ? MlirClrType.ImportIndex(name) : 0;
         }
 
         int ClassId(EntityHandle handle) => TypeIdentity(reader, identity, handle) is MlirClrType type

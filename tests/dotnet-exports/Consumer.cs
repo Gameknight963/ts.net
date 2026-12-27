@@ -15,6 +15,13 @@ namespace Contracts
         public int Value { get; } = value;
     }
 
+    public class Container<T>(T item)
+    {
+        public T Item { get; set; } = item;
+        public virtual T Get() => Item;
+        public T Get(int index) => index == 0 ? Get() : throw new IndexOutOfRangeException();
+    }
+
     public interface IText { string Read(); }
     public interface ICaption : IText { }
 
@@ -46,6 +53,17 @@ namespace Example
     public readonly struct Amount(int value)
     {
         public int Value { get; } = value;
+    }
+
+    public class Shelf<T>(T item) : Contracts.Container<Box<T>>(new Box<T>(item))
+    {
+        public T Read() => Get().Value;
+    }
+
+    public sealed class BookShelf() : Shelf<string>("book")
+    {
+        public string Get(string prefix) => prefix + Read();
+        public override Box<string> Get() => new(Item.Value + "!");
     }
 
     public interface IBox<T>

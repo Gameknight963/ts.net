@@ -132,7 +132,7 @@ try {
         dotnet $compiler @options -r "$output/Consumer.dll" -r "$output/RefVectors.dll" --emit-mlir "$output/GenericUse.mlir" "$source/generic-imports.ts" "$output/GenericUse.dll"
         if ($LASTEXITCODE) { throw "Generic imports failed in $mode" }
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/GenericUse.dll") -join '|'
-        if ($LASTEXITCODE -or $actual -cne '10 11|24 77|6 1 5|12 12 42 1 3 3|paired left 5 5|6 5 updated 1.25 9 two') {
+        if ($LASTEXITCODE -or $actual -cne 'book! book! >book! book!|next 8 8|10 11|24 77|6 1 5|12 12 42 1 3 3|paired left 5 5|6 5 updated 1.25 9 two') {
             throw "Incorrect generic calls in ${mode}: $actual"
         }
         dotnet $compiler @options -r "$output/Consumer.dll" --emit-mlir "$output/Callers.mlir" "$source/callers.ts" "$output/Callers.dll"
@@ -259,6 +259,7 @@ import type { ManagedSample } from "dotnet:Example";
     if (!$LASTEXITCODE -or $diagnostic -notmatch 'unmanaged element') { throw "Unexpected struct pointer result: $diagnostic" }
 
     $invalid = @{
+        'import type { int } from "dotnet"; import { BookShelf, Shelf } from "dotnet:Example"; const mismatch: Shelf<int> = new BookShelf();' = 'TS2322'
         'import type { Ref, int } from "dotnet"; import { Box } from "dotnet:Example"; const target: Ref<string> = { value: "" }; new Box<int>(1).Read(target);' = 'TS2345'
         'import type { Ref } from "dotnet"; import { Box, Inventory } from "dotnet:Example"; const slot: Ref<Box<number>> = { value: new Box<number>(1) }; Inventory.Replace(slot);' = 'exact element type'
         'import { Box } from "dotnet:Example"; new Box<string>(1);' = 'TS2345'

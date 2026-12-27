@@ -36,6 +36,12 @@ public static class Vectors
         Func<Box<int>, Box<Box<int>>> nested = boxes.GetMethod("nested").CreateDelegate<Func<Box<int>, Box<Box<int>>>>();
         Func<int, Pair<int, string>> pair = boxes.GetMethod("pair").CreateDelegate<Func<int, Pair<int, string>>>();
         Action<Box<MeterValue>> change = boxes.GetMethod("change").CreateDelegate<Action<Box<MeterValue>>>();
+        Func<BookShelf, Contracts.Container<Box<string>>> asBase = boxes.GetMethod("asBase")
+            .CreateDelegate<Func<BookShelf, Contracts.Container<Box<string>>>>();
+        BookShelf shelf = new();
+        Contracts.Container<Box<string>> parent = asBase(shelf);
+        if (parent != shelf || parent.Get().Value != "updated!")
+            throw new Exception("Generic base conversion lost identity or virtual dispatch");
         Box<int> wrapped = wrap(8);
         Box<double> fractional = new(0);
         Box<MeterValue> meter = new(new(4));

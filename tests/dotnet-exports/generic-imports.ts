@@ -1,6 +1,14 @@
 import type { int, Ref, Vector } from "dotnet";
-import { Box, IBox, Inventory, Stock, Pair_2 as Pair } from "dotnet:Example";
+import type { Container } from "dotnet:Contracts";
+import { BookShelf, Shelf, Box, IBox, Inventory, Stock, Pair_2 as Pair } from "dotnet:Example";
 import { Boxes } from "dotnet:Config";
+
+const shelf: BookShelf = new BookShelf();
+const parent: Container<Box<string>> = shelf;
+console.log(shelf.Read(), shelf.Get(0).Value, shelf.Get(">"), parent.Get().Value);
+shelf.Item = new Box<string>("next");
+const other: Shelf<int> = new Shelf<int>(8);
+console.log(parent.Item.Value, other.Get().Value, other.Read());
 
 const stock: Stock = new Stock();
 console.log(stock.Count, stock.View().Count.Value);

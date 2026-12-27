@@ -314,8 +314,8 @@ internal static partial class CompilerFunctions
             {
                 string type = ClrType(receiver);
                 int index = Math.Max(MlirClrType.ImportIndex(type), MlirClrType.StructIndex(type));
-                if (index == 0 || c.DotnetClasses[index - 1].Definition == 0)
-                    throw new CompilationException("Invalid constructed CLR receiver");
+                if (index == 0 || c.DotnetClasses[index - 1] is { Definition: 0, Arity: > 0 })
+                    throw new CompilationException("Invalid CLR receiver");
                 c.DotnetReceiverTypes.Add(node, index);
             }
             if (array != 0)

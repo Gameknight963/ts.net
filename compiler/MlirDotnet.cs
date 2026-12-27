@@ -77,7 +77,7 @@ internal sealed partial class MlirFrontend
                 string name = Text(entry.name);
                 if (!assigned.Add(name) || !import.Initializers.TryGetValue(name, out DotnetReference setter))
                     throw Error(entry, $"Invalid CLR initializer member '{name}'");
-                Declare($"__init_{child}", setter, null, []);
+                Declare($"__init_{child}", setter, null, [], receiverType: receiverType);
             }
             if (!import.RequiredNames.IsSubsetOf(assigned)) throw Error(call, "Missing required CLR initializer members");
             clrInitializers.Add(id, argument);
@@ -94,9 +94,14 @@ internal sealed partial class MlirFrontend
                 import?.StaticAccessor == true ? null : import?.ClassType, import?.VolatileAssembly, import?.InitOnlyAssembly, receiverParameter, import?.ReadOnlyReturnAssembly, import?.ZeroInitialize == true);
             if (receiverType != 0 && call.Owner != null)
             {
-                MlirClrType instance = Source.DotnetClasses[receiverType - 1];
-                if (call.Owner == instance.OwnerName(instance.Definition))
-                    call = call with { Owner = instance.OwnerName(receiverType), TypeArguments = instance.TypeArguments };
+                int current = receiverType;
+                for (int depth = 0; current != 0 && depth < Source.DotnetClasses.Length; depth++, current = Source.DotnetClasses[current - 1].BaseType)
+                {
+                    MlirClrType instance = Source.DotnetClasses[current - 1];
+                    if (instance.Definition == 0 || call.Owner != instance.OwnerName(instance.Definition)) continue;
+                    call = call with { Owner = instance.OwnerName(current), TypeArguments = instance.TypeArguments };
+                    break;
+                }
             }
             if (call.TypeArguments == null && Math.Max(MlirClrType.StructIndex(call.Owner), MlirClrType.ImportIndex(call.Owner)) is > 0 and int index &&
                 Source.DotnetClasses[index - 1].Arity != 0)

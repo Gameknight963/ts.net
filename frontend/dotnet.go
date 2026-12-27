@@ -466,7 +466,7 @@ func (b *irBuilder) lowerUpdateTarget(id int, target *ast.Node) int {
 
 func (b *irBuilder) dotnetReceiverType(receiver *ast.Node) int {
 	if receiver != nil {
-		if id := b.dotnetClassType(b.c.GetTypeAtLocation(receiver)); id >= dotnetArray {
+		if id := b.dotnetClassType(b.c.GetTypeAtLocation(receiver)); id != 0 {
 			return id
 		}
 	}

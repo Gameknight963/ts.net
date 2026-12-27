@@ -1,5 +1,12 @@
 import type { int } from "dotnet";
-import { Box, Pair_2 as Pair, MeterValue } from "dotnet:Example";
+import type { Container } from "dotnet:Contracts";
+import { BookShelf, Box, Pair_2 as Pair, MeterValue } from "dotnet:Example";
+
+/** @dotnet Config.Boxes */
+export function asBase(shelf: BookShelf): Container<Box<string>> {
+    shelf.Item = new Box<string>("updated");
+    return shelf;
+}
 
 /** @dotnet Config.Boxes */
 export function wrap(value: int): Box<int> {

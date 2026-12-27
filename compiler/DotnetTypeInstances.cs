@@ -38,33 +38,46 @@ internal sealed class DotnetTypeInstances
     {
         if (call.TypeArguments == null && call.Arguments.Length == 0) return call;
         Dictionary<string, string> resolved = [];
-        Resolve(call.Definition.Result);
-        foreach (MlirExportParameter parameter in call.Definition.Parameters) Resolve(parameter.Type);
+        Resolve(call.Definition.Result, call.TypeArguments, call.Arguments, resolved);
+        foreach (MlirExportParameter parameter in call.Definition.Parameters)
+            Resolve(parameter.Type, call.TypeArguments, call.Arguments, resolved);
         return call with { ResolvedTypes = resolved };
+    }
 
-        string Resolve(string type)
+    MlirClrType At(int id)
+    {
+        if (id <= types.Length) return types[id - 1];
+        (int definition, string[] arguments) = added[id - types.Length - 1];
+        return types[definition - 1] with { Definition = definition, TypeArguments = arguments };
+    }
+
+    string Resolve(string signature, string[] owner, string[] method, Dictionary<string, string> resolved)
+    {
+        return Substitute(signature);
+
+        string Substitute(string type)
         {
             if (resolved.TryGetValue(type, out string previous)) return previous;
             string result = type;
             if (type.StartsWith("!clr.t", StringComparison.Ordinal) || type.StartsWith("!clr.m", StringComparison.Ordinal))
             {
-                string[] arguments = type[5] == 't' ? call.TypeArguments : call.Arguments;
+                string[] arguments = type[5] == 't' ? owner : method;
                 if (arguments == null || !int.TryParse(type.AsSpan(6), out int position) ||
                     position < 0 || position >= arguments.Length)
                     throw new CompilationException("Invalid CLR generic parameter");
                 result = arguments[position];
             }
             else if (MlirClrType.ReferenceElement(type) is string element)
-                result = MlirClrType.Reference(Resolve(MlirClrType.ArrayElementSignature(element)));
+                result = MlirClrType.Reference(Substitute(MlirClrType.ArrayElementSignature(element)));
             else if (type.StartsWith("memref<?x", StringComparison.Ordinal))
             {
                 int rank = Math.Max(1, MlirClrType.RectangularRank(type));
                 string item = MlirClrType.ArrayElementSignature(type[(7 + 2 * rank)..^1]);
-                result = MlirClrType.Rectangular(Resolve(item), rank);
+                result = MlirClrType.Rectangular(Substitute(item), rank);
             }
             else if (Math.Max(MlirClrType.ImportIndex(type), MlirClrType.StructIndex(type)) is > 0 and int id &&
-                types[id - 1] is { Definition: > 0 } instance)
-                result = Construct(instance.Definition, instance.TypeArguments.Select(Resolve).ToArray());
+                At(id) is { Definition: > 0 } instance)
+                result = Construct(instance.Definition, instance.TypeArguments.Select(Substitute).ToArray());
             resolved.Add(type, result);
             return result;
         }
@@ -73,11 +86,32 @@ internal sealed class DotnetTypeInstances
     public MlirClrType[] All()
     {
         if (added.Count == 0) return types;
+        // Only follow actual base chains. Closing the ancestors of new
+        // nested arguments too can expand D<T> : B<D<Box<T>>> forever.
+        Dictionary<int, int> parents = [];
+        int end = types.Length + added.Count;
+        for (int id = types.Length + 1; id <= end; id++)
+        {
+            int current = id;
+            HashSet<int> visited = [];
+            while (At(current) is { Definition: > 0 } instance && !parents.ContainsKey(current))
+            {
+                if (!visited.Add(instance.Definition))
+                    throw new CompilationException("Circular CLR base type");
+                int parent = types[instance.Definition - 1].BaseType;
+                if (parent == 0 || At(parent).Definition == 0) break;
+                string signature = Resolve(MlirClrType.StorageName(parent), instance.TypeArguments, [], []);
+                parents.Add(current, MlirClrType.ImportIndex(signature));
+                current = parents[current];
+            }
+        }
         MlirClrType[] result = new MlirClrType[types.Length + added.Count];
         types.CopyTo(result, 0);
         int index = types.Length;
         foreach ((int definition, string[] arguments) in added)
             result[index++] = types[definition - 1] with { Definition = definition, TypeArguments = arguments };
+        foreach ((int id, int parent) in parents)
+            result[id - 1] = result[id - 1] with { BaseType = parent };
         return result;
     }
 }
