@@ -99,6 +99,8 @@ internal static partial class CompilerFunctions
         Dictionary<string, (string Type, bool Static)> propertyTypes = [];
         bool isStatic = false;
         HashSet<string> readOnly = [];
+        Dictionary<string, string> staticFields = [];
+        HashSet<string> readOnlyStatic = [];
         int count = reader.id();
         for (int i = 0; i < count; i++)
         {
@@ -112,10 +114,14 @@ internal static partial class CompilerFunctions
             int property = reader.id();
             if (!contract.IsInterface && property is 1 or 2)
             {
-                fields.Add(name, type);
-                if (property == 1) readOnly.Add(name);
-                members.Add(new(contract.Assembly, new(contract.Namespace, contract.Name, name, [], type, []), ClrMember.FieldGet, owner) { ReadOnlyField = property == 1 });
-                members.Add(new(contract.Assembly, new(contract.Namespace, contract.Name, name, [new("value", type)], "void", []), ClrMember.FieldSet, owner));
+                (isStatic ? staticFields : fields).Add(name, type);
+                if (property == 1) (isStatic ? readOnlyStatic : readOnly).Add(name);
+                string field = isStatic ? MlirClrType.BackingField(name) : name;
+                MlirMethodExport get = new(contract.Namespace, contract.Name, field, [], type, [])
+                    { DeclaringType = index + 1, StaticMember = isStatic };
+                MlirMethodExport set = get with { Parameters = [new("value", type)], Result = "void" };
+                members.Add(new(contract.Assembly, get, ClrMember.FieldGet, owner, isStatic) { ReadOnlyField = property == 1 });
+                members.Add(new(contract.Assembly, set, ClrMember.FieldSet, owner, isStatic));
                 continue;
             }
             if (property is 1 or 2)
@@ -146,9 +152,16 @@ internal static partial class CompilerFunctions
             }
             else Add(name, parameters, type, name == ".ctor" ? ClrMember.Constructor : isStatic ? ClrMember.Static : ClrMember.Method, generics, bounds, symbol);
         }
+        foreach (string field in staticFields.Keys)
+        {
+            if (fields.ContainsKey(field) || methods.Any(m => m.Method == field ||
+                m.Method == "get_" + field || m.Method == "set_" + field))
+                throw new CompilationException($"Static field {contract.Name}.{field} conflicts with a CLR member");
+        }
         return contract with { Interfaces = parents.Distinct().ToArray(), InterfaceMethods = contract.IsInterface ? methods.ToArray() : null,
             AbstractMemberCount = contract.IsInterface ? methods.Count : 0,
-            DeclaredFields = contract.IsInterface ? null : fields, ReadOnlyFields = readOnly, ParameterBounds = typeBounds };
+            DeclaredFields = contract.IsInterface ? null : fields, ReadOnlyFields = readOnly, ParameterBounds = typeBounds,
+            StaticFields = staticFields, ReadOnlyStaticFields = readOnlyStatic };
 
         void Add(string name, MlirExportParameter[] parameters, string result, ClrMember kind, string[] generics = null, int[][] bounds = null, int symbol = 0)
         {

@@ -16,6 +16,8 @@ public sealed record MlirClrType(string Assembly, string Namespace, string Name,
     public string[]? TypeParameters { get; init; }
     public IReadOnlyDictionary<string, string>? DeclaredFields { get; init; }
     public IReadOnlySet<string>? ImplementedProperties { get; init; }
+    public IReadOnlyDictionary<string, string>? StaticFields { get; init; }
+    public IReadOnlySet<string>? ReadOnlyStaticFields { get; init; }
     public IReadOnlySet<string>? ReadOnlyFields { get; init; }
     public static string BackingField(string name) => $"<{name}>k__BackingField";
     public int AbstractMemberCount { get; init; }
@@ -290,7 +292,9 @@ internal static partial class MlirAssemblyEmitter
         if (call.Local != null) method = functions[call.Local].Method;
         else
         {
-            int owner = call.Owner == null ? plan.Ref(binding.Assembly, signature.Namespace, signature.Type) : ilType(ClrStorage(call.Owner));
+            int owner = call.Owner != null ? ilType(ClrStorage(call.Owner)) :
+                signature.DeclaringType != 0 ? ilType(new(Kind.ImportedClass, Parameter: signature.DeclaringType)) :
+                plan.Ref(binding.Assembly, signature.Namespace, signature.Type);
             if (MlirClrType.RectangularRank(call.Owner) > 0 && signature.Method == "GetLength")
                 owner = plan.Ref("System.Runtime", "System", "Array");
             if (call.Member is ClrMember.FieldGet or ClrMember.FieldSet or ClrMember.FieldAddress)

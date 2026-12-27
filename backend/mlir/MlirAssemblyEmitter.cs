@@ -906,6 +906,17 @@ internal static partial class MlirAssemblyEmitter
             plan.Instruction(constructor, 0x2a);
             initialize = plan.Method(5, state, "EnsureInitialized", -1, [], flags: 0x93);
             plan.Instruction(initialize, 0x2a);
+            if (importedTypes != null)
+            {
+                for (int i = 0; i < importedTypes.Count; i++)
+                {
+                    MlirClrType contract = importedTypes[i];
+                    if (!contract.IsExportedType || contract.StaticFields == null) continue;
+                    foreach ((string name, string signature) in contract.StaticFields)
+                        plan.StaticProperty(importedHandles[i + 1], name, IlType(ClrStorage(signature)),
+                            contract.ReadOnlyStaticFields!.Contains(name), initialize);
+                }
+            }
         }
         foreach (Function f in functions.Where(f => !f.Source.Blocks.IsEmpty))
         {
@@ -3113,6 +3124,28 @@ internal static partial class MlirAssemblyEmitter
         {
             writer.Write(38); writer.Write(owner); Text(name); writer.Write(type);
             writer.Write(getter); writer.Write(setter);
+        }
+        // A per-class .cctor could finish while another export is still
+        // initializing the module. Guard every external access with the shared initializer.
+        public void StaticProperty(int owner, string name, int type, bool readOnly, int initialize)
+        {
+            int field = Field(owner, type, MlirClrType.BackingField(name), flags: 0x13);
+            const int accessor = 0x896; // public static hidebysig specialname
+            int getter = Method(5, owner, "get_" + name, type, [], flags: accessor);
+            Instruction(getter, 0x28, initialize);
+            Instruction(getter, 0x7e, field);
+            Instruction(getter, 0x2a);
+            int setter = 0;
+            if (!readOnly)
+            {
+                setter = Method(5, owner, "set_" + name, -1, [type], flags: accessor);
+                ParameterName(setter, 1, "value");
+                Instruction(setter, 0x28, initialize);
+                Instruction(setter, 0xfe09, 0);
+                Instruction(setter, 0x80, field);
+                Instruction(setter, 0x2a);
+            }
+            Property(owner, name, type, getter, setter);
         }
         public void AutoProperty(int owner, string name, int type, bool readOnly)
         {

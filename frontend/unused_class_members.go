@@ -17,7 +17,7 @@ func (b *irBuilder) unusedClassMembers(entry *ast.SourceFile, files []*ast.Sourc
 	classes := map[*ast.Symbol]*closedClass{}
 	for _, file := range files {
 		for _, declaration := range file.Statements.Nodes {
-			if declaration.Kind != ast.KindClassDeclaration || declaration.Name() == nil ||
+			if declaration.Kind != ast.KindClassDeclaration || declaration.Name() == nil || b.dotnetClasses[declaration] >= dotnetLocal ||
 				ast.HasAmbientModifier(declaration) || !b.classDefinitionHasNoEffects(declaration) {
 				continue
 			}

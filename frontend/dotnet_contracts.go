@@ -142,8 +142,8 @@ func (b *irBuilder) prepareDotnetContracts() {
 			member := dotnetContractMember{}
 			if class {
 				member.static = ast.HasModifier(n, ast.ModifierFlagsStatic)
-				if member.static && n.Kind == ast.KindPropertyDeclaration {
-					panic("static field initialization requires a CLR type initializer")
+				if member.static && n.Kind == ast.KindPropertyDeclaration && n.Initializer() == nil {
+					panic("exported static fields require an initializer")
 				}
 				if ast.HasModifier(n, ast.ModifierFlagsPrivate|ast.ModifierFlagsProtected) ||
 					n.Kind != ast.KindConstructor && n.Kind != ast.KindPropertyDeclaration && n.Kind != ast.KindMethodDeclaration &&
@@ -309,12 +309,17 @@ func (b *irBuilder) lowerDotnetBodies(last int) {
 func (b *irBuilder) dotnetInitializeFields(class, constructor *ast.Node, body int) {
 	first, last := 0, 0
 	store := func(field, source *ast.Node) {
-		receiver := b.classReference(field, b.thisSymbol)
-		b.nodes[receiver-1].typ = b.symbols[b.thisSymbol-1].typ
 		value := b.lower(source)
-		b.nodes[receiver-1].next = value
-		node := b.dotnetCallNode(field, "=", dotnetCall{method: b.dotnetImports[field] + 1, owner: b.dotnetClasses[class]})
-		b.nodes[node-1].children = receiver
+		args := value
+		call := dotnetCall{method: b.dotnetImports[field] + 1}
+		if constructor != nil {
+			call.owner = b.dotnetClasses[class]
+			args = b.classReference(field, b.thisSymbol)
+			b.nodes[args-1].typ = b.symbols[b.thisSymbol-1].typ
+			b.nodes[args-1].next = value
+		}
+		node := b.dotnetCallNode(field, "=", call)
+		b.nodes[node-1].children = args
 		b.nodes[node-1].typ = b.nodes[value-1].typ
 		statement := b.expressionStatement(field, node)
 		if last == 0 {
@@ -326,7 +331,8 @@ func (b *irBuilder) dotnetInitializeFields(class, constructor *ast.Node, body in
 	}
 	fields := func() {
 		for _, field := range class.Members() {
-			if field.Kind == ast.KindPropertyDeclaration && field.Initializer() != nil {
+			if field.Kind == ast.KindPropertyDeclaration && field.Initializer() != nil &&
+				ast.HasModifier(field, ast.ModifierFlagsStatic) == (constructor == nil) {
 				store(field, field.Initializer())
 			}
 		}
@@ -334,7 +340,7 @@ func (b *irBuilder) dotnetInitializeFields(class, constructor *ast.Node, body in
 	if !b.assignClassFields {
 		fields()
 	}
-	if constructor.Kind == ast.KindConstructor {
+	if constructor != nil && constructor.Kind == ast.KindConstructor {
 		for _, p := range constructor.Parameters() {
 			if ast.IsParameterPropertyDeclaration(p, constructor) {
 				store(p, p.Name())

@@ -550,6 +550,9 @@ internal static class Consumer
                 try { early(); throw new Exception("Expected an early module read to fail"); }
                 catch (TypeInitializationException error) when (error.InnerException?.Message.Contains("before initialization") == true) { }
             }
+            Func<double> failedField = cycle.GetType("Cycle.Partial", true).GetProperty("Value").GetMethod.CreateDelegate<Func<double>>();
+            try { failedField(); throw new Exception("Static field leaked partial initialization"); }
+            catch (TypeInitializationException error) when (error.InnerException?.Message.Contains("before initialization") == true) { }
             if (Example.Initialization.Calls != 3) throw new Exception("Failed initializer was retried");
             return;
         }
@@ -576,6 +579,11 @@ internal static class Consumer
             if (counter.Value != 0) throw new Exception("void export ignored early return");
             return;
         }
+        if (Registry.Count != 5 || Registry.Initial != 8 || typeof(Registry).GetProperty("Initial").CanWrite)
+            throw new Exception("Incorrect static field initialization");
+        Registry.Count = 12;
+        if (Registry.Advance() != 13 || new Registry().Snapshot != 13 || Registry.Count != 13 || Registry.Initial != 8)
+            throw new Exception("Static field initializers must run exactly once");
         if (Sequence.Current != 7 || !typeof(Sequence).GetProperty("Current").GetMethod.IsStatic ||
             !typeof(Sequence).GetProperty("Current").SetMethod.IsStatic || !typeof(Sequence).GetMethod("Create").IsStatic)
             throw new Exception("Incorrect static member metadata or module initialization");

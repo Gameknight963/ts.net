@@ -162,7 +162,7 @@ func (b *irBuilder) unusedModuleDeclarations(entry *ast.SourceFile, files []*ast
 			if statement.Kind == ast.KindExportAssignment && statement.AsExportAssignment().IsExportEquals {
 				return nil, nil
 			}
-			if _, exported := b.dotnetExports[statement]; file == entry || exported {
+			if _, exported := b.dotnetExports[statement]; file == entry || exported || b.dotnetClasses[statement] >= dotnetLocal {
 				continue
 			}
 			declaration := b.removableModuleDeclaration(statement)

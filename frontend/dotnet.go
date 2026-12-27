@@ -455,6 +455,12 @@ func (b *irBuilder) dotnetAccessor(property *ast.Node, kind ast.Kind) (int, *ast
 				}
 				method++
 			}
+			if ast.HasModifier(decl, ast.ModifierFlagsStatic) {
+				if !b.directDotnetName(property.Expression(), parent) {
+					panic("access static CLR fields through the declaring class")
+				}
+				return method, nil
+			}
 			return method, property.Expression()
 		}
 		literal := decl.Kind == ast.KindVariableDeclaration || decl.Kind == ast.KindEnumMember || decl.Kind == ast.KindPropertySignature

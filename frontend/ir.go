@@ -920,6 +920,11 @@ func (b *irBuilder) lower(n *ast.Node) int {
 		row.left = b.lower(n.Expression())
 	case ast.KindClassDeclaration, ast.KindClassExpression:
 		if b.dotnetClasses[n] >= dotnetLocal {
+			block := b.node(12, n, "static fields")
+			b.dotnetInitializeFields(n, nil, block)
+			if b.nodes[block-1].children != 0 {
+				return block
+			}
 			return 0
 		}
 		return b.classValue(n)

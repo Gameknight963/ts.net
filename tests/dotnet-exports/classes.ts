@@ -103,3 +103,15 @@ export function resetSequence(value: int): Sequence {
     Sequence.Current = value;
     return Sequence.Create();
 }
+
+let seed: int = 5;
+
+/** @dotnet MyLib.Registry */
+export class Registry {
+    static Count: int = seed++;
+    static readonly Initial: int = Registry.Count + 3;
+    static Advance(): int { return ++Registry.Count; }
+    readonly Snapshot: int = Registry.Count;
+}
+
+seed = 30;
