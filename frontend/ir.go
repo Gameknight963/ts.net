@@ -2058,7 +2058,7 @@ func (b *irBuilder) lower(n *ast.Node) int {
 		exported = exported && n.Kind == ast.KindVariableDeclaration && n.Parent.Parent.Kind == ast.KindVariableStatement
 		b.recordDotnetBinding(n, row.symbol, exported)
 		if n.Kind == ast.KindParameter {
-			if tags := dotnetTags(n, "dotnetAttribute"); len(tags) != 0 {
+			if tags, _ := splitParameterAttributes(n); len(tags) != 0 {
 				if _, ok := b.dotnetExports[n.Parent]; !ok && (b.dotnetBodyClass == nil || n.Parent.Parent != b.dotnetBodyClass) {
 					panic("@dotnetAttribute requires a parameter on an exported CLR method")
 				}
@@ -2460,10 +2460,9 @@ func exportIR(s *session) (result []byte, err error) {
 			}
 			put(boolInt(member.static))
 			put(member.access)
-			if member.writable {
-				put(2)
-			} else if member.property {
-				put(1)
+			if member.property {
+				put(1 + boolInt(member.writable))
+				putStrings(member.fieldTags)
 			} else {
 				switch {
 				case member.body != nil && member.body.Kind == ast.KindGetAccessor:

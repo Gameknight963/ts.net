@@ -59,6 +59,10 @@ public static class AttributeTests
     public static void Check(Assembly assembly)
     {
         Type service = assembly.GetType("Jobs.Service", true);
+        if (service.GetField("Number").GetCustomAttribute<ChoiceAttribute>()?.Selected != "int" ||
+            service.GetField("<Ratio>k__BackingField", BindingFlags.Static | BindingFlags.NonPublic)
+                .GetCustomAttribute<ChoiceAttribute>()?.Selected != "double")
+            throw new Exception("Incorrect field attributes");
         Type tag = assembly.GetType("Jobs.TagAttribute", true);
         Type api = assembly.GetType("Jobs.Attributes", true);
         if (!typeof(Attribute).IsAssignableFrom(tag) || !service.IsDefined(typeof(DeferredAttribute)) ||

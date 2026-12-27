@@ -385,6 +385,7 @@ internal static partial class CompilerFunctions
         }
         Dictionary<int, (int Symbol, int Call, bool Forward)> constructors = [];
         Dictionary<int, string[]> annotations = [];
+        Dictionary<(int Owner, bool Static, string Name), string[]> fieldTags = [];
         HashSet<int> pointerElements = [];
         if (contractCount != 0)
         {
@@ -397,7 +398,7 @@ internal static partial class CompilerFunctions
                 int index = importedCount + enumCount + i;
                 string[] tags = r.Strings();
                 if (tags.Length > 0) annotations.Add(index, tags);
-                c.DotnetClasses[index] = ReadContract(r, signatures, index, ClrType, SignatureFlags, pointerElements, members, c.DotnetMemberBodies, constructors);
+                c.DotnetClasses[index] = ReadContract(r, signatures, index, ClrType, SignatureFlags, pointerElements, fieldTags, members, c.DotnetMemberBodies, constructors);
             }
             c.DotnetReferences = members.ToArray();
         }
@@ -406,12 +407,8 @@ internal static partial class CompilerFunctions
         foreach (int element in pointerElements)
             if (!c.DotnetClasses[element - 1].IsUnmanaged)
                 throw new CompilationException("Ptr requires an unmanaged element type");
-        foreach ((int index, string[] tags) in annotations)
-        {
-            MlirClrType type = c.DotnetClasses[index];
-            c.DotnetClasses[index] = type with { CustomAttributes = DotnetReference.BindAttributes(c, tags,
-                type.IsInterface ? AttributeTargets.Interface : type.IsStruct ? AttributeTargets.Struct : AttributeTargets.Class) };
-        }
+        for (int i = importedCount + enumCount; i < importedCount + enumCount + contractCount; i++)
+            c.DotnetClasses[i] = DotnetReference.BindTypeAttributes(c, i, annotations.GetValueOrDefault(i) ?? [], fieldTags);
         if (c.DotnetMemberBodies.Count != 0)
         {
             CheckOperators(c);

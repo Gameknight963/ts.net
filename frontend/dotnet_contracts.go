@@ -21,6 +21,7 @@ type dotnetContract struct {
 
 type dotnetContractMember struct {
 	name               string
+	fieldTags          []string
 	property, writable bool
 	static             bool
 	event, indexer     bool
@@ -61,6 +62,19 @@ func (b *irBuilder) contractType(n *ast.Node) int {
 		panic("unsupported @dotnet member type")
 	}
 	return kind
+}
+
+// A parameter property declares two CLR targets. FieldOffset describes only the field.
+func splitParameterAttributes(n *ast.Node) (parameter, field []string) {
+	for _, tag := range dotnetTags(n, "dotnetAttribute") {
+		name, _, _ := strings.Cut(tag, "(")
+		if ast.IsParameterPropertyDeclaration(n, n.Parent) && strings.TrimSpace(name) == "System.Runtime.InteropServices.FieldOffsetAttribute" {
+			field = append(field, tag)
+		} else {
+			parameter = append(parameter, tag)
+		}
+	}
+	return
 }
 
 // A CLR interface is structurally visible to the checker so a TS class can
@@ -187,9 +201,9 @@ func (b *irBuilder) prepareDotnetContracts() {
 			if class && b.dotnetDisposeAlias(n) {
 				continue
 			}
-			if len(dotnetTags(n, "dotnetAttribute")) > 0 && (!class ||
-				n.Kind != ast.KindMethodDeclaration && n.Kind != ast.KindConstructor || n.Body() == nil) {
-				panic("@dotnetAttribute requires a concrete CLR method or constructor")
+			if len(dotnetTags(n, "dotnetAttribute")) > 0 && (!class || n.Kind != ast.KindPropertyDeclaration &&
+				(n.Kind != ast.KindMethodDeclaration && n.Kind != ast.KindConstructor || n.Body() == nil)) {
+				panic("@dotnetAttribute requires a concrete CLR method or constructor, or a CLR field")
 			}
 			member := dotnetContractMember{access: dotnetAccess(n)}
 			for _, directive := range dotnetDirectives(n) {
@@ -281,6 +295,7 @@ func (b *irBuilder) prepareDotnetContracts() {
 				if member.result == dotnetVoid {
 					panic("void CLR property")
 				}
+				member.fieldTags = dotnetTags(n, "dotnetAttribute")
 				member.property = true
 				member.writable = !ast.HasModifier(n, ast.ModifierFlagsReadonly)
 				if member.writable || class {
@@ -318,8 +333,9 @@ func (b *irBuilder) prepareDotnetContracts() {
 					}
 					b.dotnetImports[p] = next
 					next += 2
+					_, fieldTags := splitParameterAttributes(p)
 					contract.members = append(contract.members, dotnetContractMember{
-						name: p.Name().Text(), access: dotnetAccess(p), property: true, writable: !ast.HasModifier(p, ast.ModifierFlagsReadonly),
+						fieldTags: fieldTags, name: p.Name().Text(), access: dotnetAccess(p), property: true, writable: !ast.HasModifier(p, ast.ModifierFlagsReadonly),
 						result: member.parameters[i].kind, resultMode: member.parameters[i].mode, tupleNames: member.parameters[i].tupleNames,
 					})
 				}

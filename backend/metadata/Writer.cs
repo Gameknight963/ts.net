@@ -51,6 +51,8 @@ sealed class AssemblyPlan
     readonly List<(int Method,int Constructor,string Source)> functionSources = [];
     readonly List<ExternalType> references = [];
     readonly HashSet<int> valueTypes = [];
+    readonly Dictionary<int, (ushort Pack, uint Size)> layouts = [];
+    readonly Dictionary<int, int> fieldOffsets = [];
     readonly Dictionary<int, object> fieldConstants = [];
     readonly Dictionary<int, int> pointerTypes = [];
     readonly Dictionary<int, int> byReferenceTypes = [];
@@ -217,6 +219,8 @@ sealed class AssemblyPlan
                     }
                     break;
                 case 36: valueTypes.Add(id); break;
+                case 45: layouts.Add(id, (reader.ReadUInt16(), reader.ReadUInt32())); break;
+                case 46: fieldOffsets.Add(id, reader.ReadInt32()); break;
                 case 41:
                     typeRows[id].Events.Add((Text(reader), reader.ReadInt32(), reader.ReadInt32(), reader.ReadInt32()));
                     break;
@@ -699,6 +703,8 @@ sealed class AssemblyPlan
         {
             TypeDefinitionHandle typeHandle = metadata.AddTypeDefinition((TypeAttributes)type.Attributes, metadata.GetOrAddString(type.Namespace), metadata.GetOrAddString(type.Name), Handle(type.Parent),
                 MetadataTokens.FieldDefinitionHandle(fieldIndex), MetadataTokens.MethodDefinitionHandle(methodIndex));
+            if (layouts.TryGetValue(type.Id, out (ushort Pack, uint Size) layout))
+                metadata.AddTypeLayout(typeHandle, layout.Pack, layout.Size);
             if (type.GenericParameters.Count != 0) genericOwners.Add((typeHandle, type.GenericParameters));
             if (type.EnclosingType != 0) metadata.AddNestedType(typeHandle, (TypeDefinitionHandle)Handle(type.EnclosingType));
             foreach (int implemented in type.Interfaces) metadata.AddInterfaceImplementation((TypeDefinitionHandle)Handle(type.Id), Handle(implemented));
@@ -748,6 +754,7 @@ sealed class AssemblyPlan
                 EncodeType(new BlobEncoder(signature).FieldSignature(), field.Type);
                 FieldDefinitionHandle handle = metadata.AddFieldDefinition((FieldAttributes)field.Attributes,
                     metadata.GetOrAddString(field.Name), metadata.GetOrAddBlob(signature));
+                if (fieldOffsets.TryGetValue(field.Id, out int offset)) metadata.AddFieldLayout(handle, offset);
                 if (fieldConstants.TryGetValue(field.Id, out object? literal)) metadata.AddConstant(handle, literal);
                 fieldIndex++;
             }

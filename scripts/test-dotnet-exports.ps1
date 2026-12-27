@@ -103,7 +103,7 @@ try {
         dotnet $compiler @options --allow-unsafe -r "$output/Pointers.dll" -r "$output/Consumer.dll" --emit-mlir "$output/PointerImports.mlir" "$source/pointer-imports.ts" "$output/PointerImports.dll"
         if ($LASTEXITCODE) { throw "Pointer imports failed in $mode" }
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/PointerImports.dll") -join "`n"
-        if ($LASTEXITCODE -or $actual -cne "2 1 22 0`n37 37`n24 24`ntrue true`n43 8`n7 17`n9 12 10`n12 7 7 1407") { throw "Incorrect pointer access in ${mode}: $actual" }
+        if ($LASTEXITCODE -or $actual -cne "2 1 22 0`n37 37`n24 24`ntrue true`n43 8`n9 21`n7 17`n9 12 10`n12 7 7 1407") { throw "Incorrect pointer access in ${mode}: $actual" }
         $managed = (& dotnet "$client/Consumer.dll" samples "$output/PointerImports.dll") -join "`n"
         if ($LASTEXITCODE -or $managed -cne $actual) { throw "Incorrect struct pointer exports in ${mode}: $managed" }
         dotnet $compiler @options -r "$output/Lib.dll" -r "$output/Consumer.dll" --emit-mlir "$output/Overloads.mlir" "$source/overloads.ts" "$output/Overloads.dll"
@@ -379,6 +379,68 @@ type Invalid = Long<int, int, int, int, int, int, int, int>;
     }
 
     $invalid = @{
+        'import type { int } from "dotnet";
+/** @dotnet struct Test.Record
+ * @dotnetAttribute System.Runtime.InteropServices.StructLayoutAttribute("Explicit")
+ */
+export class Record {
+    x: int = 1;
+}' = 'Missing FieldOffsetAttribute'
+        'import type { int } from "dotnet";
+/** @dotnet struct Test.Record
+ * @dotnetAttribute System.Runtime.InteropServices.StructLayoutAttribute("Explicit")
+ */
+export class Record {
+    /** @dotnetAttribute System.Runtime.InteropServices.FieldOffsetAttribute(0) */
+    x: string = "";
+}' = 'requires an unmanaged CLR struct'
+        'import type { int } from "dotnet";
+/** @dotnet struct Test.Record
+ * @dotnetAttribute System.Runtime.InteropServices.StructLayoutAttribute("Explicit")
+ */
+export class Record {
+    /** @dotnetAttribute System.Runtime.InteropServices.FieldOffsetAttribute(0) */
+    static x: int = 1;
+}' = 'requires an instance field'
+        'import type { int } from "dotnet";
+/** @dotnet struct Test.Record
+ * @dotnetAttribute System.Runtime.InteropServices.StructLayoutAttribute("Explicit")
+ */
+export class Record {
+    /** @dotnetAttribute System.Runtime.InteropServices.FieldOffsetAttribute(-1) */
+    x: int = 1;
+}' = 'Invalid CLR field offset'
+        'import type { int } from "dotnet";
+/** @dotnet struct Test.Record
+ * @dotnetAttribute System.Runtime.InteropServices.StructLayoutAttribute("Sequential")
+ */
+export class Record {
+    /** @dotnetAttribute System.Runtime.InteropServices.FieldOffsetAttribute(0) */
+    x: int = 1;
+}' = 'requires an instance field'
+        'import type { int } from "dotnet";
+/** @dotnet struct Test.Record
+ * @dotnetAttribute System.Runtime.InteropServices.StructLayoutAttribute("Sequential", {"Pack":3})
+ */
+export class Record {
+    x: int = 1;
+}' = 'Invalid CLR layout option Pack'
+        'import type { int } from "dotnet";
+/** @dotnet struct Test.Record
+ * @dotnetAttribute System.Runtime.InteropServices.StructLayoutAttribute("Sequential", {"Size":-5})
+ */
+export class Record {
+    x: int = 1;
+}' = 'Invalid CLR layout option Size'
+        'import type { int } from "dotnet";
+/** @dotnet struct Test.Record
+ * @dotnetAttribute System.Runtime.InteropServices.StructLayoutAttribute("Explicit")
+ */
+export class Record {
+    /** @dotnetAttribute System.Runtime.InteropServices.FieldOffsetAttribute(0)
+     * @dotnetAttribute System.Runtime.InteropServices.FieldOffsetAttribute(4) */
+    x: int = 1;
+}' = 'Duplicate attribute'
         'import type { Vector } from "dotnet";
 import type { int } from "dotnet";
 /** @dotnet */ export interface ICounter { Inc():int; }

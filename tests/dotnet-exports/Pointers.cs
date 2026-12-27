@@ -65,6 +65,14 @@ public static unsafe class Buffers
 
     internal static void Check()
     {
+        Config.Packet* packets = stackalloc Config.Packet[] { new(3), new(4), new(5) };
+        if (sizeof(Config.Packet) != 16 || sizeof(Config.Packed) != 5 ||
+            Marshal.OffsetOf<Config.Packed>("Code").ToInt32() != 1 ||
+            !typeof(Config.Packet).IsExplicitLayout || Marshal.OffsetOf<Config.Packet>("Alias").ToInt32() != 8 ||
+            Config.Geometry.update(packets) != 11 || packets[1].Code != 8 || packets[1].Alias != 8 ||
+            packets[0].Code != 7 || packets[2].Tag != 5 || packets[2].Code != 7)
+            throw new Exception("Incorrect struct field layout, overlap or pointer stride");
+
         Config.Point original = new(3, 4);
         Config.Point shifted = Config.Geometry.shifted(original, 10);
         if (original.Sum != 7 || shifted.Sum != 17) throw new Exception("Struct argument was not copied");

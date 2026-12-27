@@ -14,6 +14,11 @@ export class TagAttribute extends Attribute {
  * @dotnetAttribute Jobs.TagAttribute("local")
  */
 export class Service {
+    /** @dotnetAttribute Example.ChoiceAttribute(1) */
+    Number: int = 4;
+    /** @dotnetAttribute Example.ChoiceAttribute(1.5) */
+    static Ratio: number = 0.5;
+
     /** @dotnetAttribute Example.LabelAttribute("create", 0, true) */
     constructor() {}
 

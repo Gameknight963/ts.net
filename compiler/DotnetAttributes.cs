@@ -32,16 +32,37 @@ internal sealed partial record DotnetReference
         return null;
     }
 
+    static string AttributeName(string annotation)
+    {
+        int open = annotation.IndexOf('(');
+        string name = open < 0 ? annotation : annotation[..open].Trim();
+        if (name.Length == 0 || open >= 0 && !annotation.EndsWith(')'))
+            throw new CompilationException($"Invalid @dotnetAttribute {annotation}");
+        return name;
+    }
+
+    static JsonElement AttributeArguments(string annotation)
+    {
+        int open = annotation.IndexOf('(');
+        string values = open < 0 ? "" : annotation[(open + 1)..^1];
+        try
+        {
+            using JsonDocument arguments = JsonDocument.Parse("[" + values + "]");
+            return arguments.RootElement.Clone();
+        }
+        catch (JsonException)
+        {
+            throw new CompilationException($"Invalid constant arguments for {AttributeName(annotation)}");
+        }
+    }
+
     internal static MlirCustomAttribute[] BindAttributes(Compiler source, string[] annotations, AttributeTargets target)
     {
         if (annotations.Length == 0) return null;
         List<MlirCustomAttribute> bound = [];
         foreach (string annotation in annotations)
         {
-            int open = annotation.IndexOf('(');
-            string name = open < 0 ? annotation : annotation[..open].Trim();
-            if (name.Length == 0 || open >= 0 && !annotation.EndsWith(')'))
-                throw new CompilationException($"Invalid @dotnetAttribute {annotation}");
+            string name = AttributeName(annotation);
             int id = 0;
             for (int i = 0; i < source.DotnetClasses.Length; i++)
             {
@@ -66,16 +87,7 @@ internal sealed partial record DotnetReference
             if (!multiple && bound.Any(item => item.Type == id))
                 throw new CompilationException($"Duplicate attribute {name}");
 
-            try
-            {
-                string values = open < 0 ? "" : annotation[(open + 1)..^1];
-                using JsonDocument arguments = JsonDocument.Parse("[" + values + "]");
-                bound.Add(BindAttribute(source, id, name, arguments.RootElement.EnumerateArray().ToArray()));
-            }
-            catch (JsonException)
-            {
-                throw new CompilationException($"Invalid constant arguments for {name}");
-            }
+            bound.Add(BindAttribute(source, id, name, AttributeArguments(annotation).EnumerateArray().ToArray()));
         }
         return bound.ToArray();
     }

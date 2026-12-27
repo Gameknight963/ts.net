@@ -727,11 +727,13 @@ internal static partial class MlirAssemblyEmitter
                 int parent = definition.IsDelegate ? plan.Ref("System.Runtime", "System", "MulticastDelegate") :
                     definition.IsEnum ? plan.Ref("System.Runtime", "System", "Enum") :
                     definition.IsStruct ? plan.Ref("System.Runtime", "System", "ValueType") : definition.IsInterface ? 0 : obj;
-                int attributes = (definition.IsInterface ? 0xa0 : definition.IsStruct ? 0x108 : definition.IsEnum || definition.IsDelegate ? 0x100 : 0) | (enclosing == 0 ? 1 : 2);
+                int attributes = (definition.IsInterface ? 0xa0 : definition.IsStruct ? (definition.ExplicitLayout ? 0x110 : 0x108) : definition.IsEnum || definition.IsDelegate ? 0x100 : 0) | (enclosing == 0 ? 1 : 2);
                 if (definition.BaseType != 0) parent = ImportedType(definition.BaseType, Kind.ImportedClass);
                 if (definition.IsClosure) attributes = 0x100; // internal sealed
                 int type = plan.DefineType(importedHandles[i + 1], name, parent, flags: attributes);
                 if (definition.IsStruct || definition.IsEnum) plan.ValueType(type);
+                if (definition.PackingSize != 0 || definition.Size != 0)
+                    plan.TypeLayout(type, definition.PackingSize, definition.Size);
                 WriteAttributes(type, definition.CustomAttributes);
                 if (definition.IsClosure)
                 {
@@ -763,9 +765,13 @@ internal static partial class MlirAssemblyEmitter
                     plan.ContractMethods(type, contract.ContractMethods, contract.IsDelegate, signature => IlType(ClrStorage(signature)));
                 if (contract.DeclaredFields != null)
                     foreach ((string name, MlirFieldExport field) in contract.DeclaredFields)
-                        if (contract.ImplementedProperties?.Contains(name) == true)
-                            plan.AutoProperty(type, name, IlType(ClrStorage(field.Type)), field);
-                        else plan.DeclaredField(type, name, IlType(ClrStorage(field.Type)), field, (int)field.Attributes);
+                    {
+                        int storage = IlType(ClrStorage(field.Type));
+                        int handle = contract.ImplementedProperties?.Contains(name) == true
+                            ? plan.AutoProperty(type, name, storage, field)
+                            : plan.DeclaredField(type, name, storage, field, (int)field.Attributes);
+                        WriteAttributes(handle, field.CustomAttributes);
+                    }
             }
         }
         if (constants != null)
@@ -991,7 +997,10 @@ internal static partial class MlirAssemblyEmitter
                     MlirClrType contract = importedTypes[i];
                     if (!contract.IsExportedType || contract.StaticFields == null) continue;
                     foreach ((string name, MlirFieldExport field) in contract.StaticFields)
-                        plan.StaticProperty(importedHandles[i + 1], name, IlType(ClrStorage(field.Type)), field, initialize);
+                    {
+                        int handle = plan.StaticProperty(importedHandles[i + 1], name, IlType(ClrStorage(field.Type)), field, initialize);
+                        WriteAttributes(handle, field.CustomAttributes);
+                    }
                 }
             }
         }
@@ -3316,9 +3325,18 @@ internal static partial class MlirAssemblyEmitter
             TupleNames(property, -1, labels);
         }
 
+        public void TypeLayout(int type, ushort pack, uint size)
+        {
+            writer.Write(45); writer.Write(type); writer.Write(pack); writer.Write(size);
+        }
+
         public int DeclaredField(int owner, string name, int type, MlirFieldExport declaration, int attributes)
         {
             int field = Field(owner, type, name, flags: attributes);
+            if (declaration.Offset is int offset)
+            {
+                writer.Write(46); writer.Write(field); writer.Write(offset);
+            }
             ReferenceAnnotation(field, -1, declaration.Type, declaration.Nullability);
             TupleNames(field, -1, declaration.TupleNames);
             return field;
@@ -3334,7 +3352,7 @@ internal static partial class MlirAssemblyEmitter
         }
         // A per-class .cctor could finish while another export is still
         // initializing the module. Guard every external access with the shared initializer.
-        public void StaticProperty(int owner, string name, int type, MlirFieldExport declaration, int initialize)
+        public int StaticProperty(int owner, string name, int type, MlirFieldExport declaration, int initialize)
         {
             int field = DeclaredField(owner, MlirClrType.BackingField(name), type, declaration,
                 declaration.Access == System.Reflection.FieldAttributes.Public ? 0x13 : 0x11);
@@ -3354,8 +3372,9 @@ internal static partial class MlirAssemblyEmitter
                 Instruction(setter, 0x2a);
             }
             GeneratedProperty(owner, name, type, getter, setter, declaration);
+            return field;
         }
-        public void AutoProperty(int owner, string name, int type, MlirFieldExport declaration)
+        public int AutoProperty(int owner, string name, int type, MlirFieldExport declaration)
         {
             int field = DeclaredField(owner, MlirClrType.BackingField(name), type, declaration, declaration.ReadOnly ? 0x21 : 1);
             const int accessor = 0x9e6; // Public, final, virtual, newslot, hidebysig, specialname
@@ -3366,7 +3385,7 @@ internal static partial class MlirAssemblyEmitter
             if (declaration.ReadOnly)
             {
                 GeneratedProperty(owner, name, type, getter, 0, declaration);
-                return;
+                return field;
             }
             int setter = Method(5, owner, "set_" + name, -1, [type], flags: accessor);
             ParameterName(setter, 1, "value");
@@ -3375,6 +3394,7 @@ internal static partial class MlirAssemblyEmitter
             Instruction(setter, 0x7d, field);
             Instruction(setter, 0x2a);
             GeneratedProperty(owner, name, type, getter, setter, declaration);
+            return field;
         }
         public void ValueType(int owner) { writer.Write(36); writer.Write(owner); }
         public void EnumFields(int owner, int underlying, IReadOnlyDictionary<string, object> members)

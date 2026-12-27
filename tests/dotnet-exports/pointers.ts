@@ -98,3 +98,30 @@ export function separate(value: Point): int {
     alias.Add(2);
     return a.Sum * 100 + b.Sum;
 }
+
+/** @dotnet Config.ICode */
+export interface ICode { Code: int; }
+
+/** @dotnet struct Config.Packet
+ * @dotnetAttribute System.Runtime.InteropServices.StructLayoutAttribute("Explicit", {"Size":16})
+ */
+export class Packet implements ICode {
+    /** @dotnetAttribute System.Runtime.InteropServices.FieldOffsetAttribute(8) */
+    Code: int = 7;
+    /** @dotnetAttribute System.Runtime.InteropServices.FieldOffsetAttribute(8) */
+    Alias: int = 7;
+    constructor(/** @dotnetAttribute System.Runtime.InteropServices.FieldOffsetAttribute(0) */ public Tag: byte) {}
+}
+
+/** @dotnet struct Config.Packed
+ * @dotnetAttribute System.Runtime.InteropServices.StructLayoutAttribute("Sequential", {"Pack":1})
+ */
+export class Packed {
+    constructor(public Tag: byte, public Code: int) {}
+}
+
+/** @dotnet Config.Geometry */
+export function update(p: Ptr<Packet>): int {
+    p[1].Code++;
+    return p[0].Tag + p[1].Alias;
+}

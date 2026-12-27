@@ -7,6 +7,8 @@ public enum ClrMember { Static, Constructor, Base, Method, Getter, Setter, Field
 public sealed record MlirCustomAttribute(int Type, string[] Parameters, byte[] Blob, int Position = -1);
 public sealed record MlirFieldExport(string Type, FieldAttributes Attributes, byte[]? Nullability = null, string?[]? TupleNames = null)
 {
+    public int? Offset { get; init; }
+    public MlirCustomAttribute[]? CustomAttributes { get; init; }
     public bool ReadOnly => (Attributes & FieldAttributes.InitOnly) != 0;
     public FieldAttributes Access => Attributes & FieldAttributes.FieldAccessMask;
 }
@@ -30,6 +32,9 @@ public sealed record MlirClrType(string Assembly, string Namespace, string Name,
     public bool IsExceptionRoot { get; init; }
     public static bool IsException(IReadOnlyList<MlirClrType>? types, int id) =>
         types != null && Hierarchy(types, id, false).Any(index => types[index - 1].IsExceptionRoot);
+    public bool ExplicitLayout { get; init; }
+    public ushort PackingSize { get; init; }
+    public uint Size { get; init; }
     public bool IsClosure { get; init; }
     public MlirMethodExport[]? ContractMethods { get; init; }
     public string[]? TypeParameters { get; init; }

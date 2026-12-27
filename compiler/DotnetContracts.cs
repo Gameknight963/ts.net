@@ -332,7 +332,8 @@ internal static partial class CompilerFunctions
     }
 
     static MlirClrType ReadContract(IrReader reader, MlirClrType[] types, int index,
-        Func<int, string> resolve, Func<int, int, byte[]> signatureFlags, HashSet<int> pointerElements, List<DotnetReference> members, Dictionary<int, MlirMethodExport> bodies,
+        Func<int, string> resolve, Func<int, int, byte[]> signatureFlags, HashSet<int> pointerElements,
+        Dictionary<(int Owner, bool Static, string Name), string[]> fieldTags, List<DotnetReference> members, Dictionary<int, MlirMethodExport> bodies,
         Dictionary<int, (int Symbol, int Call, bool Forward)> constructors)
     {
         // A referenced struct may be declared later. Check its instance fields
@@ -424,6 +425,8 @@ internal static partial class CompilerFunctions
             // 1/2 describe a field or interface property. 3/4 carry a getter or setter body.
             int property = reader.id();
             string operatorName = property == 7 ? reader.Name() : null;
+            if (property is 1 or 2 && reader.Strings() is { Length: > 0 } tags)
+                fieldTags.Add((index, isStatic, name), tags);
             if (!contract.IsInterface && property is 1 or 2)
             {
                 FieldAttributes attributes = (FieldAttributes)access;
