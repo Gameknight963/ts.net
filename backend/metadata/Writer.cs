@@ -372,6 +372,7 @@ sealed class AssemblyPlan
                 case 0x22:
                 case 0x23:
                 case 0x72:
+                case 0xd0: // ldtoken
                 case 0x7e:
                 case 0x7f: // ldsflda
                 case 0xfe1c: // sizeof
@@ -540,6 +541,7 @@ sealed class AssemblyPlan
                 case 0xfe07:
                 case 0xfe1c:
                 case 0xfe15:
+                case 0xd0:
                 case 0xfe16:
                     if (operand == 0) throw new InvalidDataException($"Missing IL operand in {method.Name}, opcode {instruction.Code:x}");
                     if ((operand <= FirstMethodParameter || operand is <= FirstTypeParameter and >= FirstTypeParameter - 16) && !handles.ContainsKey(operand))

@@ -307,6 +307,7 @@ internal static partial class MlirAssemblyEmitter
         public Dictionary<int, int> Labels = [];
         public int Method, NextLocal, NextLabel;
         public int CallOpcode = 0x28;
+        public int TypeToken;
         public bool VolatileField, PackArrayIndices;
         public Storage? ReceiverParameter;
         public int ReceiverInterface;
@@ -862,6 +863,25 @@ internal static partial class MlirAssemblyEmitter
         }
         plan.FinishProperties();
 
+        int TypeToken(Storage type) => type.Kind switch
+        {
+            Kind.UInt8 => plan.Ref("System.Runtime", "System", "Byte"),
+            Kind.Int8 => plan.Ref("System.Runtime", "System", "SByte"),
+            Kind.Int16 => plan.Ref("System.Runtime", "System", "Int16"),
+            Kind.Int64 => plan.Ref("System.Runtime", "System", "Int64"),
+            Kind.UInt64 => plan.Ref("System.Runtime", "System", "UInt64"),
+            Kind.NativeInt => plan.Ref("System.Runtime", "System", "IntPtr"),
+            Kind.NativeUInt => plan.Ref("System.Runtime", "System", "UIntPtr"),
+            Kind.UInt32 => plan.Ref("System.Runtime", "System", "UInt32"),
+            Kind.Single => plan.Ref("System.Runtime", "System", "Single"),
+            Kind.Char => plan.Ref("System.Runtime", "System", "Char"),
+            Kind.UInt16 => plan.Ref("System.Runtime", "System", "UInt16"),
+            Kind.Int32 => plan.Ref("System.Runtime", "System", "Int32"),
+            Kind.Double => number, Kind.Boolean => boolean, Kind.String => text,
+            Kind.Array when type.Rank == 1 => plan.ArrayType(IlType(type.Item())),
+            _ => IlType(type)
+        };
+
         // Local MethodSpecs require their target MethodDef to have an ID first.
         foreach (Function f in functions)
             if (f.Source.Blocks.IsEmpty && bindings![f.Name] is { ClrCall: {} call } binding)
@@ -881,6 +901,14 @@ internal static partial class MlirAssemblyEmitter
                         _ => [array, plan.ArrayType(-6), -5]
                     };
                     f.Method = plan.Method(6, helper, "Set", -1, parameters, flags: 0);
+                    continue;
+                }
+                if (call.TypeFromHandle is MlirMethodExport getType)
+                {
+                    if (call.Arguments is not [string target] || f.Inputs.Length != 0 || f.Output.Kind != Kind.ImportedClass)
+                        throw Unsupported("Invalid CLR type token");
+                    f.TypeToken = TypeToken(ClrStorage(target));
+                    f.Method = BindClrCall(plan, binding, new(getType, [], null), byName, IlType);
                     continue;
                 }
                 if (call.Member == ClrMember.ElementAddress)
@@ -2117,22 +2145,11 @@ internal static partial class MlirAssemblyEmitter
                             } else Ins(0x20, checked((int)Result().Length));
                             Ins(0x8d, Result().Element switch
                             {
-                                Kind.UInt8 => plan.Ref("System.Runtime", "System", "Byte"),
-                                Kind.Int8 => plan.Ref("System.Runtime", "System", "SByte"),
-                                Kind.Int16 => plan.Ref("System.Runtime", "System", "Int16"),
-                                Kind.Int64 => plan.Ref("System.Runtime", "System", "Int64"),
-                                Kind.UInt64 => plan.Ref("System.Runtime", "System", "UInt64"),
-                                Kind.NativeInt => plan.Ref("System.Runtime", "System", "IntPtr"),
-                                Kind.NativeUInt => plan.Ref("System.Runtime", "System", "UIntPtr"),
-                                Kind.UInt32 => plan.Ref("System.Runtime", "System", "UInt32"),
-                                Kind.Single => plan.Ref("System.Runtime", "System", "Single"),
-                                Kind.Char => plan.Ref("System.Runtime", "System", "Char"),
-                                Kind.UInt16 => plan.Ref("System.Runtime", "System", "UInt16"),
-                                Kind.Int32 => plan.Ref("System.Runtime", "System", "Int32"),
-                                Kind.ImportedClass or Kind.ImportedStruct or Kind.ImportedEnum or Kind.MethodParameter or Kind.TypeParameter => IlType(Result().Item()),
-                                Kind.Array when Result().Item().Rank > 1 => IlType(Result().Item()),
-                                Kind.Array => plan.ArrayType(IlType(Result().Item().Item())),
-                                Kind.Boolean => boolean, Kind.String => text, Kind.Value or Kind.Null => obj,
+                                Kind.UInt8 or Kind.Int8 or Kind.Int16 or Kind.Int64 or Kind.UInt64 or Kind.NativeInt or Kind.NativeUInt or
+                                Kind.UInt32 or Kind.Single or Kind.Char or Kind.UInt16 or Kind.Int32 or Kind.Double or Kind.Boolean or Kind.String or
+                                Kind.ImportedClass or Kind.ImportedStruct or Kind.ImportedEnum or Kind.MethodParameter or Kind.TypeParameter or
+                                Kind.Array => TypeToken(Result().Item()),
+                                Kind.Value or Kind.Null => obj,
                                 Kind.PrimitiveValue => IlType(new(Kind.PrimitiveValue)),
                                 Kind.ClrRecord => clrRecords.Record(Result().Layout!).Type,
                                 Kind.ClrRecordMap or Kind.ClrNumericRecordMap or Kind.ClrOrderedRecordMap =>
@@ -2417,6 +2434,7 @@ internal static partial class MlirAssemblyEmitter
                                 Ins(0x28, callee.Method);
                             } else {
                                 foreach (int operand in op.Operands) Load(operand);
+                                if (callee.TypeToken != 0) Ins(0xd0, callee.TypeToken);
                                 if (callee.VolatileField) Ins(0xfe13);
                                 Ins(callee.CallOpcode, callee.Method);
                             }

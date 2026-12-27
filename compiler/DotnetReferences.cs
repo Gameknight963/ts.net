@@ -14,6 +14,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
     string DeclarationNamespace { get; init; }
     string[] DeclaringArguments { get; init; }
     internal string ConversionName { get; init; }
+    internal MlirMethodExport TypeFromHandle { get; init; }
     string ExposedName => ConversionName ?? Method.Method;
     internal string RestElement { get; init; }
     internal string VolatileAssembly { get; init; }
@@ -172,6 +173,20 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                 declarations[i] = setter with { OverloadParameters = [key, null] };
         }
         AddImplicitArguments(declarations, classes);
+        foreach (DotnetReference reference in declarations)
+        {
+            if (reference.Member != ClrMember.Static ||
+                reference.Method is not { Namespace: "System", Type: "Type", Method: "GetTypeFromHandle",
+                    Parameters: [MlirExportParameter parameter], GenericParameters: [] } method ||
+                !FrameworkAssembly(reference.Assembly) ||
+                MlirClrType.ImportIndex(method.Result) == 0 || MlirClrType.StructIndex(parameter.Type) == 0) continue;
+            MlirClrType result = classes[MlirClrType.ImportIndex(method.Result) - 1];
+            MlirClrType handle = classes[MlirClrType.StructIndex(parameter.Type) - 1];
+            if (result is { Namespace: "System", Name: "Type" } && handle is { Namespace: "System", Name: "RuntimeTypeHandle" } &&
+                FrameworkAssembly(result.Assembly) && FrameworkAssembly(handle.Assembly))
+                return [new(reference.Assembly, new("", "", "typeOf", [], method.Result, ["T"]), ClrMember.Static)
+                    { TypeFromHandle = method }, .. declarations];
+        }
         return declarations;
     }
 
@@ -1173,6 +1188,8 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
 
     string Declaration(MlirClrType[] types, bool receiverSyntax = false, bool delegateConstructor = false)
     {
+        if (TypeFromHandle != null)
+            return $"declare module \"dotnet\" {{ export function typeOf<T>(): {TypeName(Method.Result, types)}; }}";
         string Named(string type, int position)
         {
             if (Method.TupleNames?.TryGetValue(position, out string[] labels) != true) return type;

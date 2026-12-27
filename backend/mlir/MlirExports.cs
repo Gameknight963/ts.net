@@ -224,6 +224,7 @@ public sealed record MlirClrType(string Assembly, string Namespace, string Name,
 public sealed record MlirClrCall(MlirMethodExport Definition, string[] Arguments, string? Local,
     ClrMember Member = ClrMember.Static, string? Owner = null, string? VolatileAssembly = null, string? InitOnlyAssembly = null, string? ReceiverParameter = null, string? ReadOnlyReturnAssembly = null, bool ZeroInitialize = false, string? PointerReceiver = null, string[]? TypeArguments = null)
 {
+    public MlirMethodExport? TypeFromHandle { get; init; }
     public string? BoundDelegate { get; init; }
     public bool VirtualTarget { get; init; }
     public bool HasReceiver => Owner != null && Member != ClrMember.Constructor;

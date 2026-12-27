@@ -144,6 +144,11 @@ internal sealed partial class MlirFrontend
                 call = call with { Owner = instance.OwnerName(owner), TypeArguments = instance.TypeArguments };
             }
             call = instances.Bind(call);
+            if (import?.TypeFromHandle != null)
+            {
+                if (delegateType != null) throw new CompilationException("Call typeOf<T>() directly");
+                call = call with { TypeFromHandle = import.TypeFromHandle };
+            }
             if (delegateType != null)
             {
                 int index = MlirClrType.ImportIndex(delegateType);

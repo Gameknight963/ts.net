@@ -88,7 +88,7 @@ func (b *irBuilder) moduleFiles(s *session) []*ast.SourceFile {
 				b.typeOnlyAssignments[n] = true
 			}
 			if (n.Kind == ast.KindImportDeclaration || n.Kind == ast.KindExportDeclaration) && n.ModuleSpecifier() != nil && b.runtimeImport(n) {
-				if b.dotnetImports != nil && strings.HasPrefix(n.ModuleSpecifier().Text(), "dotnet:") {
+				if b.dotnetImports != nil && (n.ModuleSpecifier().Text() == "dotnet" || strings.HasPrefix(n.ModuleSpecifier().Text(), "dotnet:")) {
 					if n.Kind != ast.KindImportDeclaration || n.AsImportDeclaration().ImportClause == nil {
 						panic(".NET methods require named or namespace imports")
 					}

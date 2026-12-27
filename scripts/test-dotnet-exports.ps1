@@ -291,6 +291,9 @@ import type { ManagedSample } from "dotnet:Example";
     if (!$LASTEXITCODE -or $diagnostic -notmatch 'unmanaged element') { throw "Unexpected struct pointer result: $diagnostic" }
 
     $invalidFramework = @{
+        'import { typeOf } from "dotnet"; typeOf<{ id: number }>();' = 'CLR generic arguments require'
+        'import { typeOf } from "dotnet"; typeOf();' = 'CLR generic arguments require'
+        'import { typeOf } from "dotnet"; import { Func, Type } from "dotnet:System"; new Func<Type>(typeOf<number>);' = 'Call typeOf<T>'
         'import { ValueTuple_1 as One, ValueTuple_8 as Long } from "dotnet:System"; import type { NamedTuple, int } from "dotnet";
 type Eight = Long<int, int, int, int, int, int, int, One<int>>;
 /** @dotnet */ export function bad(pair: NamedTuple<Eight, ["a", "b", "c", "d", "e", "f", "g", "a"]>): void {}' = 'Invalid or duplicate tuple element name'
