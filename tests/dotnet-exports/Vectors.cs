@@ -29,6 +29,23 @@ public static class Vectors
     static void CheckStructs(Type api)
     {
         System.Reflection.MethodInfo method = api.GetMethod("step");
+        Func<Money, Money, Money> sum = api.GetMethod("combine").CreateDelegate<Func<Money, Money, Money>>();
+        Func<Money, Money, Money> checkedSum = api.GetMethod("checkedSum").CreateDelegate<Func<Money, Money, Money>>();
+        Func<bool> convert = api.GetMethod("convert").CreateDelegate<Func<bool>>();
+        if (!convert() || sum(int.MaxValue, 1).Cents != int.MinValue || checkedSum(2, 3).Cents != 5)
+            throw new Exception("Incorrect operator or conversion");
+        try
+        {
+            checkedSum(int.MaxValue, 1);
+            throw new Exception("Expected checked operator overflow");
+        }
+        catch (OverflowException) { }
+        byte[] conversion = convert.Method.GetMethodBody().GetILAsByteArray();
+        Type[] results = IlInstructions.Read(conversion).Where(i => i.Code == OpCodes.Call)
+            .Select(i => convert.Method.Module.ResolveMethod(BitConverter.ToInt32(conversion, i.Operand)))
+            .OfType<System.Reflection.MethodInfo>().Where(m => m.Name == "op_Explicit").Select(m => m.ReturnType).ToArray();
+        if (!results.SequenceEqual(new Type[] { typeof(int), typeof(uint), typeof(Contracts.Amount), typeof(Amount) }))
+            throw new Exception("Conversion alias did not call the original CLR operator");
         Step step = method.CreateDelegate<Step>();
         ReadMeter read = api.GetMethod("readOnly").CreateDelegate<ReadMeter>();
         Func<int, int> constructed = api.GetMethod("constructed").CreateDelegate<Func<int, int>>();

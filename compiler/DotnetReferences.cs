@@ -11,6 +11,8 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
     // A signature may need to appear on a derived declaration while the
     // actual MemberRef still belongs to its base class or interface.
     string DeclarationOwner { get; init; }
+    string ConversionName { get; init; }
+    string ExposedName => ConversionName ?? Method.Method;
     internal string RestElement { get; init; }
     internal string VolatileAssembly { get; init; }
     internal string InitOnlyAssembly { get; init; }
@@ -70,6 +72,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
         MlirClrType[] definitions = classes;
         Dictionary<int, HashSet<string>> requirements = [];
         DotnetReference[] members = files.SelectMany(path => Methods(path, ids, definitions, requirements)).ToArray();
+        NameConversions(members, definitions);
         DotnetReference[] methods = WithInitializers(members, definitions, requirements)
             .GroupBy(m => (m.Owner, m.Member, m.ExactSignature))
             .Select(group => group.Any(m => m.Defaults == null) ? group.Where(m => m.Defaults == null) : group)
@@ -103,6 +106,63 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                 declarations[i] = setter with { OverloadParameters = [key, null] };
         }
         return declarations;
+    }
+
+    // CLR conversions can differ only by return type. TypeScript chooses
+    // overloads by arguments, so give those destinations distinct names.
+    static void NameConversions(DotnetReference[] members, MlirClrType[] types)
+    {
+        ILookup<string, DotnetReference> existing = members.ToLookup(member => member.Owner);
+        foreach (IGrouping<(string Owner, string Name), int> group in Enumerable.Range(0, members.Length)
+            .Where(i => members[i].Member == ClrMember.Static &&
+                members[i].Method.Method is "op_Implicit" or "op_Explicit" or "op_CheckedExplicit")
+            .GroupBy(i => (members[i].Owner, members[i].Method.Method)))
+        {
+            if (!group.GroupBy(i => members[i].ExactSignature)
+                .Any(overloads => overloads.Select(i => members[i].Method.Result).Distinct().Skip(1).Any())) continue;
+            (string owner, string name) = group.Key;
+            HashSet<string> reserved = existing[owner].Select(member =>
+                member.Member is ClrMember.Getter or ClrMember.Setter ? member.Method.Method[4..] : member.Method.Method).ToHashSet();
+            foreach (MlirClrType type in types)
+            {
+                string fullName = Qualify(type.Namespace, type.Name);
+                if (fullName.StartsWith(owner + "+", StringComparison.Ordinal))
+                    reserved.Add(fullName[(owner.Length + 1)..].Split('+')[0]);
+            }
+            foreach (IGrouping<string, int> destination in group.GroupBy(i => members[i].Method.Result)
+                .OrderBy(result => Destination(result.Key), StringComparer.Ordinal))
+            {
+                string full = Destination(destination.Key);
+                string alias = name + "To" + full[(full.LastIndexOf('.') + 1)..];
+                if (!reserved.Add(alias))
+                {
+                    string stem = name + "To" + full.Replace('.', '_');
+                    alias = stem;
+                    for (int suffix = 2; !reserved.Add(alias); suffix++) alias = stem + suffix;
+                }
+                foreach (int i in destination) members[i] = members[i] with { ConversionName = alias };
+            }
+        }
+
+        string Destination(string type)
+        {
+            if (type.StartsWith("memref<?x", StringComparison.Ordinal))
+            {
+                int rank = Math.Max(1, MlirClrType.RectangularRank(type));
+                return Destination(MlirClrType.ArrayElementSignature(type[(7 + 2 * rank)..^1])) + "Array" + (rank == 1 ? "" : rank.ToString());
+            }
+            if (MlirClrType.PointerElement(type) is string element) return Destination(element) + "Pointer";
+            int id = Math.Max(MlirClrType.StructIndex(type), MlirClrType.ImportIndex(type));
+            if (id > 0 || MlirClrType.EnumIndex(type, out id))
+                return Qualify(types[id - 1].Namespace, types[id - 1].Name).Replace('+', '.');
+            return "System." + (type switch
+            {
+                "i32" => "Int32", "uint" => "UInt32", "i64" => "Int64", "ui64" => "UInt64",
+                "f64" => "Double", "float" => "Single", "i1" => "Boolean", "!tsnet.string" => "String",
+                "byte" => "Byte", "sbyte" => "SByte", "short" => "Int16", "ushort" => "UInt16",
+                "char" => "Char", "nint" => "IntPtr", "nuint" => "UIntPtr", _ => "Value"
+            });
+        }
     }
 
     // Ordinary number accepts all numeric annotations. When a call's result
@@ -177,7 +237,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
     readonly record struct MethodSignature(string Name, int Arity, string Inputs);
     MethodSignature FixedSignature => SignatureOf(VisibleParameters.SkipLast(1));
     MethodSignature Signature => SignatureOf(VisibleParameters);
-    MethodSignature ExactSignature => new(Method.Method, Method.GenericParameters.Length,
+    MethodSignature ExactSignature => new(ExposedName, Method.GenericParameters.Length,
         string.Join(",", VisibleParameters.Select(p => p.Type)));
     static readonly string[] NumericTypes = ["byte", "sbyte", "short", "ushort", "char", "i32", "uint", "float", "f64"];
     static bool Numeric(string type) => NumericTypes.Contains(type);
@@ -334,7 +394,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
         return viable.FirstOrDefault(c => viable.All(other =>
             positions.All(p => BetterTarget(Parameter(c, p), Parameter(other, p)))), -1);
     }
-    MethodSignature SignatureOf(IEnumerable<MlirExportParameter> parameters) => new(Method.Method, Method.GenericParameters.Length,
+    MethodSignature SignatureOf(IEnumerable<MlirExportParameter> parameters) => new(ExposedName, Method.GenericParameters.Length,
         string.Join(",", parameters.Select((p, index) =>
             RestElement != null && index == Method.Parameters.Length - 1
                 ? "params:" + (Numeric(RestElement) ? "f64" : RestElement)
@@ -554,9 +614,9 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
             if (!members[owner].Any(m => m.Member == ClrMember.Constructor)) yield return "protected constructor();";
             foreach (DotnetReference member in members[owner]) yield return (member.StaticAccessor ? "static " : "") + member.Declaration(types);
             foreach (string indexSignature in NumericIndices(members[owner], types)) yield return indexSignature;
-            foreach (string name in statics[owner].Select(s => s.Method.Method).Distinct())
+            foreach (string name in statics[owner].Select(s => s.ExposedName).Distinct())
             {
-                IEnumerable<string> overloads = bases.Prepend(owner).Where(b => statics[b].Any(m => m.Method.Method == name))
+                IEnumerable<string> overloads = bases.Prepend(owner).Where(b => statics[b].Any(m => m.ExposedName == name))
                     .Select(b => $"typeof import(\"dotnet:{b}\").{name}");
                 yield return $"static readonly {name}: {string.Join(" & ", overloads)};";
             }
@@ -689,7 +749,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
         }
         string result = Method.ReadOnlyReturn && MlirClrType.ReferenceElement(Method.Result) is string element
             ? $": import(\"dotnet\").In<{TypeName(element, types)}>" : ": " + TypeName(Method.Result, types);
-        string name = Member is ClrMember.Getter or ClrMember.Setter ? Method.Method[4..] : Method.Method;
+        string name = Member is ClrMember.Getter or ClrMember.Setter ? Method.Method[4..] : ExposedName;
         if (receiverSyntax) return $"{name}{generics}({parameters}){result};";
         return Member switch
         {
@@ -975,7 +1035,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                 if (instance && name == ".ctor" && (type.Attributes & TypeAttributes.Abstract) == 0) member = ClrMember.Constructor;
                 else if (accessors.TryGetValue(id, out ClrMember accessor) && name.StartsWith(accessor == ClrMember.Getter ? "get_" : "set_", StringComparison.Ordinal))
                     member = accessor;
-                else if ((method.Attributes & MethodAttributes.SpecialName) != 0 ||
+                else if ((method.Attributes & MethodAttributes.SpecialName) != 0 && (instance || !name.StartsWith("op_", StringComparison.Ordinal)) ||
                     !instance && (method.Attributes & MethodAttributes.Abstract) != 0) continue;
                 if (member != ClrMember.Constructor && !Identifier(name) || !ReadBounds(method, out GenericBound[] bounds)) continue;
                 BlobReader signature = reader.GetBlobReader(method.Signature);

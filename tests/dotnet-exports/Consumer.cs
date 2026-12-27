@@ -10,6 +10,11 @@ public sealed class GlobalContainer
 
 namespace Contracts
 {
+    public readonly struct Amount(int value)
+    {
+        public int Value { get; } = value;
+    }
+
     public interface IText { string Read(); }
     public interface ICaption : IText { }
 
@@ -38,6 +43,25 @@ namespace Contracts
 
 namespace Example
 {
+    public readonly struct Amount(int value)
+    {
+        public int Value { get; } = value;
+    }
+
+    public readonly struct Money(int cents)
+    {
+        public int Cents { get; } = cents;
+        public static Money operator +(Money a, Money b) => new(unchecked(a.Cents + b.Cents));
+        public static Money operator checked +(Money a, Money b) => new(checked(a.Cents + b.Cents));
+        public static implicit operator Money(int value) => new(value);
+        public static explicit operator int(Money value) => value.Cents;
+        public static explicit operator uint(Money value) => unchecked((uint)value.Cents);
+        public static explicit operator checked uint(Money value) => checked((uint)value.Cents);
+        public static explicit operator Amount(Money value) => new(value.Cents);
+        public static explicit operator Contracts.Amount(Money value) => new(value.Cents * 2);
+        public static int op_ExplicitToInt32(Money value) => -1;
+    }
+
     public sealed class Signals
     {
         public volatile int Value;

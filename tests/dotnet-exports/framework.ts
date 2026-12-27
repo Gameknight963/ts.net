@@ -47,7 +47,7 @@ console.log(Exchange(address, replacement) === -5n, address.value === replacemen
 
 /** @dotnet Config.Scalars */
 export function plusOne(price: Decimal): Decimal {
-    return Decimal.Add(price, Decimal.One);
+    return Decimal.op_Addition(price, Decimal.One);
 }
 
 /** @dotnet Config.Scalars */
@@ -57,4 +57,4 @@ export function positive(value: Half): Half {
 
 const price: Decimal = new Decimal(2 as int);
 const half: Half = Half.Parse("-1");
-console.log(Decimal.ToInt32(plusOne(price)), Half.IsFinite(half), Half.Sign(positive(half)));
+console.log(Decimal.op_ExplicitToInt32(plusOne(price)), Half.IsFinite(half), Half.Sign(positive(half)));
