@@ -48,7 +48,31 @@ namespace Example
         public int Value { get; } = value;
     }
 
-    public sealed class Box<T>(T value)
+    public interface IBox<T>
+    {
+        T Value { get; set; }
+    }
+
+    public interface IStock
+    {
+        Box<int> Count { get; }
+    }
+
+    public sealed class Stock : IStock
+    {
+        public int Count => 10;
+        Box<int> IStock.Count => new(11);
+        public IStock View() => this;
+    }
+
+    public static class Inventory
+    {
+        public static Box<int>[] Items() => [new(23)];
+        public static IBox<int> AsInterface(Box<int> box) => box;
+        public static void Replace(ref Box<int> box) => box = new(77);
+    }
+
+    public sealed class Box<T>(T value) : IBox<T>
     {
         public T Value { get; set; } = value;
         public T Field = value;

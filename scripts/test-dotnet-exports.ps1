@@ -129,6 +129,12 @@ try {
                 if ($LASTEXITCODE -or ($optimized -join '|') -cne ($actual -join '|')) { throw "Optimized array checks failed: $optimized" }
             } finally { $env:DOTNET_TieredCompilation = $previousTiering }
         }
+        dotnet $compiler @options -r "$output/Consumer.dll" -r "$output/RefVectors.dll" --emit-mlir "$output/GenericUse.mlir" "$source/generic-imports.ts" "$output/GenericUse.dll"
+        if ($LASTEXITCODE) { throw "Generic imports failed in $mode" }
+        $actual = (& dotnet exec --runtimeconfig $runtime "$output/GenericUse.dll") -join '|'
+        if ($LASTEXITCODE -or $actual -cne '10 11|24 77|6 1 5|12 12 42 1 3 3|6 5 updated 1.25 9 two') {
+            throw "Incorrect generic calls in ${mode}: $actual"
+        }
         dotnet $compiler @options -r "$output/Consumer.dll" --emit-mlir "$output/Callers.mlir" "$source/callers.ts" "$output/Callers.dll"
         if ($LASTEXITCODE) { throw "Caller information compilation failed in $mode" }
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/Callers.dll") -join ';'
@@ -175,7 +181,7 @@ try {
         $managed = (& dotnet "$client/Consumer.dll" scalars "$output/Framework.dll") -join "`n"
         if ($LASTEXITCODE -or $managed -cne $actual) { throw "C# calls to framework exports failed in ${mode}: $managed" }
     }
-    foreach ($name in 'state', 'state-cycle', 'Overloads', 'Volatile', 'Initializers', 'Extensions', 'Callers', 'Vectors', 'ManagedRefs', 'RefVectors', 'Pointers', 'PointerImports', 'WideUse') {
+    foreach ($name in 'state', 'state-cycle', 'Overloads', 'Volatile', 'Initializers', 'Extensions', 'Callers', 'Vectors', 'ManagedRefs', 'RefVectors', 'Pointers', 'PointerImports', 'WideUse', 'GenericUse') {
         if ((Get-FileHash "$root/default/$name.mlir").Hash -ne (Get-FileHash "$root/typed/$name.mlir").Hash) {
             throw "Default and --no-dynamic module initialization differ for $name"
         }
@@ -253,6 +259,7 @@ import type { ManagedSample } from "dotnet:Example";
     if (!$LASTEXITCODE -or $diagnostic -notmatch 'unmanaged element') { throw "Unexpected struct pointer result: $diagnostic" }
 
     $invalid = @{
+        'import type { Ref } from "dotnet"; import { Box, Inventory } from "dotnet:Example"; const slot: Ref<Box<number>> = { value: new Box<number>(1) }; Inventory.Replace(slot);' = 'exact element type'
         'import { Box } from "dotnet:Example"; new Box<string>(1);' = 'TS2345'
         'import { Box } from "dotnet:Example"; import type { int } from "dotnet"; const x: Box<int> = new Box<number>(3.5);' = 'Unsupported conversion between imported CLR classes'
         'import type { Ref } from "dotnet"; import { Device, MeterValue } from "dotnet:Example"; const slot: Ref<MeterValue> = new Device().View; slot.value.Count = 1;' = 'readonly CLR result'

@@ -231,8 +231,7 @@ internal static partial class CompilerFunctions
         const int firstArray = 1 << 24;
         // Array elements and constructed arguments precede their containing type.
         List<(string Type, int Depth)> arrays = [];
-        List<MlirClrType> instances = [];
-        Dictionary<(int Definition, string Arguments), int> instanceIds = [];
+        DotnetTypeInstances instances = new(c.DotnetClasses);
         count = r.id();
         for (int i = 0; i < count; i++)
         {
@@ -253,14 +252,7 @@ internal static partial class CompilerFunctions
                     if (argument >= firstArray) nesting = Math.Max(nesting, arrays[argument - firstArray].Depth + 1);
                 }
                 if (nesting > 127) throw new CompilationException("Excessively nested CLR type");
-                MlirClrType generic = c.DotnetClasses[definition - 1];
-                (int, string) key = (definition, string.Join("|", arguments));
-                if (!instanceIds.TryGetValue(key, out int id))
-                {
-                    instances.Add(generic with { Definition = definition, TypeArguments = arguments });
-                    instanceIds.Add(key, id = c.DotnetClasses.Length + instances.Count);
-                }
-                arrays.Add((generic.OwnerName(id), nesting));
+                arrays.Add((instances.Construct(definition, arguments), nesting));
                 continue;
             }
             string type = ClrType(element);
@@ -272,7 +264,7 @@ internal static partial class CompilerFunctions
                 throw new CompilationException("Invalid CLR array type");
             arrays.Add((Tsnet.Mlir.MlirClrType.Rectangular(type, rank), depth));
         }
-        if (instances.Count != 0) c.DotnetClasses = [.. c.DotnetClasses, .. instances];
+        c.DotnetClasses = instances.All();
         count = r.id();
         for (int i = 0; i < count; i++)
         {
