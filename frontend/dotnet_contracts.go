@@ -12,6 +12,7 @@ type dotnetContract struct {
 	bounds      [][]int
 	members     []dotnetContractMember
 	initializer int
+	base        int
 }
 
 type dotnetContractMember struct {
@@ -138,13 +139,21 @@ func (b *irBuilder) prepareDotnetContracts() {
 		}
 		if heritage != nil {
 			for _, clause := range heritage.Nodes {
-				if class && clause.AsHeritageClause().Token == ast.KindExtendsKeyword {
-					panic("@dotnet class inheritance requires a CLR base constructor")
-				}
 				for _, parent := range clause.AsHeritageClause().Types.Nodes {
 					kind := b.dotnetClassType(b.c.GetTypeAtLocation(parent))
 					if kind == 0 {
 						panic("@dotnet interfaces can only extend CLR interfaces")
+					}
+					if class && clause.AsHeritageClause().Token == ast.KindExtendsKeyword {
+						if kind < dotnetLocal+len(b.dotnetEnums) || kind >= dotnetArray || len(contract.node.TypeParameters()) != 0 {
+							panic("expected a non-generic exported CLR base class")
+						}
+						base := b.dotnetContracts[kind-dotnetLocal-len(b.dotnetEnums)].node
+						if base.Kind != ast.KindClassDeclaration || !b.directDotnetName(parent.Expression(), base) {
+							panic("extend a CLR class by its declared name")
+						}
+						contract.base = kind
+						continue
 					}
 					contract.parents = append(contract.parents, kind)
 				}
@@ -249,6 +258,9 @@ func (b *irBuilder) prepareDotnetContracts() {
 				access: 3, static: true, name: "<Initialize>", result: dotnetVoid, body: contract.node,
 			})
 		}
+		if contract.base != 0 && !constructor {
+			panic("derived CLR classes require an explicit constructor")
+		}
 		if class && !constructor {
 			b.dotnetImports[contract.node] = next
 			next++
@@ -318,6 +330,18 @@ func (b *irBuilder) lowerDotnetBodies(last int) {
 			b.nodes[id-1].children = receiver
 			if member.name == ".ctor" {
 				b.dotnetConstructor = contract.node
+				if contract.base != 0 {
+					statements := n.Body().AsBlock().Statements.Nodes
+					if len(statements) == 0 || statements[0].Kind != ast.KindExpressionStatement ||
+						statements[0].Expression().Kind != ast.KindCallExpression ||
+						statements[0].Expression().Expression().Kind != ast.KindSuperKeyword {
+						panic("call super first in a derived CLR constructor")
+					}
+					b.dotnetSuperCall = statements[0].Expression()
+					if b.dotnetSuperCall.ForEachChild(usesUninitializedThis) {
+						panic("cannot use this before the CLR base constructor")
+					}
+				}
 			}
 			var body int
 			if n.Kind == ast.KindClassDeclaration {
@@ -330,12 +354,18 @@ func (b *irBuilder) lowerDotnetBodies(last int) {
 			if member.name == ".ctor" {
 				b.dotnetInitializeFields(contract.node, n, body)
 				b.dotnetConstructor = nil
+				b.dotnetSuperCall = nil
 			}
 			b.nodes[id-1].left = body
 			b.thisSymbol, b.thisScope = 0, false
 		}
 		b.dotnetBodyClass = nil
 	}
+}
+
+func usesUninitializedThis(n *ast.Node) bool {
+	return n.Kind == ast.KindThisKeyword || n.Kind == ast.KindCallExpression && n.Expression().Kind == ast.KindSuperKeyword ||
+		n.ForEachChild(usesUninitializedThis)
 }
 
 func (b *irBuilder) dotnetInitializeFields(class, constructor *ast.Node, body int) {
@@ -383,7 +413,13 @@ func (b *irBuilder) dotnetInitializeFields(class, constructor *ast.Node, body in
 		fields()
 	}
 	if last != 0 {
-		b.nodes[last-1].next = b.nodes[body-1].children
-		b.nodes[body-1].children = first
+		if b.dotnetSuperCall != nil {
+			base := b.nodes[body-1].children
+			b.nodes[last-1].next = b.nodes[base-1].next
+			b.nodes[base-1].next = first
+		} else {
+			b.nodes[last-1].next = b.nodes[body-1].children
+			b.nodes[body-1].children = first
+		}
 	}
 }

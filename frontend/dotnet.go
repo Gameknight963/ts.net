@@ -36,6 +36,7 @@ func withDotnetDeclarations(files []string) []string {
 type dotnetCall struct {
 	arrayType, arrayMember     int
 	node, method, local, owner int
+	direct                     bool
 	arguments                  []int
 	member, line               int
 	expressions                []int
@@ -268,6 +269,25 @@ func (b *irBuilder) extensionCandidates(target, selected *ast.Node) []int {
 	return ids
 }
 
+func (b *irBuilder) dotnetBaseConstructor(n *ast.Node) int {
+	base := b.dotnetContracts[b.dotnetClasses[b.dotnetBodyClass]-dotnetLocal-len(b.dotnetEnums)].base
+	class := b.dotnetContracts[base-dotnetLocal-len(b.dotnetEnums)].node
+	method := b.dotnetImports[class]
+	for _, member := range class.Members() {
+		if member.Kind == ast.KindConstructor {
+			if ast.HasModifier(member, ast.ModifierFlagsPrivate) {
+				panic("private CLR base constructor")
+			}
+			method = b.dotnetImports[member]
+			break
+		}
+	}
+	if method == 0 {
+		panic("missing CLR base constructor")
+	}
+	return b.emitDotnetCall(n, dotnetCall{method: method}, n.Expression(), n.AsCallExpression().Arguments.Nodes)
+}
+
 func (b *irBuilder) lowerDotnetCall(n *ast.Node) int {
 	if n.Kind == ast.KindNewExpression && len(b.dotnetContracts) != 0 {
 		if t := b.c.GetTypeAtLocation(n); t != nil && t.Symbol() != nil {
@@ -303,7 +323,7 @@ func (b *irBuilder) lowerDotnetCall(n *ast.Node) int {
 	}
 	call := dotnetCall{method: b.dotnetImports[decl]}
 	if call.method != 0 {
-		b.checkDotnetAccess(decl, decl.Parent)
+		b.checkDotnetAccess(decl, decl.Parent, n.Expression())
 	}
 	extensions := b.extensionCandidates(n.Expression(), decl)
 	if len(extensions) != 0 {
@@ -437,7 +457,16 @@ func dotnetNamedAccess(n *ast.Node) bool {
 		n.AsElementAccessExpression().ArgumentExpression.Kind == ast.KindStringLiteral
 }
 
-func (b *irBuilder) checkDotnetAccess(decl, class *ast.Node) {
+func (b *irBuilder) checkDotnetAccess(decl, class, access *ast.Node) {
+	if b.dotnetBodyClass != nil && ast.HasModifier(decl, ast.ModifierFlagsProtected) && dotnetNamedAccess(access) &&
+		(access.Expression().Kind == ast.KindThisKeyword || access.Expression().Kind == ast.KindSuperKeyword) {
+		for id := b.dotnetClasses[b.dotnetBodyClass]; id != 0; {
+			if id == b.dotnetClasses[class] {
+				return
+			}
+			id = b.dotnetContracts[id-dotnetLocal-len(b.dotnetEnums)].base
+		}
+	}
 	if b.dotnetClasses[class] >= dotnetLocal && b.dotnetBodyClass != class &&
 		ast.HasModifier(decl, ast.ModifierFlagsPrivate|ast.ModifierFlagsProtected) {
 		panic("nonpublic CLR member can only be used in the declaring class body")
@@ -463,7 +492,7 @@ func (b *irBuilder) dotnetAccessor(property *ast.Node, kind ast.Kind) (int, *ast
 			parent = parent.Parent
 		}
 		if (decl.Kind == ast.KindPropertySignature || decl.Kind == ast.KindPropertyDeclaration || decl.Kind == ast.KindParameter) && b.dotnetClasses[parent] >= dotnetLocal {
-			b.checkDotnetAccess(decl, parent)
+			b.checkDotnetAccess(decl, parent, property)
 			if kind == ast.KindSetAccessor {
 				if ast.HasModifier(decl, ast.ModifierFlagsReadonly) && (property.Expression().Kind != ast.KindThisKeyword ||
 					b.dotnetConstructor != parent) {
@@ -481,7 +510,7 @@ func (b *irBuilder) dotnetAccessor(property *ast.Node, kind ast.Kind) (int, *ast
 		}
 		literal := decl.Kind == ast.KindVariableDeclaration || decl.Kind == ast.KindEnumMember || decl.Kind == ast.KindPropertySignature
 		if decl.Kind == kind || literal && kind == ast.KindGetAccessor {
-			b.checkDotnetAccess(decl, parent)
+			b.checkDotnetAccess(decl, parent, property)
 			if literal || ast.HasModifier(decl, ast.ModifierFlagsStatic) {
 				if ast.HasModifier(decl, ast.ModifierFlagsStatic) && b.dotnetClasses[decl.Parent] >= dotnetLocal {
 					if !b.directDotnetName(property.Expression(), decl.Parent) {
@@ -563,11 +592,11 @@ func (b *irBuilder) dotnetIndexer(n *ast.Node, write bool) int {
 func (b *irBuilder) lowerUpdateTarget(id int, target *ast.Node) int {
 	target = ast.SkipOuterExpressions(target, ast.OEKParentheses|ast.OEKAssertions)
 	if setter := b.dotnetIndexer(target, true); setter != 0 {
-		b.dotnetCalls = append(b.dotnetCalls, dotnetCall{node: id, method: setter, owner: b.dotnetReceiverType(target.Expression())})
+		b.dotnetCalls = append(b.dotnetCalls, dotnetCall{node: id, method: setter, direct: target.Expression().Kind == ast.KindSuperKeyword, owner: b.dotnetReceiverType(target.Expression())})
 	}
 	if len(b.dotnetClasses) != 0 && dotnetNamedAccess(target) {
 		if setter, _ := b.dotnetAccessor(target, ast.KindSetAccessor); setter != 0 {
-			b.dotnetCalls = append(b.dotnetCalls, dotnetCall{node: id, method: setter, owner: b.dotnetReceiverType(target.Expression())})
+			b.dotnetCalls = append(b.dotnetCalls, dotnetCall{node: id, method: setter, direct: target.Expression().Kind == ast.KindSuperKeyword, owner: b.dotnetReceiverType(target.Expression())})
 		}
 	}
 	return b.lower(target)
@@ -606,6 +635,7 @@ func (b *irBuilder) emitDotnetCall(n *ast.Node, call dotnetCall, receiver *ast.N
 	} else {
 		call.owner = b.dotnetReceiverType(receiver)
 	}
+	call.direct = receiver != nil && receiver.Kind == ast.KindSuperKeyword
 	call.node = b.dotnetCallNode(n, token, call)
 	if receiver != nil {
 		args = append([]*ast.Node{receiver}, args...)

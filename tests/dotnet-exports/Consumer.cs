@@ -656,6 +656,12 @@ internal static class Consumer
         Cells<int> cells = new(values);
         if (cells.Replace(18) != 17 || values[0] != 18 || new Cells<string>(["hi"]).Replace("bye") != "hi")
             throw new Exception("Incorrect generic element access");
+        Derived derived = new(3);
+        Basis basis = derived;
+        if (derived.Twice != 8 || basis.Value() != 12 || basis.Score != 14 || derived.Compare() != 8 ||
+            Totals.derived(1).Value() != 6 || typeof(Derived).BaseType != typeof(Basis) ||
+            typeof(Derived).GetMethod("Value").GetBaseDefinition().DeclaringType != typeof(Basis))
+            throw new Exception("Incorrect base constructor, method override or dispatch");
         Wallet wallet = Wallet.Open(10);
         const System.Reflection.BindingFlags hidden = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
         if (wallet.Add(3) != 13 || Wallet.Opened != 1 || typeof(Wallet).GetConstructors().Length != 0 ||

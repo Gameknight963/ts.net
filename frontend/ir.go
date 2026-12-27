@@ -61,6 +61,7 @@ type irBuilder struct {
 	dotnetContracts       []dotnetContract
 	dotnetConstructor     *ast.Node
 	dotnetBodyClass       *ast.Node
+	dotnetSuperCall       *ast.Node
 	dotnetAssignments     []int
 	dotnetCalls           []dotnetCall
 	dotnetCallerInfo      bool
@@ -967,6 +968,11 @@ func (b *irBuilder) lower(n *ast.Node) int {
 		row.left = b.rawThis(n)
 		row.typ = b.typ(b.c.GetAnyType())
 	case ast.KindSuperKeyword:
+		if b.dotnetBodyClass != nil && b.thisSymbol != 0 {
+			id = b.classReference(n, b.thisSymbol)
+			b.nodes[id-1].typ = b.symbols[b.thisSymbol-1].typ
+			return id
+		}
 		if b.superSymbol == 0 {
 			b.unsupported(n)
 		}
@@ -1408,6 +1414,12 @@ func (b *irBuilder) lower(n *ast.Node) int {
 			return b.dynamicImport(n)
 		}
 		if call.Expression.Kind == ast.KindSuperKeyword {
+			if b.dotnetBodyClass != nil {
+				if n != b.dotnetSuperCall {
+					panic("unexpected CLR base constructor call")
+				}
+				return b.dotnetBaseConstructor(n)
+			}
 			id = b.node(60, n, "super call")
 			row = b.nodes[id-1]
 			row.left = b.rawThis(n)
@@ -2353,6 +2365,7 @@ func exportIR(s *session) (result []byte, err error) {
 				put(bound)
 			}
 		}
+		put(contract.base)
 		put(len(contract.parents))
 		for _, parent := range contract.parents {
 			put(parent)
@@ -2423,6 +2436,7 @@ func exportIR(s *session) (result []byte, err error) {
 			put(call.arrayMember)
 		}
 		put(call.method)
+		put(boolInt(call.direct))
 		put(call.owner)
 		put(call.local)
 		put(len(call.arguments))

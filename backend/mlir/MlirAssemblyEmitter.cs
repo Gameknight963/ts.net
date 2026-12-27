@@ -26,6 +26,7 @@ public sealed record MlirMethodExport(string Namespace, string Type, string Meth
     public bool Accessor { get; init; }
     public int DeclaringType { get; init; }
     public bool StaticMember { get; init; }
+    public bool Override { get; init; }
     public int InstanceType => StaticMember ? 0 : DeclaringType;
     public int ReceiverCount => InstanceType == 0 ? 0 : 1;
 }
@@ -695,6 +696,8 @@ internal static partial class MlirAssemblyEmitter
         if (importedTypes != null)
         {
             for (int i = 0; i < importedTypes.Count; i++)
+                if (importedTypes[i].IsExportedType) importedHandles.Add(i + 1, plan.ReserveType());
+            for (int i = 0; i < importedTypes.Count; i++)
             {
                 MlirClrType definition = importedTypes[i];
                 if (!definition.IsExportedType) continue;
@@ -704,13 +707,13 @@ internal static partial class MlirAssemblyEmitter
                 int enclosing = split < 0 ? 0 : ExportOwner(space, definition.Name[..split]);
                 int parent = definition.IsEnum ? plan.Ref("System.Runtime", "System", "Enum") : definition.IsInterface ? 0 : obj;
                 int attributes = (definition.IsInterface ? 0xa0 : definition.IsEnum ? 0x100 : 0) | (enclosing == 0 ? 1 : 2);
-                int type = plan.DefineType(name, parent, flags: attributes);
+                if (definition.BaseType != 0) parent = ImportedType(definition.BaseType, Kind.ImportedClass);
+                int type = plan.DefineType(importedHandles[i + 1], name, parent, flags: attributes);
                 if (!owners.TryAdd((space, enclosing, name), type))
                     throw Unsupported($"Duplicate CLR type {definition.Name}");
                 if (enclosing == 0) plan.Namespace(type, space);
                 else plan.NestedType(type, enclosing);
                 declaredTypes.Add(type);
-                importedHandles.Add(i + 1, type);
                 if (definition.EnumMembers != null)
                     plan.EnumFields(type, IlType(ClrStorage(definition.EnumUnderlying!)), definition.EnumMembers);
             }
@@ -800,8 +803,8 @@ internal static partial class MlirAssemblyEmitter
                     int owner = exported.DeclaringType == 0 ? ExportOwner(exported.Namespace, exported.Type)
                         : importedHandles[exported.DeclaringType];
                     int attributes = (int)exported.Access | (exported.InstanceType == 0 ? 0x90 : exported.Method == ".ctor" ? 0x1880 :
-                        exported.Access == System.Reflection.MethodAttributes.Public &&
-                        importedTypes![exported.InstanceType - 1].Interfaces is { Length: > 0 } ? 0x1e0 : 0x80);
+                        exported.Access == System.Reflection.MethodAttributes.Private ? 0x80 :
+                        exported.Override ? 0xc0 : 0x1c0);
                     if (exported.Accessor) attributes |= (int)System.Reflection.MethodAttributes.SpecialName;
                     f.Method = plan.Method(5, owner, exported.Method, IlType(ClrStorage(exported.Result)),
                         exported.Parameters.Select(p => IlType(ClrStorage(p.Type))).ToArray(), flags: attributes);
@@ -892,6 +895,7 @@ internal static partial class MlirAssemblyEmitter
                 f.CallOpcode = call.Member switch
                 {
                     ClrMember.Constructor => 0x73,
+                    ClrMember.Base => 0x28,
                     ClrMember.FieldAddress => call.HasReceiver ? 0x7c : 0x7f,
                     ClrMember.FieldGet => call.HasReceiver ? 0x7b : 0x7e,
                     ClrMember.FieldSet => call.HasReceiver ? 0x7d : 0x80,
@@ -925,7 +929,7 @@ internal static partial class MlirAssemblyEmitter
         {
             if (initialize != 0 && exports!.TryGetValue(f.Name, out MlirMethodExport? exported))
             {
-                if (exported.Method == ".ctor")
+                if (exported.Method == ".ctor" && importedTypes![exported.DeclaringType - 1].BaseType == 0)
                 {
                     plan.Instruction(f.Method, 0xfe09, 0);
                     plan.Instruction(f.Method, 0x28, plan.Method(6, obj, ".ctor", -1, [], flags: 1));

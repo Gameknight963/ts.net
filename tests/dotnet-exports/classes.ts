@@ -222,3 +222,22 @@ export class Wallet {
     Add(amount: int): int { this.Increase(amount); return this.Value; }
     Reset(): void { this.Value = 0; }
 }
+
+/** @dotnet MyLib.Basis */
+export class Basis {
+    constructor(protected start: int) {}
+    Value(): int { return this.start; }
+    get Score(): int { return this.Value(); }
+}
+
+/** @dotnet MyLib.Derived */
+export class Derived extends Basis {
+    readonly Twice: int = this.start * 2;
+    constructor(input: int) { super(input + 1); }
+    override Value(): int { return super.Value() + this.Twice; }
+    override get Score(): int { return super.Score + 2; }
+    Compare(): int { return this.Value() - super.Value(); }
+}
+
+/** @dotnet MyLib.Totals */
+export function derived(input: int): Basis { return new Derived(input); }

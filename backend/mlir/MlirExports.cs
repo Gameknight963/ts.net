@@ -2,7 +2,7 @@ using System.Reflection;
 
 namespace Tsnet.Mlir;
 
-public enum ClrMember { Static, Constructor, Method, Getter, Setter, FieldGet, FieldSet, FieldAddress, ElementAddress }
+public enum ClrMember { Static, Constructor, Base, Method, Getter, Setter, FieldGet, FieldSet, FieldAddress, ElementAddress }
 public sealed record MlirFieldExport(string Type, FieldAttributes Attributes)
 {
     public bool ReadOnly => (Attributes & FieldAttributes.InitOnly) != 0;

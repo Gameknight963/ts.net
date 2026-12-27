@@ -360,6 +360,7 @@ internal static partial class CompilerFunctions
         if (c.DotnetMemberBodies.Count != 0)
         {
             CheckImplementedContracts(c);
+            CheckOverrides(c);
             foreach ((int symbol, Tsnet.Mlir.MlirMethodExport method) in c.DotnetMemberBodies)
                 if (method.Bounds?.Any(row => row.Length > 0) == true)
                     c.DotnetBounds.Add(symbol, method.Bounds);
@@ -419,7 +420,9 @@ internal static partial class CompilerFunctions
         for (int i = 0; i < count; i++)
         {
             int node = r.id(), array = r.id(), method = array == 0 ? 0 : r.id();
-            int reference = r.id(), receiver = r.id(), local = r.id(), arity = r.id();
+            int reference = r.id();
+            if (r.id() != 0) c.DotnetBaseCalls.Add(node);
+            int receiver = r.id(), local = r.id(), arity = r.id();
             if (receiver != 0)
             {
                 string type = ClrType(receiver);

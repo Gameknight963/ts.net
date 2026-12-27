@@ -5,6 +5,40 @@ namespace Tsnet.Compiler;
 
 internal static partial class CompilerFunctions
 {
+    static void CheckOverrides(Compiler compiler)
+    {
+        MlirClrType[] types = compiler.DotnetClasses;
+        ILookup<int, KeyValuePair<int, MlirMethodExport>> bodies = compiler.DotnetMemberBodies.ToLookup(entry => entry.Value.InstanceType);
+        for (int i = 0; i < types.Length; i++)
+        {
+            MlirClrType type = types[i];
+            if (!type.IsExportedType || type.BaseType == 0) continue;
+            int[] ancestors = MlirClrType.Hierarchy(types, type.BaseType, false).ToArray();
+            foreach (int parent in ancestors)
+            {
+                if (parent == i + 1) throw new CompilationException("Circular CLR base type");
+                foreach (string name in type.DeclaredFields.Keys)
+                    if (types[parent - 1].DeclaredFields.ContainsKey(name))
+                        throw new CompilationException($"Field {type.Name}.{name} would hide inherited storage");
+            }
+            foreach ((int symbol, MlirMethodExport method) in bodies[i + 1])
+            {
+                if (method.Method == ".ctor") continue;
+                MlirMethodExport inherited = ancestors.SelectMany(parent => bodies[parent])
+                    .Select(entry => entry.Value).FirstOrDefault(candidate => candidate.Method == method.Method &&
+                        candidate.Access != MethodAttributes.Private);
+                if (inherited == null) continue;
+                if (inherited.Access != method.Access || inherited.Accessor != method.Accessor ||
+                    inherited.GenericParameters.Length != method.GenericParameters.Length || inherited.Result != method.Result ||
+                    !method.Parameters.Select(p => p.Type).SequenceEqual(inherited.Parameters.Select(p => p.Type)) ||
+                    !Enumerable.Range(0, method.GenericParameters.Length).All(slot =>
+                        method.Bounds[slot].ToHashSet().SetEquals(inherited.Bounds[slot])))
+                    throw new CompilationException($"Override {type.Name}.{method.Method} must match the inherited CLR signature");
+                compiler.DotnetMemberBodies[symbol] = method with { Override = true };
+            }
+        }
+    }
+
     static void CheckImplementedContracts(Compiler compiler)
     {
         MlirClrType[] types = compiler.DotnetClasses;
@@ -91,6 +125,13 @@ internal static partial class CompilerFunctions
         string[][] typeBounds = new string[contract.Arity][];
         for (int i = 0; i < typeBounds.Length; i++)
             typeBounds[i] = ReadGenericBounds(reader, types, resolve).Select(MlirClrType.StorageName).ToArray();
+        int baseType = reader.id();
+        if (baseType != 0)
+        {
+            baseType = MlirClrType.ImportIndex(resolve(baseType));
+            if (contract.IsInterface || baseType == 0 || types[baseType - 1] is { IsSealed: true } or { IsInterface: true })
+                throw new CompilationException($"Invalid CLR base type for {contract.Name}");
+        }
         int[] parents = new int[reader.id()];
         for (int i = 0; i < parents.Length; i++)
         {
@@ -169,7 +210,7 @@ internal static partial class CompilerFunctions
                 m.Method == "get_" + field || m.Method == "set_" + field))
                 throw new CompilationException($"Static field {contract.Name}.{field} conflicts with a CLR member");
         }
-        return contract with { Interfaces = parents.Distinct().ToArray(), InterfaceMethods = contract.IsInterface ? methods.ToArray() : null,
+        return contract with { BaseType = baseType, Interfaces = parents.Distinct().ToArray(), InterfaceMethods = contract.IsInterface ? methods.ToArray() : null,
             AbstractMemberCount = contract.IsInterface ? methods.Count : 0,
             DeclaredFields = contract.IsInterface ? null : fields, ParameterBounds = typeBounds,
             StaticFields = staticFields };
