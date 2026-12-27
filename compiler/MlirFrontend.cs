@@ -2532,9 +2532,14 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             using var functionSource = AtSource(function ?? default);
             Value? entryRoot = null;
             bool returnEnvironment = owner.captures.Enabled || !owner.NoDynamic;
+            int structReceiver = 0;
             if (function is {} f)
             {
                 returnLabel = Label();
+                // A struct instance method already receives its caller's address as argument zero.
+                if (C.DotnetMemberBodies.TryGetValue(f.symbol, out MlirMethodExport member) &&
+                    member.InstanceType > 0 && C.DotnetClasses[member.InstanceType - 1].IsStruct)
+                    structReceiver = N(f.children).symbol;
                 foreach (var p in owner.Parameters(f))
                 {
                     if (owner.captures.PlainClasses.Receivers.ContainsKey(p.symbol)) continue;
@@ -2553,7 +2558,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         .Concat(DelegateReceiver(f))
                         .Concat(ClosureParameters())
                         .Concat(LocalArrowParameters(f))
-                        .Concat(owner.Parameters(f).Select(p => $"%a{p.symbol}: {owner.ParameterType(p)}"))
+                        .Concat(owner.Parameters(f).Select(p => p.symbol == structReceiver
+                            ? $"%s{p.symbol}: {ReceiverSlotType(p.symbol)}" : $"%a{p.symbol}: {owner.ParameterType(p)}"))
                         .Concat(RegExpCaptureParameters(f))
                         .Concat(owner.IgnoredCallbackAbiTypes(f).Select((type, index) => $"%ignored{index}: {type}"))))
                     .Append(')');
@@ -2580,6 +2586,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             }
             foreach (var slot in slots)
             {
+                if (slot.Key == structReceiver) continue;
                 if (IsManagedReference(slot.Key))
                 {
                     if (!parameterSymbols.Contains(slot.Key))
@@ -2636,7 +2643,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 }
                 foreach (var p in owner.Parameters(fn))
                 {
-                    if (IsManagedReference(p.symbol))
+                    if (p.symbol == structReceiver || IsManagedReference(p.symbol))
                     {
                         initialized.Add(p.symbol);
                         continue;

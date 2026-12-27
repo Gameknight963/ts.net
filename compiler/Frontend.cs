@@ -285,11 +285,13 @@ internal static partial class CompilerFunctions
                     throw new CompilationException($"Invalid CLR type name '{qualified}'");
                 if (i >= enumCount)
                 {
-                    int kind = r.id(); // interface, class or delegate
+                    int kind = r.id(); // interface, class, delegate or struct
                     string[] parameters = new string[r.id()];
                     for (int j = 0; j < parameters.Length; j++) parameters[j] = r.Name();
                     if (parameters.Length > 0) owner += "`" + parameters.Length;
-                    types.Add(new(assemblyName, space, owner, IsInterface: kind == 0, IsSealed: kind == 2)
+                    if (kind == 3 && parameters.Length != 0)
+                        throw new CompilationException("Generic CLR struct definitions are not supported yet");
+                    types.Add(new(assemblyName, space, owner, IsInterface: kind == 0, IsSealed: kind is 2 or 3, IsStruct: kind == 3)
                         { TypeParameters = parameters, IsDelegate = kind == 2 });
                     continue;
                 }
@@ -383,6 +385,7 @@ internal static partial class CompilerFunctions
         }
         Dictionary<int, (int Symbol, int Call, bool Forward)> constructors = [];
         Dictionary<int, string[]> annotations = [];
+        HashSet<int> pointerElements = [];
         if (contractCount != 0)
         {
             // Member signatures can refer to constructed types, but closing their
@@ -394,16 +397,20 @@ internal static partial class CompilerFunctions
                 int index = importedCount + enumCount + i;
                 string[] tags = r.Strings();
                 if (tags.Length > 0) annotations.Add(index, tags);
-                c.DotnetClasses[index] = ReadContract(r, signatures, index, ClrType, SignatureFlags, members, c.DotnetMemberBodies, constructors);
+                c.DotnetClasses[index] = ReadContract(r, signatures, index, ClrType, SignatureFlags, pointerElements, members, c.DotnetMemberBodies, constructors);
             }
             c.DotnetReferences = members.ToArray();
         }
         c.DotnetClasses = instances.All();
+        ValidateStructFields(c.DotnetClasses, importedCount + enumCount, contractCount);
+        foreach (int element in pointerElements)
+            if (!c.DotnetClasses[element - 1].IsUnmanaged)
+                throw new CompilationException("Ptr requires an unmanaged element type");
         foreach ((int index, string[] tags) in annotations)
         {
             MlirClrType type = c.DotnetClasses[index];
             c.DotnetClasses[index] = type with { CustomAttributes = DotnetReference.BindAttributes(c, tags,
-                type.IsInterface ? AttributeTargets.Interface : AttributeTargets.Class) };
+                type.IsInterface ? AttributeTargets.Interface : type.IsStruct ? AttributeTargets.Struct : AttributeTargets.Class) };
         }
         if (c.DotnetMemberBodies.Count != 0)
         {
@@ -474,7 +481,11 @@ internal static partial class CompilerFunctions
             int reference = r.id();
             if (r.id() != 0) c.DotnetBaseCalls.Add(node);
             int callerClass = r.id();
-            if (callerClass != 0) callerClasses.Add(node, MlirClrType.ImportIndex(ClrType(callerClass)));
+            if (callerClass != 0)
+            {
+                string type = ClrType(callerClass);
+                callerClasses.Add(node, Math.Max(MlirClrType.ImportIndex(type), MlirClrType.StructIndex(type)));
+            }
             int delegateType = r.id();
             if (delegateType != 0)
             {

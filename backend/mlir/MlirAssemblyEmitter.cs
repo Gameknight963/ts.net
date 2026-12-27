@@ -725,11 +725,13 @@ internal static partial class MlirAssemblyEmitter
                 string name = definition.Name[(split + 1)..];
                 int enclosing = split < 0 ? 0 : ExportOwner(space, definition.Name[..split]);
                 int parent = definition.IsDelegate ? plan.Ref("System.Runtime", "System", "MulticastDelegate") :
-                    definition.IsEnum ? plan.Ref("System.Runtime", "System", "Enum") : definition.IsInterface ? 0 : obj;
-                int attributes = (definition.IsInterface ? 0xa0 : definition.IsEnum || definition.IsDelegate ? 0x100 : 0) | (enclosing == 0 ? 1 : 2);
+                    definition.IsEnum ? plan.Ref("System.Runtime", "System", "Enum") :
+                    definition.IsStruct ? plan.Ref("System.Runtime", "System", "ValueType") : definition.IsInterface ? 0 : obj;
+                int attributes = (definition.IsInterface ? 0xa0 : definition.IsStruct ? 0x108 : definition.IsEnum || definition.IsDelegate ? 0x100 : 0) | (enclosing == 0 ? 1 : 2);
                 if (definition.BaseType != 0) parent = ImportedType(definition.BaseType, Kind.ImportedClass);
                 if (definition.IsClosure) attributes = 0x100; // internal sealed
                 int type = plan.DefineType(importedHandles[i + 1], name, parent, flags: attributes);
+                if (definition.IsStruct || definition.IsEnum) plan.ValueType(type);
                 WriteAttributes(type, definition.CustomAttributes);
                 if (definition.IsClosure)
                 {
@@ -833,6 +835,9 @@ internal static partial class MlirAssemblyEmitter
                     int attributes = (int)exported.Access | (exported.InstanceType == 0 ? 0x90 : exported.Method == ".ctor" ? 0x1880 :
                         exported.Access is System.Reflection.MethodAttributes.Private or System.Reflection.MethodAttributes.Assembly ? 0x80 :
                         exported.Override ? 0xc0 : 0x1c0);
+                    if (exported.InstanceType != 0 && importedTypes![exported.InstanceType - 1] is { IsStruct: true } valueType &&
+                        exported.Method != ".ctor" && exported.Access == System.Reflection.MethodAttributes.Public)
+                        attributes = (int)exported.Access | (valueType.Interfaces is { Length: > 0 } ? 0x1e0 : 0x80);
                     if (exported.Accessor || exported.EventName != null || exported.Operator) attributes |= (int)System.Reflection.MethodAttributes.SpecialName;
                     f.Method = plan.Method(5, owner, exported.Method, IlType(ClrStorage(exported.Result)),
                         exported.Parameters.Select(p => IlType(ClrStorage(p.Type))).ToArray(), flags: attributes);
@@ -932,7 +937,7 @@ internal static partial class MlirAssemblyEmitter
                     if (call.Arguments is not [string target] || f.Inputs.Length != 0 || f.Output.Kind != Kind.ImportedClass)
                         throw Unsupported("Invalid CLR type token");
                     f.TypeToken = TypeToken(ClrStorage(target));
-                    f.Method = BindClrCall(plan, binding, new(getType, [], null), byName, IlType);
+                    f.Method = BindClrCall(plan, binding, new(getType, [], null), byName, IlType, importedTypes);
                     continue;
                 }
                 if (call.Member == ClrMember.ElementAddress)
@@ -950,7 +955,7 @@ internal static partial class MlirAssemblyEmitter
                         throw Unsupported("Invalid struct default constructor");
                     continue;
                 }
-                f.Method = BindClrCall(plan, binding, call, byName, IlType);
+                f.Method = BindClrCall(plan, binding, call, byName, IlType, importedTypes);
                 f.VolatileField = call.VolatileAssembly != null;
                 if (call.ReceiverParameter != null)
                 {
@@ -997,7 +1002,9 @@ internal static partial class MlirAssemblyEmitter
                 if (exported.Method == ".ctor" && importedTypes![exported.DeclaringType - 1].BaseType == 0)
                 {
                     plan.Instruction(f.Method, 0xfe09, 0);
-                    plan.Instruction(f.Method, 0x28, plan.Method(6, obj, ".ctor", -1, [], flags: 1));
+                    if (importedTypes[exported.DeclaringType - 1].IsStruct)
+                        plan.Instruction(f.Method, 0xfe15, importedHandles[exported.DeclaringType]);
+                    else plan.Instruction(f.Method, 0x28, plan.Method(6, obj, ".ctor", -1, [], flags: 1));
                 }
                 plan.Instruction(f.Method, 0x28, initialize);
             }
@@ -3369,9 +3376,9 @@ internal static partial class MlirAssemblyEmitter
             Instruction(setter, 0x2a);
             GeneratedProperty(owner, name, type, getter, setter, declaration);
         }
+        public void ValueType(int owner) { writer.Write(36); writer.Write(owner); }
         public void EnumFields(int owner, int underlying, IReadOnlyDictionary<string, object> members)
         {
-            writer.Write(36); writer.Write(owner);
             const System.Reflection.FieldAttributes visible = System.Reflection.FieldAttributes.Public;
             Field(owner, underlying, "value__", (int)(visible | System.Reflection.FieldAttributes.SpecialName |
                 System.Reflection.FieldAttributes.RTSpecialName));

@@ -8,6 +8,7 @@ import (
 )
 
 type dotnetContract struct {
+	valueType   bool
 	node        *ast.Node
 	owner       string
 	parents     []int

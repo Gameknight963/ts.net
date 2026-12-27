@@ -141,7 +141,7 @@ internal sealed partial class MlirFrontend
             MlirClrCall call = new(method, arguments, target, import?.Member ?? ClrMember.Static,
                 import?.StaticAccessor == true ? null : import?.ClassType, import?.VolatileAssembly, import?.InitOnlyAssembly, receiverParameter, import?.ReadOnlyReturnAssembly, import?.ZeroInitialize == true);
             if (import == null && method.InstanceType != 0)
-                call = call with { Owner = MlirClrType.StorageName(method.InstanceType), Member = ClrMember.Method };
+                call = call with { Owner = Source.DotnetClasses[method.InstanceType - 1].OwnerName(method.InstanceType), Member = ClrMember.Method };
             int definition = Math.Max(MlirClrType.StructIndex(call.Owner), MlirClrType.ImportIndex(call.Owner));
             if (definition > 0 && Source.DotnetClasses[definition - 1].Arity != 0)
             {

@@ -65,6 +65,30 @@ public static unsafe class Buffers
 
     internal static void Check()
     {
+        Config.Point original = new(3, 4);
+        Config.Point shifted = Config.Geometry.shifted(original, 10);
+        if (original.Sum != 7 || shifted.Sum != 17) throw new Exception("Struct argument was not copied");
+        shifted.First = 6;
+        Config.Segment line = new(original, shifted);
+        line.Offset(2);
+        if (line.Start.Sum != 9 || line.End.Sum != 12 || shifted.Sum != 10)
+            throw new Exception("Incorrect nested struct mutation");
+        Config.IPoint boxed = original;
+        boxed.Add(5);
+        if (boxed.Sum != 12 || original.Sum != 7) throw new Exception("Incorrect boxed interface mutation");
+        Config.Point[] points = [original];
+        if (Config.Geometry.adjust(points) != 12 || points[0].X != 8)
+            throw new Exception("Incorrect struct array mutation");
+        Config.Point* pair = stackalloc Config.Point[] { original, shifted };
+        if (Config.Geometry.sample(pair) != 11 || pair[0].X != 3 || pair[1].X != 7 ||
+            !typeof(Config.Point).IsLayoutSequential || sizeof(Config.Segment) != 16 ||
+            typeof(Config.Geometry).GetMethod("sample").GetParameters()[0].ParameterType != typeof(Config.Point*))
+            throw new Exception("Incorrect published struct layout or pointer access");
+        MethodInfo add = typeof(Config.Point).GetMethod("Add");
+        OpCode[] addBody = IlInstructions.Read(add.GetMethodBody().GetILAsByteArray()).Select(i => i.Code).ToArray();
+        if (!addBody.Contains(OpCodes.Stfld) || addBody.Contains(OpCodes.Box))
+            throw new Exception("Expected a direct struct field write");
+
         int* numbers = stackalloc int[] { 10, 20, 30 };
         if (Config.Pointers.next(numbers + 1, -1) != numbers || numbers[0] != 11 ||
             Config.Pointers.previous(numbers + 2, 1) != numbers + 1 || numbers[1] != 27 || numbers[2] != 30)

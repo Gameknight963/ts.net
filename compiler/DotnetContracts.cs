@@ -294,13 +294,62 @@ internal static partial class CompilerFunctions
         }
     }
 
+    static void ValidateStructFields(MlirClrType[] types, int start, int count)
+    {
+        if (count == 0) return;
+        HashSet<int> active = [];
+        HashSet<int> complete = [];
+        for (int i = start; i < start + count; i++)
+            if (types[i].IsStruct) Visit(i);
+
+        bool Visit(int index)
+        {
+            MlirClrType type = types[index];
+            if (complete.Contains(index)) return type.IsUnmanaged;
+            if (!active.Add(index)) throw new CompilationException($"Recursive CLR struct layout for {type.Name}");
+            if (active.Count > 256) throw new CompilationException("CLR struct layout is nested too deeply");
+            bool unmanaged = true;
+            if (type.DeclaredFields != null)
+            {
+                foreach (MlirFieldExport field in type.DeclaredFields.Values)
+                {
+                    int nested = MlirClrType.StructIndex(field.Type);
+                    unmanaged &= nested != 0 ? Visit(nested - 1) : MlirClrType.Pointer(field.Type, types) != null;
+                }
+                types[index] = type with { IsUnmanaged = unmanaged };
+            }
+            else
+            {
+                // A constructed value type can reintroduce an enclosing struct by value.
+                foreach (string argument in type.TypeArguments ?? [])
+                    if (MlirClrType.StructIndex(argument) is > 0 and int nested) Visit(nested - 1);
+                unmanaged = type.IsUnmanaged;
+            }
+            active.Remove(index);
+            complete.Add(index);
+            return unmanaged;
+        }
+    }
+
     static MlirClrType ReadContract(IrReader reader, MlirClrType[] types, int index,
-        Func<int, string> resolve, Func<int, int, byte[]> signatureFlags, List<DotnetReference> members, Dictionary<int, MlirMethodExport> bodies,
+        Func<int, string> resolve, Func<int, int, byte[]> signatureFlags, HashSet<int> pointerElements, List<DotnetReference> members, Dictionary<int, MlirMethodExport> bodies,
         Dictionary<int, (int Symbol, int Call, bool Forward)> constructors)
     {
+        // A referenced struct may be declared later. Check its instance fields
+        // once every contract is available, before lowering any method bodies.
+        (string, ParameterAttributes) MemberType(string type, int mode)
+        {
+            if (mode == 4 && MlirClrType.StructIndex(type) is > 0 and int element)
+            {
+                pointerElements.Add(element);
+                return (MlirClrType.StructPointer(element), ParameterAttributes.None);
+            }
+            return ParameterMode(type, mode, types);
+        }
+
         MlirClrType contract = types[index];
         string owner = contract.OwnerName(index + 1);
-        string category = contract.IsInterface ? "interface" : "class";
+        string category = contract.IsInterface ? "interface" : contract.IsStruct ? "struct" : "class";
         string[][] typeBounds = new string[contract.Arity][];
         for (int i = 0; i < typeBounds.Length; i++)
             typeBounds[i] = ReadGenericBounds(reader, types, resolve).Select(MlirClrType.StorageName).ToArray();
@@ -308,6 +357,7 @@ internal static partial class CompilerFunctions
         if (baseType != 0)
         {
             baseType = MlirClrType.ImportIndex(resolve(baseType));
+            if (contract.IsStruct) throw new CompilationException("CLR structs cannot extend a base class");
             if (contract.IsInterface || baseType == 0 || types[baseType - 1] is { IsSealed: true } or { IsInterface: true })
                 throw new CompilationException($"Invalid CLR base type for {contract.Name}");
         }
@@ -343,7 +393,7 @@ internal static partial class CompilerFunctions
             int resultId = reader.id();
             string resultType = resolve(resultId);
             int resultMode = reader.id();
-            (string type, ParameterAttributes resultDirection) = ParameterMode(resultType, resultMode, types);
+            (string type, ParameterAttributes resultDirection) = MemberType(resultType, resultMode);
             string[] resultNames = ReadNames(type);
             tupleNames = resultNames == null ? null : new() { [0] = resultNames };
             returnFlags = signatureFlags(resultId, resultMode);
@@ -366,6 +416,8 @@ internal static partial class CompilerFunctions
                     throw new CompilationException("Invalid forwarded constructor");
                 access = members[origin - 1].Method.Access;
             }
+            if (contract.IsStruct && access == MethodAttributes.Family)
+                throw new CompilationException("CLR structs cannot declare protected members");
             if (name == "<Initialize>" ? access != MethodAttributes.Assembly || !isStatic :
                 access is not (MethodAttributes.Public or MethodAttributes.Private or MethodAttributes.Family))
                 throw new CompilationException($"Invalid visibility on {contract.Name}.{name}");
@@ -406,7 +458,7 @@ internal static partial class CompilerFunctions
                 int parameterId = reader.id();
                 string parameterType = resolve(parameterId);
                 int mode = reader.id();
-                (string input, ParameterAttributes direction) = ParameterMode(parameterType, mode, types);
+                (string input, ParameterAttributes direction) = MemberType(parameterType, mode);
                 if (ReadNames(input) is string[] names) (tupleNames ??= []).Add(j + 1, names);
                 bool requiresModifier = direction == ParameterAttributes.In && !isStatic && name != ".ctor" &&
                     access is MethodAttributes.Public or MethodAttributes.Family;

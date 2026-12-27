@@ -2396,7 +2396,11 @@ func exportIR(s *session) (result []byte, err error) {
 		putName(contract.node.Name().Text())
 		switch contract.node.Kind {
 		case ast.KindClassDeclaration:
-			put(1)
+			if contract.valueType {
+				put(3)
+			} else {
+				put(1)
+			}
 		case ast.KindTypeAliasDeclaration:
 			put(2)
 		default:

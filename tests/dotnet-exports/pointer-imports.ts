@@ -1,6 +1,6 @@
 import type { Ptr, int } from "dotnet";
 import { Buffers, Small, Sample } from "dotnet:Example";
-import { Pointers, IAdvance, Advance } from "dotnet:Config";
+import { Pointers, IAdvance, Advance, Geometry, Point, Segment } from "dotnet:Config";
 
 const buffer: Ptr<int> = Buffers.Allocate();
 let index: int = 1;
@@ -32,3 +32,11 @@ const copied: Ptr<Sample> = copy(samples);
 const sample: Sample = copied.value;
 console.log(sample.Code, sample.Reading.Meter.Value);
 Buffers.FreeSamples(samples);
+
+const original: Point = new Point(3, 4);
+const translated: Point = Geometry.shifted(original, 10);
+console.log(original.Sum, translated.Sum);
+translated.First = 6;
+const line: Segment = new Segment(original, translated);
+line.Offset(2);
+console.log(line.Start.Sum, line.End.Sum, translated.Sum);

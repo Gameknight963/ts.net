@@ -64,9 +64,11 @@ public sealed record MlirClrType(string Assembly, string Namespace, string Name,
     {
         int index = StructIndex(element);
         if (index > 0) return index <= types.Count && types[index - 1].IsUnmanaged
-            ? PointerStorage + StructPrefix + index + "\">" : null;
+            ? StructPointer(index) : null;
         return SimplePointer(element);
     }
+
+    public static string StructPointer(int index) => PointerStorage + StructPrefix + index + "\">";
 
     internal static string? SimplePointer(string? element) =>
         element is "byte" or "sbyte" or "short" or "ushort" or "char" or "i32" or "uint" or "i64" or "ui64" or "nint" or "nuint" or "i1" or "f64" or "float" ||
@@ -317,7 +319,7 @@ internal static partial class MlirAssemblyEmitter
         function.Inputs.SequenceEqual(call.Inputs().Select(ClrStorage));
 
     static int BindClrCall(Plan plan, MlirExternalBinding binding, MlirClrCall call, Dictionary<string, Function> functions,
-        Func<Storage, int> ilType)
+        Func<Storage, int> ilType, IReadOnlyList<MlirClrType>? types)
     {
         MlirMethodExport signature = call.Definition;
         int method;
@@ -325,7 +327,7 @@ internal static partial class MlirAssemblyEmitter
         else
         {
             int owner = call.Owner != null ? ilType(ClrStorage(call.Owner)) :
-                signature.DeclaringType != 0 ? ilType(new(Kind.ImportedClass, Parameter: signature.DeclaringType)) :
+                signature.DeclaringType != 0 ? ilType(ClrStorage(types![signature.DeclaringType - 1].OwnerName(signature.DeclaringType))) :
                 plan.Ref(binding.Assembly, signature.Namespace, signature.Type);
             if (MlirClrType.RectangularRank(call.Owner) > 0 && signature.Method == "GetLength")
                 owner = plan.Ref("System.Runtime", "System", "Array");
@@ -435,7 +437,8 @@ internal static partial class MlirAssemblyEmitter
                         throw Unsupported($"Incorrect generic receiver for {name}");
                     receiver = self;
                 }
-                parameters = parameters.Prepend(new(Kind.ImportedClass, Parameter: receiver));
+                Storage instance = ClrStorage(types[receiver - 1].OwnerName(receiver));
+                parameters = parameters.Prepend(types[receiver - 1].IsStruct ? ManagedReferenceStorage(instance) : instance);
             }
             if (function.Source.Blocks.IsEmpty ||
                 function.Source.Visibility != "public" || function.Output != ClrStorage(MlirClrType.StackType(export.Result)) ||

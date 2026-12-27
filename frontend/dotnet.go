@@ -1408,7 +1408,14 @@ func (b *irBuilder) prepareDotnetExports(files []*ast.SourceFile) {
 					continue
 				}
 				if n.Kind == ast.KindInterfaceDeclaration || n.Kind == ast.KindClassDeclaration || n.Kind == ast.KindTypeAliasDeclaration {
-					b.dotnetContracts = append(b.dotnetContracts, dotnetContract{node: n, owner: owner})
+					valueType := owner == "struct" || strings.HasPrefix(owner, "struct ")
+					if valueType {
+						if n.Kind != ast.KindClassDeclaration {
+							panic("@dotnet struct requires a class declaration")
+						}
+						owner = strings.TrimSpace(strings.TrimPrefix(owner, "struct"))
+					}
+					b.dotnetContracts = append(b.dotnetContracts, dotnetContract{node: n, owner: owner, valueType: valueType})
 					continue
 				}
 				if n.Kind == ast.KindEnumDeclaration {

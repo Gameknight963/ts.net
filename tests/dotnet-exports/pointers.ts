@@ -1,4 +1,4 @@
-import type { Ptr, int, byte, uint, float, char, long, ulong, nuint } from "dotnet";
+import type { Ptr, Vector, int, byte, uint, float, char, long, ulong, nuint } from "dotnet";
 
 /** @dotnet Config.IAdvance */
 export interface IAdvance {
@@ -49,4 +49,42 @@ export function native(bits: Ptr<nuint>): void {
 export function wide(signed: Ptr<long>, bits: Ptr<ulong>): void {
     signed[1] = signed.value - 1n;
     bits[1] = bits.value >> 1n;
+}
+
+/** @dotnet Config.IPoint */
+export interface IPoint {
+    Add(dx: int): void;
+    readonly Sum: int;
+}
+
+/** @dotnet struct Config.Segment */
+export class Segment {
+    constructor(public Start: Point, public End: Point) {}
+    Offset(dx: int): void { this.Start.Add(dx); this.End.Add(dx); }
+}
+
+/** @dotnet struct Config.Point */
+export class Point implements IPoint {
+    constructor(public X: int, public Y: int) {}
+    Add(dx: int): void { this.X += dx; }
+    get Sum(): int { return this.X + this.Y; }
+    set First(value: int) { this.X = value; }
+}
+
+/** @dotnet Config.Geometry */
+export function shifted(p: Point, dx: int): Point {
+    p.Add(dx);
+    return p;
+}
+
+/** @dotnet Config.Geometry */
+export function adjust(items: Vector<Point>): int {
+    items[0].Add(5);
+    return items[0].Sum;
+}
+
+/** @dotnet Config.Geometry */
+export function sample(items: Ptr<Point>): int {
+    items[1].X++;
+    return items[1].Sum;
 }

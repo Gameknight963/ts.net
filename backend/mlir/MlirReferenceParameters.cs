@@ -59,7 +59,8 @@ internal static partial class MlirAssemblyEmitter
                 for (int i = 0; i < function.Blocks[0].Arguments.Length; i++)
                 {
                     if (function.Blocks[0].Arguments[i].Id != id) continue;
-                    ParameterAttributes direction = method!.Parameters[i - method.ReceiverCount].Direction;
+                    if (i < method!.ReceiverCount) throw Unsupported("Cannot return a CLR reference into a struct receiver");
+                    ParameterAttributes direction = method.Parameters[i - method.ReceiverCount].Direction;
                     if (direction == ParameterAttributes.Out) break;
                     if (direction == ParameterAttributes.In && !method.ReadOnlyReturn)
                         throw Unsupported("Cannot return a writable reference to an in parameter");

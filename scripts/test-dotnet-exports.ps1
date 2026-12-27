@@ -103,7 +103,7 @@ try {
         dotnet $compiler @options --allow-unsafe -r "$output/Pointers.dll" -r "$output/Consumer.dll" --emit-mlir "$output/PointerImports.mlir" "$source/pointer-imports.ts" "$output/PointerImports.dll"
         if ($LASTEXITCODE) { throw "Pointer imports failed in $mode" }
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/PointerImports.dll") -join "`n"
-        if ($LASTEXITCODE -or $actual -cne "2 1 22 0`n37 37`n24 24`ntrue true`n43 8") { throw "Incorrect pointer access in ${mode}: $actual" }
+        if ($LASTEXITCODE -or $actual -cne "2 1 22 0`n37 37`n24 24`ntrue true`n43 8`n7 17`n9 12 10") { throw "Incorrect pointer access in ${mode}: $actual" }
         $managed = (& dotnet "$client/Consumer.dll" samples "$output/PointerImports.dll") -join "`n"
         if ($LASTEXITCODE -or $managed -cne $actual) { throw "Incorrect struct pointer exports in ${mode}: $managed" }
         dotnet $compiler @options -r "$output/Lib.dll" -r "$output/Consumer.dll" --emit-mlir "$output/Overloads.mlir" "$source/overloads.ts" "$output/Overloads.dll"
@@ -295,6 +295,17 @@ import type { ManagedSample } from "dotnet:Example";
     }
     if (!$LASTEXITCODE -or $diagnostic -notmatch 'unmanaged element') { throw "Unexpected struct pointer result: $diagnostic" }
 
+    Set-Content "$root/invalid.ts" @'
+import type { int, Ptr } from "dotnet";
+/** @dotnet struct */ export class Box { constructor(public field: Child) {} Read(p: Ptr<Box>):Box {return p.value;} }
+/** @dotnet struct */ export class Child { constructor(public text:string) {} }
+'@
+    try {
+        $ErrorActionPreference = 'Continue'
+        $diagnostic = (& dotnet $compiler --allow-unsafe "$root/invalid.ts" "$root/Invalid.dll" 2>&1) -join "`n"
+    } finally { $ErrorActionPreference = 'Stop' }
+    if (!$LASTEXITCODE -or $diagnostic -notmatch 'unmanaged element') { throw "Unexpected nested struct pointer result: $diagnostic" }
+
     $invalidFramework = @{
         'import { ValueTuple_2 as Pair } from "dotnet:System"; import type { NamedTuple, int } from "dotnet";
 type A = NamedTuple<Pair<int,string>, ["first", "second"]>;
@@ -368,6 +379,9 @@ type Invalid = Long<int, int, int, int, int, int, int, int>;
     }
 
     $invalid = @{
+        '/** @dotnet struct */ export class Bad { constructor(public item: Bad) {} }' = 'Recursive CLR struct layout'
+        '/** @dotnet */ export class Base {}
+/** @dotnet struct */ export class Bad extends Base {}' = 'CLR structs cannot extend'
         "import type { Vector, int } from 'dotnet';`n/** @dotnet */`nexport function invalid(v: Vector<int | null>): void {}" = 'Nullable CLR elements require a reference type'
         'import { Notes } from "dotnet:Example"; const invalid: string = new Notes().Label;' = 'TS2322'
         'import { Notes } from "dotnet:Example"; new Notes().Name = null;' = 'TS2322'
