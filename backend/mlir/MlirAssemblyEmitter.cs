@@ -673,7 +673,7 @@ internal static partial class MlirAssemblyEmitter
         // The entry point is invoked by token. Only the export containers
         // should be visible to consumers of the assembly.
         int program = plan.DefineType("Program", obj, flags: 0x180);
-        Dictionary<(string Namespace, int Enclosing, string Name), int> owners = [];
+        Dictionary<(string Namespace, int Enclosing, string Name), int> owners = new() { [("", 0, "Program")] = program };
         HashSet<int> declaredTypes = [];
         int ExportOwner(string space, string name)
         {

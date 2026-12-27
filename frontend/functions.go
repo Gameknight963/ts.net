@@ -79,13 +79,7 @@ func (b *irBuilder) functionValue(n *ast.Node) int {
 	b.nodes[function-1].typ = typ
 	b.nodes[function-1].next = b.functions
 	b.functions = function
-	// Labels and jumps cannot cross a function boundary.
-	controls, labels := b.controls, b.labels
-	b.controls, b.labels = nil, map[string]irLabel{}
-	parameters, body := b.functionParts(n, function)
-	b.controls, b.labels = controls, labels
-	b.nodes[function-1].children = parameters
-	b.nodes[function-1].left = body
+	b.lowerFunctionParts(n, function)
 	b.nodes[value-1].symbol = symbol
 	b.nodes[value-1].left = function
 	b.nodes[value-1].typ = b.typ(b.c.GetAnyType())
@@ -93,6 +87,16 @@ func (b *irBuilder) functionValue(n *ast.Node) int {
 		return b.functionIdentity(n, value, function, symbol)
 	}
 	return value
+}
+
+func (b *irBuilder) lowerFunctionParts(n *ast.Node, function int) {
+	// Labels and jumps cannot cross a function boundary.
+	controls, labels := b.controls, b.labels
+	b.controls, b.labels = nil, map[string]irLabel{}
+	parameters, body := b.functionParts(n, function)
+	b.controls, b.labels = controls, labels
+	b.nodes[function-1].children = parameters
+	b.nodes[function-1].left = body
 }
 
 // Block declarations initialize before any statements in that block execute.

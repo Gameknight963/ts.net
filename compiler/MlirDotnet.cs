@@ -207,6 +207,13 @@ internal sealed partial class MlirFrontend
                 exports.Add(FunctionName(function), instance);
                 continue;
             }
+            if (owner == 0)
+            {
+                string target = FunctionName(function);
+                exports.Add(target, new("", "Program", target, ParametersOf(function), SignatureType(symbol), [])
+                    { Access = System.Reflection.MethodAttributes.Assembly });
+                continue;
+            }
             string name = Text(function.name);
             string qualified = Text(owner);
             int separatorIndex = qualified.LastIndexOfAny([' ', '\t', '\r', '\n']);
@@ -232,9 +239,7 @@ internal sealed partial class MlirFrontend
                 clrConstants.Add(new(space, type, name, SignatureType(symbol), ScalarLiteral(function, field: true)));
                 continue;
             }
-            MlirExportParameter[] inputs = SourceParameters(function).Select(parameter =>
-                new MlirExportParameter(Text(parameter.name), SignatureType(parameter.symbol), DefaultValue(parameter),
-                    Source.DotnetDirections.GetValueOrDefault(parameter.symbol))).ToArray();
+            MlirExportParameter[] inputs = ParametersOf(function);
             if (extension && (inputs.Length == 0 || type.Contains('+')))
                 throw Error(function, "A CLR extension requires a receiver parameter and a top-level class");
             if (extension && inputs[0].Default != null) throw Error(function, "An extension receiver cannot have a default");
@@ -245,6 +250,10 @@ internal sealed partial class MlirFrontend
                 Source.DotnetDirections.GetValueOrDefault(symbol) == System.Reflection.ParameterAttributes.In));
         }
         return exports;
+
+        MlirExportParameter[] ParametersOf(Node function) => SourceParameters(function).Select(parameter =>
+            new MlirExportParameter(Text(parameter.name), SignatureType(parameter.symbol), DefaultValue(parameter),
+                Source.DotnetDirections.GetValueOrDefault(parameter.symbol))).ToArray();
 
         string SignatureType(int symbol) => Source.DotnetExactSignatures.GetValueOrDefault(symbol, Source.DotnetTypes[symbol]);
 

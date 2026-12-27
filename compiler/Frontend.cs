@@ -463,8 +463,11 @@ internal static partial class CompilerFunctions
                 }
             }
             else if (reference > c.DotnetReferences.Length || (reference == 0) != (local != 0) ||
-                local != 0 && !(delegateType != 0 ? c.DotnetOwners.ContainsKey(local) : c.DotnetGenerics.ContainsKey(local)))
+                local != 0 && !(delegateType != 0 ? c.DotnetTypes.ContainsKey(local) : c.DotnetGenerics.ContainsKey(local)))
                 throw new CompilationException("Invalid CLR call");
+            // A local delegate target without an export directive is an
+            // anonymous method. Keep its exact signature through MLIR.
+            if (delegateType != 0 && local != 0) c.DotnetOwners.TryAdd(local, 0);
             if (reference > 0 && reference <= c.DotnetReferences.Length && c.DotnetReferences[reference - 1].Literal is DBNull)
             {
                 // A null constant has no field storage or receiver. Give flow analysis

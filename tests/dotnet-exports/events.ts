@@ -1,4 +1,4 @@
-import type { int } from "dotnet";
+import type { byte, int } from "dotnet";
 import { Formatter, Twice, Receiver, Report, ReportExtensions, Broadcast, Handler, Mapper, Signal } from "dotnet:Example";
 
 /** @dotnet Config.Signals */
@@ -71,6 +71,21 @@ export function inherited(): Mapper<int, int> {
 /** @dotnet Config.Signals */
 export function render(sink: Formatter<string>): Mapper<int, string> {
     return new Mapper<int, string>(sink.Render<int>);
+}
+
+/** @dotnet Config.Signals */
+export function square(): Mapper<int, int> {
+    return new Mapper<int, int>((value: int): int => value * value);
+}
+
+/** @dotnet Config.Signals */
+export function echoByte(): Mapper<byte, byte> {
+    return new Mapper<byte, byte>((value: byte): byte => value);
+}
+
+/** @dotnet Config.Signals */
+export function broadcast(): Handler {
+    return new Handler((value: int): void => { Broadcast.Fire(value + 1); });
 }
 
 /** @dotnet Config.Signals */

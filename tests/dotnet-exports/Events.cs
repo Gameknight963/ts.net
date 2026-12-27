@@ -72,6 +72,18 @@ public sealed class Signal
         if (identity()(4) != 4 || inherited()(4) != 5 || label(7) != "label=7" ||
             label.Method.DeclaringType != typeof(Label) || label.Method.GetGenericArguments()[0] != typeof(int))
             throw new Exception("Incorrect CLR generic delegate or inherited overload");
+        Mapper<int, int> square = api.GetMethod("square").CreateDelegate<Func<Mapper<int, int>>>()();
+        Mapper<byte, byte> echo = api.GetMethod("echoByte").CreateDelegate<Func<Mapper<byte, byte>>>()();
+        Handler broadcast = api.GetMethod("broadcast").CreateDelegate<Func<Handler>>()();
+        int received = 0;
+        Handler record = (int value) => received = value;
+        Broadcast.Changed += record;
+        try { broadcast(41); }
+        finally { Broadcast.Changed -= record; }
+        if (square(7) != 49 || square.Target != null || !square.Method.IsAssembly || !square.Method.IsStatic ||
+            echo(255) != 255 || echo.Method.GetParameters()[0].ParameterType != typeof(byte) ||
+            echo.Method.ReturnType != typeof(byte) || received != 42 || broadcast.Method.ReturnType != typeof(void))
+            throw new Exception("Incorrect CLR lambda target, signature or dispatch");
         Handler handler = signal.Capture();
         Handler result = wire(signal, handler);
         signal.Fire(10);

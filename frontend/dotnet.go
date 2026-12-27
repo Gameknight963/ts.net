@@ -320,6 +320,58 @@ func (b *irBuilder) explicitDotnetArgument(argument *ast.Node) int {
 	return kind
 }
 
+// A CLR lambda is a method target. No JS function value is created.
+func (b *irBuilder) dotnetLambda(n *ast.Node) int {
+	if len(n.TypeParameters()) != 0 || ast.HasModifier(n, ast.ModifierFlagsAsync) {
+		panic("CLR delegate requires a synchronous non-generic lambda")
+	}
+	for _, parameter := range n.Parameters() {
+		p := parameter.AsParameterDeclaration()
+		if parameter.Name().Kind != ast.KindIdentifier || p.Initializer != nil || p.QuestionToken != nil || p.DotDotDotToken != nil {
+			panic("expected required CLR lambda parameters")
+		}
+	}
+	kind := func(node *ast.Node, checked *checker.Type) int {
+		if node.Type() != nil {
+			return b.contractType(node.Type())
+		}
+		if checked.Flags()&checker.TypeFlagsVoid != 0 {
+			return dotnetVoid
+		}
+		if alias := numericAlias(checked.Alias().Symbol()); alias != 0 {
+			return alias
+		}
+		if id := b.clrGenericArgument(checked); id != 0 {
+			return id
+		}
+		panic("unsupported CLR lambda type")
+	}
+	typ := b.functionResultType(n)
+	function := b.node(19, n, "lambda")
+	name := b.text("lambda")
+	b.symbols = append(b.symbols, irSymbol{name: name, typ: typ, function: function})
+	symbol := len(b.symbols)
+	b.nodes[function-1].symbol = symbol
+	b.nodes[function-1].name = name
+	b.nodes[function-1].typ = typ
+	b.nodes[function-1].next = b.functions
+	b.functions = function
+	b.lowerFunctionParts(n, function)
+	result := b.c.GetReturnTypeOfSignature(b.c.GetSignatureFromDeclaration(n))
+	if n.Type() == nil {
+		if context := b.c.GetContextualType(n, checker.ContextFlagsNone); context != nil {
+			if signatures := b.c.GetSignaturesOfType(context, checker.SignatureKindCall); len(signatures) == 1 {
+				result = b.c.GetReturnTypeOfSignature(signatures[0])
+			}
+		}
+	}
+	b.dotnetTypes[symbol] = dotnetBindingType{kind: kind(n, result)}
+	for _, p := range n.Parameters() {
+		b.dotnetTypes[b.symbol(p.Name())] = dotnetBindingType{kind: kind(p, b.c.GetTypeAtLocation(p.Name()))}
+	}
+	return symbol
+}
+
 // Delegate construction binds a method to a receiver. Evaluating the method
 // expression as a JS property read would lose both its signature and target.
 func (b *irBuilder) bindDotnetDelegate(n, ctor *ast.Node) int {
@@ -328,6 +380,12 @@ func (b *irBuilder) bindDotnetDelegate(n, ctor *ast.Node) int {
 		panic("construct a CLR delegate with one method")
 	}
 	target := ast.SkipParentheses(args.Nodes[0])
+	if target.Kind == ast.KindArrowFunction {
+		call := dotnetCall{local: b.dotnetLambda(target), delegateType: b.dotnetClassType(b.c.GetTypeAtLocation(n))}
+		id := b.dotnetCallNode(n, "(", call)
+		b.nodes[id-1].typ = b.typ(b.c.GetTypeAtLocation(n))
+		return id
+	}
 	signatures := b.c.GetSignaturesOfType(b.c.GetTypeAtLocation(target), checker.SignatureKindCall)
 	call := dotnetCall{delegateType: b.dotnetClassType(b.c.GetTypeAtLocation(n))}
 	if target.Kind == ast.KindExpressionWithTypeArguments {

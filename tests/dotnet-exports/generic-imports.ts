@@ -100,4 +100,4 @@ console.log(Signals.read(callback), signal.Total);
 const sink: Twice = new Twice();
 Signals.bind(sink).Invoke(6);
 console.log(sink.Calls, sink.Total, Signals.map(sink).Invoke(4), Signals.multiplier().Invoke(7), Signals.listen(new Signal()));
-console.log(Signals.identity().Invoke(9), Signals.inherited().Invoke(3), Signals.render(new Label()).Invoke(5));
+console.log(Signals.identity().Invoke(9), Signals.inherited().Invoke(3), Signals.render(new Label()).Invoke(5), Signals.square().Invoke(4), Signals.echoByte().Invoke(255));
