@@ -161,7 +161,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
         to == "f64" && Numeric(from) || to == "i32" && from is "byte" or "sbyte" or "short" or "ushort" ||
         to == "short" && from is "byte" or "sbyte" || to == "ushort" && from == "byte";
 
-    internal static void ResolveOverloads(Compiler compiler, Dictionary<int, string> assertions)
+    internal static void ResolveOverloads(Compiler compiler, Dictionary<int, string> argumentTypes)
     {
         DotnetReference[] methods = compiler.DotnetReferences;
         Dictionary<int, int[]> alternatives = [];
@@ -185,8 +185,9 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
         string Argument(int id)
         {
             Node node = Get(id);
+            if (node.kind == NodeKind.Spread) return argumentTypes.GetValueOrDefault(id, "f64");
             if (node.kind == NodeKind.Assert)
-                return assertions.TryGetValue(id, out string type) ? type : Argument(node.left);
+                return argumentTypes.TryGetValue(id, out string type) ? type : Argument(node.left);
             if (node.kind == NodeKind.Name) return Binding(node.symbol);
             if (compiler.DotnetCalls.TryGetValue(id, out (int Reference, int Local, string[] Arguments) call))
             {

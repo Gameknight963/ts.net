@@ -263,6 +263,99 @@ internal sealed partial class MlirFrontend
             }
         }
 
+        Value ClrParams(ref int id, int initializer, string type, string element)
+        {
+            List<(Value Item, Value? Length)> parts = [];
+            int singles = 0;
+            for (; id != 0 && id != initializer; id = N(id).next) Add(id);
+            if (parts.Count == 1 && singles == 0) return parts[0].Item;
+
+            Value count;
+            if (singles == parts.Count)
+                count = Instruction($"arith.constant {singles} : index", "index");
+            else
+            {
+                // The emitter checks the final allocation size before narrowing to Int32.
+                Value total = Instruction($"arith.constant {singles} : i64", "i64");
+                foreach ((Value _, Value? length) in parts)
+                    if (length is Value size)
+                    {
+                        Value wide = Instruction($"arith.extui {size.Name} : i32 to i64", "i64");
+                        total = Instruction($"arith.addi {total.Name}, {wide.Name} : i64", "i64");
+                    }
+                count = Instruction($"arith.index_cast {total.Name} : i64 to index", "index");
+            }
+            Value result = Instruction($"memref.alloc({count.Name}) : {type}", type);
+            Value start = Integer(0);
+            foreach ((Value item, Value? length) in parts)
+            {
+                if (length is Value size)
+                {
+                    Copy(size, result, start, index => LoadFixedArrayItem(item, index, type[9..^1]));
+                    start = Plus(start, size);
+                }
+                else
+                {
+                    StoreVectorElement(result, Offset(start), item);
+                    start = Plus(start, Integer(1));
+                }
+            }
+            return result;
+
+            Value Offset(Value index) => Instruction($"arith.index_cast {index.Name} : i32 to index", "index");
+            Value Plus(Value left, Value right) => Instruction($"arith.addi {left.Name}, {right.Name} : i32", "i32");
+
+            void Add(int argument)
+            {
+                Node source = N(argument);
+                if (source.kind != NodeKind.Spread)
+                {
+                    parts.Add((ClrArgument(Expression(argument), element, source), null));
+                    singles++;
+                    return;
+                }
+                Node operand = N(source.left);
+                if (operand.kind == NodeKind.Array)
+                {
+                    for (int child = operand.children; child != 0; child = N(child).next) Add(child);
+                    return;
+                }
+                // Finish reading each spread before evaluating the next argument.
+                Value array = Expression(source.left);
+                bool strings = array.Type == StringArrayStorage;
+                if (!IsTypedArray(array.Type) || array.Type == RegExpArrayStorage)
+                    throw Error(source, "Expected a typed array in a CLR params spread");
+                if (strings) array = Call("__tsnet_require_string_array_iterable", StringArrayStorage, array);
+                Value length = ToInt32(TypedArrayRead(new(array, default, false), source));
+                Value count = Offset(length);
+                Value snapshot = Instruction($"memref.alloc({count.Name}) : {type}", type);
+                Copy(length, snapshot, Integer(0), index =>
+                {
+                    Value value = strings
+                        ? Unpack(Call("__tsnet_read_string_array_iteration", "!tsnet.optional_string", array, index))
+                        : TypedArrayRead(new(array, FromInt32(index, false), true), source);
+                    return ClrArgument(value, element, source);
+                });
+                parts.Add((snapshot, length));
+            }
+
+            void Copy(Value length, Value target, Value start, Func<Value, Value> read)
+            {
+                string check = Label(), body = Label(), done = Label();
+                Value index = new("%v" + nextValue++, "i32");
+                Value zero = Integer(0);
+                Jump($"{check}({zero.Name} : i32)");
+                Mark($"{check}({index.Name}: i32)");
+                Value more = Instruction($"arith.cmpi slt, {index.Name}, {length.Name} : i32", "i1");
+                Line($"cf.cond_br {more.Name}, ^{body}, ^{done}");
+                Mark(body);
+                StoreVectorElement(target, Offset(Plus(start, index)), read(index));
+                Value next = Plus(index, Integer(1));
+                Jump($"{check}({next.Name} : i32)");
+                Mark(done);
+            }
+        }
+
         Value ClrCall(int callId, Node node, string symbol)
         {
             MlirClrCall call = owner.clrBindings[symbol].ClrCall;
@@ -286,20 +379,7 @@ internal sealed partial class MlirFrontend
                 }
                 if (i == inputs.Length - 1 && import?.RestElement is string element)
                 {
-                    List<Value> values = [];
-                    for (; id != 0 && id != initializer; id = N(id).next)
-                    {
-                        if (N(id).kind == NodeKind.Spread) throw Error(node, "Spreading into a CLR params array is unsupported");
-                        values.Add(ClrArgument(Expression(id), element, node));
-                    }
-                    Value count = Instruction($"arith.constant {values.Count} : index", "index");
-                    Value array = Instruction($"memref.alloc({count.Name}) : {type}", type);
-                    for (int j = 0; j < values.Count; j++)
-                    {
-                        Value index = Instruction($"arith.constant {j} : index", "index");
-                        StoreVectorElement(array, index, values[j]);
-                    }
-                    inputs[i] = array;
+                    inputs[i] = ClrParams(ref id, initializer, type, element);
                     break;
                 }
                 if (i >= supplied)

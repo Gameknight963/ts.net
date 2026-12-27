@@ -1622,7 +1622,9 @@ internal static partial class MlirAssemblyEmitter
                             { Load(op.Operands[0]); Ins(0x6a); }
                             else if (f.Values[op.Operands[0]].Type.Kind == Kind.Index && Result().Kind == Kind.Int32)
                             { Load(op.Operands[0]); Ins(0x69); }
-                            else throw Unsupported("Only i32 and index casts are supported");
+                            else if (f.Values[op.Operands[0]].Type.Kind == Kind.Int64 && Result().Kind == Kind.Index)
+                                Load(op.Operands[0]);
+                            else throw Unsupported("Unsupported index cast");
                             break;
                         case "arith.select":
                         {

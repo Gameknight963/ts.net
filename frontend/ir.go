@@ -56,7 +56,7 @@ type irBuilder struct {
 	dotnetClasses         map[*ast.Node]int
 	dotnetCalls           []dotnetCall
 	dotnetCallerInfo      bool
-	dotnetAssertions      []int
+	dotnetArgumentTypes   []int
 	jsxCalls              map[*ast.Node]*ast.CallExpression
 	calleeSummaries       *calleeSummaries
 	mutableNumberMethods  bool
@@ -1194,6 +1194,13 @@ func (b *irBuilder) lower(n *ast.Node) int {
 		id = b.node(35, n, "...")
 		row = b.nodes[id-1]
 		row.left = b.lower(n.Expression())
+		if n.Kind == ast.KindSpreadElement && len(b.dotnetImports) != 0 {
+			if element := b.c.GetElementTypeOfArrayType(b.c.GetTypeAtLocation(n.Expression())); element != nil {
+				if kind := numericAlias(element.Alias().Symbol()); kind != 0 {
+					b.dotnetArgumentTypes = append(b.dotnetArgumentTypes, id, kind)
+				}
+			}
+		}
 	case ast.KindElementAccessExpression:
 		if getter := b.dotnetIndexer(n, false); getter != 0 {
 			expr := n.AsElementAccessExpression()
@@ -1520,7 +1527,7 @@ func (b *irBuilder) lower(n *ast.Node) int {
 				kind = b.clrArgument(b.c.GetTypeAtLocation(n))
 			}
 			if kind != 0 {
-				b.dotnetAssertions = append(b.dotnetAssertions, id, kind)
+				b.dotnetArgumentTypes = append(b.dotnetArgumentTypes, id, kind)
 			}
 		}
 		row = b.nodes[id-1]
@@ -2138,7 +2145,7 @@ func exportIR(s *session) (result []byte, err error) {
 	b.normalizeDynamicBindings()
 	var data bytes.Buffer
 	put := func(v int) { _ = binary.Write(&data, binary.LittleEndian, int32(v)) }
-	put(0x4152495d)
+	put(0x4152495e)
 	put(len(b.texts))
 	for _, text := range b.texts {
 		put(len(text))
@@ -2271,8 +2278,8 @@ func exportIR(s *session) (result []byte, err error) {
 			}
 		}
 	}
-	put(len(b.dotnetAssertions) / 2)
-	for _, value := range b.dotnetAssertions {
+	put(len(b.dotnetArgumentTypes) / 2)
+	for _, value := range b.dotnetArgumentTypes {
 		put(value)
 	}
 	return data.Bytes(), nil

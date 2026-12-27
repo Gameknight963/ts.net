@@ -20,6 +20,7 @@ public sealed class VectorReader : BaseReader
 
 public static class Vectors
 {
+    public static int Change(params int[] values) => ++values[0];
     public static int Total(params byte[] values) => values.Sum(value => (int)value);
     public static int SelectWidth(params byte[] values) => 8;
     public static int SelectWidth(params int[] values) => 32;

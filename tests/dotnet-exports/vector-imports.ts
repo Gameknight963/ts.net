@@ -1,5 +1,5 @@
 import type { int, Vector, RectangularArray, byte, sbyte, short, ushort } from "dotnet";
-import { Vectors } from "dotnet:Example";
+import { Batch, Vectors } from "dotnet:Example";
 import { Vectors as Exported } from "dotnet:Config";
 
 const bytes: Vector<byte> = Vectors.Bytes();
@@ -34,3 +34,10 @@ const cells: RectangularArray<Vector<int>, 2> = Vectors.Cells();
 const original: Vector<int> = Exported.exchange(matrices, cells);
 console.log(matrices[0].Get(1, 2), cells.Get(0, 1)[0], original[1]);
 console.log(Vectors.Rows(numbers, numbers), numbers[0]);
+
+const xs: int[] = [1, 2];
+const names: string[] = ["x", "y"];
+const empty: int[] = [];
+console.log(new Batch().Score(0, ...xs, xs[0] = 9, ...xs));
+console.log(new Batch(...names).Names, new Batch().Score(1, ...empty), Batch.Last(...[1, 2, 3]));
+console.log(Vectors.Total(...xs), Vectors.SelectWidth(small, ...xs), Vectors.Change(...xs), xs[0]);
