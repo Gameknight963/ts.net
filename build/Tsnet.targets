@@ -183,6 +183,7 @@
     <Error Condition="!Exists('$(TsnetRuntime)')" Text="Build Tsnet.Runtime in Release or set TsnetRuntime to the path of Tsnet.Runtime.dll." />
     <PropertyGroup>
       <_TsnetFlags Condition="'$(TsnetNoDynamic)' == 'true'">--no-dynamic</_TsnetFlags>
+      <_TsnetFlags Condition="'$(TsnetAllowUnsafe)' == 'true'">$(_TsnetFlags) --allow-unsafe</_TsnetFlags>
       <_TsnetFlags Condition="'$(Configuration)' == 'Debug'">$(_TsnetFlags) --debug</_TsnetFlags>
       <_TsnetFlags Condition="'$(TsnetOptimize)' == 'false'">$(_TsnetFlags) --no-optimize</_TsnetFlags>
       <_TsnetFlags Condition="'$(TsnetReferenceTypes)' != ''">$(_TsnetFlags) --emit-reference-types &quot;$(TsnetReferenceTypes)&quot;</_TsnetFlags>

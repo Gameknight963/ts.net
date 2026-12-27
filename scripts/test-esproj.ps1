@@ -182,6 +182,27 @@ export function add(value: int): int { return Api.Get().Value + value; }
     # The consumer only sees the package, including its transitive dependencies.
     Set-Content $project ((Get-Content $project -Raw).Replace('</Project>',
         '<ItemGroup><FrameworkReference Include="Microsoft.AspNetCore.App" /></ItemGroup></Project>'))
+    dotnet restore $project --source $feed --packages $packages -v:q
+    if ($LASTEXITCODE) { throw 'Failed to restore ASP.NET Core framework reference' }
+
+    Set-Content "$directory/article.tsx" @'
+import type { Ptr, byte } from "dotnet";
+import { Utf8StringMarshaller } from "dotnet:System.Runtime.InteropServices.Marshalling";
+
+const data: Ptr<byte> = Utf8StringMarshaller.ConvertToUnmanaged("abc");
+data[1] = 66;
+console.log(data[0], data[1], data[2], data[3], Utf8StringMarshaller.ConvertToManaged(data));
+Utf8StringMarshaller.Free(data);
+'@
+    $diagnostics = (& dotnet build $project --no-restore -c Release -v:minimal) -join "`n"
+    if (!$LASTEXITCODE -or $diagnostics -notmatch '--allow-unsafe') {
+        throw "Pointer use should require an explicit opt-in: $diagnostics"
+    }
+    dotnet build $project --no-restore -c Release -p:TsnetNoDynamic=true -p:TsnetAllowUnsafe=true -v:q
+    if ($LASTEXITCODE) { throw 'Failed to compile with TsnetAllowUnsafe' }
+    $bytes = & dotnet "$output/Article.dll"
+    if ($LASTEXITCODE -or $bytes -cne '97 66 99 0 aBc') { throw "Unexpected UTF-8 buffer: $bytes" }
+
     Set-Content "$directory/article.tsx" ($source + @'
 
 import { Result } from "dotnet:Values.Data";
@@ -192,8 +213,6 @@ export function read(result: Result): int { return result.Value; }
 /** @dotnet Bridge.Operations */
 export function isGet(suffix: string): boolean { return HttpMethods.IsGet(Text.Concat("G", suffix)); }
 '@)
-    dotnet restore $project --source $feed --packages $packages -v:q
-    if ($LASTEXITCODE) { throw 'Failed to restore ASP.NET Core framework reference' }
     dotnet pack $project --no-restore -c Release -o $feed "-p:PackageVersion=$version" -p:TsnetNoDynamic=true -v:q
     if ($LASTEXITCODE) { throw 'Failed to pack TypeScript library' }
     $consumer = "$directory/Package Consumer"
