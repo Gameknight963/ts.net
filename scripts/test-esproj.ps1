@@ -1,5 +1,6 @@
 param([switch]$SkipBuild)
 $ErrorActionPreference = 'Stop'
+$fixture = $null
 Push-Location (Split-Path -Parent $PSScriptRoot)
 try {
     if (!$SkipBuild) {
@@ -146,10 +147,11 @@ export function add(value: int): int { return Api.Get().Value + value; }
 
     # Restore from a local feed. Only Api is referenced directly. Its ref DLL
     # can be used for compilation but cannot execute in place of its lib DLL.
-    $feed = "$directory/feed"
-    $packages = "$directory/packages"
-    $version = "1.0.0-test" + (Get-FileHash "$library/bin/Release/net10.0/Api.dll").Hash.Substring(0, 8).ToLowerInvariant() +
-        (Get-FileHash "$dependency/bin/Release/net10.0/Values.dll").Hash.Substring(0, 8).ToLowerInvariant()
+    # A reused NuGet cache would hide changes to a package with the same version.
+    $fixture = New-Item -ItemType Directory -Path "$directory/nuget-$([Guid]::NewGuid().ToString('N'))"
+    $feed = Join-Path $fixture.FullName 'feed'
+    $packages = Join-Path $fixture.FullName 'packages'
+    $version = '1.0.0-test'
     foreach ($name in 'Values', 'Api') {
         $folder = if ($name -eq 'Api') { $library } else { $dependency }
         $file = "$folder/$name.csproj"
@@ -176,6 +178,36 @@ export function add(value: int): int { return Api.Get().Value + value; }
             throw "Expected the runtime assembly for $name"
         }
     }
+
+    # The consumer only sees the package, including its transitive dependencies.
+    Set-Content "$directory/article.tsx" $source
+    dotnet pack $project --no-restore -c Release -o $feed "-p:PackageVersion=$version" -p:TsnetNoDynamic=true -v:q
+    if ($LASTEXITCODE) { throw 'Failed to pack TypeScript library' }
+    $consumer = "$directory/Package Consumer"
+    New-Item -ItemType Directory -Force $consumer | Out-Null
+    Set-Content "$consumer/Consumer.csproj" ($sdk + "<PropertyGroup><OutputType>Exe</OutputType></PropertyGroup>
+        <ItemGroup><PackageReference Include=""Article"" Version=""$version"" /></ItemGroup></Project>")
+    Set-Content "$consumer/Program.cs" 'System.Func<int, int> add = Bridge.Operations.add; System.Console.WriteLine(add(8));'
+    dotnet restore "$consumer/Consumer.csproj" --source $feed --packages $packages -v:q
+    if ($LASTEXITCODE) { throw 'Failed to restore TypeScript library package' }
+    $answer = & dotnet run --no-restore --project "$consumer/Consumer.csproj" -c Release
+    if ($LASTEXITCODE -or $answer -cne '60') { throw "Unexpected packaged library result: $answer" }
+    $installed = "$packages/article/$version"
+    foreach ($name in 'Article', 'Tsnet.Runtime') {
+        if ((Get-FileHash "$installed/lib/net10.0/$name.dll").Hash -ne (Get-FileHash "$output/$name.dll").Hash) {
+            throw "Wrong $name assembly in package"
+        }
+    }
+    if ((Get-ChildItem "$installed/lib" -Recurse -File).Count -ne 2 -or
+        (Get-ChildItem $installed -Recurse -File -Filter '*.tsx')) {
+        throw 'TypeScript package bundled source files or dependency assemblies'
+    }
 } finally {
+    if ($fixture) {
+        $root = (Resolve-Path -LiteralPath $directory).Path
+        if ($fixture.Parent.FullName -eq $root -and $fixture.Name -match '^nuget-[0-9a-f]{32}$') {
+            Remove-Item -LiteralPath $fixture.FullName -Force -Recurse
+        }
+    }
     Pop-Location
 }
