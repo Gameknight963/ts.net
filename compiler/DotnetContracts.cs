@@ -298,7 +298,9 @@ internal static partial class CompilerFunctions
 
     static MlirClrType ReadContract(IrReader reader, MlirClrType[] types, int index,
         Func<int, string> resolve, Func<int, int, byte[]> signatureFlags, HashSet<int> pointerElements,
-        Dictionary<(int Owner, bool Static, string Name), string[]> fieldTags, List<DotnetReference> members, Dictionary<int, MlirMethodExport> bodies,
+        Dictionary<(int Owner, bool Static, string Name), string[]> fieldTags,
+        Dictionary<(int Owner, int Method, int Position), string[]> interfaceTags,
+        List<DotnetReference> members, Dictionary<int, MlirMethodExport> bodies,
         Dictionary<int, (int Symbol, int Call, bool Forward)> constructors)
     {
         // A referenced struct may be declared later. Check its instance fields
@@ -418,6 +420,15 @@ internal static partial class CompilerFunctions
                 if (property == 2) Add("set_" + name, [new("value", type, Nullability: returnFlags)], "void", ClrMember.Setter);
                 continue;
             }
+            // Interface methods have no function body symbol. Keep their slots
+            // in signature order until all referenced attribute types are known.
+            void ReadInterfaceTags(int position)
+            {
+                if (contract.IsInterface && reader.Strings() is { Length: > 0 } attributes)
+                    interfaceTags.Add((index, methods.Count, position), attributes);
+            }
+            ReadInterfaceTags(-1);
+            ReadInterfaceTags(0);
             string[] generics = new string[reader.id()];
             int[][] bounds = new int[generics.Length][];
             for (int j = 0; j < generics.Length; j++)
@@ -434,6 +445,7 @@ internal static partial class CompilerFunctions
                 int mode = reader.id();
                 (string input, ParameterAttributes direction) = MemberType(parameterType, mode);
                 if (ReadNames(input) is string[] names) (tupleNames ??= []).Add(j + 1, names);
+                ReadInterfaceTags(j + 1);
                 bool requiresModifier = direction == ParameterAttributes.In && !isStatic && name != ".ctor" &&
                     access is MethodAttributes.Public or MethodAttributes.Family;
                 parameters[j] = new(parameter, input, Direction: direction, ParamArray: paramArray && j == parameters.Length - 1,

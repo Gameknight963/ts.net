@@ -371,6 +371,10 @@ attribute("called");
     if ($LASTEXITCODE -or $result -cne 'decorated|called') { throw "Ordinary decorators or calls were erased: $result" }
 
     $invalidFramework = @{
+        'import { attribute, target } from "dotnet"; import { ObsoleteAttribute } from "dotnet:System"; export interface I { Value: string } attribute(target.member<I>("Missing"), ObsoleteAttribute());' = 'TS2345'
+        'import { attribute, target } from "dotnet"; import { ObsoleteAttribute } from "dotnet:System"; export interface I { f(id: number): string; f(id: string): string } attribute(target.member<I>("f"), ObsoleteAttribute());' = 'ambiguous CLR interface member'
+        'import { attribute, target } from "dotnet"; import { ObsoleteAttribute } from "dotnet:System"; export interface I { Value: string } export interface J extends I {} attribute(target.member<J>("Value"), ObsoleteAttribute());' = 'directly declared CLR interface member'
+        'import { attribute, target } from "dotnet"; import { ObsoleteAttribute } from "dotnet:System"; export interface I { Value: string } attribute(target.returnValue(target.member<I>("Value")), ObsoleteAttribute());' = 'requires a CLR method'
         'import { ObsoleteAttribute } from "dotnet:System"; export class Bad { @ObsoleteAttribute() get Name(): string { return ""; } @ObsoleteAttribute() set Name(value: string) {} }' = 'Duplicate attribute'
         'import { attribute } from "dotnet"; import { STAThreadAttribute } from "dotnet:System"; export class Bad { get Name(): string { return ""; } set Name(value: string) {} } attribute(Bad.prototype.Name, STAThreadAttribute());' = 'cannot be applied to Property'
         'import { ObsoleteAttribute } from "dotnet:System"; @ObsoleteAttribute({ Unknown: "bad" }) export class Bad {}' = 'TS2769'

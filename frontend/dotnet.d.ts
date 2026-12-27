@@ -6,13 +6,15 @@ declare module "dotnet" {
         (value: unknown, context: unknown): void;
     }
     export function attribute(declaration: unknown, annotation: ClrAttribute): void;
+    interface MemberTarget { readonly [attributeBrand]: "member"; }
     export const target: {
+        member<T>(name: keyof T): MemberTarget;
         readonly entryPoint: unique symbol;
         readonly assembly: unique symbol;
         readonly module: unique symbol;
         readonly constructor: (type: abstract new (...args: never[]) => unknown) => unknown;
-        parameter(method: Function, name: string): unknown;
-        returnValue(method: Function): unknown;
+        parameter(method: Function | MemberTarget, name: string): unknown;
+        returnValue(method: Function | MemberTarget): unknown;
     };
 
     const tupleNames: unique symbol;

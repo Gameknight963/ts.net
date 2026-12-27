@@ -9,8 +9,14 @@ apply(destination.assembly, CLSCompliantAttribute(true));
 apply(destination.module, CLSCompliantAttribute(false));
 
 export interface IPlayer {
+    Name: string;
     Find(id: string): string;
 }
+
+apply(destination.member<IPlayer>("Name"), Old("name"));
+apply(destination.member<IPlayer>("Find"), Old("lookup"));
+apply(destination.parameter(destination.member<IPlayer>("Find"), "id"), ArgumentAttribute("key"));
+apply(destination.returnValue(destination.member<IPlayer>("Find")), MaybeNullAttribute());
 
 export class Player {
     constructor() {}

@@ -30,6 +30,7 @@ type dotnetContractMember struct {
 	event, indexer     bool
 	operator           string
 	access             int
+	declaration        *ast.Node
 	body               *ast.Node
 	forward            *ast.Node
 	baseCall           int
@@ -204,12 +205,13 @@ func (b *irBuilder) prepareDotnetContracts() {
 			if class && b.dotnetDisposeAlias(n) {
 				continue
 			}
-			if len(b.attributeTags(n)) > 0 && (!class || n.Kind != ast.KindPropertyDeclaration &&
-				(n.Kind != ast.KindMethodDeclaration && n.Kind != ast.KindConstructor &&
-					n.Kind != ast.KindGetAccessor && n.Kind != ast.KindSetAccessor || n.Body() == nil)) {
+			if len(b.attributeTags(n)) > 0 && n.Kind != ast.KindMethodSignature && n.Kind != ast.KindPropertySignature &&
+				(!class || n.Kind != ast.KindPropertyDeclaration &&
+					(n.Kind != ast.KindMethodDeclaration && n.Kind != ast.KindConstructor &&
+						n.Kind != ast.KindGetAccessor && n.Kind != ast.KindSetAccessor || n.Body() == nil)) {
 				panic("@dotnetAttribute requires a concrete CLR method or constructor, or a CLR field or accessor")
 			}
-			member := dotnetContractMember{access: dotnetAccess(n)}
+			member := dotnetContractMember{access: dotnetAccess(n), declaration: n}
 			for _, directive := range dotnetDirectives(n) {
 				if directive == "readonly" {
 					if !contract.valueType || ast.HasModifier(n, ast.ModifierFlagsStatic) ||

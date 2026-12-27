@@ -764,7 +764,7 @@ internal static partial class MlirAssemblyEmitter
                 foreach (int parent in contract.Interfaces ?? [])
                     plan.ImplementInterface(type, ImportedType(parent, Kind.ImportedClass));
                 if (contract.ContractMethods != null)
-                    plan.ContractMethods(type, contract.ContractMethods, contract.IsDelegate, signature => IlType(ClrStorage(signature)));
+                    plan.ContractMethods(type, contract.ContractMethods, contract.IsDelegate, signature => IlType(ClrStorage(signature)), WriteAttributes);
                 if (contract.DeclaredFields != null)
                     foreach ((string name, MlirFieldExport field) in contract.DeclaredFields)
                     {
@@ -3285,7 +3285,8 @@ internal static partial class MlirAssemblyEmitter
         {
             writer.Write(3); writer.Write(owner); writer.Write(contract);
         }
-        public void ContractMethods(int owner, MlirMethodExport[] methods, bool isDelegate, Func<string, int> type)
+        public void ContractMethods(int owner, MlirMethodExport[] methods, bool isDelegate, Func<string, int> type,
+            Action<int, MlirCustomAttribute[]?> writeAttributes)
         {
             if (isDelegate)
             {
@@ -3308,6 +3309,7 @@ internal static partial class MlirAssemblyEmitter
                     GenericParameter(id, method.GenericParameters[i],
                         method.Bounds![i].Select(bound => type(MlirClrType.StorageName(bound))).ToArray());
                 ParameterMetadata(id, method);
+                writeAttributes(id, method.CustomAttributes);
                 if (method.Accessor) PropertyAccessor(owner, method, id, type);
             }
         }

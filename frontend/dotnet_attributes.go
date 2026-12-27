@@ -242,6 +242,32 @@ func (b *irBuilder) attributeTarget(n *ast.Node) *ast.Node {
 			}
 			panic("typeOf requires one declared CLR class or interface as an attribute target")
 		}
+		if b.targetMember(n.Expression()) == "member" {
+			args := n.AsCallExpression().Arguments.Nodes
+			if len(n.TypeArguments()) != 1 || len(args) != 1 || args[0].Kind != ast.KindStringLiteral {
+				panic("target.member requires an interface type and literal member name")
+			}
+			typ := b.c.GetTypeFromTypeNode(n.TypeArguments()[0])
+			if typ == nil || typ.Symbol() == nil || len(typ.Symbol().Declarations) != 1 ||
+				typ.Symbol().Declarations[0].Kind != ast.KindInterfaceDeclaration {
+				panic("target.member requires a single declared interface")
+			}
+			var result *ast.Node
+			for _, member := range typ.Symbol().Declarations[0].Members() {
+				if member.Kind != ast.KindMethodSignature && member.Kind != ast.KindPropertySignature ||
+					member.Name().Kind != ast.KindIdentifier || member.Name().Text() != args[0].Text() {
+					continue
+				}
+				if result != nil {
+					panic("ambiguous CLR interface member target")
+				}
+				result = member
+			}
+			if result == nil {
+				panic("expected a directly declared CLR interface member")
+			}
+			return result
+		}
 		if b.targetMember(n.Expression()) == "constructor" {
 			args := n.AsCallExpression().Arguments.Nodes
 			if len(args) != 1 {
@@ -325,7 +351,7 @@ func (b *irBuilder) applyAttribute(target *ast.Node, annotation string) {
 	switch kind {
 	case "parameter":
 		if len(args) != 2 || args[1].Kind != ast.KindStringLiteral ||
-			declaration.Kind != ast.KindMethodDeclaration && declaration.Kind != ast.KindFunctionDeclaration && declaration.Kind != ast.KindConstructor {
+			declaration.Kind != ast.KindMethodDeclaration && declaration.Kind != ast.KindMethodSignature && declaration.Kind != ast.KindFunctionDeclaration && declaration.Kind != ast.KindConstructor {
 			panic("target.parameter requires a method and literal parameter name")
 		}
 		for _, p := range declaration.Parameters() {
@@ -337,7 +363,7 @@ func (b *irBuilder) applyAttribute(target *ast.Node, annotation string) {
 		}
 		panic("unknown CLR parameter " + args[1].Text())
 	case "returnValue":
-		if declaration.Kind != ast.KindMethodDeclaration && declaration.Kind != ast.KindFunctionDeclaration {
+		if declaration.Kind != ast.KindMethodDeclaration && declaration.Kind != ast.KindMethodSignature && declaration.Kind != ast.KindFunctionDeclaration {
 			panic("target.returnValue requires a CLR method")
 		}
 		metadata := b.attributesFor(declaration)

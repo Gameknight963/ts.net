@@ -8,7 +8,8 @@ internal sealed partial record DotnetReference
     const int StructSizeLimit = 1 << 20;
 
     internal static MlirClrType BindTypeAttributes(Compiler source, int index, string[] tags,
-        Dictionary<(int Owner, bool Static, string Name), string[]> fieldTags)
+        Dictionary<(int Owner, bool Static, string Name), string[]> fieldTags,
+        Dictionary<(int Owner, int Method, int Position), string[]> interfaceTags)
     {
         MlirClrType type = source.DotnetClasses[index];
         AttributeTargets target = type.IsInterface ? AttributeTargets.Interface :
@@ -17,6 +18,30 @@ internal sealed partial record DotnetReference
         {
             if (!type.IsStruct) throw new CompilationException("StructLayoutAttribute requires a CLR struct");
             type = ApplyLayout(type, layout);
+        }
+        if (type.IsInterface && (interfaceTags.Count != 0 || fieldTags.Count != 0))
+        {
+            for (int i = 0; i < type.ContractMethods.Length; i++)
+            {
+                MlirMethodExport method = type.ContractMethods[i];
+                if (method.Accessor && !method.Indexer && method.Method.StartsWith("get_", StringComparison.Ordinal) &&
+                    fieldTags.TryGetValue((index, false, method.Method[4..]), out string[] propertyTags))
+                    method = method with { PropertyAttributes = BindAttributes(source, propertyTags, AttributeTargets.Property) };
+                List<MlirCustomAttribute> bound = [];
+                for (int slot = -1; slot <= method.Parameters.Length; slot++)
+                {
+                    if (!interfaceTags.TryGetValue((index, i, slot), out string[] slotTags)) continue;
+                    AttributeTargets location = slot switch
+                    {
+                        -1 => AttributeTargets.Method,
+                        0 => AttributeTargets.ReturnValue,
+                        _ => AttributeTargets.Parameter
+                    };
+                    foreach (MlirCustomAttribute attribute in BindAttributes(source, slotTags, location))
+                        bound.Add(attribute with { Position = slot });
+                }
+                type.ContractMethods[i] = bound.Count == 0 ? method : method with { CustomAttributes = bound.ToArray() };
+            }
         }
         IReadOnlyDictionary<string, MlirFieldExport> fields = BindFields(type.DeclaredFields, false);
         if (type.ExplicitLayout && !type.IsUnmanaged && fields != null)

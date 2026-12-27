@@ -2296,7 +2296,7 @@ func exportIR(s *session) (result []byte, err error) {
 	b.normalizeDynamicBindings()
 	var data bytes.Buffer
 	put := func(v int) { _ = binary.Write(&data, binary.LittleEndian, int32(v)) }
-	put(0x4152496e)
+	put(0x4152496f)
 	put(len(b.texts))
 	for _, text := range b.texts {
 		put(len(text))
@@ -2505,6 +2505,14 @@ func exportIR(s *session) (result []byte, err error) {
 				default:
 					put(0)
 				}
+				if contract.node.Kind == ast.KindInterfaceDeclaration {
+					putStrings(b.attributeTags(member.declaration))
+					var result []string
+					if annotations := b.dotnetAnnotations[member.declaration]; annotations != nil {
+						result = annotations.result
+					}
+					putStrings(result)
+				}
 				put(len(member.generics))
 				for i, name := range member.generics {
 					putName(name)
@@ -2514,11 +2522,14 @@ func exportIR(s *session) (result []byte, err error) {
 					}
 				}
 				put(len(member.parameters))
-				for _, p := range member.parameters {
+				for i, p := range member.parameters {
 					putName(p.name)
 					put(p.kind)
 					put(p.mode)
 					putStrings(p.tupleNames)
+					if contract.node.Kind == ast.KindInterfaceDeclaration {
+						putStrings(b.attributeTags(member.declaration.Parameters()[i]))
+					}
 				}
 			}
 		}

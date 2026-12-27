@@ -90,7 +90,7 @@ internal static partial class CompilerFunctions
             r = IrReader.create(NativeFrontend.Read(path.Decode(), experimentalDecorators, project, declarations, callerInfo, c));
         }
         finally { if (referenceTypes == null && declarations != null) File.Delete(declarations); }
-        if (r.integer() != 0x4152496e) { print("tsnetc: unsupported frontend IR version"); exit(1); }
+        if (r.integer() != 0x4152496f) { print("tsnetc: unsupported frontend IR version"); exit(1); }
         int count = r.id();
         for (int i = 0; i < count; i++) { r.text(c); }
         count = r.id(); c.next_type = (int)count; c.types = count == 0 ? 0 : 1;
@@ -392,6 +392,7 @@ internal static partial class CompilerFunctions
         Dictionary<int, (int Symbol, int Call, bool Forward)> constructors = [];
         Dictionary<int, string[]> annotations = [];
         Dictionary<(int Owner, bool Static, string Name), string[]> fieldTags = [];
+        Dictionary<(int Owner, int Method, int Position), string[]> interfaceTags = [];
         HashSet<int> pointerElements = [];
         if (contractCount != 0)
         {
@@ -404,7 +405,7 @@ internal static partial class CompilerFunctions
                 int index = importedCount + enumCount + i;
                 string[] tags = r.Strings();
                 if (tags.Length > 0) annotations.Add(index, tags);
-                c.DotnetClasses[index] = ReadContract(r, signatures, index, ClrType, SignatureFlags, pointerElements, fieldTags, members, c.DotnetMemberBodies, constructors);
+                c.DotnetClasses[index] = ReadContract(r, signatures, index, ClrType, SignatureFlags, pointerElements, fieldTags, interfaceTags, members, c.DotnetMemberBodies, constructors);
             }
             c.DotnetReferences = members.ToArray();
         }
@@ -420,7 +421,7 @@ internal static partial class CompilerFunctions
             if (!c.DotnetClasses[element - 1].IsUnmanaged)
                 throw new CompilationException("Ptr requires an unmanaged element type");
         for (int i = importedCount + enumCount; i < importedCount + enumCount + contractCount; i++)
-            c.DotnetClasses[i] = DotnetReference.BindTypeAttributes(c, i, annotations.GetValueOrDefault(i) ?? [], fieldTags);
+            c.DotnetClasses[i] = DotnetReference.BindTypeAttributes(c, i, annotations.GetValueOrDefault(i) ?? [], fieldTags, interfaceTags);
         if (c.DotnetMemberBodies.Count != 0)
         {
             CheckOperators(c);

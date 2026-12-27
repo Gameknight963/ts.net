@@ -67,6 +67,16 @@ public static class AttributeTests
             assembly.GetCustomAttribute<CLSCompliantAttribute>()?.IsCompliant != true ||
             assembly.ManifestModule.GetCustomAttribute<CLSCompliantAttribute>()?.IsCompliant != false)
             throw new Exception("Incorrect entry point, assembly or module attributes");
+        Type contract = assembly.GetType("RefVectors.IPlayer", true);
+        PropertyInfo contractName = contract.GetProperty("Name");
+        MethodInfo lookup = contract.GetMethod("Find");
+        if (contract.GetCustomAttribute<ObsoleteAttribute>()?.Message != "interface" ||
+            !contractName.CanWrite || contractName.GetCustomAttribute<ObsoleteAttribute>()?.Message != "name" ||
+            contractName.GetMethod.IsDefined(typeof(ObsoleteAttribute)) || contractName.SetMethod.IsDefined(typeof(ObsoleteAttribute)) ||
+            lookup.GetCustomAttribute<ObsoleteAttribute>()?.Message != "lookup" ||
+            lookup.GetParameters()[0].GetCustomAttribute<ArgumentAttribute>()?.Text != "key" ||
+            !lookup.ReturnParameter.IsDefined(typeof(System.Diagnostics.CodeAnalysis.MaybeNullAttribute)))
+            throw new Exception("Incorrect interface member attributes");
         Type player = assembly.GetType("RefVectors.Player", true);
         PropertyInfo name = player.GetProperty("Name");
         if (name.GetCustomAttribute<ObsoleteAttribute>()?.Message != "property" ||
@@ -86,7 +96,6 @@ public static class AttributeTests
         MethodInfo main = assembly.GetType("RefVectors.Attributes", true).GetMethod("main");
         if (main.GetCustomAttribute<ObsoleteAttribute>() is not { Message: "main", DiagnosticId: "EX001" } ||
             main.CreateDelegate<Func<string>>()() != "label=separate class" ||
-            assembly.GetType("RefVectors.IPlayer", true).GetCustomAttribute<ObsoleteAttribute>()?.Message != "interface" ||
             !player.IsDefined(typeof(DeferredAttribute), false) ||
             player.GetConstructor(Type.EmptyTypes).GetCustomAttribute<LabelAttribute>()?.Name != "new" ||
             player.GetMethod("Read").GetCustomAttribute<ObsoleteAttribute>()?.Message != "static" ||
