@@ -5,7 +5,7 @@ namespace Tsnet.Mlir;
 public enum ClrObjectConversion { None, Box, Cast }
 public enum ClrMember { Static, Constructor, Base, Method, Getter, Setter, FieldGet, FieldSet, FieldAddress, ElementAddress }
 public sealed record MlirCustomAttribute(int Type, string[] Parameters, byte[] Blob, int Position = -1);
-public sealed record MlirFieldExport(string Type, FieldAttributes Attributes, byte[]? Nullability = null)
+public sealed record MlirFieldExport(string Type, FieldAttributes Attributes, byte[]? Nullability = null, string?[]? TupleNames = null)
 {
     public bool ReadOnly => (Attributes & FieldAttributes.InitOnly) != 0;
     public FieldAttributes Access => Attributes & FieldAttributes.FieldAccessMask;

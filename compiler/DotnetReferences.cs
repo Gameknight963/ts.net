@@ -1771,11 +1771,14 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
                         continue;
                     }
                     byte[] flags = Nullability(field.GetCustomAttributes(), context: false) ?? defaultFlags;
+                    string[] fieldLabels = TupleNames(field.GetCustomAttributes());
                     yield return new DotnetReference(identity, new(space, owner, fieldName, [], fieldType, [])
-                        { Access = fieldAccess, ReturnNullability = flags }, ClrMember.FieldGet, classType, shared)
+                        { Access = fieldAccess, ReturnNullability = flags,
+                            TupleNames = fieldLabels == null ? null : new Dictionary<int, string[]> { [0] = fieldLabels } }, ClrMember.FieldGet, classType, shared)
                         { VolatileAssembly = volatileAssembly, ReadOnlyField = (field.Attributes & FieldAttributes.InitOnly) != 0 };
                     if ((field.Attributes & FieldAttributes.InitOnly) == 0)
-                        yield return new DotnetReference(identity, new(space, owner, fieldName, [new("value", fieldType, Nullability: flags)], "void", []) { Access = fieldAccess }, ClrMember.FieldSet, classType, shared)
+                        yield return new DotnetReference(identity, new(space, owner, fieldName, [new("value", fieldType, Nullability: flags)], "void", []) { Access = fieldAccess,
+                                TupleNames = fieldLabels == null ? null : new Dictionary<int, string[]> { [1] = fieldLabels } }, ClrMember.FieldSet, classType, shared)
                             { VolatileAssembly = volatileAssembly };
                 }
             }

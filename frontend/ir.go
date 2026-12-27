@@ -50,7 +50,7 @@ type irBuilder struct {
 	dotnetArrayIDs        map[dotnetArrayType]int
 	dotnetExports         map[*ast.Node]string
 	dotnetOwners          map[int]int
-	dotnetTupleNames      map[int][]int
+	dotnetTupleNames      map[int][]string
 	dotnetAttributes      map[int][]string
 	dotnetGenerics        map[int][]int
 	dotnetBounds          map[int][][]int
@@ -2373,7 +2373,7 @@ func exportIR(s *session) (result []byte, err error) {
 		put(binding)
 	}
 	putName := func(name string) { put(len(name)); data.WriteString(name) }
-	putAttributes := func(tags []string) {
+	putStrings := func(tags []string) {
 		put(len(tags))
 		for _, tag := range tags {
 			putName(tag)
@@ -2423,7 +2423,7 @@ func exportIR(s *session) (result []byte, err error) {
 		}
 	}
 	for _, contract := range b.dotnetContracts {
-		putAttributes(dotnetTags(contract.node, "dotnetAttribute"))
+		putStrings(dotnetTags(contract.node, "dotnetAttribute"))
 		for _, bounds := range contract.bounds {
 			put(len(bounds))
 			for _, bound := range bounds {
@@ -2440,6 +2440,7 @@ func exportIR(s *session) (result []byte, err error) {
 			putName(member.name)
 			put(member.result)
 			put(member.resultMode)
+			putStrings(member.tupleNames)
 			put(member.symbol)
 			if member.name == ".ctor" && contract.base != 0 {
 				put(member.baseCall)
@@ -2488,6 +2489,7 @@ func exportIR(s *session) (result []byte, err error) {
 					putName(p.name)
 					put(p.kind)
 					put(p.mode)
+					putStrings(p.tupleNames)
 				}
 			}
 		}
@@ -2503,11 +2505,8 @@ func exportIR(s *session) (result []byte, err error) {
 			put(binding.kind)
 			put(binding.mode)
 			put(b.dotnetOwners[symbol])
-			putAttributes(b.dotnetAttributes[symbol])
-			put(len(b.dotnetTupleNames[symbol]))
-			for _, name := range b.dotnetTupleNames[symbol] {
-				put(name)
-			}
+			putStrings(b.dotnetAttributes[symbol])
+			putStrings(b.dotnetTupleNames[symbol])
 			put(len(b.dotnetGenerics[symbol]))
 			for i, name := range b.dotnetGenerics[symbol] {
 				put(name)

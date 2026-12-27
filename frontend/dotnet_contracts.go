@@ -32,15 +32,17 @@ type dotnetContractMember struct {
 	symbol             int
 	result             int
 	resultMode         int
+	tupleNames         []string
 	parameters         []dotnetParameter
 	generics           []string
 	bounds             [][]int
 }
 type dotnetParameter struct {
-	name string
-	kind int
-	typ  *checker.Type
-	mode int
+	name       string
+	kind       int
+	typ        *checker.Type
+	mode       int
+	tupleNames []string
 }
 
 func (b *irBuilder) contractType(n *ast.Node) int {
@@ -261,7 +263,9 @@ func (b *irBuilder) prepareDotnetContracts() {
 				if n.Type() == nil {
 					panic("@dotnet members require explicit types")
 				}
-				ref := b.signatureBinding(b.c.GetTypeFromTypeNode(n.Type()))
+				declared := b.c.GetTypeFromTypeNode(n.Type())
+				member.tupleNames = b.tupleNames(declared)
+				ref := b.signatureBinding(declared)
 				method := n.Kind == ast.KindMethodDeclaration || n.Kind == ast.KindMethodSignature || n.Kind == ast.KindFunctionType
 				if method && ref.mode == dotnetOut {
 					panic("cannot return a CLR out reference")
@@ -291,7 +295,8 @@ func (b *irBuilder) prepareDotnetContracts() {
 					if p.Type() == nil {
 						panic("@dotnet members require explicit types")
 					}
-					ref := b.signatureBinding(b.c.GetTypeFromTypeNode(p.Type()))
+					declared := b.c.GetTypeFromTypeNode(p.Type())
+					ref := b.signatureBinding(declared)
 					kind := ref.kind
 					if ref.mode == 0 {
 						kind = b.contractType(p.Type())
@@ -301,7 +306,7 @@ func (b *irBuilder) prepareDotnetContracts() {
 					if kind == dotnetVoid {
 						panic("void CLR method parameter")
 					}
-					member.parameters = append(member.parameters, dotnetParameter{name: p.Name().Text(), kind: kind, mode: ref.mode})
+					member.parameters = append(member.parameters, dotnetParameter{name: p.Name().Text(), kind: kind, mode: ref.mode, tupleNames: b.tupleNames(declared)})
 				}
 			}
 			contract.members = append(contract.members, member)
@@ -314,7 +319,7 @@ func (b *irBuilder) prepareDotnetContracts() {
 					next += 2
 					contract.members = append(contract.members, dotnetContractMember{
 						name: p.Name().Text(), access: dotnetAccess(p), property: true, writable: !ast.HasModifier(p, ast.ModifierFlagsReadonly),
-						result: member.parameters[i].kind, resultMode: member.parameters[i].mode,
+						result: member.parameters[i].kind, resultMode: member.parameters[i].mode, tupleNames: member.parameters[i].tupleNames,
 					})
 				}
 			}
@@ -372,7 +377,7 @@ func (b *irBuilder) prepareDotnetContracts() {
 						if ctor.paramArray {
 							kind = b.arrayTypeID(1, kind)
 						}
-						ctor.parameters = append(ctor.parameters, dotnetParameter{p.Name().Text(), kind, typ, ref.mode})
+						ctor.parameters = append(ctor.parameters, dotnetParameter{p.Name().Text(), kind, typ, ref.mode, b.tupleNames(element)})
 					}
 					contract.members = append(contract.members, ctor)
 					next++
@@ -453,9 +458,6 @@ func (b *irBuilder) lowerDotnetBodies(last int) {
 			member.symbol = symbol
 			if n.Kind != ast.KindClassDeclaration {
 				b.dotnetAttributes[symbol] = dotnetTags(n, "dotnetAttribute")
-			}
-			if n.Kind == ast.KindMethodDeclaration || n.Kind == ast.KindGetAccessor {
-				b.recordTupleNames(n.Type(), symbol)
 			}
 			b.dotnetTypes[symbol] = dotnetBindingType{kind: member.result, mode: member.resultMode}
 			b.dotnetOwners[symbol] = b.text(contract.owner)

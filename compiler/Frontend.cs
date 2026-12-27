@@ -25,7 +25,15 @@ internal sealed class IrReader
         position += sizeof(uint);
         return value;
     }
-    public string[] Attributes() => Enumerable.Range(0, id()).Select(_ => Name()).ToArray();
+    public string[] Strings() => Enumerable.Range(0, id()).Select(_ => Name()).ToArray();
+    public string[] TupleNames()
+    {
+        string[] names = Strings();
+        if (names.Length == 0) return null;
+        for (int i = 0; i < names.Length; i++)
+            if (names[i].Length == 0) names[i] = null;
+        return names;
+    }
     public string Name()
     {
         int size = id();
@@ -384,7 +392,7 @@ internal static partial class CompilerFunctions
             for (int i = 0; i < contractCount; i++)
             {
                 int index = importedCount + enumCount + i;
-                string[] tags = r.Attributes();
+                string[] tags = r.Strings();
                 if (tags.Length > 0) annotations.Add(index, tags);
                 c.DotnetClasses[index] = ReadContract(r, signatures, index, ClrType, SignatureFlags, members, c.DotnetMemberBodies, constructors);
             }
@@ -426,10 +434,10 @@ internal static partial class CompilerFunctions
             if (SignatureFlags(bindingType, mode) is byte[] flags) c.DotnetNullability.Add(symbol, flags);
             if (direction != System.Reflection.ParameterAttributes.None) c.DotnetDirections.Add(symbol, direction);
             int owner = r.id();
-            string[] attributes = r.Attributes();
+            string[] attributes = r.Strings();
             if (attributes.Length > 0) c.DotnetAttributes.Add(symbol, attributes);
-            int labelCount = r.id();
-            if (labelCount != 0) c.DotnetTupleNames.Add(symbol, Enumerable.Range(0, labelCount).Select(_ => r.id()).ToArray());
+            if (r.TupleNames() is string[] labels)
+                c.DotnetTupleNames.Add(symbol, DotnetReference.TupleLabels(type, c.DotnetClasses, labels, exporting: true));
             int arity = r.id();
             if (arity != 0)
             {

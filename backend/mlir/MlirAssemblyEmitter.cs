@@ -848,9 +848,6 @@ internal static partial class MlirAssemblyEmitter
                         plan.GenericParameter(f.Method, exported.GenericParameters[i],
                             exported.Bounds?[i].Select(id => ImportedType(id, Kind.ImportedClass)).ToArray() ?? []);
                     plan.ParameterMetadata(f.Method, exported);
-                    if (exported.TupleNames != null)
-                        foreach ((int position, string?[] labels) in exported.TupleNames)
-                            plan.TupleNames(f.Method, position, labels);
                 }
                 else if (f.Source.Visibility == "private" && instanceCaptureTargets.Contains(f.Name) &&
                     f.Inputs.Length != 0 && f.Inputs[0].Kind == Kind.ClrRecord)
@@ -3215,13 +3212,21 @@ internal static partial class MlirAssemblyEmitter
             writer.Write(blob.Length);
             writer.Write(blob);
         }
-        public void TupleNames(int method, int index, string?[] names)
+        int tupleConstructor;
+        void TupleNames(int target, int index, string?[]? names)
         {
-            writer.Write(42);
-            writer.Write(method);
-            writer.Write(index);
-            writer.Write(names.Length);
-            foreach (string? name in names) Text(name ?? "");
+            if (names == null) return;
+            if (tupleConstructor == 0)
+            {
+                int attribute = Ref("System.Runtime", "System.Runtime.CompilerServices", "TupleElementNamesAttribute");
+                tupleConstructor = Method(6, attribute, ".ctor", -1, [-15], flags: 1);
+            }
+            System.Reflection.Metadata.BlobBuilder blob = new();
+            blob.WriteUInt16(1);
+            blob.WriteInt32(names.Length);
+            foreach (string? name in names) blob.WriteSerializedString(name);
+            blob.WriteUInt16(0);
+            CustomAttribute(target, tupleConstructor, index, blob.ToArray());
         }
         public void ParameterName(int method, int index, string name) { writer.Write(26); writer.Write(method); writer.Write(index); Text(name); }
         public void ImplementInterface(int owner, int contract)
@@ -3268,14 +3273,17 @@ internal static partial class MlirAssemblyEmitter
             writer.Write(add ? id : first); writer.Write(add ? first : id);
         }
 
-        readonly Dictionary<(int Owner, string Name, string Keys), (int Type, int Getter, int Setter, string Signature, byte[]? Flags)> properties = [];
+        readonly Dictionary<(int Owner, string Name, string Keys), (int Type, int Getter, int Setter, string Signature, byte[]? Flags, string?[]? Labels)> properties = [];
         public void PropertyAccessor(int owner, MlirMethodExport method, int id, Func<string, int> type)
         {
             bool setter = method.Result == "void";
             int count = method.Parameters.Length - (setter ? 1 : 0);
             string keys = string.Join("|", method.Parameters.Take(count).Select(p => p.Type));
             (int, string, string) key = (owner, method.Method[4..], keys);
-            (int Type, int Getter, int Setter, string Signature, byte[]? Flags) pair = properties.GetValueOrDefault(key);
+            (int Type, int Getter, int Setter, string Signature, byte[]? Flags, string?[]? Labels) pair = properties.GetValueOrDefault(key);
+            string?[]? labels = method.TupleNames?.GetValueOrDefault(setter ? count + 1 : 0);
+            if ((pair.Getter != 0 || pair.Setter != 0) && !(pair.Labels ?? []).SequenceEqual(labels ?? []))
+                throw Unsupported($"Mismatched tuple names for property {method.Method[4..]}");
             if (setter && pair.Getter != 0)
             {
                 properties[key] = pair with { Setter = id };
@@ -3283,27 +3291,29 @@ internal static partial class MlirAssemblyEmitter
             }
             string signature = setter ? method.Parameters[^1].Type : method.Result;
             byte[]? flags = setter ? method.Parameters[^1].Nullability : method.ReturnNullability;
-            properties[key] = (type(signature), setter ? 0 : id, setter ? id : pair.Setter, signature, flags);
+            properties[key] = (type(signature), setter ? 0 : id, setter ? id : pair.Setter, signature, flags, labels);
         }
 
         public void FinishProperties()
         {
-            foreach (((int owner, string name, string _), (int type, int getter, int setter, string signature, byte[]? flags)) in properties)
-                Property(owner, name, type, getter, setter, signature, flags);
+            foreach (((int owner, string name, string _), (int type, int getter, int setter, string signature, byte[]? flags, string?[]? labels)) in properties)
+                Property(owner, name, type, getter, setter, signature, flags, labels);
         }
 
-        void Property(int owner, string name, int type, int getter, int setter, string signature, byte[]? flags)
+        void Property(int owner, string name, int type, int getter, int setter, string signature, byte[]? flags, string?[]? labels)
         {
             int property = Command(38);
             writer.Write(owner); Text(name); writer.Write(type);
             writer.Write(getter); writer.Write(setter);
             ReferenceAnnotation(property, -1, signature, flags);
+            TupleNames(property, -1, labels);
         }
 
         public int DeclaredField(int owner, string name, int type, MlirFieldExport declaration, int attributes)
         {
             int field = Field(owner, type, name, flags: attributes);
             ReferenceAnnotation(field, -1, declaration.Type, declaration.Nullability);
+            TupleNames(field, -1, declaration.TupleNames);
             return field;
         }
 
@@ -3311,7 +3321,9 @@ internal static partial class MlirAssemblyEmitter
         {
             ReferenceAnnotation(getter, 0, declaration.Type, declaration.Nullability);
             if (setter != 0) ReferenceAnnotation(setter, 1, declaration.Type, declaration.Nullability);
-            Property(owner, name, type, getter, setter, declaration.Type, declaration.Nullability);
+            TupleNames(getter, 0, declaration.TupleNames);
+            if (setter != 0) TupleNames(setter, 1, declaration.TupleNames);
+            Property(owner, name, type, getter, setter, declaration.Type, declaration.Nullability, declaration.TupleNames);
         }
         // A per-class .cctor could finish while another export is still
         // initializing the module. Guard every external access with the shared initializer.
@@ -3458,6 +3470,9 @@ internal static partial class MlirAssemblyEmitter
         }
         public void ParameterMetadata(int method, MlirMethodExport signature)
         {
+            if (signature.TupleNames != null)
+                foreach ((int position, string?[] labels) in signature.TupleNames)
+                    TupleNames(method, position, labels);
             ReferenceAnnotation(method, 0, signature.Result, signature.ReturnNullability);
             if (signature.ReadOnlyReturn)
             {

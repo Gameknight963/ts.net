@@ -296,6 +296,25 @@ import type { ManagedSample } from "dotnet:Example";
     if (!$LASTEXITCODE -or $diagnostic -notmatch 'unmanaged element') { throw "Unexpected struct pointer result: $diagnostic" }
 
     $invalidFramework = @{
+        'import { ValueTuple_2 as Pair } from "dotnet:System"; import type { NamedTuple, int } from "dotnet";
+type A = NamedTuple<Pair<int,string>, ["first", "second"]>;
+type B = NamedTuple<Pair<int,string>, ["x", "y"]>;
+/** @dotnet */ export class Bad { get Value(): A { return new Pair<int,string>(1,""); } set Value(v: B) {} }' = 'Mismatched tuple names for property Value'
+        'import { ValueTuple_2 as Pair } from "dotnet:System"; import type { NamedTuple, int } from "dotnet";
+type A = NamedTuple<Pair<int,string>, ["first", "second"]>;
+type B = NamedTuple<Pair<int,string>, ["x", "y"]>;
+/** @dotnet */ export interface I { Value: A; }
+/** @dotnet */ export class Bad implements I { constructor(public Value: B) {} }' = 'Tuple names for Bad.Value must match I.Value'
+        'import { ValueTuple_2 as Pair } from "dotnet:System"; import type { NamedTuple, int } from "dotnet";
+type A = NamedTuple<Pair<int,string>, ["first", "second"]>;
+type B = NamedTuple<Pair<int,string>, ["x", "y"]>;
+/** @dotnet */ export interface I { Read(): A; }
+/** @dotnet */ export class Bad implements I { Read(): B { return new Pair<int,string>(1,""); } }' = 'exact CLR signature of I.Read'
+        'import { ValueTuple_2 as Pair } from "dotnet:System"; import type { NamedTuple, int } from "dotnet";
+type A = NamedTuple<Pair<int,string>, ["first", "second"]>;
+type B = NamedTuple<Pair<int,string>, ["x", "y"]>;
+/** @dotnet */ export class Base { Read(): A { return new Pair<int,string>(1,""); } }
+/** @dotnet */ export class Bad extends Base { Read(): B { return new Pair<int,string>(1,""); } }' = 'must match the inherited CLR signature'
         'import {box} from "dotnet"; box<undefined>(undefined);' = 'CLR generic arguments require'
         'import {cast, box} from "dotnet"; cast<{id:number}>(box<number>(4));' = 'CLR generic arguments require'
         'import {box} from "dotnet"; box<number>("abc");' = 'TS2345'

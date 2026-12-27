@@ -241,7 +241,6 @@ internal sealed partial class MlirFrontend
             {
                 exports.Add(FunctionName(function), instance with
                 {
-                    TupleNames = TupleNames(function, instance.ReceiverCount),
                     CustomAttributes = Attributes(function, instance.ReceiverCount, instance.Method == ".ctor")
                 });
                 continue;
@@ -313,19 +312,15 @@ internal sealed partial class MlirFrontend
             return attributes.Count == 0 ? null : attributes.ToArray();
         }
 
-        Dictionary<int, string[]> TupleNames(Node function, int receiverCount = 0)
+        Dictionary<int, string[]> TupleNames(Node function)
         {
             if (Source.DotnetTupleNames.Count == 0) return null;
             Dictionary<int, string[]> labels = null;
             int position = 0;
-            foreach (Node slot in SourceParameters(function).Skip(receiverCount).Prepend(function))
+            foreach (Node slot in SourceParameters(function).Prepend(function))
             {
-                if (Source.DotnetTupleNames.TryGetValue(slot.symbol, out int[] names))
-                {
-                    string[] values = names.Select(id => id == 0 ? null : Text(id)).ToArray();
-                    (labels ??= []).Add(position, DotnetReference.TupleLabels(
-                        SignatureType(slot.symbol), Source.DotnetClasses, values, exporting: true));
-                }
+                if (Source.DotnetTupleNames.TryGetValue(slot.symbol, out string[] names))
+                    (labels ??= []).Add(position, names);
                 position++;
             }
             return labels;

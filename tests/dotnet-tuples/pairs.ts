@@ -28,6 +28,23 @@ export function row(value: Row): NamedTuple<Row, ["a", "b", "c", "d", "e", "f", 
     return value;
 }
 
+/** @dotnet Jobs.IResult */
+export interface IResult {
+    Current: Result;
+    Echo(value: Result): Result;
+}
+
+/** @dotnet Jobs.ResultBox */
+export class ResultBox implements IResult {
+    Other: NamedTuple<Pair<int, string>, ["index", "text"]>;
+    constructor(public Current: Result) { this.Other = Current; }
+    Echo(value: Result): Result { return value; }
+    set Update(value: Result) { this.Current = value; }
+}
+
+/** @dotnet Jobs.DerivedBox */
+export class DerivedBox extends ResultBox {}
+
 /** @dotnet Jobs.Converter */
 export class Converter {
     Rename(input: Result): NamedTuple<Pair<int, string>, [null, "text"]> {

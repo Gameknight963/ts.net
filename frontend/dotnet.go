@@ -1198,29 +1198,28 @@ func (b *irBuilder) refType(t *checker.Type) dotnetBindingType {
 	return dotnetBindingType{}
 }
 
-func (b *irBuilder) recordTupleNames(typ *ast.Node, symbol int) {
-	if typ == nil || len(b.dotnetClasses) == 0 {
-		return
-	}
-	_, labels := b.namedTuple(b.c.GetTypeFromTypeNode(typ))
+func (b *irBuilder) tupleNames(t *checker.Type) []string {
+	_, labels := b.namedTuple(t)
 	if labels == nil {
-		return
+		return nil
 	}
 	if !checker.IsTupleType(labels) || len(b.c.GetTypeArguments(labels)) == 0 {
 		panic("NamedTuple requires a tuple of element names")
 	}
-	if b.dotnetTupleNames == nil {
-		b.dotnetTupleNames = map[int][]int{}
-	}
+	var names []string
 	for _, argument := range b.c.GetTypeArguments(labels) {
-		name := 0
+		name := ""
 		if argument.Flags()&checker.TypeFlagsStringLiteral != 0 {
-			name = b.text(argument.AsLiteralType().Value().(string))
+			name = argument.AsLiteralType().Value().(string)
+			if name == "" {
+				panic("Invalid or duplicate tuple element name ''")
+			}
 		} else if argument.Flags()&checker.TypeFlagsNull == 0 {
 			panic("NamedTuple element names must be string literals or null")
 		}
-		b.dotnetTupleNames[symbol] = append(b.dotnetTupleNames[symbol], name)
+		names = append(names, name)
 	}
+	return names
 }
 
 func (b *irBuilder) recordDotnetBinding(n *ast.Node, symbol int, exported bool) {
@@ -1228,8 +1227,14 @@ func (b *irBuilder) recordDotnetBinding(n *ast.Node, symbol int, exported bool) 
 		return
 	}
 	typ := n.Type()
-	if n.Kind == ast.KindFunctionDeclaration || n.Kind == ast.KindParameter {
-		b.recordTupleNames(typ, symbol)
+	if typ != nil && len(b.dotnetClasses) != 0 && (n.Kind == ast.KindFunctionDeclaration ||
+		n.Kind == ast.KindParameter && n.Parent.Kind == ast.KindFunctionDeclaration) {
+		if names := b.tupleNames(b.c.GetTypeFromTypeNode(typ)); names != nil {
+			if b.dotnetTupleNames == nil {
+				b.dotnetTupleNames = map[int][]string{}
+			}
+			b.dotnetTupleNames[symbol] = names
+		}
 	}
 	var mode int
 	kind := b.numericAnnotation(typ)

@@ -16,6 +16,11 @@ internal static partial class CompilerFunctions
         _ => throw new CompilationException("Invalid CLR reference")
     };
 
+    static bool SameTupleNames(MlirMethodExport left, MlirMethodExport right) =>
+        (left.TupleNames?.Count ?? 0) == (right.TupleNames?.Count ?? 0) &&
+        (left.TupleNames == null || left.TupleNames.All(pair =>
+            right.TupleNames.TryGetValue(pair.Key, out string[] names) && pair.Value.SequenceEqual(names)));
+
     static bool SameDirections(MlirMethodExport left, MlirMethodExport right) =>
         left.ReadOnlyReturn == right.ReadOnlyReturn &&
         left.Parameters.Select(p => p.Direction).SequenceEqual(right.Parameters.Select(p => p.Direction));
@@ -89,7 +94,8 @@ internal static partial class CompilerFunctions
                 if (match == null || match.HasSpecialConstraints || match.Method.Access != method.Access ||
                     (match.Indexer || match.Member is ClrMember.Getter or ClrMember.Setter) != method.Accessor ||
                     match.Indexer != method.Indexer || match.Method.EventName != method.EventName ||
-                    match.Method.Result != method.Result || !SameDirections(match.Method, method) || !Enumerable.Range(0, method.GenericParameters.Length).All(slot =>
+                    match.Method.Result != method.Result || !SameDirections(match.Method, method) || !SameTupleNames(match.Method, method) ||
+                    !Enumerable.Range(0, method.GenericParameters.Length).All(slot =>
                         method.Bounds[slot].ToHashSet().SetEquals(match.Method.Bounds[slot])))
                     throw new CompilationException($"Override {type.Name}.{method.Method} must match the inherited CLR signature");
                 compiler.DotnetMemberBodies[symbol] = method with { Override = true };
@@ -214,6 +220,9 @@ internal static partial class CompilerFunctions
                         if (!declaration.Indexer && type.DeclaredFields.TryGetValue(name, out MlirFieldExport field) &&
                             field.Access == FieldAttributes.Public && field.Type == storage)
                         {
+                            int position = declaration.Member == ClrMember.Getter ? 0 : 1;
+                            if (!(field.TupleNames ?? []).SequenceEqual(method.TupleNames?.GetValueOrDefault(position) ?? []))
+                                throw new CompilationException($"Tuple names for {type.Name}.{name} must match {contract.Name}.{name}");
                             if (field.ReadOnly && declaration.Member == ClrMember.Setter)
                                 throw new CompilationException($"Readonly field {type.Name}.{name} cannot implement writable property {contract.Name}.{name}");
                             properties.Add(name);
@@ -226,7 +235,8 @@ internal static partial class CompilerFunctions
                         body.EventName == method.EventName && body.Method == method.Method && body.Result == result && body.GenericParameters.Length == method.GenericParameters.Length &&
                         Enumerable.Range(0, slots.Length).All(i => body.Bounds[i].ToHashSet().SetEquals(
                             method.Bounds[i].Select(bound => MlirClrType.ImportIndex(call.Resolve(MlirClrType.StorageName(bound)))))) &&
-                        SameDirections(body, method) && body.Parameters.Select(p => p.Type).SequenceEqual(method.Parameters.Select(p => call.Resolve(p.Type)))))
+                        SameDirections(body, method) && SameTupleNames(body, method) &&
+                        body.Parameters.Select(p => p.Type).SequenceEqual(method.Parameters.Select(p => call.Resolve(p.Type)))))
                         continue;
                     throw new CompilationException($"{type.Name} must implement the exact CLR signature of {contract.Name}.{method.Method}");
                 }
@@ -321,6 +331,9 @@ internal static partial class CompilerFunctions
         Dictionary<string, MlirFieldExport> staticFields = [];
         bool readOnlyReturn = false;
         byte[] returnFlags = null;
+        Dictionary<int, string[]> tupleNames = null;
+        string[] ReadNames(string signature) => reader.TupleNames() is string[] names
+            ? DotnetReference.TupleLabels(signature, types, names, exporting: true) : null;
         int count = reader.id();
         for (int i = 0; i < count; i++)
         {
@@ -331,6 +344,8 @@ internal static partial class CompilerFunctions
             string resultType = resolve(resultId);
             int resultMode = reader.id();
             (string type, ParameterAttributes resultDirection) = ParameterMode(resultType, resultMode, types);
+            string[] resultNames = ReadNames(type);
+            tupleNames = resultNames == null ? null : new() { [0] = resultNames };
             returnFlags = signatureFlags(resultId, resultMode);
             readOnlyReturn = resultDirection == ParameterAttributes.In;
             if (resultDirection == ParameterAttributes.Out) throw new CompilationException("Cannot return a CLR out reference");
@@ -361,7 +376,7 @@ internal static partial class CompilerFunctions
             {
                 FieldAttributes attributes = (FieldAttributes)access;
                 if (property == 1) attributes |= FieldAttributes.InitOnly;
-                (isStatic ? staticFields : fields).Add(name, new(type, attributes, returnFlags));
+                (isStatic ? staticFields : fields).Add(name, new(type, attributes, returnFlags, resultNames));
                 string field = isStatic ? MlirClrType.BackingField(name) : name;
                 MlirMethodExport get = new(contract.Namespace, contract.Name, field, [], type, [])
                     { DeclaringType = index + 1, StaticMember = isStatic, ReturnNullability = returnFlags };
@@ -373,6 +388,7 @@ internal static partial class CompilerFunctions
             if (property is 1 or 2)
             {
                 Add("get_" + name, [], type, ClrMember.Getter);
+                if (resultNames != null) tupleNames = new() { [1] = resultNames };
                 if (property == 2) Add("set_" + name, [new("value", type, Nullability: returnFlags)], "void", ClrMember.Setter);
                 continue;
             }
@@ -391,6 +407,7 @@ internal static partial class CompilerFunctions
                 string parameterType = resolve(parameterId);
                 int mode = reader.id();
                 (string input, ParameterAttributes direction) = ParameterMode(parameterType, mode, types);
+                if (ReadNames(input) is string[] names) (tupleNames ??= []).Add(j + 1, names);
                 bool requiresModifier = direction == ParameterAttributes.In && !isStatic && name != ".ctor" &&
                     access is MethodAttributes.Public or MethodAttributes.Family;
                 parameters[j] = new(parameter, input, Direction: direction, ParamArray: paramArray && j == parameters.Length - 1,
@@ -481,7 +498,7 @@ internal static partial class CompilerFunctions
                 throw new CompilationException($"Duplicate CLR {category} member {contract.Name}.{name}");
             MlirMethodExport signature = new(contract.Namespace, contract.Name, name, parameters, result, generics ?? [], Bounds: bounds, ReadOnlyReturn: readOnlyReturn)
                 {
-                    ReturnNullability = result == "void" ? null : returnFlags, Access = access, EventName = eventName, Operator = operatorAlias != null,
+                    TupleNames = tupleNames, ReturnNullability = result == "void" ? null : returnFlags, Access = access, EventName = eventName, Operator = operatorAlias != null,
                     Accessor = indexer || kind is ClrMember.Getter or ClrMember.Setter,
                     DeclaringType = symbol == 0 ? 0 : index + 1, StaticMember = isStatic
                 };
