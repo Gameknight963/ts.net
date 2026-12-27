@@ -546,6 +546,10 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
     static IEnumerable<DotnetReference> IncludeInheritedOverloads(DotnetReference[] methods, MlirClrType[] types)
     {
         ILookup<string, DotnetReference> groups = methods.ToLookup(m => m.ClassType);
+        ILookup<int, string> extensions = methods.Where(m => m.Method.Extension && m.Method.Parameters.Length > 0)
+            .Select(m => (Receiver: MlirClrType.ImportIndex(m.Method.Parameters[0].Type), m.ExposedName))
+            .Where(m => m.Receiver > 0 && types[m.Receiver - 1].IsInterface)
+            .ToLookup(m => types[m.Receiver - 1].Definition is > 0 and int id ? id : m.Receiver, m => m.ExposedName);
         foreach (DotnetReference method in groups[null]) yield return method;
         for (int i = 0; i < types.Length; i++)
         {
@@ -580,6 +584,8 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                 foreach (int inherited in types[contract - 1].Interfaces ?? []) pending.Push(inherited);
             }
             HashSet<string> contractNames = contracts.Select(m => m.Method.Method).ToHashSet();
+            foreach (int contract in visited)
+                contractNames.UnionWith(extensions[types[contract - 1].Definition is > 0 and int source ? source : contract]);
             HashSet<string> properties = groups[id].Where(m => m.Member is ClrMember.Getter or ClrMember.Setter)
                 .Select(m => m.Method.Method[4..]).ToHashSet();
             (MethodSignature, string) InheritedSignature(DotnetReference m, string[] arguments)
@@ -885,21 +891,41 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
         ILookup<string, (int Receiver, string Signature, List<int> Ids)> byMethod = aliases
             .Select(pair => (Receiver: Receiver(pair.Value[0]), pair.Key.Signature, Ids: pair.Value))
             .Where(item => item.Receiver > 0).ToLookup(item => references[item.Ids[0] - 1].ExposedName);
+        // A class can inherit an instance method from its base and an unrelated
+        // extension of the same name from an interface. Publish both overloads
+        // on the class so TypeScript retains normal base and static inheritance.
+        ILookup<string, string> projected = references.Where(m => m.DeclarationOwner != null && m.Member == ClrMember.Method)
+            .ToLookup(m => m.DeclarationOwner, m => m.ExposedName);
+        for (int i = 0; i < types.Length; i++)
+        {
+            MlirClrType type = types[i];
+            if (type.Definition != 0 || type.BaseType == 0 || library != null && type.Assembly != library) continue;
+            foreach (string method in projected[Qualify(type.Namespace, type.Name)].Distinct())
+                foreach ((int receiver, string signature, List<int> ids) in byMethod[method])
+                {
+                    if (!types[receiver - 1].IsInterface || !Inherits(i + 1, receiver)) continue;
+                    (string module, string leaf) = ImportName(type);
+                    yield return Alias(module, leaf + TypeParameters(type, types), signature, ids);
+                }
+        }
         HashSet<(int, string)> inherited = [];
         foreach (((string module, string name, string signature), List<int> ids) in aliases)
         {
-            string start = module == null ? "" : $"declare module \"dotnet:{module}\" {{ export ";
-            string end = module == null ? "" : " }";
             int receiver = Receiver(ids[0]);
             string method = references[ids[0] - 1].ExposedName;
             if (receiver > 0 && inherited.Add((receiver, method)))
                 foreach ((int parent, string overload, List<int> providers) in byMethod[method])
                     if (parent != receiver && Inherits(receiver, parent))
-                        yield return Alias(overload, providers);
-            yield return Alias(signature, ids);
+                        yield return Alias(module, name, overload, providers);
+            yield return Alias(module, name, signature, ids);
 
-            string Alias(string declaration, List<int> providers) =>
-                $"{start}interface {name} {{\n/** @tsnetExtension {string.Join(" ", providers)} */\n{declaration}\n}}{end}";
+        }
+
+        static string Alias(string module, string name, string declaration, List<int> providers)
+        {
+            string start = module == null ? "" : $"declare module \"dotnet:{module}\" {{ export ";
+            string end = module == null ? "" : " }";
+            return $"{start}interface {name} {{\n/** @tsnetExtension {string.Join(" ", providers)} */\n{declaration}\n}}{end}";
         }
     }
 
@@ -1228,7 +1254,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                 yield return new(identity, space, name, IsStruct: true);
                 continue;
             }
-            if (reader.GetString(parent) is "MulticastDelegate" or "Delegate") continue;
+            if (!type.BaseType.IsNil && MarkerAssembly(reader, identity, type.BaseType, "System", "Delegate") != null) continue;
             yield return new(identity, space, name);
         }
     }
@@ -1298,6 +1324,14 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                         classType == null || isInterface ? ClrMember.Static : ClrMember.FieldGet, isInterface ? null : classType, true, literal);
             }
             if (typeId > 0 && types[typeId - 1].IsEnum) continue;
+            bool isDelegate = !type.BaseType.IsNil && MarkerAssembly(reader, identity, type.BaseType, "System", "MulticastDelegate") != null;
+            HashSet<MethodDefinitionHandle> eventMethods = [];
+            foreach (EventDefinitionHandle eventId in type.GetEvents())
+            {
+                EventAccessors access = reader.GetEventDefinition(eventId).GetAccessors();
+                if (!access.Adder.IsNil) eventMethods.Add(access.Adder);
+                if (!access.Remover.IsNil) eventMethods.Add(access.Remover);
+            }
             Dictionary<MethodDefinitionHandle, ClrMember> accessors = [];
             if (classType != null)
             {
@@ -1339,6 +1373,9 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
             foreach (MethodDefinitionHandle id in type.GetMethods())
             {
                 MethodDefinition method = reader.GetMethodDefinition(id);
+                // Delegate construction requires a method target. Never expose
+                // the raw (object, native int) constructor as a callable API.
+                if (isDelegate && !reader.StringComparer.Equals(method.Name, "Invoke")) continue;
                 if (needsDefault && reader.StringComparer.Equals(method.Name, ".ctor"))
                 {
                     BlobReader constructor = reader.GetBlobReader(method.Signature);
@@ -1357,7 +1394,8 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                 if (instance && name == ".ctor") member = ClrMember.Constructor;
                 else if (accessors.TryGetValue(id, out ClrMember accessor) && name.StartsWith(accessor == ClrMember.Getter ? "get_" : "set_", StringComparison.Ordinal))
                     member = accessor;
-                else if ((method.Attributes & MethodAttributes.SpecialName) != 0 && (instance || !name.StartsWith("op_", StringComparison.Ordinal)) ||
+                else if ((method.Attributes & MethodAttributes.SpecialName) != 0 && !eventMethods.Contains(id) &&
+                    (instance || !name.StartsWith("op_", StringComparison.Ordinal)) ||
                     !instance && (method.Attributes & MethodAttributes.Abstract) != 0) continue;
                 if (member != ClrMember.Constructor && !Identifier(name) || !ReadBounds(method, out GenericBound[] bounds)) continue;
                 BlobReader signature = reader.GetBlobReader(method.Signature);

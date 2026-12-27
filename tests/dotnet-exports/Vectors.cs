@@ -113,6 +113,7 @@ public static class Vectors
 
     static void CheckBoxes(Type api)
     {
+        Signal.Check(api.Assembly.GetType("Config.Signals", true));
         Type boxes = api.Assembly.GetType("Config.Boxes", true);
         Func<string, Parent> makeChild = boxes.GetMethod("makeChild").CreateDelegate<Func<string, Parent>>();
         Parent child = makeChild("test");

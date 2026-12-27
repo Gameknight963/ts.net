@@ -1,4 +1,5 @@
 import "./structs";
+import "./events";
 import "./generic-types";
 import type { Vector, RectangularArray, Ref, In } from "dotnet";
 import type { IValue, IMeasurement, Shape, ITable } from "dotnet:Contracts";

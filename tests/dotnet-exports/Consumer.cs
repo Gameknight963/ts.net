@@ -520,6 +520,11 @@ internal static class Consumer
         if (args.Length == 2 && args[0] == "scalars")
         {
             Type api = System.Reflection.Assembly.LoadFrom(args[1]).GetType("Config.Scalars", true);
+            Func<int, Func<int, string>, Action<string>, string> format =
+                api.GetMethod("format").CreateDelegate<Func<int, Func<int, string>, Action<string>, string>>();
+            string observed = "";
+            if (format(42, value => "x" + value, text => observed += text) != "x42" || observed != "x42")
+                throw new Exception("Incorrect Func or Action callback");
             Func<int, System.Collections.Generic.List<int>> numbers =
                 api.GetMethod("numbers").CreateDelegate<Func<int, System.Collections.Generic.List<int>>>();
             if (numbers(17) is not [18]) throw new Exception("Incorrect generic List<int> result");

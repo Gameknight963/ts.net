@@ -1,5 +1,5 @@
 import { TrimStart } from "dotnet:System.MemoryExtensions";
-import { Memory, Int64, UInt64, Console, Decimal, Half, Nullable_1 as Nullable } from "dotnet:System";
+import { Action_1 as Action, Func_2 as Func, Memory, Int64, UInt64, Console, Decimal, Half, Nullable_1 as Nullable } from "dotnet:System";
 import type { long, ulong, nint, Ref, int, uint } from "dotnet";
 import { TryParse } from "dotnet:System.Int32";
 import { TryParse as parseUnsigned } from "dotnet:System.UInt32";
@@ -9,6 +9,13 @@ import { IDisposable, String as Text, StringComparison } from "dotnet:System";
 import { IEnumerable, IEnumerator } from "dotnet:System.Collections";
 import { StringCollection, StringEnumerator } from "dotnet:System.Collections.Specialized";
 import { MemoryStream } from "dotnet:System.IO";
+
+/** @dotnet Config.Scalars */
+export function format(value: int, render: Func<int, string>, report: Action<string>): string {
+    const text: string = render.Invoke(value);
+    report.Invoke(text);
+    return text;
+}
 
 /** @dotnet Config.Scalars */
 export function numbers(value: int): List<int> {
