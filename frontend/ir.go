@@ -57,6 +57,7 @@ type irBuilder struct {
 	dotnetExtensions      map[*ast.Node][]int
 	dotnetProviders       map[int]string
 	dotnetClasses         map[*ast.Node]int
+	dotnetEnums           []dotnetEnum
 	dotnetCalls           []dotnetCall
 	dotnetCallerInfo      bool
 	dotnetArgumentTypes   []int
@@ -1212,6 +1213,11 @@ func (b *irBuilder) lower(n *ast.Node) int {
 			}
 		}
 	case ast.KindElementAccessExpression:
+		if len(b.dotnetImports) != 0 && n.AsElementAccessExpression().ArgumentExpression.Kind == ast.KindStringLiteral {
+			if getter, receiver := b.dotnetAccessor(n, ast.KindGetAccessor); getter != 0 {
+				return b.emitDotnetCall(n, dotnetCall{method: getter}, receiver, nil)
+			}
+		}
 		if getter := b.dotnetIndexer(n, false); getter != 0 {
 			expr := n.AsElementAccessExpression()
 			return b.emitDotnetCall(n, dotnetCall{method: getter}, expr.Expression, []*ast.Node{expr.ArgumentExpression})
@@ -2178,7 +2184,7 @@ func exportIR(s *session) (result []byte, err error) {
 	b.normalizeDynamicBindings()
 	var data bytes.Buffer
 	put := func(v int) { _ = binary.Write(&data, binary.LittleEndian, int32(v)) }
-	put(0x41524965)
+	put(0x41524966)
 	put(len(b.texts))
 	for _, text := range b.texts {
 		put(len(text))
@@ -2271,6 +2277,18 @@ func exportIR(s *session) (result []byte, err error) {
 	put(len(localFunctions))
 	for _, binding := range localFunctions {
 		put(binding)
+	}
+	putName := func(name string) { put(len(name)); data.WriteString(name) }
+	put(len(b.dotnetEnums))
+	for _, enum := range b.dotnetEnums {
+		putName(enum.owner)
+		putName(enum.name)
+		put(enum.backing)
+		put(len(enum.members))
+		for _, member := range enum.members {
+			putName(member.name)
+			put(int(member.value))
+		}
 	}
 	put(len(b.dotnetArrays))
 	for i, array := range b.dotnetArrays {

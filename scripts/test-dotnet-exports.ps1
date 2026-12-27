@@ -39,6 +39,14 @@ try {
         throw 'Default and --no-dynamic output differ'
     }
 
+    Set-Content "$root/only.ts" '/** @dotnet */ export enum Status { First = -2147483648, Second }'
+    dotnet $compiler --no-dynamic "$root/only.ts" "$root/Only.dll"
+    if ($LASTEXITCODE) { throw 'Enum-only compilation failed' }
+    dotnet $compiler --emit-reference-types "$root/only.d.ts" "$root/Only.dll"
+    if ($LASTEXITCODE -or (Get-Content "$root/only.d.ts" -Raw) -notmatch '(?s)dotnet:Only.*enum Status.*Second = -2147483647') {
+        throw 'Enum-only declarations missing or incorrect'
+    }
+
     # Compile the C# client once and swap the referenced assembly without recompiling.
     dotnet build $source -c Release -v:q -m:1 -p:UseSharedCompilation=false "-p:LibraryDirectory=$root/default"
     if ($LASTEXITCODE) { throw 'C# consumer build failed' }
@@ -71,7 +79,7 @@ try {
         dotnet $compiler @options --reference "$output/Lib.dll" -r "$output/Consumer.dll" --emit-mlir "$output/Imports.mlir" "$source/imports.ts" "$output/Imports.dll"
         if ($LASTEXITCODE) { throw "Import compilation failed: $mode" }
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/Imports.dll") -join "`n"
-        if ($LASTEXITCODE -or $actual -cne "$expected`n42`n27`n1.5`n-2147483648`nright`ntrue`ntext one`ninteger 42`ntext three`ninteger 8`n-5`n7") {
+        if ($LASTEXITCODE -or $actual -cne "$expected`n42`n27`n1.5`n-2147483648`nright`ntrue`ntext one`ninteger 42`ntext three`ninteger 8`n-5`n7`n16 -2 -1 true") {
             throw "Incorrect imported calls in ${mode}: $actual"
         }
         dotnet $compiler @options -r "$output/Lib.dll" -r "$output/Consumer.dll" --emit-mlir "$output/WideUse.mlir" "$source/wide-imports.ts" "$output/WideUse.dll"
@@ -132,7 +140,7 @@ try {
         dotnet $compiler @options -r "$output/Consumer.dll" -r "$output/RefVectors.dll" --emit-mlir "$output/GenericUse.mlir" "$source/generic-imports.ts" "$output/GenericUse.dll"
         if ($LASTEXITCODE) { throw "Generic imports failed in $mode" }
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/GenericUse.dll") -join '|'
-        if ($LASTEXITCODE -or $actual -cne 'book! book! >book! book!|next 8 8|1 1 1 9|6 1 5|12 12 42 1 3 3|20 19 ok ok next!|ok 19 1|42 true|10 11|nested nested 25|alpha 17|25 77|paired left 5 5|6 5 updated 1.25 9 two') {
+        if ($LASTEXITCODE -or $actual -cne 'book! book! >book! book!|next 8 8|1 1 1 9|6 1 5|12 12 42 1 3 3|20 19 ok ok next!|ok 19 1|42 true|10 11|nested nested 25|alpha 17|25 77|paired left 5 5|6 5 updated 1.25 9 two|-3') {
             throw "Incorrect generic calls in ${mode}: $actual"
         }
         dotnet $compiler @options -r "$output/Consumer.dll" --emit-mlir "$output/Callers.mlir" "$source/callers.ts" "$output/Callers.dll"
@@ -266,6 +274,13 @@ import type { ManagedSample } from "dotnet:Example";
     if (!$LASTEXITCODE -or $diagnostic -notmatch 'non-nullable value type') { throw "Invalid nullable type accepted: $diagnostic" }
 
     $invalid = @{
+        '/** @dotnet */ export enum Invalid { Name = "string" }' = 'enum members must be constants'
+        '/** @dotnet */ export enum Invalid { Fraction = 0.25 }' = 'enum members must be constants'
+        '/** @dotnet */ export enum Invalid { Negative = -1, TooLarge = 0xffffffff }' = 'enum members must be constants'
+        '/** @dotnet */ export enum Invalid { Computed = Math.random() }' = 'enum members must be constants'
+        '/** @dotnet */ export enum Invalid { value__ }' = 'Invalid CLR enum member'
+        '/** @dotnet Lib.Tools+run */ export enum Status { Ok }
+        /** @dotnet Lib.Tools */ export function run(): number { return 0; }' = 'conflicts with an @dotnet method'
         'import { Projection, Box } from "dotnet:Example"; import type { int } from "dotnet"; const bad: Projection<Box<int>, number> = new Projection<Box<int>, number>(); bad.Get(new Box<int>(1));' = 'IBox<number>'
         'import { Drawing, Box } from "dotnet:Example"; const bad: Drawing<Box<string>> = new Drawing<Box<string>>();' = 'TS2739'
         'import { Projection, IBox } from "dotnet:Example"; import type { int } from "dotnet";

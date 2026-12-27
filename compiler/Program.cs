@@ -161,7 +161,7 @@ internal static class Program
                 throw new CompilationException("Output must differ from referenced assemblies");
             compiler.DotnetReferences = DotnetReference.Read(references.Distinct(), out compiler.DotnetClasses);
             if (referenceTypes != null) DotnetReference.WriteDeclarations(referenceTypes, compiler.DotnetReferences, compiler.DotnetClasses);
-            CompilerFunctions.import_frontend(args[0], compiler, experimentalDecorators, project, referenceTypes);
+            CompilerFunctions.import_frontend(args[0], compiler, experimentalDecorators, project, referenceTypes, Path.GetFileNameWithoutExtension(args[1]));
             if (!allowUnsafe)
             {
                 static bool Pointer(string type) => Tsnet.Mlir.MlirClrType.PointerElement(type) != null;
@@ -170,7 +170,7 @@ internal static class Program
                     (Pointer(signature.Result) || signature.Parameters.Any(parameter => Pointer(parameter.Type)))))
                     throw new CompilationException("CLR pointer use requires --allow-unsafe");
             }
-            if (backend == "il" && compiler.DotnetTypes.Count != 0)
+            if (backend == "il" && (compiler.DotnetTypes.Count != 0 || compiler.DotnetClasses.Length != 0))
                 throw new CompilationException("CLR numeric types and @dotnet exports require the MLIR backend.");
             if (backend == "mlir") MlirFrontend.Compile(args[1], compiler, mlirOutput,
                 noOptimize ? "builtin.module()" : mlirPipeline ?? Tsnet.Mlir.MlirSession.DefaultPipeline, noDynamic, debug);

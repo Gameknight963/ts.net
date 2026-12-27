@@ -1612,6 +1612,6 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
         "protected" or "public" or "return" or "static" or "super" or "switch" or "this" or "throw" or
         "true" or "try" or "typeof" or "var" or "void" or "while" or "with" or "yield";
 
-    static bool Identifier(string name) => name.Length != 0 && !char.IsDigit(name[0]) &&
+    internal static bool Identifier(string name) => name.Length != 0 && !char.IsDigit(name[0]) &&
         name.All(c => c == '_' || char.IsLetterOrDigit(c));
 }

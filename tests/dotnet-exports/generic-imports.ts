@@ -3,7 +3,7 @@ import type { Container, Shape } from "dotnet:Contracts";
 import { BookShelf, Shelf, Folder, IFolder, IReader_1 as IReader, TwoReaders, Box, IBox, Inventory, Stock, Pair_2 as Pair } from "dotnet:Example";
 import { IProducer, ISink, Producer, Sink, Shapes, Unit, ValueBox } from "dotnet:Example";
 import { Projection, Empty, Factory, RefHolder, ValueHolder } from "dotnet:Example";
-import { Boxes } from "dotnet:Config";
+import { Boxes, Priority } from "dotnet:Config";
 
 const shelf: BookShelf = new BookShelf();
 const parent: Container<Box<string>> = shelf;
@@ -65,3 +65,5 @@ const nested: Box<Box<int>> = Boxes.nested(first);
 const fractional: Box<number> = new Box<number>(0);
 const item: Pair<int, string> = Boxes.pair(8);
 console.log(first.Value, nested.Value.Field, Boxes.replace(fractional), fractional.Value, item.First, item.Second);
+const priority: Box<Priority> = Boxes.priority(Priority.Low);
+console.log(priority.Value);

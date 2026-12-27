@@ -384,7 +384,11 @@ func (b *irBuilder) lowerDotnetCall(n *ast.Node) int {
 }
 
 func (b *irBuilder) dotnetAccessor(property *ast.Node, kind ast.Kind) (int, *ast.Node) {
-	symbol := b.c.GetSymbolAtLocation(property.Name())
+	name := property.Name()
+	if property.Kind == ast.KindElementAccessExpression {
+		name = property.AsElementAccessExpression().ArgumentExpression
+	}
+	symbol := b.c.GetSymbolAtLocation(name)
 	if symbol == nil {
 		return 0, nil
 	}
@@ -396,6 +400,20 @@ func (b *irBuilder) dotnetAccessor(property *ast.Node, kind ast.Kind) (int, *ast
 		literal := decl.Kind == ast.KindVariableDeclaration || decl.Kind == ast.KindEnumMember || decl.Kind == ast.KindPropertySignature
 		if decl.Kind == kind || literal && kind == ast.KindGetAccessor {
 			if literal || ast.HasModifier(decl, ast.ModifierFlagsStatic) {
+				if decl.Kind == ast.KindEnumMember && b.dotnetClasses[decl.Parent] >= dotnetLocal {
+					receiver := property.Expression()
+					for receiver.Kind == ast.KindPropertyAccessExpression {
+						receiver = receiver.Expression()
+					}
+					target := b.c.GetSymbolAtLocation(property.Expression())
+					if target != nil && target.Flags&ast.SymbolFlagsAlias != 0 {
+						target = b.c.GetAliasedSymbol(target)
+					}
+					if receiver.Kind != ast.KindIdentifier || target == nil || len(target.Declarations) != 1 || target.Declarations[0] != decl.Parent {
+						panic("use the @dotnet enum name to read a member")
+					}
+					return method, nil
+				}
 				root := property.Expression()
 				for root.Kind == ast.KindPropertyAccessExpression {
 					root = root.Expression()
@@ -606,6 +624,7 @@ const (
 	dotnetPointer = 4
 	dotnetGeneric = 32
 	dotnetClass   = 1 << 16
+	dotnetLocal   = 1 << 23
 	dotnetArray   = 1 << 24
 )
 
@@ -879,6 +898,11 @@ func (b *irBuilder) prepareDotnetExports(files []*ast.SourceFile) {
 					if tag.Kind != ast.KindJSDocUnknownTag || tag.TagName().Text() != "dotnet" {
 						continue
 					}
+					owner := strings.TrimSpace(file.Text()[tag.TagName().End():tag.End()])
+					if n.Kind == ast.KindEnumDeclaration {
+						b.exportEnum(n, owner)
+						continue
+					}
 					if n.Kind != ast.KindFunctionDeclaration || n.Name() == nil || n.Body() == nil ||
 						!ast.HasModifier(n, ast.ModifierFlagsExport) ||
 						generatorFunction(n) || ast.HasModifier(n, ast.ModifierFlagsAsync) {
@@ -904,7 +928,7 @@ func (b *irBuilder) prepareDotnetExports(files []*ast.SourceFile) {
 						}
 						optional = p.Initializer() != nil
 					}
-					b.dotnetExports[n] = strings.TrimSpace(file.Text()[tag.TagName().End():tag.End()])
+					b.dotnetExports[n] = owner
 				}
 			}
 		}

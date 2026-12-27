@@ -214,6 +214,16 @@ internal sealed partial class MlirFrontend
             Node literal = get_node(parameter.left, Source);
             string type = SignatureType(parameter.symbol);
             object value;
+            if (MlirClrType.EnumIndex(type, out int enumIndex))
+            {
+                type = Source.DotnetClasses[enumIndex - 1].EnumUnderlying;
+                if (Source.DotnetCalls.TryGetValue(parameter.left, out (int Reference, int Local, string[] Arguments) call) &&
+                    call.Reference > 0 && Source.DotnetReferences[call.Reference - 1].Literal is object member)
+                {
+                    exportDefaults.Add(parameter.symbol, member);
+                    return member;
+                }
+            }
             if (literal.kind == NodeKind.String && type == "!tsnet.string") value = Text(get_token(literal.token, Source).text);
             else if (literal.kind == NodeKind.Boolean && type == "i1") value = Op(literal) == "true";
             else if (TryWideLiteralBits(parameter.left, type, out long bits))

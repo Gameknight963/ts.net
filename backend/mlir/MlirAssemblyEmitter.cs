@@ -660,24 +660,47 @@ internal static partial class MlirAssemblyEmitter
         // should be visible to consumers of the assembly.
         int program = plan.DefineType("Program", obj, flags: 0x180);
         Dictionary<(string Namespace, int Enclosing, string Name), int> owners = [];
-        int ExportOwner(MlirMethodExport export)
+        HashSet<int> enumTypes = [];
+        int ExportOwner(string space, string name)
         {
             int enclosing = 0;
-            foreach (string part in export.Type.Split('+'))
+            foreach (string part in name.Split('+'))
             {
-                (string, int, string) key = (export.Namespace, enclosing, part);
+                (string, int, string) key = (space, enclosing, part);
                 if (!owners.TryGetValue(key, out int type))
                 {
                     type = plan.DefineType(part, obj, flags: enclosing == 0 ? 0x181 : 0x182);
-                    if (enclosing == 0) plan.Namespace(type, export.Namespace);
+                    if (enclosing == 0) plan.Namespace(type, space);
                     else plan.NestedType(type, enclosing);
                     owners.Add(key, type);
                 }
+                if (enumTypes.Contains(type)) throw Unsupported($"CLR enum {name} conflicts with an export container");
                 enclosing = type;
             }
             return enclosing;
         }
-        if (exports != null) ValidateExports(exports, byName);
+        if (exports != null) ValidateExports(exports, byName, importedTypes);
+        if (importedTypes != null)
+        {
+            for (int i = 0; i < importedTypes.Count; i++)
+            {
+                MlirClrType definition = importedTypes[i];
+                if (definition.EnumMembers == null) continue;
+                string space = definition.Namespace;
+                int split = definition.Name.LastIndexOf('+');
+                string name = definition.Name[(split + 1)..];
+                int enclosing = split < 0 ? 0 : ExportOwner(space, definition.Name[..split]);
+                int parent = plan.Ref("System.Runtime", "System", "Enum");
+                int type = plan.DefineType(name, parent, flags: enclosing == 0 ? 0x101 : 0x102);
+                if (!owners.TryAdd((space, enclosing, name), type))
+                    throw Unsupported($"Duplicate CLR type {definition.Name}");
+                if (enclosing == 0) plan.Namespace(type, space);
+                else plan.NestedType(type, enclosing);
+                enumTypes.Add(type);
+                importedHandles.Add(i + 1, type);
+                plan.EnumFields(type, IlType(ClrStorage(definition.EnumUnderlying!)), definition.EnumMembers);
+            }
+        }
         var staticFlags = new Dictionary<string, int>(StringComparer.Ordinal);
         var staticValues = new Dictionary<string, (Storage Type, int Field)>(StringComparer.Ordinal);
         int checkInitialized = 0;
@@ -732,7 +755,7 @@ internal static partial class MlirAssemblyEmitter
                 if (f.Source.Visibility is not ("public" or "private")) throw Unsupported("Nested symbol visibility");
                 if (exports != null && exports.TryGetValue(f.Name, out MlirMethodExport? exported))
                 {
-                    int owner = ExportOwner(exported);
+                    int owner = ExportOwner(exported.Namespace, exported.Type);
                     f.Method = plan.Method(5, owner, exported.Method, IlType(ClrStorage(exported.Result)),
                         exported.Parameters.Select(p => IlType(ClrStorage(p.Type))).ToArray(), flags: 0x96);
                     if (exported.Extension) plan.ExtensionMethod(f.Method);
@@ -2994,9 +3017,27 @@ internal static partial class MlirAssemblyEmitter
             writer.Write(18); writer.Write(method); writer.Write(index); writer.Write((int)direction);
         }
         public void ParameterName(int method, int index, string name) { writer.Write(26); writer.Write(method); writer.Write(index); Text(name); }
+        public void EnumFields(int owner, int underlying, IReadOnlyDictionary<string, object> members)
+        {
+            writer.Write(36); writer.Write(owner);
+            const System.Reflection.FieldAttributes visible = System.Reflection.FieldAttributes.Public;
+            Field(owner, underlying, "value__", (int)(visible | System.Reflection.FieldAttributes.SpecialName |
+                System.Reflection.FieldAttributes.RTSpecialName));
+            foreach ((string name, object value) in members)
+            {
+                int field = Field(owner, owner, name, (int)(visible | System.Reflection.FieldAttributes.Static |
+                    System.Reflection.FieldAttributes.Literal | System.Reflection.FieldAttributes.HasDefault));
+                writer.Write(37); writer.Write(field);
+                Constant(value);
+            }
+        }
         public void ParameterDefault(int method, int index, object value)
         {
             writer.Write(33); writer.Write(method); writer.Write(index);
+            Constant(value);
+        }
+        void Constant(object value)
+        {
             writer.Write((byte)System.Type.GetTypeCode(value.GetType()));
             switch (value)
             {

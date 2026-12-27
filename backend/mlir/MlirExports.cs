@@ -11,6 +11,7 @@ public sealed record MlirClrType(string Assembly, string Namespace, string Name,
     public (string Scalar, int Contract)[]? ScalarImplementations { get; init; }
     public int Arity => Name.LastIndexOf('`') is >= 0 and int tick &&
         int.TryParse(Name.AsSpan(tick + 1), out int count) ? count : 0;
+    public IReadOnlyDictionary<string, object>? EnumMembers { get; init; }
     public bool IsEnum => EnumUnderlying != null;
     // Local classes use compiler-generated names. Imported classes carry the
     // index of their metadata identity in the same MLIR class type.
@@ -361,7 +362,8 @@ internal static partial class MlirAssemblyEmitter
         _ => throw Unsupported($"Unsupported CLR type {type}")
     };
 
-    static void ValidateExports(IReadOnlyDictionary<string, MlirMethodExport> exports, Dictionary<string, Function> functions)
+    static void ValidateExports(IReadOnlyDictionary<string, MlirMethodExport> exports, Dictionary<string, Function> functions,
+        IReadOnlyList<MlirClrType>? types)
     {
         HashSet<(string, string, string)> names = [];
         HashSet<(string, string, string, int, string)> signatures = [];
@@ -377,13 +379,18 @@ internal static partial class MlirAssemblyEmitter
                 !function.Inputs.SequenceEqual(export.Parameters.Select(parameter => ClrStorage(MlirClrType.StackType(parameter.Type)))))
                 throw Unsupported($"@dotnet export {name} requires a standalone method without hidden parameters");
         }
-        foreach (MlirMethodExport export in exports.Values)
+        foreach (MlirMethodExport export in exports.Values) CheckNested(export.Namespace, export.Type);
+        if (types != null)
+            foreach (MlirClrType type in types)
+                if (type.EnumMembers != null) CheckNested(type.Namespace, type.Name);
+
+        void CheckNested(string space, string type)
         {
-            string[] parts = export.Type.Split('+');
+            string[] parts = type.Split('+');
             for (int i = 1; i < parts.Length; i++)
             {
                 string owner = string.Join("+", parts, 0, i);
-                if (names.Contains((export.Namespace, owner, parts[i])))
+                if (names.Contains((space, owner, parts[i])))
                     throw Unsupported($"Nested type {owner}+{parts[i]} conflicts with an @dotnet method");
             }
         }

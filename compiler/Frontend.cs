@@ -18,11 +18,24 @@ internal sealed class IrReader
         if (position >= bytes.Length) throw new CompilationException("truncated frontend IR");
         return bytes[position++];
     }
-    public int integer()
+    public uint Bits()
     {
         if (bytes.Length - position < sizeof(uint)) throw new CompilationException("truncated frontend IR");
         uint value = BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(position, sizeof(uint)));
         position += sizeof(uint);
+        return value;
+    }
+    public string Name()
+    {
+        int size = id();
+        if (size > bytes.Length - position) throw new CompilationException("truncated frontend IR");
+        string name = System.Text.Encoding.UTF8.GetString(bytes, position, size);
+        position += size;
+        return name;
+    }
+    public int integer()
+    {
+        uint value = Bits();
         if (value > int.MaxValue) throw new CompilationException("invalid frontend IR integer");
         return (int)value;
     }
@@ -39,7 +52,7 @@ internal sealed class IrReader
 internal static partial class CompilerFunctions
 {
     internal static void import_frontend(TextBytes path, Compiler c, bool experimentalDecorators = false, string project = null,
-        string referenceTypes = null)
+        string referenceTypes = null, string assemblyName = null)
     {
         string declarations = null;
         IrReader r;
@@ -55,7 +68,7 @@ internal static partial class CompilerFunctions
             r = IrReader.create(NativeFrontend.Read(path.Decode(), experimentalDecorators, project, declarations, callerInfo));
         }
         finally { if (referenceTypes == null && declarations != null) File.Delete(declarations); }
-        if (r.integer() != 0x41524965) { print("tsnetc: unsupported frontend IR version"); exit(1); }
+        if (r.integer() != 0x41524966) { print("tsnetc: unsupported frontend IR version"); exit(1); }
         int count = r.id();
         for (int i = 0; i < count; i++) { r.text(c); }
         count = r.id(); c.next_type = (int)count; c.types = count == 0 ? 0 : 1;
@@ -228,7 +241,46 @@ internal static partial class CompilerFunctions
             c.BundleLocalFunctionBindings.Add(binding);
             previous = binding;
         }
-        const int firstArray = 1 << 24;
+        // Imported metadata can include constructed types without a corresponding
+        // TypeScript declaration. Local IDs therefore start in their own range.
+        const int firstLocal = 1 << 23, firstArray = 1 << 24;
+        int importedCount = c.DotnetClasses.Length;
+        int localCount = r.id();
+        if (localCount != 0)
+        {
+            List<MlirClrType> types = [.. c.DotnetClasses];
+            List<DotnetReference> references = [.. c.DotnetReferences];
+            for (int i = 0; i < localCount; i++)
+            {
+                string qualified = r.Name(), name = r.Name();
+                if (qualified.Length == 0) qualified = assemblyName + "." + name;
+                int separator = qualified.LastIndexOf('.');
+                string space = separator < 0 ? "" : qualified[..separator];
+                string owner = qualified[(separator + 1)..];
+                if (separator >= 0 && !space.Split('.').All(DotnetReference.Identifier) ||
+                    !owner.Split('+').All(DotnetReference.Identifier) || space == "" && owner.Split('+')[0] == "Program")
+                    throw new CompilationException($"Invalid CLR enum name '{qualified}'");
+                bool unsigned = r.id() != 0;
+                Dictionary<string, object> members = new(StringComparer.Ordinal);
+                MlirClrType type = new(assemblyName, space, owner, EnumUnderlying: unsigned ? "uint" : "i32",
+                    IsSealed: true, IsUnmanaged: true) { EnumMembers = members };
+                types.Add(type);
+                string signature = type.SignatureName(types.Count);
+                int length = r.id();
+                for (int j = 0; j < length; j++)
+                {
+                    string member = r.Name();
+                    uint bits = r.Bits();
+                    object value = unsigned ? (object)bits : unchecked((int)bits);
+                    if (!DotnetReference.Identifier(member) || member == "value__" || !members.TryAdd(member, value))
+                        throw new CompilationException($"Invalid CLR enum member '{qualified}.{member}'");
+                    references.Add(new(assemblyName, new(space, owner, member, [], signature, []),
+                        Tsnet.Mlir.ClrMember.FieldGet, signature, true, value));
+                }
+            }
+            c.DotnetClasses = types.ToArray();
+            c.DotnetReferences = references.ToArray();
+        }
         // Array elements and constructed arguments precede their containing type.
         List<(string Type, int Depth)> arrays = [];
         DotnetTypeInstances instances = new(c.DotnetClasses);
@@ -381,7 +433,9 @@ internal static partial class CompilerFunctions
             13 => "i64", 14 => "ui64", 15 => "nint", 16 => "nuint",
             >= firstArray when kind - firstArray < arrays.Count => arrays[kind - firstArray].Type,
             >= firstArray => throw new CompilationException("Invalid CLR array reference"),
-            int index when index > 65536 && index - 65536 <= c.DotnetClasses.Length =>
+            >= firstLocal when kind - firstLocal < localCount =>
+                c.DotnetClasses[importedCount + kind - firstLocal].SignatureName(importedCount + kind - firstLocal + 1),
+            int index when index > 65536 && index - 65536 <= importedCount =>
                 c.DotnetClasses[index - 65537].SignatureName(index - 65536),
             int index when index >= 32 && index < 65536 => "!clr.m" + (index - 32),
             _ => throw new CompilationException("Invalid CLR type")

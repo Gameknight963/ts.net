@@ -27,3 +27,5 @@ console.log(MyLib.Tools.Calc.Arithmetic.negate(5));
 
 function shadow(Console: number): number { return Console + 1; }
 console.log(shadow(6));
+const mode: MyLib.Mode = MyLib.Controls.echo(MyLib.Mode.Alias);
+console.log(mode, MyLib.Controls.echo(), MyLib.Controls.warm(), MyLib.Controls.bit() === MyLib.Controls.Bits.Top);

@@ -182,8 +182,54 @@ func (b *irBuilder) enumInitialization(n *ast.Node) int {
 	return block
 }
 
+type dotnetEnumMember struct {
+	name  string
+	value uint32
+}
+
+type dotnetEnum struct {
+	owner, name string
+	backing     int
+	members     []dotnetEnumMember
+}
+
+func (b *irBuilder) exportEnum(n *ast.Node, owner string) {
+	if !ast.HasModifier(n, ast.ModifierFlagsExport) || ast.HasAmbientModifier(n) {
+		panic("@dotnet requires an exported enum definition")
+	}
+	if b.dotnetClasses[n] != 0 {
+		panic("duplicate @dotnet directive")
+	}
+	if len(b.c.GetSymbolAtLocation(n.Name()).Declarations) != 1 {
+		panic("cannot publish a merged @dotnet enum")
+	}
+	if b.dotnetClasses == nil {
+		b.dotnetClasses = map[*ast.Node]int{}
+		b.dotnetImports = map[*ast.Node]int{}
+	}
+	enum := dotnetEnum{owner: owner, name: n.Name().Text()}
+	signed, unsigned := false, false
+	for _, member := range n.AsEnumDeclaration().Members.Nodes {
+		name, known := b.literalPropertyName(member.Name())
+		v, ok := b.enumValues[member].Value.(jsnum.Number)
+		value := float64(v)
+		signed = signed || value < 0
+		unsigned = unsigned || value > math.MaxInt32
+		if !known || !ok || value != math.Trunc(value) || value < math.MinInt32 || value > math.MaxUint32 || signed && unsigned {
+			panic("@dotnet enum members must be constants fitting a common Int32 or UInt32 backing")
+		}
+		enum.members = append(enum.members, dotnetEnumMember{name, uint32(int64(value))})
+		b.dotnetImports[member] = len(b.dotnetImports) + 1
+	}
+	if unsigned {
+		enum.backing = 1
+	}
+	b.dotnetClasses[n] = dotnetLocal + len(b.dotnetEnums)
+	b.dotnetEnums = append(b.dotnetEnums, enum)
+}
+
 func (b *irBuilder) enumDeclaration(n *ast.Node) int {
-	if ast.IsEnumConst(n) || ast.HasAmbientModifier(n) {
+	if ast.IsEnumConst(n) || ast.HasAmbientModifier(n) || b.dotnetClasses[n] >= dotnetLocal {
 		return 0
 	}
 	block := b.enumInitialization(n)

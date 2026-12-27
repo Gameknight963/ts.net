@@ -42,7 +42,8 @@ sealed class AssemblyPlan
     }
     readonly List<(int Method,int Constructor,string Source)> functionSources = [];
     readonly List<ExternalType> references = [];
-    readonly HashSet<int> externalValueTypes = [];
+    readonly HashSet<int> valueTypes = [];
+    readonly Dictionary<int, object> fieldConstants = [];
     readonly Dictionary<int, int> pointerTypes = [];
     readonly Dictionary<int, int> byReferenceTypes = [];
     readonly Dictionary<int, (int Generic, int[] Arguments)> constructedTypes = [];
@@ -108,7 +109,7 @@ sealed class AssemblyPlan
                 case 1: references.Add(new(id, Text(reader), Text(reader), Text(reader))); break;
                 case 16:
                     references.Add(new(id, Text(reader), Text(reader), Text(reader)));
-                    externalValueTypes.Add(id); break;
+                    valueTypes.Add(id); break;
                 case 35: pointerTypes.Add(id, reader.ReadInt32()); break;
                 case 17: byReferenceTypes.Add(id, reader.ReadInt32()); break;
                 case 21: constructedTypes.Add(id, (reader.ReadInt32(), [reader.ReadInt32()])); break;
@@ -174,9 +175,10 @@ sealed class AssemblyPlan
                 case 30: fieldReferences.Add((id, reader.ReadInt32(), reader.ReadInt32(), reader.ReadInt32(), Text(reader))); break;
                 case 31: methodRows[id].RequiredReturnModifier = reader.ReadInt32(); break;
                 case 32: extensions.Add(id); break;
+                case 36: valueTypes.Add(id); break;
                 case 33:
-                    MethodRow optional = methodRows[id];
-                    int slot = reader.ReadInt32();
+                case 37:
+                    int slot = command == 33 ? reader.ReadInt32() : 0;
                     object value = (TypeCode)reader.ReadByte() switch
                     {
                         TypeCode.Int64 => reader.ReadInt64(),
@@ -194,6 +196,12 @@ sealed class AssemblyPlan
                         TypeCode.String => Text(reader),
                         _ => throw new InvalidDataException("Unsupported parameter constant")
                     };
+                    if (command == 37)
+                    {
+                        fieldConstants.Add(id, value);
+                        break;
+                    }
+                    MethodRow optional = methodRows[id];
                     (optional.ParameterDefaults ??= []).Add(slot, value);
                     optional.ParameterFlags![slot] |= (int)(ParameterAttributes.Optional | ParameterAttributes.HasDefault);
                     break;
@@ -225,7 +233,7 @@ sealed class AssemblyPlan
         if (constructedTypes.TryGetValue(type, out var instance))
         {
             var arguments = encoder.GenericInstantiation(Handle(instance.Generic), instance.Arguments.Length,
-                isValueType: externalValueTypes.Contains(instance.Generic));
+                isValueType: valueTypes.Contains(instance.Generic));
             foreach (int argument in instance.Arguments) EncodeType(arguments.AddArgument(), argument);
             return;
         }
@@ -260,7 +268,7 @@ sealed class AssemblyPlan
             case -27: encoder.UIntPtr(); break;
             case <= FirstTypeParameter and >= FirstTypeParameter - 16:
                 encoder.GenericTypeParameter(FirstTypeParameter - type); break;
-            default: encoder.Type(Handle(type), isValueType: externalValueTypes.Contains(type)); break;
+            default: encoder.Type(Handle(type), isValueType: valueTypes.Contains(type)); break;
         }
     }
     BlobHandle Signature(MethodRow method, bool external)
@@ -589,7 +597,9 @@ sealed class AssemblyPlan
             {
                 var signature = new BlobBuilder();
                 EncodeType(new BlobEncoder(signature).FieldSignature(), field.Type);
-                metadata.AddFieldDefinition((FieldAttributes)field.Attributes, metadata.GetOrAddString(field.Name), metadata.GetOrAddBlob(signature));
+                FieldDefinitionHandle handle = metadata.AddFieldDefinition((FieldAttributes)field.Attributes,
+                    metadata.GetOrAddString(field.Name), metadata.GetOrAddBlob(signature));
+                if (fieldConstants.TryGetValue(field.Id, out object? literal)) metadata.AddConstant(handle, literal);
                 fieldIndex++;
             }
             foreach (var method in type.Methods)

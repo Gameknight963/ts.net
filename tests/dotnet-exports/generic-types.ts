@@ -84,3 +84,11 @@ export function pair(value: int): Pair<int, string> {
 export function change(input: Box<MeterValue>): void {
     input.Field.Increment();
 }
+
+/** @dotnet Config.Priority */
+export enum Priority { Low = -3, Normal = 0, High = 9 }
+
+/** @dotnet Config.Boxes */
+export function priority(value: Priority): Box<Priority> {
+    return new Box<Priority>(value);
+}

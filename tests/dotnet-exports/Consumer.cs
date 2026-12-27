@@ -566,6 +566,12 @@ internal static class Consumer
             !container.GetMethod("keep").IsDefined(marker, false) ||
             container.GetMethod("select", [typeof(int)]).IsDefined(marker, false))
             throw new Exception("Incorrect extension attributes");
+        Func<MyLib.Mode, MyLib.Mode> echoMode = Controls.echo;
+        if (Enum.GetUnderlyingType(typeof(MyLib.Mode)) != typeof(int) ||
+            Enum.GetUnderlyingType(typeof(Controls.Bits)) != typeof(uint) ||
+            Enum.GetNames<MyLib.Mode>().Length != 4 || echoMode(MyLib.Mode.Alias) != MyLib.Mode.Hot ||
+            (int)Controls.echo() != -2 || (int)echoMode(MyLib.Mode.Cold) != -2 || (int)Controls.warm() != -1 || (uint)Controls.bit() != 0x80000000u)
+            throw new Exception("Incorrect exported enum signatures or values");
         Func<int, int> integer = MyLib.Numbers.select;
         Func<double, double> floating = MyLib.Numbers.select;
         if (integer(1) != 11 || floating(1) != 21) throw new Exception("Incorrect numeric export overload");
