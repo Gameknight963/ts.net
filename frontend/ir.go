@@ -2337,7 +2337,14 @@ func exportIR(s *session) (result []byte, err error) {
 	for _, contract := range b.dotnetContracts {
 		putName(contract.owner)
 		putName(contract.node.Name().Text())
-		put(boolInt(contract.node.Kind == ast.KindClassDeclaration))
+		switch contract.node.Kind {
+		case ast.KindClassDeclaration:
+			put(1)
+		case ast.KindTypeAliasDeclaration:
+			put(2)
+		default:
+			put(0)
+		}
 		put(len(contract.node.TypeParameters()))
 		for _, parameter := range contract.node.TypeParameters() {
 			putName(parameter.Name().Text())

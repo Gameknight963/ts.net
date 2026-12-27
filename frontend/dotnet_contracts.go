@@ -139,7 +139,7 @@ func (b *irBuilder) prepareDotnetContracts() {
 				panic("@dotnet requires a concrete class")
 			}
 			heritage = contract.node.ClassLikeData().HeritageClauses
-		} else {
+		} else if contract.node.Kind == ast.KindInterfaceDeclaration {
 			heritage = contract.node.AsInterfaceDeclaration().HeritageClauses
 		}
 		if heritage != nil {
@@ -164,7 +164,17 @@ func (b *irBuilder) prepareDotnetContracts() {
 		}
 		contract.ctor = -1
 		staticFields := false
-		for _, n := range contract.node.Members() {
+		var members []*ast.Node
+		if contract.node.Kind == ast.KindTypeAliasDeclaration {
+			signature := contract.node.Type()
+			if signature.Kind != ast.KindFunctionType || len(signature.TypeParameters()) != 0 {
+				panic("@dotnet requires a function type alias. Declare any type parameters on the alias")
+			}
+			members = []*ast.Node{signature}
+		} else {
+			members = contract.node.Members()
+		}
+		for _, n := range members {
 			member := dotnetContractMember{access: dotnetAccess(n)}
 			if class {
 				member.static = ast.HasModifier(n, ast.ModifierFlagsStatic)
@@ -193,6 +203,8 @@ func (b *irBuilder) prepareDotnetContracts() {
 				member.name = ".ctor"
 				member.result = dotnetVoid
 				contract.ctor = len(contract.members)
+			} else if n.Kind == ast.KindFunctionType {
+				member.name = "Invoke"
 			} else {
 				if !class && n.Kind != ast.KindMethodSignature && n.Kind != ast.KindPropertySignature ||
 					n.Name().Kind != ast.KindIdentifier || n.QuestionToken() != nil {

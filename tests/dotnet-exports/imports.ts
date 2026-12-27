@@ -72,3 +72,7 @@ console.log(MyLib.Registry.Initial, MyLib.Registry.Advance(), new MyLib.Registry
 MyLib.Sequence.Current = 47;
 const sequence: MyLib.Sequence = MyLib.Sequence.Create();
 console.log(sequence.Value, sequence.Next().Value, MyLib.Sequence.Current, MyLib.Totals.resetSequence(2).Value);
+const sink: Example.Receiver = new Example.Receiver();
+const notify: MyLib.Notify = new MyLib.Notify(sink.Add);
+const transform: MyLib.Transform<int, string> = new MyLib.Transform<int, string>(sink.Format);
+console.log(MyLib.Callbacks.send(notify, 5) === notify, MyLib.Callbacks.apply(transform, 4));

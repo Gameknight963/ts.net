@@ -17,7 +17,8 @@ public sealed record MlirClrType(string Assembly, string Namespace, string Name,
     public int Arity => Name.LastIndexOf('`') is >= 0 and int tick &&
         int.TryParse(Name.AsSpan(tick + 1), out int count) ? count : 0;
     public IReadOnlyDictionary<string, object>? EnumMembers { get; init; }
-    public MlirMethodExport[]? InterfaceMethods { get; init; }
+    public bool IsDelegate { get; init; }
+    public MlirMethodExport[]? ContractMethods { get; init; }
     public string[]? TypeParameters { get; init; }
     public IReadOnlyDictionary<string, MlirFieldExport>? DeclaredFields { get; init; }
     public IReadOnlySet<string>? ImplementedProperties { get; init; }
@@ -25,7 +26,7 @@ public sealed record MlirClrType(string Assembly, string Namespace, string Name,
     public static string BackingField(string name) => $"<{name}>k__BackingField";
     public bool IsAbstract { get; init; }
     public int AbstractMemberCount { get; init; }
-    public bool IsExportedType => Definition == 0 && (EnumMembers != null || InterfaceMethods != null || DeclaredFields != null);
+    public bool IsExportedType => Definition == 0 && (EnumMembers != null || ContractMethods != null || DeclaredFields != null);
     public bool IsEnum => EnumUnderlying != null;
     // Local classes use compiler-generated names. Imported classes carry the
     // index of their metadata identity in the same MLIR class type.

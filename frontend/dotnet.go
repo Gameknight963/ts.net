@@ -138,10 +138,10 @@ func (b *irBuilder) prepareDotnetImports(s *session) {
 }
 
 func (b *irBuilder) dotnetInstance(t *checker.Type, decl *ast.Node, definition int) int {
-	if decl.Kind != ast.KindClassDeclaration && decl.Kind != ast.KindInterfaceDeclaration || len(decl.TypeParameters()) == 0 {
+	if decl.Kind != ast.KindClassDeclaration && decl.Kind != ast.KindInterfaceDeclaration && decl.Kind != ast.KindTypeAliasDeclaration || len(decl.TypeParameters()) == 0 {
 		return definition
 	}
-	if t.ObjectFlags()&checker.ObjectFlagsReference == 0 {
+	if decl.Kind != ast.KindTypeAliasDeclaration && t.ObjectFlags()&checker.ObjectFlagsReference == 0 {
 		return 0
 	}
 	if id, found := b.dotnetInstances[t]; found {
@@ -155,7 +155,12 @@ func (b *irBuilder) dotnetInstance(t *checker.Type, decl *ast.Node, definition i
 		b.dotnetTypeArguments = map[int][]int{}
 	}
 	b.dotnetInstances[t] = 0
-	args := b.c.GetTypeArguments(t)
+	var args []*checker.Type
+	if decl.Kind == ast.KindTypeAliasDeclaration {
+		args = t.Alias().TypeArguments()
+	} else {
+		args = b.c.GetTypeArguments(t)
+	}
 	// The checker can append a synthetic 'this' argument in an implements clause.
 	if arity := len(decl.TypeParameters()); len(args) == arity+1 {
 		args = args[:arity]
@@ -178,7 +183,7 @@ func (b *irBuilder) dotnetInstance(t *checker.Type, decl *ast.Node, definition i
 			for _, parameter := range arg.Symbol().Declarations {
 				parent := parameter.Parent
 				switch parent.Kind {
-				case ast.KindInterfaceDeclaration, ast.KindClassDeclaration:
+				case ast.KindInterfaceDeclaration, ast.KindClassDeclaration, ast.KindTypeAliasDeclaration:
 					instance.contract = b.dotnetClasses[parent]
 				case ast.KindMethodSignature, ast.KindMethodDeclaration:
 					instance.member = b.dotnetImports[parent]
@@ -420,6 +425,9 @@ func (b *irBuilder) lowerDotnetCall(n *ast.Node) int {
 		return 0
 	}
 	decl := signature.Declaration()
+	if n.Kind == ast.KindCallExpression && decl.Kind == ast.KindFunctionType && b.dotnetImports[decl] != 0 {
+		return b.emitDotnetCall(n, dotnetCall{method: b.dotnetImports[decl]}, n.Expression(), n.AsCallExpression().Arguments.Nodes)
+	}
 	if n.Kind == ast.KindNewExpression && syntheticConstructor(decl, ast.KindFunctionType) && b.dotnetClasses[decl.Parent] != 0 {
 		return b.bindDotnetDelegate(n, decl)
 	}
@@ -813,7 +821,7 @@ func (b *irBuilder) clrArgument(t *checker.Type) int {
 	switch {
 	case t.Flags()&checker.TypeFlagsTypeParameter != 0 && t.Symbol() != nil:
 		for _, decl := range t.Symbol().Declarations {
-			if (decl.Parent.Kind == ast.KindInterfaceDeclaration || decl.Parent.Kind == ast.KindClassDeclaration) && b.dotnetClasses[decl.Parent] >= dotnetLocal {
+			if (decl.Parent.Kind == ast.KindInterfaceDeclaration || decl.Parent.Kind == ast.KindClassDeclaration || decl.Parent.Kind == ast.KindTypeAliasDeclaration) && b.dotnetClasses[decl.Parent] >= dotnetLocal {
 				for i, parameter := range decl.Parent.TypeParameters() {
 					if parameter == decl {
 						return dotnetTypeSlot + i
@@ -1174,7 +1182,7 @@ func (b *irBuilder) prepareDotnetExports(files []*ast.SourceFile) {
 						b.dotnetExports[n] = owner
 						continue
 					}
-					if n.Kind == ast.KindInterfaceDeclaration || n.Kind == ast.KindClassDeclaration {
+					if n.Kind == ast.KindInterfaceDeclaration || n.Kind == ast.KindClassDeclaration || n.Kind == ast.KindTypeAliasDeclaration {
 						b.dotnetContracts = append(b.dotnetContracts, dotnetContract{node: n, owner: owner})
 						continue
 					}

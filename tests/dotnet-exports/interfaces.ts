@@ -1,5 +1,22 @@
 import type { int } from "dotnet";
 
+/** @dotnet MyLib.Transform */
+export type Transform<T, U> = (value: T) => U;
+
+/** @dotnet MyLib.Notify */
+export type Notify = (amount: int) => void;
+
+/** @dotnet MyLib.Callbacks */
+export function apply(map: Transform<int, string>, input: int): string {
+    return map(input);
+}
+
+/** @dotnet MyLib.Callbacks */
+export function send(callback: Notify, input: int): Notify {
+    callback(input);
+    return callback;
+}
+
 /** @dotnet MyLib.ICounter */
 export interface Counter extends Named {
     Value: int;

@@ -314,9 +314,13 @@ internal static partial class CompilerFunctions
                 m.Method == "get_" + field || m.Method == "set_" + field))
                 throw new CompilationException($"Static field {contract.Name}.{field} conflicts with a CLR member");
         }
-        return contract with { BaseType = baseType, Interfaces = parents.Distinct().ToArray(), InterfaceMethods = contract.IsInterface ? methods.ToArray() : null,
+        if (contract.IsDelegate && (methods is not [{ Method: "Invoke", GenericParameters.Length: 0, StaticMember: false }] ||
+            baseType != 0 || parents.Length != 0 || count != 1))
+            throw new CompilationException($"Invalid CLR delegate {contract.Name}");
+        return contract with { BaseType = baseType, Interfaces = parents.Distinct().ToArray(),
+            ContractMethods = contract.IsInterface || contract.IsDelegate ? methods.ToArray() : null,
             AbstractMemberCount = contract.IsInterface ? methods.Count : 0,
-            DeclaredFields = contract.IsInterface ? null : fields, ParameterBounds = typeBounds,
+            DeclaredFields = contract.IsInterface || contract.IsDelegate ? null : fields, ParameterBounds = typeBounds,
             StaticFields = staticFields };
 
         void Add(string name, MlirExportParameter[] parameters, string result, ClrMember kind, string[] generics = null, int[][] bounds = null, int symbol = 0)
@@ -331,6 +335,7 @@ internal static partial class CompilerFunctions
             members.Add(new(contract.Assembly, signature, kind, owner, StaticAccessor: isStatic)
                 {
                     AbstractMember = contract.IsInterface,
+                    DelegateInvoke = contract.IsDelegate,
                     LocalBody = isStatic ? symbol : 0,
                     RestElement = parameters is [.., { ParamArray: true } last] ? MlirClrType.ArrayElementSignature(last.Type[9..^1]) : null
                 });

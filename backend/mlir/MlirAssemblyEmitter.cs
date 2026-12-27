@@ -706,8 +706,9 @@ internal static partial class MlirAssemblyEmitter
                 int split = definition.Name.LastIndexOf('+');
                 string name = definition.Name[(split + 1)..];
                 int enclosing = split < 0 ? 0 : ExportOwner(space, definition.Name[..split]);
-                int parent = definition.IsEnum ? plan.Ref("System.Runtime", "System", "Enum") : definition.IsInterface ? 0 : obj;
-                int attributes = (definition.IsInterface ? 0xa0 : definition.IsEnum ? 0x100 : 0) | (enclosing == 0 ? 1 : 2);
+                int parent = definition.IsDelegate ? plan.Ref("System.Runtime", "System", "MulticastDelegate") :
+                    definition.IsEnum ? plan.Ref("System.Runtime", "System", "Enum") : definition.IsInterface ? 0 : obj;
+                int attributes = (definition.IsInterface ? 0xa0 : definition.IsEnum || definition.IsDelegate ? 0x100 : 0) | (enclosing == 0 ? 1 : 2);
                 if (definition.BaseType != 0) parent = ImportedType(definition.BaseType, Kind.ImportedClass);
                 int type = plan.DefineType(importedHandles[i + 1], name, parent, flags: attributes);
                 if (!owners.TryAdd((space, enclosing, name), type))
@@ -729,8 +730,8 @@ internal static partial class MlirAssemblyEmitter
                         contract.ParameterBounds![slot].Select(bound => IlType(ClrStorage(bound))).ToArray());
                 foreach (int parent in contract.Interfaces ?? [])
                     plan.ImplementInterface(type, ImportedType(parent, Kind.ImportedClass));
-                if (contract.InterfaceMethods != null)
-                    plan.InterfaceMethods(type, contract.InterfaceMethods, signature => IlType(ClrStorage(signature)));
+                if (contract.ContractMethods != null)
+                    plan.ContractMethods(type, contract.ContractMethods, contract.IsDelegate, signature => IlType(ClrStorage(signature)));
                 if (contract.DeclaredFields != null)
                     foreach ((string name, MlirFieldExport field) in contract.DeclaredFields)
                         if (contract.ImplementedProperties?.Contains(name) == true)
@@ -3121,10 +3122,17 @@ internal static partial class MlirAssemblyEmitter
         {
             writer.Write(3); writer.Write(owner); writer.Write(contract);
         }
-        public void InterfaceMethods(int owner, MlirMethodExport[] methods, Func<string, int> type)
+        public void ContractMethods(int owner, MlirMethodExport[] methods, bool isDelegate, Func<string, int> type)
         {
-            const System.Reflection.MethodAttributes flags = System.Reflection.MethodAttributes.Public |
-                System.Reflection.MethodAttributes.Abstract | System.Reflection.MethodAttributes.Virtual |
+            if (isDelegate)
+            {
+                int constructor = Method(5, owner, ".ctor", -1, [-5, -9], flags: 0x1886);
+                MethodImplementation(constructor, System.Reflection.MethodImplAttributes.Runtime);
+                ParameterName(constructor, 1, "target");
+                ParameterName(constructor, 2, "method");
+            }
+            System.Reflection.MethodAttributes flags = System.Reflection.MethodAttributes.Public |
+                (isDelegate ? 0 : System.Reflection.MethodAttributes.Abstract) | System.Reflection.MethodAttributes.Virtual |
                 System.Reflection.MethodAttributes.NewSlot | System.Reflection.MethodAttributes.HideBySig;
             Dictionary<string, int> setters = [];
             List<(string Name, int Type, int Getter)> properties = [];
@@ -3133,6 +3141,7 @@ internal static partial class MlirAssemblyEmitter
                 int result = type(method.Result);
                 int id = Method(5, owner, method.Method, result, method.Parameters.Select(p => type(p.Type)).ToArray(),
                     flags: (int)(method.Accessor ? flags | System.Reflection.MethodAttributes.SpecialName : flags));
+                if (isDelegate) MethodImplementation(id, System.Reflection.MethodImplAttributes.Runtime);
                 for (int i = 0; i < method.GenericParameters.Length; i++)
                     GenericParameter(id, method.GenericParameters[i],
                         method.Bounds![i].Select(bound => type(MlirClrType.StorageName(bound))).ToArray());

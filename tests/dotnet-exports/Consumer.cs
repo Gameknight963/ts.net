@@ -760,6 +760,14 @@ internal static class Consumer
             typeof(Total).BaseType != typeof(object) || typeof(Total).GetField("Value").FieldType != typeof(int) ||
             typeof(Total).GetMethod("Add").GetParameters().Length != 1)
             throw new Exception("Incorrect exported class");
+        int received = 0;
+        Notify notify = (int amount) => received += amount;
+        notify += (int amount) => received *= amount;
+        Transform<int, string> transform = (int value) => "input=" + value;
+        if (Callbacks.apply(transform, 13) != "input=13" || !ReferenceEquals(Callbacks.send(notify, 4), notify) ||
+            received != 16 || typeof(Notify).BaseType != typeof(MulticastDelegate) ||
+            typeof(Transform<,>).GetMethod("Invoke").GetParameters()[0].Name != "value")
+            throw new Exception("Incorrect delegate signature, identity or multicast behavior");
         Example.ManagedCounter managedCounter = new();
         if (Counters.bump(managedCounter, 2) != 6 || managedCounter.Value != 6 || Counters.label(managedCounter) != 10 ||
             !ReferenceEquals(Counters.asNamed(managedCounter), managedCounter) ||

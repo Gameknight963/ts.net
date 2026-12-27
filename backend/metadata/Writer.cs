@@ -160,7 +160,17 @@ sealed class AssemblyPlan
                 case 19:
                     var implemented = methodRows[id];
                     var implementation = (MethodImplAttributes)reader.ReadInt32();
-                    if (members.Contains(implemented) || (implementation & (MethodImplAttributes.CodeTypeMask | MethodImplAttributes.ManagedMask)) != 0)
+                    if (members.Contains(implemented))
+                        throw new InvalidDataException("Cannot set implementation flags on a member reference");
+                    if (implementation == MethodImplAttributes.Runtime)
+                    {
+                        TypeRow declaring = typeRows[implemented.Owner];
+                        if ((declaring.Attributes & (int)TypeAttributes.Sealed) == 0 ||
+                            !references.Any(t => t.Id == declaring.Parent && t.Namespace == "System" && t.Name == "MulticastDelegate") ||
+                            implemented.Name is not (".ctor" or "Invoke"))
+                            throw new InvalidDataException("Runtime implementation requires a delegate method");
+                    }
+                    else if ((implementation & (MethodImplAttributes.CodeTypeMask | MethodImplAttributes.ManagedMask)) != 0)
                         throw new InvalidDataException("Method implementation requires a managed IL body");
                     implemented.Implementation = implementation; break;
                 case 8: methodRows[id].Instructions.Add(new(reader.ReadInt32(), reader.ReadInt32())); break;
@@ -454,6 +464,11 @@ sealed class AssemblyPlan
     }
     int Body(MethodRow method, MethodBodyStreamEncoder bodies)
     {
+        if (method.Implementation == MethodImplAttributes.Runtime)
+        {
+            if (method.Instructions.Count != 0) throw new InvalidDataException("A delegate method cannot have a body");
+            return -1;
+        }
         if ((method.Attributes & (int)MethodAttributes.Abstract) != 0) return -1;
         var code = new BlobBuilder();
         var flow = new ControlFlowBuilder();

@@ -276,11 +276,12 @@ internal static partial class CompilerFunctions
                     throw new CompilationException($"Invalid CLR type name '{qualified}'");
                 if (i >= enumCount)
                 {
-                    bool isClass = r.id() != 0;
+                    int kind = r.id(); // interface, class or delegate
                     string[] parameters = new string[r.id()];
                     for (int j = 0; j < parameters.Length; j++) parameters[j] = r.Name();
                     if (parameters.Length > 0) owner += "`" + parameters.Length;
-                    types.Add(new(assemblyName, space, owner, IsInterface: !isClass) { TypeParameters = parameters });
+                    types.Add(new(assemblyName, space, owner, IsInterface: kind == 0, IsSealed: kind == 2)
+                        { TypeParameters = parameters, IsDelegate = kind == 2 });
                     continue;
                 }
                 bool unsigned = r.id() != 0;
