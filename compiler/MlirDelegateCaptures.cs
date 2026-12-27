@@ -51,7 +51,8 @@ internal sealed partial class MlirCapturePlan
                 throw new CompilationException("Cannot capture a CLR reference in a delegate");
             int outer = declarationOwners[symbol];
             int owner = NodeAt(outer).symbol;
-            if (c.DotnetOwners.GetValueOrDefault(owner, -1) == 0 || SeparateBodyVars.Contains(outer)) continue;
+            if (SeparateBodyVars.Contains(outer) ||
+                c.DotnetOwners.GetValueOrDefault(owner, -1) == 0 && !creations.ContainsKey(outer)) continue;
             int body = NodeAt(outer).left;
             int scope = outer;
             // A for-of binding is initialized by the loop on entry to each body.
@@ -69,12 +70,28 @@ internal sealed partial class MlirCapturePlan
                     body = scope;
                 }
             }
-            if (!targets.All(target => function(creations[target]) == outer)) continue;
-            if (!binding.IsParameter && !targets.All(target => AfterDeclaration(creations[target])))
+            // A delegate can construct another delegate that reads this binding.
+            // Keep the same storage reachable through every intervening method.
+            HashSet<int> consumers = [];
+            bool ReachDeclaration(int target)
+            {
+                HashSet<int> path = [];
+                while (target != outer)
+                {
+                    if (!creations.TryGetValue(target, out int creation) || !path.Add(target))
+                        return false;
+                    if (!consumers.Add(target)) return true;
+                    target = function(creation);
+                }
+                return true;
+            }
+            if (!targets.All(ReachDeclaration)) continue;
+            if (!binding.IsParameter && consumers.Any(target => function(creations[target]) == outer &&
+                !AfterDeclaration(creations[target])))
                 throw new CompilationException("Initialize the captured local before constructing a CLR delegate");
             if (type == null || !Storable(type)) continue;
             DelegateFields.Add(symbol, scope);
-            foreach (int target in targets)
+            foreach (int target in consumers)
             {
                 if (!scopes.TryGetValue(target, out HashSet<int> used))
                     scopes.Add(target, used = []);
@@ -97,7 +114,9 @@ internal sealed partial class MlirCapturePlan
         foreach ((int target, HashSet<int> used) in scopes)
         {
             int inner = 0;
-            for (int parent = Parents.at(creations[target]); parent != 0; parent = Parents.at(parent))
+            int NextScope(int node) => creations.TryGetValue(node, out int creation)
+                ? Parents.at(creation) : Parents.at(node);
+            for (int parent = NextScope(target); parent != 0 && used.Count != 0; parent = NextScope(parent))
             {
                 if (!used.Remove(parent)) continue;
                 if (inner == 0) inner = parent;

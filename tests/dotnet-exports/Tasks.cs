@@ -30,6 +30,8 @@ public static class TaskTests
     static async Task CheckAsyncExports(Type api)
     {
         Func<Task<int>, int, Task<int>> add = api.GetMethod("addAsync").CreateDelegate<Func<Task<int>, int, Task<int>>>();
+        Func<Task<int>, Task<int>, Task<int>, int, Task<int>> sumThree = api.GetMethod("sumAsync")
+            .CreateDelegate<Func<Task<int>, Task<int>, Task<int>, int, Task<int>>>();
         Func<Task<int>, Task<int>> chain = api.GetMethod("chainAsync").CreateDelegate<Func<Task<int>, Task<int>>>();
         Func<Task, int, Task<int>> after = api.GetMethod("afterAsync").CreateDelegate<Func<Task, int, Task<int>>>();
         Func<Task<int>, Task> consume = api.GetMethod("consumeAsync").CreateDelegate<Func<Task<int>, Task>>();
@@ -49,6 +51,15 @@ public static class TaskTests
         if (await sum.WaitAsync(TimeSpan.FromSeconds(5)) != 42 || await read(new(23)) != 23)
             throw new Exception("Incorrect async continuation or capture");
         if (await chain(Task.FromResult(37)) != 42) throw new Exception("Awaiting another export");
+        Func<Func<int>> counters = api.GetMethod("makeCounters").CreateDelegate<Func<int, Func<Func<int>>>>()(10);
+        Func<int> left = counters();
+        Func<int> right = counters();
+        if (left() != 12 || right() != 13 || left() != 15) throw new Exception("Nested delegate storage");
+        TaskCompletionSource<int> last = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task<int> total = sumThree(Task.FromResult(11), Task.FromResult(20), last.Task, 1);
+        if (total.IsCompleted) throw new Exception("Did not wait for third task");
+        last.SetResult(10);
+        if (await total.WaitAsync(TimeSpan.FromSeconds(5)) != 42) throw new Exception("Nested async capture");
         await consume(Task.FromResult(4));
 
         Pump pump = new();
@@ -68,7 +79,8 @@ public static class TaskTests
         await cleanup.WaitAsync(TimeSpan.FromSeconds(5));
 
         Failure error = new("original");
-        foreach (Task<int> faulted in new Task<int>[] { fail(error), add(Task.FromException<int>(error), 2) })
+        foreach (Task<int> faulted in new Task<int>[] { fail(error), add(Task.FromException<int>(error), 2),
+            sumThree(Task.FromResult(1), Task.FromException<int>(error), pending.Task, 0) })
         {
             try { await faulted; throw new Exception("Lost task exception"); }
             catch (Failure caught) when (ReferenceEquals(caught, error)) { }

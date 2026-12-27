@@ -1,7 +1,7 @@
 import { ConfigureAwait } from "dotnet:System.Threading.Tasks.TaskAsyncEnumerableExtensions";
 import { Task, Task_1 as ResultTask, ValueTask, ValueTask_1 as ResultValueTask } from "dotnet:System.Threading.Tasks";
 import { CancellationToken } from "dotnet:System.Threading";
-import { Action, Exception, IAsyncDisposable } from "dotnet:System";
+import { Action, Func, Exception, IAsyncDisposable } from "dotnet:System";
 import type { int } from "dotnet";
 
 /** @dotnet Jobs.Api */
@@ -72,6 +72,23 @@ export async function throwAsync(error: Exception): Promise<int> {
 export async function chainAsync(task: ResultTask<int>): Promise<int> {
     const value: int = await addAsync(task, 2);
     return value + 1;
+}
+
+/** @dotnet Jobs.Api */
+export async function sumAsync(first: ResultTask<int>, second: ResultTask<int>, third: ResultTask<int>, offset: int): Promise<int> {
+    const x: int = await first;
+    const y: int = await second;
+    const z: int = await third;
+    return x + y + z + offset;
+}
+
+/** @dotnet Jobs.Api */
+export function makeCounters(start: int): Func<Func<int>> {
+    let total: int = start;
+    return new Func<Func<int>>((): Func<int> => {
+        let local: int = 0;
+        return new Func<int>((): int => ++total + ++local);
+    });
 }
 
 /** @dotnet Jobs.AsyncOwner */
