@@ -1180,6 +1180,35 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
     static string Qualify(string space, string name) => space.Length == 0 ? name : space + "." + name;
     string Owner => DeclarationOwner ?? Qualify(DeclarationNamespace ?? Method.Namespace, Method.Type);
 
+    internal static void CheckNullableSlots(MlirMethodExport method, MlirClrType[] types, string[][] typeBounds)
+    {
+        CheckNullableSlot(method.Result, method.ReturnNullability, types, typeBounds, method.Bounds);
+        foreach (MlirExportParameter parameter in method.Parameters)
+            CheckNullableSlot(parameter.Type, parameter.Nullability, types, typeBounds, method.Bounds);
+    }
+
+    internal static void CheckNullableSlot(string signature, byte[] flags, MlirClrType[] types, string[][] typeBounds, int[][] bounds)
+    {
+        if (flags is not [2, ..] || !MlirClrType.IsGenericSlot(signature)) return;
+        int index = int.Parse(signature.AsSpan(6));
+        if (!MlirClrType.ReferenceSlot(types, signature[5] == 'm', index, bounds, typeBounds))
+            throw new CompilationException("A nullable CLR type parameter requires a base class constraint");
+    }
+
+    bool ReferenceSlot(string signature, MlirClrType[] types)
+    {
+        if (!MlirClrType.IsGenericSlot(signature)) return false;
+        int slot = int.Parse(signature.AsSpan(6));
+        if (signature[5] == 'm')
+            return Bounds?[slot] is GenericBound bound && (bound.Flags.HasFlag(GenericParameterAttributes.ReferenceTypeConstraint) ||
+                bound.Bases.Any(id => MlirClrType.ReferenceBound(types, id)));
+        int owner = Math.Max(MlirClrType.ImportIndex(ClassType), MlirClrType.StructIndex(ClassType));
+        if (owner == 0) return false;
+        MlirClrType definition = types[owner - 1];
+        return definition.ParameterAttributes?[slot].HasFlag(GenericParameterAttributes.ReferenceTypeConstraint) == true ||
+            definition.ParameterBounds?[slot].Any(parent => MlirClrType.ReferenceBound(types, MlirClrType.ImportIndex(parent))) == true;
+    }
+
     static string SpecialConstraint(GenericParameterAttributes flags) =>
         flags.HasFlag(GenericParameterAttributes.NotNullableValueTypeConstraint) ?
             "(number | bigint | boolean | { readonly __tsnetValueType: never })" :
@@ -1277,6 +1306,7 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
                 $"\"{System.Text.Json.JsonEncodedText.Encode(label)}\""));
             return $"import(\"dotnet\").NamedTuple<{type}, [{names}]>";
         }
+        bool NullableSlot(string signature, byte[] flags) => flags is [2, ..] && ReferenceSlot(signature, types);
         string generics = Method.GenericParameters.Length == 0 ? "" : "<" + string.Join(", ", Method.GenericParameters.Select(Generic)) + ">";
         string Generic(string name, int index)
         {
@@ -1309,7 +1339,7 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
             if (RestElement == null || position != Method.Parameters.Length - 1)
             {
                 string input = Named(OverloadParameters?[position] ?? AnnotatedName(parameter.Type, types, DeclaringArguments, parameter.Nullability, DeclaringNames), position + 1);
-                if (parameter.Nullable) input += " | null";
+                if (parameter.Nullable || NullableSlot(parameter.Type, parameter.Nullability)) input += " | null";
                 if (ImplicitArguments?.TryGetValue(position, out DotnetReference[] operators) == true)
                     input += " | " + string.Join(" | ", operators.Select(m => TypeName(m.Method.Parameters[0].Type, types)).Distinct());
                 return $"{parameter.Name}: {input}";
@@ -1325,7 +1355,7 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
         string returnType = Method.ReadOnlyReturn && MlirClrType.ReferenceElement(Method.Result) is string element
             ? $"import(\"dotnet\").In<{TypeName(element, types, DeclaringArguments)}>" : AnnotatedName(Method.Result, types, DeclaringArguments, Method.ReturnNullability, DeclaringNames);
         returnType = Named(returnType, 0);
-        if (Method.NullableReturn) returnType += " | null";
+        if (Method.NullableReturn || NullableSlot(Method.Result, Method.ReturnNullability)) returnType += " | null";
         string result = ": " + returnType;
         string name = Member is ClrMember.Getter or ClrMember.Setter ? Method.Method[4..] : ExposedName;
         if (Member == ClrMember.Static) name = BindingName(name);
@@ -1928,7 +1958,7 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
                     if (parameter.SequenceNumber != count - defaults.Length || parameter.SequenceNumber == 0 ||
                         (parameter.Attributes & ParameterAttributes.Optional) == 0 ||
                         parameter.GetDefaultValue().IsNil) break;
-                    object value = ParameterDefault(method, parameter, parameters[parameter.SequenceNumber - 1].Type);
+                    object value = ParameterDefault(method, parameter, parameters[parameter.SequenceNumber - 1].Type, full);
                     if (value == null) break;
                     defaults = [value, .. defaults];
                     yield return full with { Defaults = defaults };
@@ -2008,12 +2038,12 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
             names.Add(reader.GetString(name));
         }
 
-        object ParameterDefault(MethodDefinition method, Parameter parameter, string type)
+        object ParameterDefault(MethodDefinition method, Parameter parameter, string type, DotnetReference reference)
         {
             ConstantHandle constant = parameter.GetDefaultValue();
             // A null result from ReadConstant means the signature is unsupported.
             object fallback = reader.GetConstant(constant).TypeCode == ConstantTypeCode.NullReference &&
-                MlirClrType.SupportsNullAnnotation(type) ? DBNull.Value : ReadConstant(constant, type);
+                (MlirClrType.SupportsNullAnnotation(type) || reference.ReferenceSlot(type, types)) ? DBNull.Value : ReadConstant(constant, type);
             const string space = "System.Runtime.CompilerServices";
             CustomAttributeHandleCollection attributes = parameter.GetCustomAttributes();
             if (attributes.Count == 0) return fallback;

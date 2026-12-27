@@ -173,15 +173,6 @@ internal sealed partial class MlirFrontend
                     method.InstanceType != 0 && method.Access != System.Reflection.MethodAttributes.Private);
                 call = call with { BoundDelegate = delegateType, VirtualTarget = virtualTarget };
             }
-            if (import?.Defaults is object[] defaults)
-            {
-                for (int i = 0; i < defaults.Length; i++)
-                {
-                    if (defaults[i] is not (DBNull or DotnetReference.CallerInfo { Fallback: DBNull })) continue;
-                    string type = call.Resolve(method.Parameters[method.Parameters.Length - defaults.Length + i].Type);
-                    if (!MlirClrType.IsArray(type)) DeclareNull(type);
-                }
-            }
             clrBindings.Add(symbol, new(import?.Assembly ?? "", method.Namespace, method.Type, method.Method) { ClrCall = call });
         }
     }
@@ -313,6 +304,9 @@ internal sealed partial class MlirFrontend
                 { ReturnNullability = Source.DotnetNullability.GetValueOrDefault(symbol),
                     TupleNames = TupleNames(function), CustomAttributes = Attributes(function) });
         }
+        foreach (MlirMethodExport export in exports.Values)
+            if (export.DeclaringType == 0)
+                DotnetReference.CheckNullableSlots(export, Source.DotnetClasses, null);
         return exports;
 
         MlirCustomAttribute[] Attributes(Node function, int receiverCount = 0, bool constructor = false)
@@ -359,8 +353,8 @@ internal sealed partial class MlirFrontend
         {
             if (parameter.left == 0) return null;
             string type = SignatureType(parameter.symbol);
-            bool nullDefault = get_node(parameter.left, Source).kind == NodeKind.Null && MlirClrType.SupportsNullAnnotation(type);
-            if (nullDefault && !MlirClrType.IsArray(type)) DeclareNull(type);
+            bool nullDefault = get_node(parameter.left, Source).kind == NodeKind.Null &&
+                (MlirClrType.SupportsNullAnnotation(type) || MlirClrType.IsGenericSlot(type));
             object value = nullDefault ? DBNull.Value : ScalarLiteral(parameter, field: false);
             exportDefaults.Add(parameter.symbol, value);
             return value;
@@ -604,7 +598,7 @@ internal sealed partial class MlirFrontend
             _ when value.Type == type => value,
             _ when MlirClrType.PointerElement(type) != null => throw Error(node, "Pass a CLR pointer with the exact element type"),
             _ when MlirClrType.ReferenceElement(type) != null => throw Error(node, "Pass a CLR reference with the exact element type"),
-            _ when MlirClrType.ImportIndex(type) != 0 || MlirClrType.IsArray(type) => Convert(value, type, node),
+            _ when MlirClrType.ImportIndex(type) != 0 || MlirClrType.IsArray(type) || ReferenceSlot(type) => Convert(value, type, node),
             _ => throw Error(node, "Unsupported CLR conversion to " + type)
         };
 

@@ -36,7 +36,7 @@ internal sealed partial class MlirFrontend
             }
             if (operand is { Type: "void", Missing: true })
                 return Boolean(op is "==" or "===");
-            if (operand.ClrReference && N(literal).kind == NodeKind.Undefined)
+            if (IsReference(operand) && N(literal).kind == NodeKind.Undefined)
             {
                 if (op is "===" or "!==") return Boolean(op == "!==");
                 Value hasValue = Truthy(operand, comparison);

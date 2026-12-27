@@ -1351,7 +1351,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         Value Assertion(Node node) => Assertion(node, Expression(node.left));
         Value Assertion(Node node, Value value)
         {
-            if (owner.Op(node) == "non-null assertion" && value.ClrReference)
+            if (owner.Op(node) == "non-null assertion" && IsReference(value))
                 return value;
             // Assertions use the source target type, even if the surrounding
             // module uses general string storage. An inferred generic result
@@ -2050,13 +2050,24 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             Instruction($"\"tsnet.string_equal\"({value.Name}, {NullString().Name}) : (!tsnet.string, !tsnet.string) -> i1", "i1");
         Value NonNullString(Value value) => Present(Not(StringIsNull(value)), value);
 
+        bool ReferenceSlot(string type)
+        {
+            if (!MlirClrType.IsGenericSlot(type) || function is not Node current) return false;
+            int ownerType = C.DotnetMemberBodies.GetValueOrDefault(current.symbol)?.DeclaringType ?? 0;
+            return MlirClrType.ReferenceSlot(C.DotnetClasses, type[5] == 'm', int.Parse(type.AsSpan(6)),
+                C.DotnetBounds.GetValueOrDefault(current.symbol),
+                ownerType == 0 ? null : C.DotnetClasses[ownerType - 1].ParameterBounds);
+        }
+
+        bool IsReference(Value value) => value.ClrReference || ReferenceSlot(value.Type);
+
         Value StrictEqual(Value left, Value right, Node node)
         {
             if (left.NullableString && right.Type == "!tsnet.null") return Present(StringIsNull(left), left);
             if (right.NullableString && left.Type == "!tsnet.null") return Present(StringIsNull(right), right);
-            if (left.ClrReference && right.Type == "!tsnet.null") return RecordsEqual(left, MissingRecord(left.Type));
-            if (right.ClrReference && left.Type == "!tsnet.null") return RecordsEqual(MissingRecord(right.Type), right);
-            if (left.ClrReference && right.ClrReference)
+            if (IsReference(left) && right.Type == "!tsnet.null") return RecordsEqual(left, MissingRecord(left.Type));
+            if (IsReference(right) && left.Type == "!tsnet.null") return RecordsEqual(MissingRecord(right.Type), right);
+            if (IsReference(left) && IsReference(right))
             {
                 if (left.Type == right.Type) return RecordsEqual(left, right);
                 int first = left.ClrArray ? MlirClrType.ArrayClassIndex(left.Type) : MlirClrType.ImportIndex(left.Type);
@@ -2104,7 +2115,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             if (value.Type == type) return value;
             int targetIndex = MlirClrType.ImportIndex(type);
             if (type == "!tsnet.string" && value.Type == "!tsnet.null" && C.IsNullableReference(node.symbol)) return NullString();
-            if (targetIndex > 0 && value.Type == "!tsnet.null") return MissingRecord(type);
+            if (value.Type == "!tsnet.null" && (targetIndex > 0 || ReferenceSlot(type))) return MissingRecord(type);
             if (value.Type == "!tsnet.null" && MlirClrType.IsArray(type))
                 return MissingRecord(type) with { ClrArray = true };
             int vectorIndex = MlirClrType.ArrayClassIndex(type);
@@ -2201,7 +2212,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             if (value.Type == PrimitiveValueStorage) return Call("__tsnet_primitive_truthy", "i1", value);
             if (value.Type.StartsWith("!tsnet.clr_delegate<", StringComparison.Ordinal))
                 return Instruction($"\"tsnet.clr_delegate_present\"({value.Name}) : ({value.Type}) -> i1", "i1");
-            if (value.ClrArray || value.Type == ByteRecordStorage || value.Type.StartsWith("!tsnet.clr_record<{", StringComparison.Ordinal) ||
+            if (value.ClrArray || ReferenceSlot(value.Type) || value.Type == ByteRecordStorage || value.Type.StartsWith("!tsnet.clr_record<{", StringComparison.Ordinal) ||
                 value.Type.StartsWith("!tsnet.clr_class<", StringComparison.Ordinal) ||
                 value.Type.StartsWith("!tsnet.clr_record_list<{", StringComparison.Ordinal))
                 return Not(RecordsEqual(value, MissingRecord(value.Type)));
@@ -2255,10 +2266,10 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 ? Merge(left, Right, () => Boolean(false), node)
                 : Merge(left, () => Boolean(true), Right, node);
         }
-        static string Join(Value first, Value second)
+        string Join(Value first, Value second)
         {
-            if (first.Type == "!tsnet.null" && second.ClrReference) return second.Type;
-            if (second.Type == "!tsnet.null" && first.ClrReference) return first.Type;
+            if (first.Type == "!tsnet.null" && IsReference(second)) return second.Type;
+            if (second.Type == "!tsnet.null" && IsReference(first)) return first.Type;
             if (first.Type == PrimitiveValueStorage && Paired(second.Type) && second.Addition == null ||
                 second.Type == PrimitiveValueStorage && Paired(first.Type) && first.Addition == null)
                 return PrimitiveValueStorage;
@@ -3600,8 +3611,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             if (op is "==" or "===" or "!=" or "!==")
             {
                 bool scalarPair = left.Type == right.Type && left.Type is "f64" or "i1" or "!tsnet.string";
-                bool referencePair = left.ClrReference && (right.ClrReference || right.Type == "!tsnet.null") ||
-                    left.Type == "!tsnet.null" && right.ClrReference;
+                bool referencePair = IsReference(left) && (IsReference(right) || right.Type == "!tsnet.null") ||
+                    left.Type == "!tsnet.null" && IsReference(right);
                 bool primitivePair = left.Type == PrimitiveValueStorage && (right.Type == PrimitiveValueStorage || Paired(right.Type)) ||
                     right.Type == PrimitiveValueStorage && Paired(left.Type);
                 bool typedCoercion = owner.NoDynamic && Paired(left.Type) && Paired(right.Type) &&
@@ -4010,7 +4021,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     if (left.Type == "!tsnet.optional_string") left = Unpack(left);
                     if (left.Type == "!tsnet.null") return Expression(n.right, discardResult: discardResult);
                     if (left.Addition != null) left = Convert(left, "!tsnet.value", n);
-                    Value isNullish = left.ClrReference || left.Type == MlirCapturePlan.RegExpMatchStorage ? Not(Truthy(left, n)) :
+                    Value isNullish = IsReference(left) || left.Type == MlirCapturePlan.RegExpMatchStorage ? Not(Truthy(left, n)) :
                         left.NullableString ? Not(NonNullString(left)) :
                         Paired(left.Type) ? Not(Defined(left)) :
                         Call("__tsnet_nullish", "i1", Convert(left, "!tsnet.value", n));
@@ -4747,8 +4758,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             return Paired(argument.Type) && !owner.captures.ProjectedCallbackArguments.Contains(parameter.symbol)
                 ? Pack(argument) : argument;
         }
-        Value NullArgument(string type) => type == "!tsnet.string" ? NullString() :
-            MlirClrType.IsArray(type) ? MissingRecord(type) : Call(NullSymbol(type), type);
+        Value NullArgument(string type) => type == "!tsnet.string" ? NullString() : MissingRecord(type);
 
         Value ExportDefault(int id, object value, string type)
         {

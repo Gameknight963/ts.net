@@ -104,6 +104,14 @@ public sealed record MlirClrType(string Assembly, string Namespace, string Name,
         type != null && type.StartsWith("memref<1x", StringComparison.Ordinal) && type.EndsWith(ReferenceSuffix, StringComparison.Ordinal)
             ? type[9..^ReferenceSuffix.Length] : null;
 
+    public static bool ReferenceBound(IReadOnlyList<MlirClrType> types, int id) =>
+        id > 0 && types[id - 1] is { IsInterface: false, IsStruct: false, IsEnum: false } type &&
+        !(type is { Namespace: "System", Name: "Object" or "ValueType" or "Enum" } && FrameworkAssembly(type.Assembly));
+
+    public static bool ReferenceSlot(IReadOnlyList<MlirClrType> types, bool method, int index, int[][]? methodBounds, string[][]? typeBounds) =>
+        method ? methodBounds != null && index < methodBounds.Length && methodBounds[index].Any(id => ReferenceBound(types, id)) :
+            typeBounds != null && index < typeBounds.Length && typeBounds[index].Any(parent => ReferenceBound(types, ImportIndex(parent)));
+
     public static bool IsGenericSlot(string? type) => type != null &&
         (type.StartsWith("!clr.m", StringComparison.Ordinal) || type.StartsWith("!clr.t", StringComparison.Ordinal));
     public static string ArrayElementSignature(string element) => element switch

@@ -334,6 +334,7 @@ internal static partial class CompilerFunctions
                 ? [nullable ? (byte)2 : (byte)1] : [];
         }
         byte[] SignatureFlags(int id, int mode) =>
+            mode == 5 && MlirClrType.IsGenericSlot(ClrType(id)) ? [2] :
             mode == 5 || id >= firstArray && mode == 0 ? ArgumentFlags(id, mode == 5) : null;
         DotnetTypeInstances instances = new(c.DotnetClasses);
         List<(string Signature, int Caller, int Contract, int Member)> constructions = [];

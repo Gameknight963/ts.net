@@ -700,6 +700,19 @@ internal static class Consumer
         Example.References.Check();
         Example.Buffers.Check();
         Example.WideNumbers.Check();
+        System.Reflection.NullabilityInfoContext nullability = new();
+        System.Reflection.MethodInfo relay = typeof(Config.Values).GetMethod("relay");
+        Config.Key originalKey = new("key");
+        Config.OptionalBox<Config.Key> optionalBox = new(null);
+        if (nullability.Create(relay.ReturnParameter).ReadState != System.Reflection.NullabilityState.Nullable ||
+            nullability.Create(relay.GetParameters()[0]).ReadState != System.Reflection.NullabilityState.Nullable ||
+            Config.Values.relay<Config.Key>(null) != null || Config.Values.relay(originalKey) != originalKey ||
+            optionalBox.read() != null) throw new Exception("Incorrect nullable generic parameter");
+        optionalBox.value = originalKey;
+        if (!optionalBox.present() || optionalBox.read() != originalKey) throw new Exception("Generic field lost the original reference");
+        optionalBox.clear();
+        if (optionalBox.present() || optionalBox.read() != null || Config.Values.maybe<Config.Key>() != null ||
+            !Config.Values.missing<Config.Key>()) throw new Exception("Incorrect generic null assignment or default");
         System.Reflection.ParameterInfo keyParameter = typeof(Config.Values).GetMethod("hasKey").GetParameters()[0];
         if (!keyParameter.IsOptional || !keyParameter.HasDefaultValue || keyParameter.DefaultValue != null || !Config.Values.optional() ||
             !Config.Values.keyDefault() || !Config.Values.noValues() || Config.Values.label() != "missing" ||

@@ -1146,6 +1146,11 @@ func nonNullClass(t *checker.Type) *checker.Type {
 
 func (b *irBuilder) signatureBinding(t *checker.Type) dotnetBindingType {
 	if inner := nonNullClass(t); inner != t {
+		if inner.Flags()&checker.TypeFlagsTypeParameter != 0 {
+			if slot := b.clrArgument(inner); slot != 0 {
+				return dotnetBindingType{kind: slot, mode: dotnetNullable}
+			}
+		}
 		if inner.Flags()&checker.TypeFlagsString != 0 {
 			return dotnetBindingType{kind: dotnetString, mode: dotnetNullable}
 		}

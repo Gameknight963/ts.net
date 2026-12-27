@@ -681,6 +681,14 @@ mlir::LogicalResult ClrRecordNewOp::verify() {
     return mlir::success();
 }
 static bool isClrReference(mlir::Type type) {
+    // The IL writer checks the declaring type or method's class constraint.
+    if (mlir::OpaqueType slot = mlir::dyn_cast<mlir::OpaqueType>(type)) {
+        llvm::StringRef name = slot.getTypeData();
+        unsigned index;
+        return slot.getDialectNamespace() == "clr" &&
+               (name.consume_front("m") || name.consume_front("t")) &&
+               !name.getAsInteger(10, index);
+    }
     if (mlir::isa<ClrClassType, ClrRecordType, ClrRecordListType, ClrListType, ByteRecordType>(type))
         return true;
     mlir::MemRefType array = mlir::dyn_cast<mlir::MemRefType>(type);

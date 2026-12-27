@@ -226,10 +226,6 @@ internal static partial class MlirAssemblyEmitter
         _ => throw Unsupported("Unsupported managed reference element")
     };
 
-    static bool IsClrReference(Storage type) =>
-        type.Kind is Kind.ClrRecord or Kind.ClrRecordList or Kind.ClrList or Kind.ByteRecord or Kind.ImportedClass ||
-        type is { Kind: Kind.Array, Length: -1 };
-
     static Storage ArrayType(MlirType type)
     {
         if (type.IdentityLayout && type.DefaultMemorySpace && type.Shape.Length > 1 &&
@@ -1160,6 +1156,17 @@ internal static partial class MlirAssemblyEmitter
 
         void EmitFunction(Function f)
         {
+            bool IsClrReference(Storage type)
+            {
+                if (type.Kind is not (Kind.MethodParameter or Kind.TypeParameter))
+                    return type.Kind is Kind.ClrRecord or Kind.ClrRecordList or Kind.ClrList or Kind.ByteRecord or Kind.ImportedClass ||
+                        type is { Kind: Kind.Array, Length: -1 };
+                MlirMethodExport? method = exports?.GetValueOrDefault(f.Name);
+                return importedTypes != null && method != null && MlirClrType.ReferenceSlot(importedTypes,
+                    type.Kind == Kind.MethodParameter, type.Parameter, method.Bounds,
+                    method.DeclaringType == 0 ? null : importedTypes[method.DeclaringType - 1].ParameterBounds);
+            }
+
             var definitions = new Dictionary<int, MlirOperation>();
             var undefinedValues = new HashSet<int>();
             var boxedStringConstants = new Dictionary<int, int>();

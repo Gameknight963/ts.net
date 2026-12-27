@@ -8,7 +8,7 @@ internal static partial class CompilerFunctions
     static (string, ParameterAttributes) ParameterMode(string type, int mode, MlirClrType[] types) => mode switch
     {
         0 => (type, ParameterAttributes.None),
-        5 when MlirClrType.SupportsNullAnnotation(type) => (type, ParameterAttributes.None),
+        5 when MlirClrType.SupportsNullAnnotation(type) || MlirClrType.IsGenericSlot(type) => (type, ParameterAttributes.None),
         5 => throw new CompilationException("CLR null unions require a reference type"),
         4 => (MlirClrType.Pointer(type, types) ?? throw new CompilationException("Ptr requires an unmanaged element type"), ParameterAttributes.None),
         1 or 2 or 3 when MlirClrType.ByRefLike(type, types) =>
@@ -399,6 +399,7 @@ internal static partial class CompilerFunctions
             {
                 if (MlirClrType.ByRefLike(type, types) && (isStatic || !contract.IsByRefLike))
                     throw new CompilationException("A ref struct cannot be stored in a field outside a ref struct instance");
+                DotnetReference.CheckNullableSlot(type, returnFlags, types, typeBounds, null);
                 FieldAttributes attributes = (FieldAttributes)access;
                 if (property == 1) attributes |= FieldAttributes.InitOnly;
                 (isStatic ? staticFields : fields).Add(name, new(type, attributes, returnFlags, resultNames));
@@ -528,6 +529,7 @@ internal static partial class CompilerFunctions
                     ReadOnlyReceiver = readOnlyReceiver,
                     DeclaringType = symbol == 0 ? 0 : index + 1, StaticMember = isStatic
                 };
+            DotnetReference.CheckNullableSlots(signature, types, typeBounds);
             if (symbol != 0) bodies.Add(symbol, signature);
             methods.Add(signature);
             members.Add(new(contract.Assembly, signature, kind, owner, StaticAccessor: isStatic, Indexer: indexer)

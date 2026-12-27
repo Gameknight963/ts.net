@@ -91,7 +91,7 @@ try {
         dotnet $compiler @options --reference "$output/Lib.dll" -r "$output/Consumer.dll" --emit-mlir "$output/Imports.mlir" "$source/imports.ts" "$output/Imports.dll"
         if ($LASTEXITCODE) { throw "Import compilation failed: $mode" }
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/Imports.dll") -join "`n"
-        if ($LASTEXITCODE -or $actual -cne "$expected`n42`n27`n1.5`n-2147483648`nright`ntrue`ntext one`ninteger 42`ntext three`ninteger 8`n-5`n7`n16 -2 -1 true`n42 hello 65 -1 true 3.125`ntrue`n4 10 14`n14 test true`n27 28 ok`ntest true`n8 8 16`n19 19 7`nwest 7 9 10`nbefore after 12`n10 5`n6 5 4 test 3 27`n8 12 14 8 6`n6 6 1`nb 2 13`n10 1 26 3`n8`n8 12 12`n47 48 49 2`ntrue formatted=9`nformatted=12`ndefault`n12 10 entry4 b! updated5`n42 2.5 true 8`n3 4 7 4 5 5 5 12`nmissing false true") {
+        if ($LASTEXITCODE -or $actual -cne "$expected`n42`n27`n1.5`n-2147483648`nright`ntrue`ntext one`ninteger 42`ntext three`ninteger 8`n-5`n7`n16 -2 -1 true`n42 hello 65 -1 true 3.125`ntrue`n4 10 14`n14 test true`n27 28 ok`ntest true`n8 8 16`n19 19 7`nwest 7 9 10`nbefore after 12`n10 5`n6 5 4 test 3 27`n8 12 14 8 6`n6 6 1`nb 2 13`n10 1 26 3`n8`n8 12 12`n47 48 49 2`ntrue formatted=9`nformatted=12`ndefault`n12 10 entry4 b! updated5`n42 2.5 true 8`n3 4 7 4 5 5 5 12`nmissing false true`ntrue true true true") {
             throw "Incorrect imported calls in ${mode}: $actual"
         }
         dotnet $compiler @options -r "$output/Lib.dll" -r "$output/Consumer.dll" --emit-mlir "$output/WideUse.mlir" "$source/wide-imports.ts" "$output/WideUse.dll"
@@ -1063,6 +1063,9 @@ import { FixedParent } from "dotnet:Example";
         'import { Vectors } from "dotnet:Example"; Vectors.Numbers().length = 5;' = 'TS2540'
         'import { Vectors } from "dotnet:Example"; Vectors.Numbers()[0] = "bad";' = 'TS2322'
         '/** @dotnet */ export function unrepresentable(a: number = Math.random()): number { return a; }' = 'require scalar literals'
+        '/** @dotnet Test.Constrained */ export function ambiguous<T>(value: T | null): T | null { return value; }' = 'requires a base class constraint'
+        '/** @dotnet Test.Entry */ export interface Entry { name: string; }
+/** @dotnet Test.Constrained */ export function ambiguous<T extends Entry>(value: T | null): T | null { return value; }' = 'requires a base class constraint'
         '/** @dotnet */ export function middle(a: number = 1, b: number): number { return b; }' = 'defaults must be trailing'
         "import type { byte } from 'dotnet';`n/** @dotnet */ export function overflow(a: byte = 256): byte { return a; }" = 'outside the CLR parameter range'
         '/** @dotnet Example.Tools extension */ export function noReceiver(a: number = 1): number { return a; }' = 'receiver cannot have a default'

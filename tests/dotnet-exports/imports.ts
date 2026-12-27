@@ -1,5 +1,6 @@
 import type { int } from "dotnet";
-import { label, hasKey, empty } from "dotnet:Config.Values";
+import { Key, OptionalBox } from "dotnet:Config";
+import { label, hasKey, empty, relay, maybe } from "dotnet:Config.Values";
 import { Limit as Max, Flag, Name, Letter, DefaultMode } from "dotnet:MyLib.Numbers";
 import { add as sum } from "dotnet:Lib.Math";
 import { cube } from "dotnet:MyLib.Calc+Arithmetic+More";
@@ -102,3 +103,6 @@ const generic: Example.class_1<int> = new Example.class_1<int>();
 console.log(widget.default(), widget.$constructor(), child.Value, new Example._class().default(),
     generic.Echo(5), Tools.$switch(widget), widget.$switch(), new MyLib.$class(12).Value);
 console.log(label(), hasKey(), empty());
+const optionalBox: OptionalBox<Key> = new OptionalBox<Key>(null);
+const originalKey: Key = new Key("key");
+console.log(optionalBox.read() === null, relay<Key>(null) === null, relay<Key>(originalKey) === originalKey, maybe<Key>() === null);

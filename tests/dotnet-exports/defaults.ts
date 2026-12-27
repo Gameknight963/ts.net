@@ -24,6 +24,26 @@ export function optional(): boolean {
 /** @dotnet Config.Key */
 export class Key { constructor(public name: string) {} }
 
+/** @dotnet Config.OptionalBox */
+export class OptionalBox<T extends Key> {
+    constructor(public value: T | null) {}
+    read(): T | null { return this.value; }
+    clear(): void { this.value = null; }
+    present(): boolean { return this.value !== null; }
+}
+
+/** @dotnet Config.Values */
+export function maybe<T extends Key>(value: T | null = null): T | null {
+    if (value === null) return null;
+    return value;
+}
+
+/** @dotnet Config.Values */
+export function missing<T extends Key>(): boolean { return maybe<T>() === null; }
+
+/** @dotnet Config.Values */
+export function relay<T extends Key>(value: T | null): T | null { return maybe<T>(value); }
+
 /** @dotnet Config.Values */
 export function hasKey(value: Key | null = null): boolean { return value !== null; }
 
