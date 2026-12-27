@@ -88,7 +88,7 @@ try {
         dotnet $compiler @options --reference "$output/Lib.dll" -r "$output/Consumer.dll" --emit-mlir "$output/Imports.mlir" "$source/imports.ts" "$output/Imports.dll"
         if ($LASTEXITCODE) { throw "Import compilation failed: $mode" }
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/Imports.dll") -join "`n"
-        if ($LASTEXITCODE -or $actual -cne "$expected`n42`n27`n1.5`n-2147483648`nright`ntrue`ntext one`ninteger 42`ntext three`ninteger 8`n-5`n7`n16 -2 -1 true`n42 hello 65 -1 true 3.125`ntrue`n4 10 14`n14 test true") {
+        if ($LASTEXITCODE -or $actual -cne "$expected`n42`n27`n1.5`n-2147483648`nright`ntrue`ntext one`ninteger 42`ntext three`ninteger 8`n-5`n7`n16 -2 -1 true`n42 hello 65 -1 true 3.125`ntrue`n4 10 14`n14 test true`n27 28 ok`ntest true") {
             throw "Incorrect imported calls in ${mode}: $actual"
         }
         dotnet $compiler @options -r "$output/Lib.dll" -r "$output/Consumer.dll" --emit-mlir "$output/WideUse.mlir" "$source/wide-imports.ts" "$output/WideUse.dll"
@@ -283,6 +283,14 @@ import type { ManagedSample } from "dotnet:Example";
     if (!$LASTEXITCODE -or $diagnostic -notmatch 'non-nullable value type') { throw "Invalid nullable type accepted: $diagnostic" }
 
     $invalid = @{
+        '/** @dotnet */ export interface Named { Name: string; }
+        /** @dotnet */ export interface Entry { Name: string; }
+        /** @dotnet */ export interface Lookup<T extends Named> { Item: T; }
+        /** @dotnet */ export function lookup(values: Lookup<Entry>): Entry { return values.Item; }' = 'Lookup.*requires.*Named'
+        '/** @dotnet */ export interface Contract<T = string> { Value: T; }' = 'does not support generic defaults'
+        '/** @dotnet */ export interface Named { Name: string; }
+        /** @dotnet */ export interface Lookup<T extends Named> { Item: T; }
+        /** @dotnet */ export function lookup(values: Lookup<string>): string { return values.Item; }' = 'TS2344'
         '/** @dotnet */ export interface Duplicate { Read(n: number): string; Read(n: number): number; }' = 'Duplicate CLR interface member'
         '/** @dotnet */ export interface Optional { Read?(): number; }' = 'required properties or methods'
         '/** @dotnet */ export interface Point { x: number; }

@@ -16,6 +16,7 @@ sealed class AssemblyPlan
         public string Name = name;
         public List<int> Interfaces = [];
         public List<FieldRow> Fields = [];
+        public List<(string Name, int[] Bounds)> GenericParameters = [];
         public List<(string Name, int Type, int Getter, int Setter)> Properties = [];
         public List<MethodRow> Methods = [];
     }
@@ -125,7 +126,11 @@ sealed class AssemblyPlan
                     types.Add(type); typeRows.Add(id, type); break;
                 case 25: typeRows[id].Namespace = Text(reader); break;
                 case 27: typeRows[id].EnclosingType = reader.ReadInt32(); break;
-                case 28: methodRows[id].GenericParameters.Add((Text(reader), Parameters(reader))); break;
+                case 28:
+                    if (typeRows.TryGetValue(id, out TypeRow? genericType))
+                        genericType.GenericParameters.Add((Text(reader), Parameters(reader)));
+                    else methodRows[id].GenericParameters.Add((Text(reader), Parameters(reader)));
+                    break;
                 case 26:
                     MethodRow named = methodRows[id];
                     int position = reader.ReadInt32();
@@ -591,10 +596,12 @@ sealed class AssemblyPlan
         var bodies = new MethodBodyStreamEncoder(il);
         MemberReferenceHandle readOnly = default;
         fieldIndex = methodIndex = 1;
+        List<(EntityHandle Owner, List<(string Name, int[] Bounds)> Parameters)> genericOwners = [];
         foreach (var type in types)
         {
             TypeDefinitionHandle typeHandle = metadata.AddTypeDefinition((TypeAttributes)type.Attributes, metadata.GetOrAddString(type.Namespace), metadata.GetOrAddString(type.Name), Handle(type.Parent),
                 MetadataTokens.FieldDefinitionHandle(fieldIndex), MetadataTokens.MethodDefinitionHandle(methodIndex));
+            if (type.GenericParameters.Count != 0) genericOwners.Add((typeHandle, type.GenericParameters));
             if (type.EnclosingType != 0) metadata.AddNestedType(typeHandle, (TypeDefinitionHandle)Handle(type.EnclosingType));
             foreach (int implemented in type.Interfaces) metadata.AddInterfaceImplementation((TypeDefinitionHandle)Handle(type.Id), Handle(implemented));
             if (type.Properties.Count != 0)
@@ -641,14 +648,20 @@ sealed class AssemblyPlan
                     }
                 MethodDefinitionHandle methodHandle = metadata.AddMethodDefinition((MethodAttributes)method.Attributes, method.Implementation, metadata.GetOrAddString(method.Name),
                     Signature(method, false), Body(method, bodies), firstParameter);
-                for (int i = 0; i < method.GenericParameters.Count; i++)
-                {
-                    (string name, int[] bounds) = method.GenericParameters[i];
-                    GenericParameterHandle parameter = metadata.AddGenericParameter(methodHandle,
-                        GenericParameterAttributes.None, metadata.GetOrAddString(name), i);
-                    foreach (int bound in bounds) metadata.AddGenericParameterConstraint(parameter, Handle(bound));
-                }
+                if (method.GenericParameters.Count != 0) genericOwners.Add((methodHandle, method.GenericParameters));
                 methodIndex++;
+            }
+        }
+        // The GenericParam table interleaves types and methods by coded owner.
+        foreach ((EntityHandle owner, List<(string Name, int[] Bounds)> parameters) in
+            genericOwners.OrderBy(row => CodedIndex.TypeOrMethodDef(row.Owner)))
+        {
+            for (int i = 0; i < parameters.Count; i++)
+            {
+                (string parameterName, int[] bounds) = parameters[i];
+                GenericParameterHandle parameter = metadata.AddGenericParameter(owner,
+                    GenericParameterAttributes.None, metadata.GetOrAddString(parameterName), i);
+                foreach (int bound in bounds) metadata.AddGenericParameterConstraint(parameter, Handle(bound));
             }
         }
         if (debug) AddDebuggableAttribute(definition, assemblies["System.Runtime"]);

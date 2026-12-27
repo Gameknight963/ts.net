@@ -6,6 +6,7 @@ type dotnetInterface struct {
 	node    *ast.Node
 	owner   string
 	parents []int
+	bounds  [][]int
 	members []dotnetInterfaceMember
 }
 
@@ -54,15 +55,21 @@ func (b *irBuilder) prepareDotnetInterfaces() {
 		if b.dotnetClasses[n] != 0 {
 			panic("duplicate @dotnet directive")
 		}
-		if !ast.HasModifier(n, ast.ModifierFlagsExport) || len(n.TypeParameters()) != 0 ||
+		if !ast.HasModifier(n, ast.ModifierFlagsExport) || len(n.TypeParameters()) > 17 ||
 			len(b.c.GetSymbolAtLocation(n.Name()).Declarations) != 1 {
-			panic("@dotnet requires a single exported non-generic interface")
+			panic("@dotnet requires a single exported interface with up to 17 type parameters")
 		}
 		b.dotnetClasses[n] = dotnetLocal + len(b.dotnetEnums) + i
 	}
 	next := len(b.dotnetImports) + 1
 	for i := range b.dotnetInterfaces {
 		contract := &b.dotnetInterfaces[i]
+		for _, parameter := range contract.node.TypeParameters() {
+			if parameter.AsTypeParameterDeclaration().DefaultType != nil {
+				panic("@dotnet does not support generic defaults")
+			}
+			contract.bounds = append(contract.bounds, b.genericBounds(parameter))
+		}
 		if heritage := contract.node.AsInterfaceDeclaration().HeritageClauses; heritage != nil {
 			for _, clause := range heritage.Nodes {
 				for _, parent := range clause.AsHeritageClause().Types.Nodes {
@@ -79,6 +86,8 @@ func (b *irBuilder) prepareDotnetInterfaces() {
 				n.Name().Kind != ast.KindIdentifier || n.QuestionToken() != nil {
 				panic("@dotnet interfaces require named, required properties or methods")
 			}
+			b.dotnetImports[n] = next
+			next++
 			member := dotnetInterfaceMember{name: n.Name().Text()}
 			if n.Kind == ast.KindMethodSignature && len(n.TypeParameters()) > 0 {
 				b.dotnetExports[n] = contract.owner
@@ -91,8 +100,6 @@ func (b *irBuilder) prepareDotnetInterfaces() {
 				}
 			}
 			member.result = b.contractType(n.Type())
-			b.dotnetImports[n] = next
-			next++
 			if n.Kind == ast.KindPropertySignature {
 				if member.result == dotnetVoid {
 					panic("void CLR property")

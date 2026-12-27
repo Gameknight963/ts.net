@@ -37,3 +37,7 @@ counter.Value = 1;
 console.log(counter.Add("abc"), MyLib.Counters.bump(counter, 6), MyLib.Counters.label(counter));
 const named: MyLib.Labels.INamed = MyLib.Counters.asNamed(counter);
 console.log(counter.Value, named.Name, counter.Self() === counter);
+const store: MyLib.IStore<int> = new Example.ManagedStore<int>(27);
+console.log(MyLib.Counters.update(store), store.Value, MyLib.Counters.project(store));
+const counters: MyLib.INamedStore<MyLib.ICounter> = new Example.CounterStore(counter);
+console.log(MyLib.Counters.readName(counters), counters.Value === counter);

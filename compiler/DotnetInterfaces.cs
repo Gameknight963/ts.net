@@ -9,6 +9,9 @@ internal static partial class CompilerFunctions
     {
         MlirClrType contract = types[index];
         string owner = contract.OwnerName(index + 1);
+        string[][] typeBounds = new string[contract.Arity][];
+        for (int i = 0; i < typeBounds.Length; i++)
+            typeBounds[i] = ReadGenericBounds(reader, types, resolve).Select(MlirClrType.StorageName).ToArray();
         int[] parents = new int[reader.id()];
         for (int i = 0; i < parents.Length; i++)
         {
@@ -46,7 +49,7 @@ internal static partial class CompilerFunctions
                 parameters[j] = new(reader.Name(), resolve(reader.id()));
             Add(name, parameters, type, ClrMember.Method, generics, bounds);
         }
-        return contract with { Interfaces = parents.Distinct().ToArray(), InterfaceMethods = methods.ToArray() };
+        return contract with { Interfaces = parents.Distinct().ToArray(), InterfaceMethods = methods.ToArray(), ParameterBounds = typeBounds };
 
         void Add(string name, MlirExportParameter[] parameters, string result, ClrMember kind, string[] generics = null, int[][] bounds = null)
         {

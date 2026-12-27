@@ -101,6 +101,15 @@ internal sealed class DotnetTypeInstances
         return owner != 0 ? owner : throw new CompilationException($"Missing CLR type arguments for {types[definition - 1].Name}");
     }
 
+    public MlirClrType[] SignatureTypes()
+    {
+        if (added.Count == 0) return types;
+        MlirClrType[] result = new MlirClrType[types.Length + added.Count];
+        types.CopyTo(result, 0);
+        for (int i = types.Length; i < result.Length; i++) result[i] = At(i + 1);
+        return result;
+    }
+
     public MlirClrType[] All()
     {
         if (added.Count == 0) return types;

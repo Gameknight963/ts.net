@@ -31,3 +31,39 @@ export function label(target: Counter): int {
 export function asNamed(target: Counter): Named {
     return target;
 }
+
+/** @dotnet MyLib.IRead */
+export interface Read<T> {
+    readonly Value: T;
+}
+
+/** @dotnet MyLib.IStore */
+export interface Store<T> extends Read<T> {
+    Replace(item: T): T;
+    Project<U>(item: T, result: U): U;
+}
+
+/** @dotnet MyLib.INamedRead */
+export interface NamedRead<T extends Named> extends Read<T> {
+    EchoRead<U extends Named>(source: NamedRead<U>): NamedRead<U>;
+}
+
+/** @dotnet MyLib.INamedStore */
+export interface NamedStore<T extends Named> extends Store<T>, NamedRead<T> {
+    Find(name: string): T;
+}
+
+/** @dotnet MyLib.Counters */
+export function update(store: Store<int>): int {
+    return store.Replace(store.Value + 1);
+}
+
+/** @dotnet MyLib.Counters */
+export function project(store: Store<int>): string {
+    return store.Project<string>(store.Value, "ok");
+}
+
+/** @dotnet MyLib.Counters */
+export function readName(store: NamedStore<Counter>): string {
+    return store.EchoRead<Counter>(store).Value.Name;
+}

@@ -373,7 +373,8 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
         }
     }
 
-    internal static void CheckTypeBounds(Compiler compiler, string signature, int caller)
+    internal static void CheckTypeBounds(Compiler compiler, string signature, int caller,
+        string[][] ownerBounds = null, int[][] methodBounds = null)
     {
         int id = Math.Max(MlirClrType.ImportIndex(signature), MlirClrType.StructIndex(signature));
         if (id == 0) return;
@@ -382,7 +383,9 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
         for (int i = 0; i < type.TypeArguments.Length; i++)
         {
             string argument = type.TypeArguments[i];
-            int[] inherited = Inherited(compiler, caller, argument);
+            int[] inherited = argument.StartsWith("!clr.t", StringComparison.Ordinal) && ownerBounds != null
+                ? ownerBounds[int.Parse(argument.AsSpan(6))].Select(MlirClrType.ImportIndex).ToArray()
+                : Inherited(compiler, caller, argument, methodBounds);
             if (SpecialFailure(compiler, argument, type.ParameterAttributes?[i] ?? 0, inherited) is string failure)
                 throw new CompilationException($"{type.Name} requires {failure} for TClass{i}");
             foreach (string bound in type.ParameterBounds?[i] ?? [])
@@ -394,9 +397,9 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
         }
     }
 
-    static int[] Inherited(Compiler compiler, int caller, string argument) =>
+    static int[] Inherited(Compiler compiler, int caller, string argument, int[][] methodBounds = null) =>
         argument.StartsWith("!clr.m", StringComparison.Ordinal) &&
-        compiler.DotnetBounds.TryGetValue(caller, out int[][] bounds) &&
+        (methodBounds ?? compiler.DotnetBounds.GetValueOrDefault(caller)) is int[][] bounds &&
         int.TryParse(argument.AsSpan(6), out int position) && (uint)position < bounds.Length ? bounds[position] : [];
 
     static (string Scalar, int Contract)[] ScalarImplementations(MlirClrType[] types, int parent)

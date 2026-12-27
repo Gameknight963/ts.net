@@ -4,6 +4,24 @@ using Numbers = Lib.Math;
 
 namespace Example
 {
+    public class ManagedStore<T>(T value) : IStore<T>
+    {
+        public T Value { get; private set; } = value;
+        public T Replace(T item)
+        {
+            T previous = Value;
+            Value = item;
+            return previous;
+        }
+        public U Project<U>(T item, U result) => Equals(item, Value) ? result : throw new ArgumentException();
+    }
+
+    public sealed class CounterStore(ICounter value) : ManagedStore<ICounter>(value), INamedStore<ICounter>
+    {
+        public INamedRead<U> EchoRead<U>(INamedRead<U> source) where U : MyLib.Labels.INamed => source;
+        public ICounter Find(string name) => name == "first" ? Value : throw new ArgumentException();
+    }
+
     public sealed class ManagedCounter : MyLib.ICounter
     {
         public string Name => "test";
@@ -610,6 +628,11 @@ internal static class Consumer
             typeof(MyLib.Labels.INamed).GetProperty("Name").CanWrite ||
             !typeof(ICounter).GetMethod("Self").IsAbstract)
             throw new Exception("Incorrect exported interface dispatch");
+        Example.ManagedStore<int> store = new(7);
+        if (Counters.update(store) != 7 || store.Value != 8 || Counters.project(store) != "ok" ||
+            Counters.readName(new Example.CounterStore(managedCounter)) != "test" ||
+            typeof(INamedStore<>).GetGenericArguments()[0].GetGenericParameterConstraints()[0] != typeof(MyLib.Labels.INamed))
+            throw new Exception("Incorrect generic interface dispatch");
         Func<MyLib.Mode, MyLib.Mode> echoMode = Controls.echo;
         if (Enum.GetUnderlyingType(typeof(MyLib.Mode)) != typeof(int) ||
             Enum.GetUnderlyingType(typeof(Controls.Bits)) != typeof(uint) ||

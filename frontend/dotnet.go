@@ -151,7 +151,7 @@ func (b *irBuilder) dotnetInstance(t *checker.Type, decl *ast.Node, definition i
 		panic("incorrect CLR type argument count")
 	}
 	kinds := make([]int, len(args))
-	owner := 0
+	instance := dotnetArrayType{element: definition}
 	for i, arg := range args {
 		kinds[i] = numericAlias(arg.Alias().Symbol())
 		if kinds[i] == 0 {
@@ -160,18 +160,23 @@ func (b *irBuilder) dotnetInstance(t *checker.Type, decl *ast.Node, definition i
 		if kinds[i] == 0 {
 			panic("unsupported CLR type argument")
 		}
-		// !!0 has a different set of constraints in each exported function.
+		// !0 and !!0 may occur in the same signature with different constraints.
 		if kinds[i] >= dotnetGeneric && kinds[i] < dotnetClass {
 			for _, parameter := range arg.Symbol().Declarations {
-				if _, ok := b.dotnetExports[parameter.Parent]; ok {
-					owner = b.symbol(parameter.Parent.Name())
-					break
+				parent := parameter.Parent
+				switch parent.Kind {
+				case ast.KindInterfaceDeclaration:
+					instance.contract = b.dotnetClasses[parent]
+				case ast.KindMethodSignature:
+					instance.member = b.dotnetImports[parent]
+				case ast.KindFunctionDeclaration:
+					instance.owner = b.symbol(parent.Name())
 				}
 			}
 		}
 	}
 	id := dotnetArray + len(b.dotnetArrays)
-	b.dotnetArrays = append(b.dotnetArrays, dotnetArrayType{element: definition, owner: owner})
+	b.dotnetArrays = append(b.dotnetArrays, instance)
 	b.dotnetTypeArguments[id] = kinds
 	b.dotnetInstances[t] = id
 	return id
@@ -584,6 +589,13 @@ func (b *irBuilder) clrArgument(t *checker.Type) int {
 	switch {
 	case t.Flags()&checker.TypeFlagsTypeParameter != 0 && t.Symbol() != nil:
 		for _, decl := range t.Symbol().Declarations {
+			if decl.Parent.Kind == ast.KindInterfaceDeclaration && b.dotnetClasses[decl.Parent] >= dotnetLocal {
+				for i, parameter := range decl.Parent.TypeParameters() {
+					if parameter == decl {
+						return dotnetTypeSlot + i
+					}
+				}
+			}
 			if _, ok := b.dotnetExports[decl.Parent]; ok {
 				for i, p := range decl.Parent.TypeParameters() {
 					if decl == p {
@@ -611,33 +623,34 @@ func (b *irBuilder) clrArgument(t *checker.Type) int {
 }
 
 const (
-	dotnetInt     = 1
-	dotnetDouble  = 2
-	dotnetBoolean = 3
-	dotnetString  = 4
-	dotnetVoid    = 5
-	dotnetByte    = 6
-	dotnetSByte   = 7
-	dotnetShort   = 8
-	dotnetUShort  = 9
-	dotnetChar    = 10
-	dotnetFloat   = 11
-	dotnetUInt    = 12
-	dotnetLong    = 13
-	dotnetULong   = 14
-	dotnetNInt    = 15
-	dotnetNUInt   = 16
-	dotnetRef     = 1
-	dotnetIn      = 2
-	dotnetOut     = 3
-	dotnetPointer = 4
-	dotnetGeneric = 32
-	dotnetClass   = 1 << 16
-	dotnetLocal   = 1 << 23
-	dotnetArray   = 1 << 24
+	dotnetInt      = 1
+	dotnetDouble   = 2
+	dotnetBoolean  = 3
+	dotnetString   = 4
+	dotnetVoid     = 5
+	dotnetByte     = 6
+	dotnetSByte    = 7
+	dotnetShort    = 8
+	dotnetUShort   = 9
+	dotnetChar     = 10
+	dotnetFloat    = 11
+	dotnetUInt     = 12
+	dotnetLong     = 13
+	dotnetULong    = 14
+	dotnetNInt     = 15
+	dotnetNUInt    = 16
+	dotnetRef      = 1
+	dotnetIn       = 2
+	dotnetOut      = 3
+	dotnetPointer  = 4
+	dotnetGeneric  = 32
+	dotnetTypeSlot = 1 << 15
+	dotnetClass    = 1 << 16
+	dotnetLocal    = 1 << 23
+	dotnetArray    = 1 << 24
 )
 
-type dotnetArrayType struct{ rank, element, owner int }
+type dotnetArrayType struct{ rank, element, owner, contract, member int }
 
 // Resolve the element first so every array entry only refers to earlier types.
 func (b *irBuilder) arrayTypeID(rank, element int) int {

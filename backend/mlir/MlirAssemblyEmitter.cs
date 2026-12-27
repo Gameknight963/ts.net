@@ -710,8 +710,11 @@ internal static partial class MlirAssemblyEmitter
             for (int i = 0; i < importedTypes.Count; i++)
             {
                 MlirClrType contract = importedTypes[i];
-                if (contract.InterfaceMethods == null) continue;
+                if (contract.Definition != 0 || contract.InterfaceMethods == null) continue;
                 int type = importedHandles[i + 1];
+                for (int slot = 0; slot < contract.Arity; slot++)
+                    plan.GenericParameter(type, contract.TypeParameters![slot],
+                        contract.ParameterBounds![slot].Select(bound => IlType(ClrStorage(bound))).ToArray());
                 foreach (int parent in contract.Interfaces ?? [])
                     plan.ImplementInterface(type, ImportedType(parent, Kind.ImportedClass));
                 plan.InterfaceMethods(type, contract.InterfaceMethods, signature => IlType(ClrStorage(signature)));

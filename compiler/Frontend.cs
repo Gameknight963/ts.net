@@ -81,7 +81,7 @@ internal static partial class CompilerFunctions
             r = IrReader.create(NativeFrontend.Read(path.Decode(), experimentalDecorators, project, declarations, callerInfo));
         }
         finally { if (referenceTypes == null && declarations != null) File.Delete(declarations); }
-        if (r.integer() != 0x41524967) { print("tsnetc: unsupported frontend IR version"); exit(1); }
+        if (r.integer() != 0x41524968) { print("tsnetc: unsupported frontend IR version"); exit(1); }
         int count = r.id();
         for (int i = 0; i < count; i++) { r.text(c); }
         count = r.id(); c.next_type = (int)count; c.types = count == 0 ? 0 : 1;
@@ -276,7 +276,10 @@ internal static partial class CompilerFunctions
                     throw new CompilationException($"Invalid CLR type name '{qualified}'");
                 if (i >= enumCount)
                 {
-                    types.Add(new(assemblyName, space, owner, IsInterface: true));
+                    string[] parameters = new string[r.id()];
+                    for (int j = 0; j < parameters.Length; j++) parameters[j] = r.Name();
+                    if (parameters.Length > 0) owner += "`" + parameters.Length;
+                    types.Add(new(assemblyName, space, owner, IsInterface: true) { TypeParameters = parameters });
                     continue;
                 }
                 bool unsigned = r.id() != 0;
@@ -303,15 +306,15 @@ internal static partial class CompilerFunctions
         // Array elements and constructed arguments precede their containing type.
         List<(string Type, int Depth)> arrays = [];
         DotnetTypeInstances instances = new(c.DotnetClasses);
-        List<(string Signature, int Caller)> constructions = [];
+        List<(string Signature, int Caller, int Contract, int Member)> constructions = [];
         count = r.id();
         for (int i = 0; i < count; i++)
         {
             int rank = r.id(), element = r.id();
             if (rank == 0)
             {
-                int definition = element - 65536;
-                int caller = r.id();
+                int definition = element >= firstLocal ? importedCount + element - firstLocal + 1 : element - 65536;
+                int caller = r.id(), contract = r.id(), member = r.id();
                 int arity = r.id();
                 if (definition < 1 || definition > c.DotnetClasses.Length || arity is < 1 or > 17 ||
                     c.DotnetClasses[definition - 1].Arity != arity)
@@ -327,7 +330,7 @@ internal static partial class CompilerFunctions
                 if (nesting > 127) throw new CompilationException("Excessively nested CLR type");
                 string instance = instances.Construct(definition, arguments);
                 arrays.Add((instance, nesting));
-                constructions.Add((instance, caller));
+                constructions.Add((instance, caller, contract, member));
                 continue;
             }
             string type = ClrType(element);
@@ -339,17 +342,20 @@ internal static partial class CompilerFunctions
                 throw new CompilationException("Invalid CLR array type");
             arrays.Add((Tsnet.Mlir.MlirClrType.Rectangular(type, rank), depth));
         }
-        c.DotnetClasses = instances.All();
         if (interfaceCount != 0)
         {
+            // Member signatures can refer to constructed types, but closing their
+            // inheritance chains must wait until all parent declarations exist.
+            MlirClrType[] signatures = instances.SignatureTypes();
             List<DotnetReference> members = [.. c.DotnetReferences];
             for (int i = 0; i < interfaceCount; i++)
             {
                 int index = importedCount + enumCount + i;
-                c.DotnetClasses[index] = ReadInterface(r, c.DotnetClasses, index, ClrType, members);
+                c.DotnetClasses[index] = ReadInterface(r, signatures, index, ClrType, members);
             }
             c.DotnetReferences = members.ToArray();
         }
+        c.DotnetClasses = instances.All();
         count = r.id();
         for (int i = 0; i < count; i++)
         {
@@ -383,8 +389,13 @@ internal static partial class CompilerFunctions
             if (type != c.DotnetTypes[symbol]) c.DotnetExactSignatures.Add(symbol, type);
             if (owner != 0) c.DotnetOwners.Add(symbol, owner);
         }
-        foreach ((string signature, int caller) in constructions)
-            DotnetReference.CheckTypeBounds(c, signature, caller);
+        foreach ((string signature, int caller, int contract, int member) in constructions)
+        {
+            int owner = contract == 0 ? 0 : MlirClrType.ImportIndex(ClrType(contract));
+            DotnetReference.CheckTypeBounds(c, signature, caller,
+                owner == 0 ? null : c.DotnetClasses[owner - 1].ParameterBounds,
+                member == 0 ? null : c.DotnetReferences[member - 1].Method.Bounds);
+        }
         Dictionary<(int Array, int Member), int> arrayMethods = [];
         List<DotnetReference> additional = [];
         count = r.id();
@@ -458,7 +469,8 @@ internal static partial class CompilerFunctions
                 c.DotnetClasses[importedCount + kind - firstLocal].SignatureName(importedCount + kind - firstLocal + 1),
             int index when index > 65536 && index - 65536 <= importedCount =>
                 c.DotnetClasses[index - 65537].SignatureName(index - 65536),
-            int index when index >= 32 && index < 65536 => "!clr.m" + (index - 32),
+            int index when index >= 32768 && index < 32768 + 17 => "!clr.t" + (index - 32768),
+            int index when index >= 32 && index < 32768 => "!clr.m" + (index - 32),
             _ => throw new CompilationException("Invalid CLR type")
         };
 

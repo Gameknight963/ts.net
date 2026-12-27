@@ -2196,7 +2196,7 @@ func exportIR(s *session) (result []byte, err error) {
 	b.normalizeDynamicBindings()
 	var data bytes.Buffer
 	put := func(v int) { _ = binary.Write(&data, binary.LittleEndian, int32(v)) }
-	put(0x41524967)
+	put(0x41524968)
 	put(len(b.texts))
 	for _, text := range b.texts {
 		put(len(text))
@@ -2306,6 +2306,10 @@ func exportIR(s *session) (result []byte, err error) {
 	for _, contract := range b.dotnetInterfaces {
 		putName(contract.owner)
 		putName(contract.node.Name().Text())
+		put(len(contract.node.TypeParameters()))
+		for _, parameter := range contract.node.TypeParameters() {
+			putName(parameter.Name().Text())
+		}
 	}
 	put(len(b.dotnetArrays))
 	for i, array := range b.dotnetArrays {
@@ -2313,6 +2317,8 @@ func exportIR(s *session) (result []byte, err error) {
 		put(array.element)
 		if array.rank == 0 {
 			put(array.owner)
+			put(array.contract)
+			put(array.member)
 			args := b.dotnetTypeArguments[dotnetArray+i]
 			put(len(args))
 			for _, arg := range args {
@@ -2321,6 +2327,12 @@ func exportIR(s *session) (result []byte, err error) {
 		}
 	}
 	for _, contract := range b.dotnetInterfaces {
+		for _, bounds := range contract.bounds {
+			put(len(bounds))
+			for _, bound := range bounds {
+				put(bound)
+			}
+		}
 		put(len(contract.parents))
 		for _, parent := range contract.parents {
 			put(parent)
