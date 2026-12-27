@@ -1,3 +1,4 @@
+import { Abs } from "dotnet:System.Math";
 import { TrimStart } from "dotnet:System.MemoryExtensions";
 import { Action_1 as Action, Func_2 as Func, Memory, Int64, UInt64, Console, Decimal, Half, Nullable_1 as Nullable } from "dotnet:System";
 import type { long, ulong, nint, Ref, int, uint } from "dotnet";
@@ -12,6 +13,11 @@ import { MemoryStream } from "dotnet:System.IO";
 
 /** @dotnet Config.Scalars */
 export function doubleValue(value: int): int { return value * 2; }
+
+/** @dotnet Config.Scalars */
+export function absolute(): Func<int, int> {
+    return new Func<int, int>(Abs);
+}
 
 /** @dotnet Config.Scalars */
 export function doubling(): Func<int, int> {

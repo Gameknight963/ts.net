@@ -2451,6 +2451,12 @@ func exportIR(s *session) (result []byte, err error) {
 		put(boolInt(call.direct))
 		put(call.callerClass)
 		put(call.delegateType)
+		if call.delegateType != 0 {
+			put(len(call.delegateAlternatives))
+			for _, candidate := range call.delegateAlternatives {
+				put(candidate)
+			}
+		}
 		put(call.owner)
 		put(call.local)
 		put(len(call.arguments))

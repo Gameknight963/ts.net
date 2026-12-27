@@ -39,6 +39,7 @@ type dotnetCall struct {
 	direct                     bool
 	callerClass                int
 	delegateType               int
+	delegateAlternatives       []int
 	arguments                  []int
 	member, line               int
 	expressions                []int
@@ -303,6 +304,17 @@ func syntheticConstructor(member *ast.Node, kind ast.Kind) bool {
 		member.Parameters()[0].Type() != nil && member.Parameters()[0].Type().Kind == kind
 }
 
+func (b *irBuilder) explicitDotnetArgument(argument *ast.Node) int {
+	if kind := b.numericAnnotation(argument); kind != 0 {
+		return kind
+	}
+	kind := b.clrGenericArgument(b.c.GetTypeFromTypeNode(argument))
+	if kind == 0 {
+		panic("CLR generic arguments require a supported scalar, array or imported class")
+	}
+	return kind
+}
+
 // Delegate construction binds a method to a receiver. Evaluating the method
 // expression as a JS property read would lose both its signature and target.
 func (b *irBuilder) bindDotnetDelegate(n, ctor *ast.Node) int {
@@ -312,14 +324,34 @@ func (b *irBuilder) bindDotnetDelegate(n, ctor *ast.Node) int {
 	}
 	target := ast.SkipParentheses(args.Nodes[0])
 	signatures := b.c.GetSignaturesOfType(b.c.GetTypeAtLocation(target), checker.SignatureKindCall)
-	if len(signatures) != 1 || signatures[0].Declaration() == nil {
-		panic("expected an unambiguous CLR method for delegate construction")
+	call := dotnetCall{delegateType: b.dotnetClassType(b.c.GetTypeAtLocation(n))}
+	if target.Kind == ast.KindExpressionWithTypeArguments {
+		for _, argument := range target.TypeArguments() {
+			call.arguments = append(call.arguments, b.explicitDotnetArgument(argument))
+		}
+		target = ast.SkipParentheses(target.Expression())
 	}
-	decl := signatures[0].Declaration()
-	if len(decl.TypeParameters()) != 0 {
-		panic("expected a non-generic method for delegate construction")
+	// Keep the checker's candidate set. Inherited static overloads may
+	// belong to different owners, and numeric aliases can look identical.
+	var decl *ast.Node
+	for _, signature := range signatures {
+		candidate := signature.Declaration()
+		if candidate == nil || len(candidate.TypeParameters()) != len(call.arguments) {
+			continue
+		}
+		method := b.dotnetImports[candidate]
+		if method == 0 && len(signatures) != 1 {
+			continue
+		}
+		if decl == nil {
+			decl, call.method = candidate, method
+		} else if decl.Kind == candidate.Kind && method != call.method {
+			call.delegateAlternatives = append(call.delegateAlternatives, method)
+		}
 	}
-	call := dotnetCall{method: b.dotnetImports[decl], delegateType: b.dotnetClassType(b.c.GetTypeAtLocation(n))}
+	if decl == nil {
+		panic("expected a CLR method with matching type arguments for delegate construction")
+	}
 	var receiver *ast.Node
 	switch decl.Kind {
 	case ast.KindMethodDeclaration, ast.KindMethodSignature:
@@ -468,10 +500,7 @@ func (b *irBuilder) lowerDotnetCall(n *ast.Node) int {
 	for i, t := range decl.TypeParameters() {
 		kind := 0
 		if args := n.TypeArguments(); i < len(args) {
-			kind = b.numericAnnotation(args[i])
-			if kind == 0 {
-				kind = b.clrGenericArgument(b.c.GetTypeFromTypeNode(args[i]))
-			}
+			kind = b.explicitDotnetArgument(args[i])
 		} else {
 			parameters := decl.Parameters()
 			if len(extensions) != 0 {

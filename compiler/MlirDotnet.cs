@@ -137,15 +137,7 @@ internal sealed partial class MlirFrontend
                     call.Member is not (ClrMember.Static or ClrMember.Method) || import?.Defaults != null)
                     throw new CompilationException("Expected a CLR static or instance method for delegate construction");
                 MlirClrType type = Source.DotnetClasses[index - 1];
-                string owner = MlirClrType.StorageName(type.Definition == 0 ? index : type.Definition);
-                DotnetReference invoke = Source.DotnetReferences.FirstOrDefault(m =>
-                    m.DelegateInvoke && m.ClassType == owner && m.Defaults == null);
-                if (invoke == null) throw new CompilationException($"Missing Invoke signature for {type.Name}");
-                MlirClrCall expected = instances.Bind(new(invoke.Method, [], null, TypeArguments: type.TypeArguments));
-                if (call.Resolve(method.Result) != expected.Resolve(invoke.Method.Result) ||
-                    method.ReadOnlyReturn != invoke.Method.ReadOnlyReturn ||
-                    !method.Parameters.Select(p => (call.Resolve(p.Type), p.Direction)).SequenceEqual(
-                        invoke.Method.Parameters.Select(p => (expected.Resolve(p.Type), p.Direction))))
+                if (!DotnetTypeInstances.MatchesDelegate(instances.DelegateSignature(index, Source.DotnetReferences), call))
                     throw new CompilationException($"Method {method.Method} must match the CLR signature of {type.Name}.Invoke");
                 bool virtualTarget = call.HasReceiver && (import.Virtual ||
                     method.InstanceType != 0 && method.Access != System.Reflection.MethodAttributes.Private);

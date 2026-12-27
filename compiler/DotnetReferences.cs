@@ -288,9 +288,11 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
 
     static bool BetterTarget(string left, string right) => Converts(left, right) || left == "i32" && right == "uint";
 
-    internal static void ResolveOverloads(Compiler compiler, Dictionary<int, string> argumentTypes, Dictionary<int, int> callerClasses)
+    internal static void ResolveOverloads(Compiler compiler, Dictionary<int, string> argumentTypes, Dictionary<int, int> callerClasses,
+        Dictionary<int, int[]> delegateOverloads)
     {
         DotnetReference[] methods = compiler.DotnetReferences;
+        DotnetTypeInstances instances = delegateOverloads.Count == 0 ? null : new(compiler.DotnetClasses);
         Dictionary<int, int[]> alternatives = [];
         Dictionary<string, int[]> indexGetters = [];
         foreach (IGrouping<(string, ClrMember, MethodSignature), int> group in Enumerable.Range(0, methods.Length)
@@ -357,9 +359,35 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
             if (reference == 0 || compiler.DotnetForwardedBaseCalls.Contains(id)) continue;
             DotnetReference method = methods[reference - 1];
             Node node = Get(id);
-            if (compiler.DotnetDelegates.ContainsKey(id))
+            if (compiler.DotnetDelegates.TryGetValue(id, out string delegateType))
             {
-                if (!Accessible(id, method)) throw Inaccessible(method);
+                if (!delegateOverloads.TryGetValue(id, out int[] group))
+                {
+                    if (!Accessible(id, method)) throw Inaccessible(method);
+                    continue;
+                }
+                // Method groups have no call arguments to convert. Compare the
+                // actual CLR signatures after closing the owner and method.
+                int index = MlirClrType.ImportIndex(delegateType);
+                MlirClrCall expected = instances.DelegateSignature(index, methods);
+                int receiver = MlirClrType.ImportIndex(compiler.DotnetReceiverTypes.GetValueOrDefault(id));
+                int match = 0;
+                foreach (int candidate in group)
+                {
+                    DotnetReference alternative = methods[candidate - 1];
+                    if (alternative.Defaults != null || alternative.Member != method.Member ||
+                        alternative.Method.GenericParameters.Length != arguments.Length || !Accessible(id, alternative)) continue;
+                    int owner = MlirClrType.ImportIndex(alternative.ClassType);
+                    string[] typeArguments = owner > 0 && compiler.DotnetClasses[owner - 1].Arity > 0
+                        ? compiler.DotnetClasses[instances.DeclaringType([receiver], owner) - 1].TypeArguments : null;
+                    MlirClrCall bound = instances.Bind(new(alternative.Method, arguments, null, TypeArguments: typeArguments));
+                    if (!DotnetTypeInstances.MatchesDelegate(expected, bound)) continue;
+                    if (match != 0) throw new CompilationException($"Ambiguous CLR method group {method.Method.Method}");
+                    match = candidate;
+                }
+                if (match == 0)
+                    throw new CompilationException($"Method {method.Method.Method} must match the CLR signature of {compiler.DotnetClasses[index - 1].Name}.Invoke");
+                compiler.DotnetCalls[id] = (match, local, arguments);
                 continue;
             }
             bool update = method.Indexer && node.kind is NodeKind.Assign or NodeKind.Update;
@@ -501,6 +529,11 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
     internal static void CheckBounds(Compiler compiler, int caller, DotnetReference import, MlirClrCall call)
     {
         MlirMethodExport method = call.Definition;
+        if (call.BoundDelegate != null)
+        {
+            CheckTypeBounds(compiler, call.BoundDelegate, caller);
+            call = call with { BoundDelegate = null };
+        }
         CheckTypeBounds(compiler, call.Result, caller);
         foreach (string input in call.SignatureInputs()) CheckTypeBounds(compiler, input, caller);
         if (import?.Bounds == null && method.Bounds == null) return;

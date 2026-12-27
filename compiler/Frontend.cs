@@ -416,6 +416,7 @@ internal static partial class CompilerFunctions
                 member == 0 ? null : c.DotnetReferences[member - 1].Method.Bounds);
         }
         Dictionary<int, int> callerClasses = [];
+        Dictionary<int, int[]> delegateOverloads = [];
         Dictionary<(int Array, int Member), int> arrayMethods = [];
         List<DotnetReference> additional = [];
         count = r.id();
@@ -427,7 +428,18 @@ internal static partial class CompilerFunctions
             int callerClass = r.id();
             if (callerClass != 0) callerClasses.Add(node, MlirClrType.ImportIndex(ClrType(callerClass)));
             int delegateType = r.id();
-            if (delegateType != 0) c.DotnetDelegates.Add(node, ClrType(delegateType));
+            if (delegateType != 0)
+            {
+                c.DotnetDelegates.Add(node, ClrType(delegateType));
+                int alternatives = r.id();
+                if (alternatives != 0)
+                {
+                    int[] group = [reference, .. Enumerable.Range(0, alternatives).Select(_ => r.id())];
+                    if (group.Any(id => id <= 0 || id > c.DotnetReferences.Length))
+                        throw new CompilationException("Invalid CLR method group");
+                    delegateOverloads.Add(node, group.Distinct().ToArray());
+                }
+            }
             int receiver = r.id(), local = r.id(), arity = r.id();
             if (receiver != 0)
             {
@@ -483,7 +495,7 @@ internal static partial class CompilerFunctions
                 c.WideAssertions.Add(node, Tsnet.Mlir.MlirClrType.StackType(type));
         foreach ((int _, int call, bool forward) in constructors.Values)
             if (forward) c.DotnetForwardedBaseCalls.Add(call);
-        if (c.DotnetCalls.Count != 0) DotnetReference.ResolveOverloads(c, argumentTypes, callerClasses);
+        if (c.DotnetCalls.Count != 0) DotnetReference.ResolveOverloads(c, argumentTypes, callerClasses, delegateOverloads);
         if (constructors.Count != 0) BindBaseConstructors(c, constructors);
         if (!r.AtEnd) { print("tsnetc: trailing frontend IR data"); exit(1); }
 

@@ -11,17 +11,33 @@ public class Receiver
     public int Total;
     public Receiver Self() { Calls++; return this; }
     public virtual void Add(int value) => Total += value;
+    public string Format(double value) => "double";
+    public void Wrong(float value) { }
+    public static int Pick(int value) => value + 1;
     public string Format(int value) => "formatted=" + (Total + value);
     public void Wrong(double value) => Total += (int)value;
 }
 
 public sealed class Twice : Receiver
 {
+    public static double Pick(double value) => value + 2;
     public override void Add(int value) => Total += value * 2;
+}
+
+public class Formatter<T>
+{
+    public virtual T Render<U>(U value) => default;
+}
+
+public sealed class Label : Formatter<string>
+{
+    public override string Render<U>(U value) => "label=" + value;
 }
 
 public sealed class Signal
 {
+    public static T Identity<T>(T value) => value;
+    public static T Create<T>(T value) where T : new() => new();
     public event Handler Changed;
     public int Total;
     public Handler Capture() => Add;
@@ -48,6 +64,14 @@ public sealed class Signal
         Mapper<int, int> scale = multiplier();
         if (scale.Target != null || scale(7) != 21 || listen(signal) != 7)
             throw new Exception("Incorrect static delegate or subscription removal");
+        Func<Mapper<int, int>> identity = api.GetMethod("identity").CreateDelegate<Func<Mapper<int, int>>>();
+        Func<Mapper<int, int>> inherited = api.GetMethod("inherited").CreateDelegate<Func<Mapper<int, int>>>();
+        Func<Formatter<string>, Mapper<int, string>> render =
+            api.GetMethod("render").CreateDelegate<Func<Formatter<string>, Mapper<int, string>>>();
+        Mapper<int, string> label = render(new Label());
+        if (identity()(4) != 4 || inherited()(4) != 5 || label(7) != "label=7" ||
+            label.Method.DeclaringType != typeof(Label) || label.Method.GetGenericArguments()[0] != typeof(int))
+            throw new Exception("Incorrect CLR generic delegate or inherited overload");
         Handler handler = signal.Capture();
         Handler result = wire(signal, handler);
         signal.Fire(10);

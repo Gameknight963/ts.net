@@ -1,5 +1,5 @@
 import type { int } from "dotnet";
-import { Receiver, Report, ReportExtensions, Broadcast, Handler, Mapper, Signal } from "dotnet:Example";
+import { Formatter, Twice, Receiver, Report, ReportExtensions, Broadcast, Handler, Mapper, Signal } from "dotnet:Example";
 
 /** @dotnet Config.Signals */
 export function wire(signal: Signal, callback: Handler): Handler {
@@ -56,6 +56,21 @@ export function triple(value: int): int { return value * 3; }
 /** @dotnet Config.Signals */
 export function multiplier(): Mapper<int, int> {
     return new Mapper<int, int>(triple);
+}
+
+/** @dotnet Config.Signals */
+export function identity(): Mapper<int, int> {
+    return new Mapper<int, int>(Signal.Identity<int>);
+}
+
+/** @dotnet Config.Signals */
+export function inherited(): Mapper<int, int> {
+    return new Mapper<int, int>(Twice.Pick);
+}
+
+/** @dotnet Config.Signals */
+export function render(sink: Formatter<string>): Mapper<int, string> {
+    return new Mapper<int, string>(sink.Render<int>);
 }
 
 /** @dotnet Config.Signals */

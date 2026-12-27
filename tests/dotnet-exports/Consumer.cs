@@ -523,6 +523,9 @@ internal static class Consumer
             Func<int, Func<int, string>, Action<string>, string> format =
                 api.GetMethod("format").CreateDelegate<Func<int, Func<int, string>, Action<string>, string>>();
             Func<Func<int, int>> doubling = api.GetMethod("doubling").CreateDelegate<Func<Func<int, int>>>();
+            Func<Func<int, int>> absolute = api.GetMethod("absolute").CreateDelegate<Func<Func<int, int>>>();
+            if (absolute()(-42) != 42 || absolute().Method != typeof(Math).GetMethod("Abs", [typeof(int)]))
+                throw new Exception("Incorrect Math.Abs overload");
             if (doubling()(21) != 42) throw new Exception("Incorrect Func construction");
             string observed = "";
             if (format(42, value => "x" + value, text => observed += text) != "x42" || observed != "x42")

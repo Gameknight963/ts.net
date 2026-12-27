@@ -48,6 +48,22 @@ internal sealed class DotnetTypeInstances
         return call with { ResolvedTypes = resolved };
     }
 
+    public MlirClrCall DelegateSignature(int index, DotnetReference[] references)
+    {
+        MlirClrType type = At(index);
+        string owner = MlirClrType.StorageName(type.Definition == 0 ? index : type.Definition);
+        DotnetReference invoke = references.FirstOrDefault(m =>
+            m.DelegateInvoke && m.ClassType == owner && m.Defaults == null);
+        if (invoke == null) throw new CompilationException($"Missing Invoke signature for {type.Name}");
+        return Bind(new(invoke.Method, [], null, TypeArguments: type.TypeArguments));
+    }
+
+    public static bool MatchesDelegate(MlirClrCall expected, MlirClrCall call) =>
+        call.Resolve(call.Definition.Result) == expected.Resolve(expected.Definition.Result) &&
+        call.Definition.ReadOnlyReturn == expected.Definition.ReadOnlyReturn &&
+        call.Definition.Parameters.Select(p => (call.Resolve(p.Type), p.Direction)).SequenceEqual(
+            expected.Definition.Parameters.Select(p => (expected.Resolve(p.Type), p.Direction)));
+
     MlirClrType At(int id)
     {
         if (id <= types.Length) return types[id - 1];
