@@ -6,14 +6,19 @@ using System.Reflection.Emit;
 
 namespace Example;
 
+#nullable enable
 public static class ObjectCalls
 {
+    public static object? Maybe(object value, bool keep) => keep ? value : null;
+    public static object? Pass(object? item) => item;
+    public static object Fallback(object? input, object other) => input ?? other;
     public static object Echo(object value) => value;
     public static object[] Pair(object first, object second) => [first, second];
     public static bool Same(object left, object right) => ReferenceEquals(left, right);
     public static string Kind(object value) => value.GetType().Name;
 }
 
+#nullable restore
 internal static class ObjectTests
 {
     public static void Check(Assembly assembly)
@@ -23,6 +28,22 @@ internal static class ObjectTests
         Func<T, object> Box<T>() => api.GetMethod("wrap").MakeGenericMethod(typeof(T)).CreateDelegate<Func<T, object>>();
         Func<object, T> Cast<T>() => api.GetMethod("unwrap").MakeGenericMethod(typeof(T)).CreateDelegate<Func<object, T>>();
         object instance = new();
+        NullabilityInfoContext context = new();
+        MethodInfo maybe = api.GetMethod("maybe");
+        MethodInfo fallback = api.GetMethod("fallback");
+        MethodInfo pick = assembly.GetType("Jobs.Optional", true).GetMethod("Pick");
+        if (context.Create(maybe.ReturnParameter).ReadState != NullabilityState.Nullable ||
+            context.Create(maybe.GetParameters()[0]).ReadState != NullabilityState.NotNull ||
+            context.Create(fallback.ReturnParameter).ReadState != NullabilityState.NotNull ||
+            context.Create(fallback.GetParameters()[0]).ReadState != NullabilityState.Nullable ||
+            context.Create(fallback.GetParameters()[1]).ReadState != NullabilityState.NotNull ||
+            context.Create(pick.ReturnParameter).ReadState != NullabilityState.Nullable ||
+            pick.GetParameters().Any(input => context.Create(input).ReadState != NullabilityState.Nullable))
+            throw new Exception("Incorrect reference nullability");
+        if (maybe.CreateDelegate<Func<object, bool, object>>()(instance, false) != null ||
+            fallback.CreateDelegate<Func<object, object, object>>()(null, instance) != instance ||
+            pick.Invoke(Activator.CreateInstance(pick.DeclaringType), [null, instance]) != instance)
+            throw new Exception("Nullable class results");
         if (echo(instance) != instance || echo(null) != null || Box<object>()(instance) != instance ||
             Cast<object>()(instance) != instance || Cast<string>()(null) != null || Box<int?>()(null) != null)
             throw new Exception("Object identity lost");

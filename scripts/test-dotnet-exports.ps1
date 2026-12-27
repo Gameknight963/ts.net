@@ -208,8 +208,8 @@ try {
         if ($LASTEXITCODE -or $actual -cne $expectedInheritance) { throw "Incorrect inherited calls in ${mode}: $actual" }
         dotnet $compiler @options -r "$output/Consumer.dll" --emit-mlir "$output/Objects.mlir" "$source/object-imports.ts" "$output/Objects.dll"
         if ($LASTEXITCODE) { throw "Object import compilation failed in $mode" }
-        $actual = & dotnet exec --runtimeconfig $runtime "$output/Objects.dll"
-        if ($LASTEXITCODE -or $actual -cne 'true false Int32 42 hello') { throw "Incorrect object conversions in ${mode}: $actual" }
+        $actual = (& dotnet exec --runtimeconfig $runtime "$output/Objects.dll") -join '|'
+        if ($LASTEXITCODE -or $actual -cne 'true true true|true false Int32 42 hello') { throw "Incorrect object conversions in ${mode}: $actual" }
 
         dotnet $compiler @options @frameworkReferences --emit-mlir "$output/Framework.mlir" "$source/framework.ts" "$output/Framework.dll"
         if ($LASTEXITCODE) { throw "Framework compilation failed: $mode" }
@@ -349,6 +349,14 @@ type Invalid = Long<int, int, int, int, int, int, int, int>;
     }
 
     $invalid = @{
+        'import { ObjectCalls } from "dotnet:Example"; ObjectCalls.Pass(undefined);' = 'TS2345'
+        'import { ObjectCalls } from "dotnet:Example"; import type { Object as ClrObject } from "dotnet:System"; const illegal: ClrObject = ObjectCalls.Pass(null);' = 'TS2322'
+        'import type { Object as ClrObject } from "dotnet:System";
+/** @dotnet */ export function wrong(value: ClrObject | undefined): void {}' = 'requires explicit'
+        'import type { MeterValue } from "dotnet:Example";
+/** @dotnet */ export function wrong(value: MeterValue | null): void {}' = 'CLR null unions require'
+        '/** @dotnet */ export interface Item { Price: number; }
+const fake: Item | null = { Price: 1 };' = 'does not implement CLR interface'
         'import type { In, Out, Ref, Ptr, int } from "dotnet";
 /** @dotnet */ export class Bad { wrong(input: In<int>): Ref<int> {return input;} }' = 'Cannot return a writable reference'
         'import type { In, Out, Ref, Ptr, int } from "dotnet";

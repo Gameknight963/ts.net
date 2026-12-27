@@ -278,7 +278,7 @@ internal sealed partial class MlirFrontend
                 Source.DotnetGenerics.GetValueOrDefault(symbol, []).Select(Text).ToArray(), extension,
                 Source.DotnetBounds.GetValueOrDefault(symbol),
                 Source.DotnetDirections.GetValueOrDefault(symbol) == System.Reflection.ParameterAttributes.In)
-                { TupleNames = TupleNames(function), CustomAttributes = Attributes(function) });
+                { NullableReturn = Source.DotnetNullable.Contains(symbol), TupleNames = TupleNames(function), CustomAttributes = Attributes(function) });
         }
         return exports;
 
@@ -294,7 +294,7 @@ internal sealed partial class MlirFrontend
                     AttributeTargets target = position > 0 ? AttributeTargets.Parameter :
                         constructor ? AttributeTargets.Constructor : AttributeTargets.Method;
                     foreach (MlirCustomAttribute attribute in DotnetReference.BindAttributes(Source, tags, target))
-                        attributes.Add(attribute with { Position = position });
+                        attributes.Add(position == 0 ? attribute : attribute with { Position = position });
                 }
                 position++;
             }
@@ -321,7 +321,7 @@ internal sealed partial class MlirFrontend
 
         MlirExportParameter[] ParametersOf(Node function) => SourceParameters(function).Select(parameter =>
             new MlirExportParameter(Text(parameter.name), SignatureType(parameter.symbol), DefaultValue(parameter),
-                Source.DotnetDirections.GetValueOrDefault(parameter.symbol))).ToArray();
+                Source.DotnetDirections.GetValueOrDefault(parameter.symbol), Nullable: Source.DotnetNullable.Contains(parameter.symbol))).ToArray();
 
         string SignatureType(int symbol) => Source.DotnetExactSignatures.GetValueOrDefault(symbol, Source.DotnetTypes[symbol]);
 

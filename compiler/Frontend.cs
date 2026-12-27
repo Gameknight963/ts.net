@@ -391,7 +391,10 @@ internal static partial class CompilerFunctions
         for (int i = 0; i < count; i++)
         {
             int symbol = r.id();
-            (string type, System.Reflection.ParameterAttributes direction) = ParameterMode(ClrType(r.id()), r.id(), c.DotnetClasses);
+            string signature = ClrType(r.id());
+            int mode = r.id();
+            (string type, System.Reflection.ParameterAttributes direction) = ParameterMode(signature, mode, c.DotnetClasses);
+            if (mode == 5) c.DotnetNullable.Add(symbol);
             if (direction != System.Reflection.ParameterAttributes.None) c.DotnetDirections.Add(symbol, direction);
             int owner = r.id();
             string[] attributes = r.Attributes();

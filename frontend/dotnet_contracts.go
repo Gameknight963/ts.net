@@ -67,7 +67,7 @@ func (b *irBuilder) checkDotnetAssignments(files []*ast.SourceFile) {
 		return
 	}
 	check := func(target, value *ast.Node) {
-		t := b.c.GetTypeAtLocation(target)
+		t := nonNullClass(b.c.GetTypeAtLocation(target))
 		if t == nil || t.Symbol() == nil {
 			return
 		}
@@ -76,7 +76,7 @@ func (b *irBuilder) checkDotnetAssignments(files []*ast.SourceFile) {
 				continue
 			}
 			value = ast.SkipOuterExpressions(value, ast.OEKParentheses|ast.OEKAssertions)
-			source := b.c.GetTypeAtLocation(value)
+			source := nonNullClass(b.c.GetTypeAtLocation(value))
 			if source.Flags()&checker.TypeFlagsObject != 0 {
 				b.dotnetAssignments = append(b.dotnetAssignments, b.dotnetClassType(t), b.dotnetClassType(source))
 			}
@@ -262,7 +262,7 @@ func (b *irBuilder) prepareDotnetContracts() {
 					if n.Type() == nil {
 						panic("@dotnet members require explicit types")
 					}
-					ref := b.refType(b.c.GetTypeFromTypeNode(n.Type()))
+					ref := b.signatureBinding(b.c.GetTypeFromTypeNode(n.Type()))
 					if ref.mode == dotnetOut {
 						panic("cannot return a CLR out reference")
 					}
@@ -291,7 +291,7 @@ func (b *irBuilder) prepareDotnetContracts() {
 					if p.Type() == nil {
 						panic("@dotnet members require explicit types")
 					}
-					ref := b.refType(b.c.GetTypeFromTypeNode(p.Type()))
+					ref := b.signatureBinding(b.c.GetTypeFromTypeNode(p.Type()))
 					kind := ref.kind
 					if ref.mode == 0 {
 						kind = b.contractType(p.Type())
@@ -358,7 +358,7 @@ func (b *irBuilder) prepareDotnetContracts() {
 							ctor.paramArray = true
 							element = b.dotnetParamsElement(typ)
 						}
-						ref := b.refType(element)
+						ref := b.signatureBinding(element)
 						kind := ref.kind
 						if kind == 0 {
 							kind = numericAlias(element.Alias().Symbol())

@@ -1,4 +1,4 @@
-﻿import { typeOf, type int, type byte, type Vector } from "dotnet";
+import { typeOf, type int, type byte, type Vector } from "dotnet";
 import { Type, ValueTuple_2 as Pair } from "dotnet:System";
 
 /** @dotnet Jobs.Tokens */
@@ -35,7 +35,7 @@ export function local(): Type {
 
 /** @dotnet Jobs.Tokens */
 export function reflect(value: Type): string {
-    return value.GetMethod("inspect").Name;
+    return value.GetMethod("inspect")!.Name;
 }
 
 /** @dotnet Jobs.Tokens */
@@ -50,10 +50,10 @@ export function method(): string {
 
 /** @dotnet Jobs.Tokens */
 export function field(): Type {
-    return pair().GetField("Item1").FieldType;
+    return pair().GetField("Item1")!.FieldType;
 }
 
 /** @dotnet Jobs.Tokens */
 export function element(): Type {
-    return typeOf<Vector<int>>().GetElementType();
+    return typeOf<Vector<int>>().GetElementType()!;
 }

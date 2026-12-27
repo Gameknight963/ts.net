@@ -908,12 +908,23 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
                     string name = Qualify(ancestor.ImportNamespace, ancestor.Name);
                     foreach (DotnetReference member in members[owner])
                     {
+                        // CLR overrides can relax a return's nullability, and
+                        // explicit interface implementations can differ from
+                        // their namesakes on the public class.
+                        if (member.Member == ClrMember.Method && member.Method.NullableReturn &&
+                            members[name].Any(p => p.Member == ClrMember.Method && p.ExposedName == member.ExposedName &&
+                                !p.Method.NullableReturn && p.Method.Parameters.Length == member.Method.Parameters.Length))
+                            hidden.Add($"\"{member.ExposedName}\"");
+                        if (member.Member == ClrMember.Setter && member.Method.Parameters is [{ Nullable: true }] &&
+                            members[name].Any(p => p.Member == ClrMember.Setter && p.Method.Method == member.Method.Method &&
+                                p.Method.Parameters is [{ Nullable: false }]))
+                            hidden.Add($"\"{member.Method.Method[4..]}\"");
                         bool indexer = NumericIndex(member);
                         if (!indexer && (member.Member is not (ClrMember.Getter or ClrMember.FieldGet) || member.StaticAccessor)) continue;
                         string getter = member.Member == ClrMember.FieldGet ? "get_" + member.Method.Method : member.Method.Method;
                         if (members[name].Any(p => (indexer ? NumericIndex(p) : p.Member == ClrMember.Getter && !p.StaticAccessor) &&
                             p.Method.Method == getter &&
-                            (member.Method.Access != p.Method.Access ||
+                            (member.Method.Access != p.Method.Access || member.Method.NullableReturn && !p.Method.NullableReturn ||
                              TypeName(p.Method.Result, types, ancestor.TypeArguments) != TypeName(member.Method.Result, types, member.DeclaringArguments) &&
                              !CompatibleResult(member.Method.Result, p.Method.Result))))
                             hidden.Add(indexer ? "number" : $"\"{getter[4..]}\"");
@@ -1262,6 +1273,7 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
             if (RestElement == null || position != Method.Parameters.Length - 1)
             {
                 string input = Named(OverloadParameters?[position] ?? TypeName(parameter.Type, types, DeclaringArguments), position + 1);
+                if (parameter.Nullable) input += " | null";
                 if (ImplicitArguments?.TryGetValue(position, out DotnetReference[] operators) == true)
                     input += " | " + string.Join(" | ", operators.Select(m => TypeName(m.Method.Parameters[0].Type, types)).Distinct());
                 return $"{parameter.Name}: {input}";
@@ -1275,6 +1287,7 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
         string returnType = Method.ReadOnlyReturn && MlirClrType.ReferenceElement(Method.Result) is string element
             ? $"import(\"dotnet\").In<{TypeName(element, types, DeclaringArguments)}>" : TypeName(Method.Result, types, DeclaringArguments);
         returnType = Named(returnType, 0);
+        if (Method.NullableReturn) returnType += " | null";
         string result = ": " + returnType;
         string name = Member is ClrMember.Getter or ClrMember.Setter ? Method.Method[4..] : ExposedName;
         if (Member == ClrMember.Static) name = BindingName(name);
@@ -1683,6 +1696,13 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
             }
             bool needsDefault = typeId != 0 && types[typeId - 1].IsStruct;
             bool abstractType = (type.Attributes & TypeAttributes.Abstract) != 0;
+            byte? typeContext = null;
+            for (TypeDefinitionHandle current = handle; !current.IsNil && typeContext == null;)
+            {
+                TypeDefinition enclosing = reader.GetTypeDefinition(current);
+                typeContext = Nullability(enclosing.GetCustomAttributes(), context: true);
+                current = enclosing.GetDeclaringType();
+            }
             foreach (MethodDefinitionHandle id in type.GetMethods())
             {
                 MethodDefinition method = reader.GetMethodDefinition(id);
@@ -1755,6 +1775,12 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
                         RequiredInAssembly: requiredIn));
                 }
                 if (parameters.Count != count || signature.RemainingBytes != 0) continue;
+                byte? context = Nullability(method.GetCustomAttributes(), context: true) ?? typeContext;
+                bool nullableResult = context == 2 && MlirClrType.ImportIndex(result) > 0;
+                if (context == 2)
+                    for (int i = 0; i < count; i++)
+                        if (MlirClrType.ImportIndex(parameters[i].Type) > 0)
+                            parameters[i] = parameters[i] with { Nullable = true };
                 Dictionary<int, string[]> tupleNames = null;
                 // Param rows are optional. Sequence zero describes the return
                 // value, and a compiler can omit names at any position.
@@ -1763,6 +1789,12 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
                     Parameter parameter = reader.GetParameter(parameterHandle);
                     int position = parameter.SequenceNumber - 1;
                     if (position >= count) continue;
+                    if (MlirClrType.ImportIndex(position < 0 ? result : parameters[position].Type) > 0 &&
+                        Nullability(parameter.GetCustomAttributes(), context: false) is byte state)
+                    {
+                        if (position < 0) nullableResult = state == 2;
+                        else parameters[position] = parameters[position] with { Nullable = state == 2 };
+                    }
                     if (MlirClrType.StructIndex(position < 0 ? result : parameters[position].Type) != 0 &&
                         TupleNames(parameter.GetCustomAttributes()) is string[] labels)
                         (tupleNames ??= []).Add(parameter.SequenceNumber, labels);
@@ -1787,7 +1819,7 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
                     Enumerable.Range(0, arity).Select(i => "T" + i).ToArray(), extension, bounds?.Select(bound => bound.Bases).ToArray(), ReadOnlyReturn: readOnly != null)
                         {
                             Access = family ? MethodAttributes.Family : MethodAttributes.Public,
-                            TupleNames = tupleNames,
+                            TupleNames = tupleNames, NullableReturn = nullableResult,
                             EventName = eventMethods.GetValueOrDefault(id),
                             Operator = (method.Attributes & MethodAttributes.SpecialName) != 0 && name.StartsWith("op_", StringComparison.Ordinal)
                         }, member,
@@ -1920,6 +1952,27 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
                     if (target.SequenceNumber != 0 && !target.Name.IsNil && reader.GetString(target.Name) == name)
                         return new CallerInfo(CallerKind.Expression, target.SequenceNumber - 1, fallback);
                 }
+            }
+            return null;
+        }
+
+        byte? Nullability(CustomAttributeHandleCollection attributes, bool context)
+        {
+            string name = context ? "NullableContextAttribute" : "NullableAttribute";
+            foreach (CustomAttributeHandle attr in attributes)
+            {
+                EntityHandle marker = AttributeType(reader, attr);
+                if (marker.IsNil || !FrameworkAssembly(MarkerAssembly(reader, identity, marker,
+                    "System.Runtime.CompilerServices", name))) continue;
+                BlobReader blob = reader.GetBlobReader(reader.GetCustomAttribute(attr).Value);
+                if (blob.ReadUInt16() != 1) throw new BadImageFormatException("Invalid " + name);
+                if (!context && blob.RemainingBytes != 3)
+                {
+                    // In the array overload the first flag describes the outer reference.
+                    int flags = blob.ReadInt32();
+                    if (flags < 1 || flags != blob.RemainingBytes - 2) throw new BadImageFormatException("Invalid " + name);
+                }
+                return blob.ReadByte();
             }
             return null;
         }

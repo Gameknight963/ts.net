@@ -206,11 +206,11 @@ sealed class AssemblyPlan
                 case 43:
                     int attributeConstructor = reader.ReadInt32(), attributePosition = reader.ReadInt32();
                     byte[] attributeData = reader.ReadBytes(reader.ReadInt32());
-                    if (attributePosition == 0) customAttributes.Add((id, attributeConstructor, attributeData));
+                    if (attributePosition == -1) customAttributes.Add((id, attributeConstructor, attributeData));
                     else
                     {
                         MethodRow attributeMethod = methodRows[id];
-                        if (attributePosition < 1 || attributePosition > attributeMethod.Parameters.Length)
+                        if (attributePosition < 0 || attributePosition > attributeMethod.Parameters.Length)
                             throw new InvalidDataException("Invalid attribute parameter");
                         (attributeMethod.ParameterFlags ??= []).TryAdd(attributePosition, 0);
                         (attributeMethod.ParameterAnnotations ??= []).TryAdd(attributePosition, []);

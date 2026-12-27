@@ -992,6 +992,7 @@ const (
 	dotnetIn       = 2
 	dotnetOut      = 3
 	dotnetPointer  = 4
+	dotnetNullable = 5
 	dotnetGeneric  = 32
 	dotnetTypeSlot = 1 << 15
 	dotnetClass    = 1 << 16
@@ -1114,6 +1115,27 @@ func numericAlias(symbol *ast.Symbol) int {
 
 type dotnetBindingType struct{ kind, mode int }
 
+// Only remove an explicit null alternative. Undefined needs distinct storage.
+func nonNullClass(t *checker.Type) *checker.Type {
+	if t != nil && t.Flags()&checker.TypeFlagsUnion != 0 && len(t.Types()) == 2 {
+		for i, part := range t.Types() {
+			if part.Flags()&checker.TypeFlagsNull != 0 {
+				return t.Types()[1-i]
+			}
+		}
+	}
+	return t
+}
+
+func (b *irBuilder) signatureBinding(t *checker.Type) dotnetBindingType {
+	if inner := nonNullClass(t); inner != t {
+		if id := b.dotnetClassType(inner); id != 0 {
+			return dotnetBindingType{kind: id, mode: dotnetNullable}
+		}
+	}
+	return b.refType(t)
+}
+
 func (b *irBuilder) refType(t *checker.Type) dotnetBindingType {
 	if t == nil || t.ObjectFlags()&checker.ObjectFlagsReference == 0 || t.Symbol() == nil {
 		return dotnetBindingType{}
@@ -1198,9 +1220,9 @@ func (b *irBuilder) recordDotnetBinding(n *ast.Node, symbol int, exported bool) 
 		} else if n.Name() != nil {
 			checked = b.c.GetTypeAtLocation(n.Name())
 		}
-		ref := b.refType(checked)
+		ref := b.signatureBinding(checked)
 		kind, mode = ref.kind, ref.mode
-		if mode != 0 && mode != dotnetPointer && n.Kind == ast.KindFunctionDeclaration {
+		if mode != 0 && mode != dotnetPointer && mode != dotnetNullable && n.Kind == ast.KindFunctionDeclaration {
 			if !exported || mode == dotnetOut {
 				panic("cannot return a CLR ref except as Ref or In from a CLR export")
 			}

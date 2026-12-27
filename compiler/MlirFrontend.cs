@@ -1343,6 +1343,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         Value Assertion(Node node) => Assertion(node, Expression(node.left));
         Value Assertion(Node node, Value value)
         {
+            if (owner.Op(node) == "non-null assertion" && MlirClrType.ImportIndex(value.Type) > 0)
+                return value;
             // Assertions use the source target type, even if the surrounding
             // module uses general string storage. An inferred generic result
             // is different: it must retain the representation fallback below.
@@ -2085,6 +2087,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             }
             if (value.Type == type) return value;
             int targetIndex = MlirClrType.ImportIndex(type);
+            if (targetIndex > 0 && value.Type == "!tsnet.null") return MissingRecord(type);
             int vectorIndex = MlirClrType.ArrayClassIndex(type);
             if (targetIndex > 0 || vectorIndex > 0)
             {
@@ -2226,6 +2229,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         }
         static string Join(Value first, Value second)
         {
+            if (first.Type == "!tsnet.null" && MlirClrType.ImportIndex(second.Type) > 0) return second.Type;
+            if (second.Type == "!tsnet.null" && MlirClrType.ImportIndex(first.Type) > 0) return first.Type;
             if (first.Type == PrimitiveValueStorage && Paired(second.Type) && second.Addition == null ||
                 second.Type == PrimitiveValueStorage && Paired(first.Type) && first.Addition == null)
                 return PrimitiveValueStorage;

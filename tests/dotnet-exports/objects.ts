@@ -1,6 +1,27 @@
-﻿import { box, cast, type byte, type int, type float, type Vector } from "dotnet";
+import { box, cast, type byte, type int, type float, type Vector } from "dotnet";
 import { List } from "dotnet:System.Collections.Generic";
 import { Object as ClrObject, DayOfWeek } from "dotnet:System";
+
+/** @dotnet Jobs.Objects */
+export function fallback(value: ClrObject | null, other: ClrObject): ClrObject {
+    if (value === null) return other;
+    return value;
+}
+
+/** @dotnet Jobs.Objects */
+export function maybe(value: ClrObject, keep: boolean): ClrObject | null {
+    return keep ? value : null;
+}
+
+type Maybe = ClrObject | null;
+
+/** @dotnet Jobs.Optional */
+export class Optional {
+    Pick(value: Maybe, other: Maybe): Maybe {
+        if (value === null) return other;
+        return value;
+    }
+}
 
 /** @dotnet Jobs.Objects */
 export function echo(value: ClrObject): ClrObject { return value; }

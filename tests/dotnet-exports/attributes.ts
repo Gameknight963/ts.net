@@ -47,6 +47,6 @@ export function optional(/** @dotnetAttribute Example.ArgumentAttribute("count")
  */
 export function reflect(): string {
     const tag: TagAttribute = GetCustomAttribute<TagAttribute>(typeOf<Service>());
-    const label: LabelAttribute = GetCustomAttribute<LabelAttribute>(typeOf<Service>().GetMethod("Read"));
+    const label: LabelAttribute = GetCustomAttribute<LabelAttribute>(typeOf<Service>().GetMethod("Read")!);
     return tag.Name + ":" + label.Name;
 }
