@@ -25,6 +25,8 @@ console.log(texts[1] === null, textBox.Value ?? "missing", textBox.Value === nul
 const group: Box<Vector<string | null> | null> | null = ObjectCalls.TextGroup();
 console.log(group!.Value![0] === null);
 const note: Notes = new Notes();
+console.log(ObjectCalls.Optional<Notes>() === null, ObjectCalls.Optional<Notes>(note) === note,
+    ObjectCalls.Optional<string>(null) === null);
 console.log(note.Label === null, note.Label ?? note.Name, note.Words[0] === null, Notes.Header === null);
 note.Label = "changed";
 Notes.Header = note.Label;

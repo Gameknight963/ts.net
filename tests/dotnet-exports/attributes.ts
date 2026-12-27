@@ -56,8 +56,9 @@ export function optional(/** @dotnetAttribute Example.ArgumentAttribute("count")
  * @dotnetAttribute Example.LabelAttribute("read", 10, true)
  */
 export function reflect(): string {
-    const tag: TagAttribute = GetCustomAttribute<TagAttribute>(typeOf<Service>());
-    const label: LabelAttribute = GetCustomAttribute<LabelAttribute>(typeOf<Service>().GetMethod("Read")!);
-    const details: DetailsAttribute = GetCustomAttribute<DetailsAttribute>(typeOf<Service>().GetMethod("Run")!);
+    const tag: TagAttribute | null = GetCustomAttribute<TagAttribute>(typeOf<Service>());
+    const label: LabelAttribute | null = GetCustomAttribute<LabelAttribute>(typeOf<Service>().GetMethod("Read")!);
+    const details: DetailsAttribute | null = GetCustomAttribute<DetailsAttribute>(typeOf<Service>().GetMethod("Run")!);
+    if (tag === null || label === null || details === null) return "missing attribute";
     return tag.Name + ":" + label.Name + ":" + details.Category;
 }

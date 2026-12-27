@@ -17,6 +17,7 @@ public sealed class Notes
 
 public static class ObjectCalls
 {
+    public static T? Optional<T>(T? value = null) where T : class => value;
     public static object? Maybe(object value, bool keep) => keep ? value : null;
     public static int[]? Items(int[]? input = null) => input;
     public static int Calls { get; private set; }

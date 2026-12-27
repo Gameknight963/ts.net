@@ -213,7 +213,7 @@ try {
         dotnet $compiler @options -r "$output/Consumer.dll" --emit-mlir "$output/Objects.mlir" "$source/object-imports.ts" "$output/Objects.dll"
         if ($LASTEXITCODE) { throw "Object import compilation failed in $mode" }
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/Objects.dll") -join '|'
-        if ($LASTEXITCODE -or $actual -cne 'true true true|true true false object none|true true false true true|true  false|true 0 0|true true 12 1|true true true|true value fallback|true missing true|true|true first true true|true changed|true false Int32 42 hello') { throw "Incorrect object conversions in ${mode}: $actual" }
+        if ($LASTEXITCODE -or $actual -cne 'true true true|true true false object none|true true false true true|true  false|true 0 0|true true 12 1|true true true|true value fallback|true missing true|true|true true true|true first true true|true changed|true false Int32 42 hello') { throw "Incorrect object conversions in ${mode}: $actual" }
 
         dotnet $compiler @options @frameworkReferences --emit-mlir "$output/Framework.mlir" "$source/framework.ts" "$output/Framework.dll"
         if ($LASTEXITCODE) { throw "Framework compilation failed: $mode" }
@@ -1063,6 +1063,7 @@ import { FixedParent } from "dotnet:Example";
         'import { Vectors } from "dotnet:Example"; Vectors.Numbers().length = 5;' = 'TS2540'
         'import { Vectors } from "dotnet:Example"; Vectors.Numbers()[0] = "bad";' = 'TS2322'
         '/** @dotnet */ export function unrepresentable(a: number = Math.random()): number { return a; }' = 'require scalar literals'
+        'import { ObjectCalls, Notes } from "dotnet:Example"; const wrong: Notes = ObjectCalls.Optional<Notes>();' = 'TS2322'
         '/** @dotnet Test.Constrained */ export function ambiguous<T>(value: T | null): T | null { return value; }' = 'requires a base class constraint'
         '/** @dotnet Test.Entry */ export interface Entry { name: string; }
 /** @dotnet Test.Constrained */ export function ambiguous<T extends Entry>(value: T | null): T | null { return value; }' = 'requires a base class constraint'
