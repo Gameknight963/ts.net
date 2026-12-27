@@ -2,7 +2,7 @@ namespace Tsnet.Mlir;
 
 public enum ClrMember { Static, Constructor, Method, Getter, Setter, FieldGet, FieldSet }
 public sealed record MlirClrType(string Assembly, string Namespace, string Name, int BaseType = 0,
-    bool IsInterface = false, int[]? Interfaces = null, string? EnumUnderlying = null, bool IsSealed = false)
+    bool IsInterface = false, int[]? Interfaces = null, string? EnumUnderlying = null, bool IsSealed = false, bool IsStruct = false)
 {
     public bool IsEnum => EnumUnderlying != null;
     // Local classes use compiler-generated names. Imported classes carry the
@@ -10,6 +10,10 @@ public sealed record MlirClrType(string Assembly, string Namespace, string Name,
     internal const string ImportPrefix = "import:";
     const string Prefix = "!tsnet.clr_class<\"" + ImportPrefix;
     public static string StorageName(int index) => Prefix + index + "\">";
+    internal const string StructPrefix = "struct:";
+    const string StructStorage = "!tsnet.clr_class<\"" + StructPrefix;
+    public string OwnerName(int index) => IsStruct ? StructStorage + index + "\">" : StorageName(index);
+    public static int StructIndex(string? type) => StorageIndex(type, StructStorage);
     internal const string MethodPrefix = "method:";
     const string MethodStorage = "!tsnet.clr_class<\"" + MethodPrefix;
     internal const string EnumPrefix = "enum:";
@@ -78,7 +82,7 @@ public sealed record MlirClrType(string Assembly, string Namespace, string Name,
         }
         return !source.StartsWith("memref<?x", StringComparison.Ordinal);
     }
-    public string SignatureName(int index) => !IsEnum ? StorageName(index) :
+    public string SignatureName(int index) => !IsEnum ? OwnerName(index) :
         "!clr.e" + index + (EnumUnderlying is "i64" or "ui64" ? ":" + EnumUnderlying : "");
     public static bool EnumIndex(string type, out int index)
     {
@@ -98,9 +102,10 @@ public sealed record MlirClrType(string Assembly, string Namespace, string Name,
         signature == "float" ? "f64" :
         EnumIndex(signature, out _) && signature.IndexOf(':') is > 0 and int split ? signature[(split + 1)..] :
         signature is "byte" or "sbyte" or "short" or "ushort" or "char" or "uint" || EnumIndex(signature, out _) ? "i32" : signature;
-    public static int ImportIndex(string? type) =>
-        type != null && type.StartsWith(Prefix, StringComparison.Ordinal) && type.EndsWith("\">", StringComparison.Ordinal) &&
-        int.TryParse(type.AsSpan(Prefix.Length, type.Length - Prefix.Length - 2), out int index) && index > 0 ? index : 0;
+    public static int ImportIndex(string? type) => StorageIndex(type, Prefix);
+    static int StorageIndex(string? type, string prefix) =>
+        type != null && type.StartsWith(prefix, StringComparison.Ordinal) && type.EndsWith("\">", StringComparison.Ordinal) &&
+        int.TryParse(type.AsSpan(prefix.Length, type.Length - prefix.Length - 2), out int index) && index > 0 ? index : 0;
 
     public static bool CanUpcastParameter(IReadOnlyList<MlirClrType>? types, int[][]? bounds, int parameter, int target)
     {
@@ -130,9 +135,10 @@ public sealed record MlirClrType(string Assembly, string Namespace, string Name,
 }
 
 public sealed record MlirClrCall(MlirMethodExport Definition, string[] Arguments, string? Local,
-    ClrMember Member = ClrMember.Static, string? Owner = null, string? VolatileAssembly = null, string? InitOnlyAssembly = null, int ReceiverParameter = -1, string? ReadOnlyReturnAssembly = null)
+    ClrMember Member = ClrMember.Static, string? Owner = null, string? VolatileAssembly = null, string? InitOnlyAssembly = null, int ReceiverParameter = -1, string? ReadOnlyReturnAssembly = null, bool ZeroInitialize = false)
 {
     public bool HasReceiver => Owner != null && Member != ClrMember.Constructor;
+    public bool StructReceiver => HasReceiver && MlirClrType.StructIndex(Owner) > 0;
     public string Result => Member == ClrMember.Constructor ? Owner! : MlirClrType.StackType(Resolve(Definition.Result));
     public IEnumerable<string> Inputs()
     {
@@ -147,7 +153,8 @@ public sealed record MlirClrCall(MlirMethodExport Definition, string[] Arguments
     }
     public IEnumerable<string> SignatureInputs()
     {
-        if (HasReceiver) yield return ReceiverParameter < 0 ? Owner! : MlirClrType.ParameterSlot(ReceiverParameter);
+        if (HasReceiver) yield return StructReceiver ? MlirClrType.Reference(Owner!) :
+            ReceiverParameter < 0 ? Owner! : MlirClrType.ParameterSlot(ReceiverParameter);
         foreach (MlirExportParameter p in Definition.Parameters) yield return Resolve(p.Type);
     }
     public string Resolve(string type)
@@ -242,7 +249,7 @@ internal static partial class MlirAssemblyEmitter
     {
         if (rank is >= 2 and <= 32 && element is { Kind: Kind.Array, Length: -1 })
             return new(Kind.Array, Element: Kind.Array, Nested: new(element), Rank: rank);
-        if (rank is < 2 or > 32 || element.Kind is not (Kind.UInt8 or Kind.Int8 or Kind.UInt16 or Kind.Char or Kind.UInt32 or Kind.Int64 or Kind.UInt64 or Kind.NativeInt or Kind.NativeUInt or Kind.Int16 or Kind.Int32 or Kind.Boolean or Kind.Double or Kind.Single or Kind.String or Kind.ImportedClass or Kind.ImportedEnum or Kind.MethodParameter))
+        if (rank is < 2 or > 32 || element.Kind is not (Kind.UInt8 or Kind.Int8 or Kind.UInt16 or Kind.Char or Kind.UInt32 or Kind.Int64 or Kind.UInt64 or Kind.NativeInt or Kind.NativeUInt or Kind.Int16 or Kind.Int32 or Kind.Boolean or Kind.Double or Kind.Single or Kind.String or Kind.ImportedClass or Kind.ImportedStruct or Kind.ImportedEnum or Kind.MethodParameter))
             throw Unsupported("Unsupported CLR rectangular array");
         return new(Kind.Array, Element: element.Kind, Parameter: element.Parameter, Rank: rank);
     }
@@ -282,6 +289,9 @@ internal static partial class MlirAssemblyEmitter
         _ when type.StartsWith("memref<?x", StringComparison.Ordinal) &&
             MlirClrType.EnumIndex(MlirClrType.ArrayElementSignature(type[9..^1]), out int enumIndex) =>
             new(Kind.Array, Element: Kind.ImportedEnum, Parameter: enumIndex),
+        _ when type.StartsWith("memref<?x", StringComparison.Ordinal) && MlirClrType.StructIndex(type[9..^1]) is > 0 and int s =>
+            new(Kind.Array, Element: Kind.ImportedStruct, Parameter: s),
+        _ when MlirClrType.StructIndex(type) is > 0 and int id => new(Kind.ImportedStruct, Parameter: id),
         _ when MlirClrType.ArrayClassIndex(type) is > 0 and int index =>
             new(Kind.Array, Element: Kind.ImportedClass, Parameter: index),
         _ when MlirClrType.EnumIndex(type, out int e) => new(Kind.ImportedEnum, Parameter: e),

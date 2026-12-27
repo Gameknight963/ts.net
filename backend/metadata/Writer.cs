@@ -380,6 +380,7 @@ sealed class AssemblyPlan
                 case 0x8d:
                 case 0x8e:
                 case 0xa5: pop = 1; push = 1; break;
+                case 0xfe15: pop = 1; break; // initobj
                 case 0x51: // stind.ref
                 case 0x81: // stobj
                 case 0x53: // stind.i2
@@ -473,6 +474,7 @@ sealed class AssemblyPlan
                 case 0xa4:
                 case 0xa5:
                 case 0xfe06:
+                case 0xfe15:
                 case 0xfe16:
                     if (operand == 0) throw new InvalidDataException($"Missing IL operand in {method.Name}, opcode {instruction.Code:x}");
                     if (operand <= FirstMethodParameter && !handles.ContainsKey(operand))

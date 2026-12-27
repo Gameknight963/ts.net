@@ -1,3 +1,4 @@
+import "./structs";
 import type { Vector, RectangularArray, Ref, In } from "dotnet";
 import type { IValue, IMeasurement, Shape, ITable } from "dotnet:Contracts";
 import { Table, Library, Access, Wide, WideMask, WideNumbers, HighBit, Small, Signed, DerivedMeter, Meter, Vectors, VectorReader } from "dotnet:Example";

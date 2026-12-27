@@ -1,4 +1,4 @@
-import { Int64, UInt64, Console } from "dotnet:System";
+import { Int64, UInt64, Console, Decimal, Half } from "dotnet:System";
 import type { long, ulong, nint, Ref, int, uint } from "dotnet";
 import { TryParse } from "dotnet:System.Int32";
 import { TryParse as parseUnsigned } from "dotnet:System.UInt32";
@@ -44,3 +44,17 @@ Console.WriteLine(wideBits.value);
 const address: Ref<nint> = { value: -5n };
 const replacement: nint = 9007199254740993n;
 console.log(Exchange(address, replacement) === -5n, address.value === replacement);
+
+/** @dotnet Config.Scalars */
+export function plusOne(price: Decimal): Decimal {
+    return Decimal.Add(price, Decimal.One);
+}
+
+/** @dotnet Config.Scalars */
+export function positive(value: Half): Half {
+    return Half.Abs(value);
+}
+
+const price: Decimal = new Decimal(2 as int);
+const half: Half = Half.Parse("-1");
+console.log(Decimal.ToInt32(plusOne(price)), Half.IsFinite(half), Half.Sign(positive(half)));

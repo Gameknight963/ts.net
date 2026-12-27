@@ -23,6 +23,29 @@ public sealed class VectorReader : BaseReader
 
 public static class Vectors
 {
+    delegate MeterValue Step(MeterValue input, ref MeterValue output);
+    delegate int ReadMeter(in MeterValue input);
+
+    static void CheckStructs(Type api)
+    {
+        System.Reflection.MethodInfo method = api.GetMethod("step");
+        Step step = method.CreateDelegate<Step>();
+        ReadMeter read = api.GetMethod("readOnly").CreateDelegate<ReadMeter>();
+        Func<int, int> constructed = api.GetMethod("constructed").CreateDelegate<Func<int, int>>();
+        Func<int> defaults = api.GetMethod("defaults").CreateDelegate<Func<int>>();
+        if (defaults() != 18 || !IlInstructions.Read(defaults.Method.GetMethodBody().GetILAsByteArray()).Any(i => i.Code == OpCodes.Initobj))
+            throw new Exception("Expected explicit and implicit struct constructors");
+        MeterValue input = new(20);
+        MeterValue output = new(10);
+        if (step(input, ref output).Value != 20 || output.Count != 21 || output.Value != 8 ||
+            read(in input) != 21 || input.Value != 20 || constructed(10) != 18)
+            throw new Exception("Incorrect struct mutation or copy");
+        OpCode[] instructions = IlInstructions.Read(method.GetMethodBody().GetILAsByteArray()).Select(i => i.Code).ToArray();
+        if (!instructions.Contains(OpCodes.Stfld) || !instructions.Contains(OpCodes.Call) ||
+            instructions.Contains(OpCodes.Box) || instructions.Contains(OpCodes.Callvirt))
+            throw new Exception("Expected unboxed struct receiver");
+    }
+
     delegate T AdvanceRef<T>(ref T value);
     delegate double ReadIn<T>(in T value);
     public static Access[] Permissions() => [Access.Read];
@@ -76,6 +99,7 @@ public static class Vectors
     public static void CheckCovariance(string path)
     {
         Type api = System.Reflection.Assembly.LoadFrom(path).GetType("Config.Meters", true);
+        CheckStructs(api);
         System.Reflection.MethodInfo forward = api.GetMethod("forward");
         Type[] parameters = forward.GetGenericArguments();
         if (parameters[0].GetGenericParameterConstraints().Length != 0 ||

@@ -2286,7 +2286,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 // Captured var cells were initialized when their source scope
                 // was entered. A continuation must not reset that shared cell.
                 if (Captured(symbol) || parameterSymbols.Contains(symbol) || owner.captures.Enabled && owner.captures.RootFunctions.ContainsKey(symbol)) continue;
-                if (!IsImportedClass(symbol) && !IsClrTypeParameter(symbol)) Store(symbol, Undefined(), initialize: true);
+                if (!IsImportedClass(symbol) && !HasReceiverSlot(symbol)) Store(symbol, Undefined(), initialize: true);
                 initialized.Add(symbol);
             }
         }
@@ -2548,9 +2548,9 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         Line($"%s{slot.Key} = \"tsnet.local\"() : () -> {C.DotnetTypes[slot.Key]}");
                     continue;
                 }
-                if (IsClrTypeParameter(slot.Key))
+                if (HasReceiverSlot(slot.Key))
                 {
-                    Line($"%s{slot.Key} = \"tsnet.local\"() : () -> {GenericSlot(slot.Key)}");
+                    Line($"%s{slot.Key} = \"tsnet.local\"() : () -> {ReceiverSlotType(slot.Key)}");
                     continue;
                 }
                 if (Captured(slot.Key) || owner.captures.IdentityCatchBindings.Contains(slot.Key) ||
@@ -2797,11 +2797,11 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 var slot = LocalArrayReference(node);
                 return Instruction($"memref.load {slot.Name}[%zero_index] : {slot.Type}", owner.StorageType(node));
             }
-            if (IsClrTypeParameter(node.symbol))
+            if (HasReceiverSlot(node.symbol))
             {
-                if (Captured(node.symbol)) throw Error(node, "Cannot capture an open CLR type parameter");
+                if (Captured(node.symbol)) throw Error(node, "Cannot capture a CLR struct or open type parameter");
                 Ready(node);
-                string receiverSlot = GenericSlot(node.symbol);
+                string receiverSlot = ReceiverSlotType(node.symbol);
                 string element = MlirClrType.ReferenceElement(receiverSlot);
                 return ReadElement(Instruction($"memref.load %s{node.symbol}[%zero_index] : {receiverSlot}", element));
             }
@@ -2850,8 +2850,9 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 value = value with { Defined = Instruction($"memref.load %d{node.symbol}[%zero_index] : memref<1xi1>", "i1").Name };
             return value;
         }
-        string GenericSlot(int symbol) => MlirClrType.ParameterSlot(int.Parse(C.DotnetTypes[symbol].AsSpan(6)));
-        bool IsClrTypeParameter(int symbol) => C.DotnetTypes.GetValueOrDefault(symbol)?.StartsWith("!clr.m", StringComparison.Ordinal) == true;
+        string ReceiverSlotType(int symbol) => MlirClrType.Reference(C.DotnetTypes[symbol]);
+        bool HasReceiverSlot(int symbol) => C.DotnetTypes.TryGetValue(symbol, out string type) &&
+            (type.StartsWith("!clr.m", StringComparison.Ordinal) || MlirClrType.StructIndex(type) != 0);
         bool IsImportedClass(int symbol) => MlirClrType.ImportIndex(C.DotnetTypes.GetValueOrDefault(symbol)) > 0;
 
         bool DeferredClrReference(int symbol) => IsImportedClass(symbol) &&
@@ -2876,12 +2877,12 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         {
             Node binding = Binding(symbol);
             if (IsManagedReference(symbol)) throw Error(binding, "Cannot rebind a CLR reference");
-            if (IsClrTypeParameter(symbol))
+            if (HasReceiverSlot(symbol))
             {
-                if (Captured(symbol)) throw Error(binding, "Cannot capture an open CLR type parameter");
+                if (Captured(symbol)) throw Error(binding, "Cannot capture a CLR struct or open type parameter");
                 if (!initialize) CheckSwitchBinding(symbol);
                 Value item = Expect(value, C.DotnetTypes[symbol], binding);
-                StoreVectorElement(new($"%s{symbol}", GenericSlot(symbol)), new("%zero_index", "index"), item);
+                StoreVectorElement(new($"%s{symbol}", ReceiverSlotType(symbol)), new("%zero_index", "index"), item);
                 if (initialize && switchBindings.ContainsKey(symbol)) SetSwitchBindingReady(symbol, Boolean(true));
                 return item;
             }
@@ -4779,7 +4780,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         Line($"\"tsnet.static_initialize\"({instance.Name}) {{slot = \"{n.symbol}\"}} : ({instance.Type}) -> ()");
                         break;
                     }
-                    if (!IsVar(n) && (IsImportedClass(n.symbol) || IsClrTypeParameter(n.symbol)) && MissingInitializer(n) && !Captured(n.symbol))
+                    if (!IsVar(n) && (IsImportedClass(n.symbol) || HasReceiverSlot(n.symbol)) && MissingInitializer(n) && !Captured(n.symbol))
                     {
                         if (DeferredClrReference(n.symbol)) DeclareMissingClrReference(n.symbol);
                         initialized.Add(n.symbol);

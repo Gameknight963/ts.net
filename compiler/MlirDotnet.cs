@@ -97,7 +97,7 @@ internal sealed partial class MlirFrontend
             }
             if (arguments.Length != method.GenericParameters.Length) throw new CompilationException("Incorrect CLR type argument count");
             MlirClrCall call = new(method, arguments, target, import?.Member ?? ClrMember.Static,
-                import?.StaticAccessor == true ? null : import?.ClassType, import?.VolatileAssembly, import?.InitOnlyAssembly, receiverParameter, import?.ReadOnlyReturnAssembly);
+                import?.StaticAccessor == true ? null : import?.ClassType, import?.VolatileAssembly, import?.InitOnlyAssembly, receiverParameter, import?.ReadOnlyReturnAssembly, import?.ZeroInitialize == true);
             clrBindings.Add(symbol, new(import?.Assembly ?? "", method.Namespace, method.Type, method.Method) { ClrCall = call });
             string inputs = string.Join(", ", call.Inputs());
             string result = call.Result == "void" ? "" : " -> " + call.Result;
@@ -235,7 +235,7 @@ internal sealed partial class MlirFrontend
             "memref<?xi32>" or "memref<?xf64>" or
             "memref<?xi1>" or "memref<?x!tsnet.string>" || type?.StartsWith("memref<?xmemref<?x", StringComparison.Ordinal) == true ||
             type?.StartsWith("memref<?x", StringComparison.Ordinal) == true && MlirClrType.RectangularRank(type) == 0 &&
-            (MlirClrType.ArrayClassIndex(type) > 0 || MlirClrType.ArrayElementSignature(type[9..^1]) != type[9..^1]);
+            (MlirClrType.ArrayClassIndex(type) > 0 || MlirClrType.StructIndex(type[9..^1]) > 0 || MlirClrType.ArrayElementSignature(type[9..^1]) != type[9..^1]);
 
         bool IsManagedReference(int symbol) => MlirClrType.ReferenceElement(C.DotnetTypes.GetValueOrDefault(symbol)) != null;
 
@@ -363,6 +363,35 @@ internal sealed partial class MlirFrontend
             _ => throw Error(node, "Unsupported CLR conversion to " + type)
         };
 
+        Value ReceiverCopy(Value value)
+        {
+            string type = MlirClrType.Reference(value.Type);
+            Value copy = Instruction($"\"tsnet.local\"() : () -> {type}", type);
+            StoreVectorElement(copy, new("%zero_index", "index"), value);
+            return copy;
+        }
+
+        Value StructReceiver(int id, string type, bool write)
+        {
+            Node node = N(id);
+            if (node.kind == NodeKind.Name && !Captured(node.symbol) && HasReceiverSlot(node.symbol))
+            {
+                Ready(node);
+                return Expect(new($"%s{node.symbol}", ReceiverSlotType(node.symbol)), type, node);
+            }
+            if (node.kind == NodeKind.Property && owner.Text(node.name) == "value" &&
+                N(node.left) is { kind: NodeKind.Name } binding && IsManagedReference(binding.symbol))
+            {
+                if (C.DotnetDirections.GetValueOrDefault(binding.symbol) != System.Reflection.ParameterAttributes.In)
+                    return Expect(ManagedReference(binding), type, node);
+                if (write) throw Error(node, "Cannot assign to a member of a readonly CLR input");
+            }
+            else if (write || node.kind == NodeKind.Index ||
+                owner.clrTargets.TryGetValue(id, out string source) && owner.clrBindings[source].ClrCall.Member == ClrMember.FieldGet)
+                throw Error(node, "Expected an addressable CLR struct receiver");
+            return Expect(ReceiverCopy(Expression(id)), type, node);
+        }
+
         Value ReceiverSlot(int id, string type, out Value snapshot)
         {
             Node name = N(id);
@@ -373,11 +402,9 @@ internal sealed partial class MlirFrontend
                 if (C.DotnetDirections.GetValueOrDefault(binding.symbol) != System.Reflection.ParameterAttributes.In)
                     return Expect(ManagedReference(binding), type, name);
                 // Calling a mutable struct method on a readonly input uses a copy.
-                Value copy = Instruction($"\"tsnet.local\"() : () -> {type}", type);
-                StoreVectorElement(copy, new("%zero_index", "index"), snapshot);
-                return copy;
+                return ReceiverCopy(snapshot);
             }
-            if (name.kind != NodeKind.Name || Captured(name.symbol) || !IsClrTypeParameter(name.symbol) || GenericSlot(name.symbol) != type)
+            if (name.kind != NodeKind.Name || Captured(name.symbol) || !HasReceiverSlot(name.symbol) || ReceiverSlotType(name.symbol) != type)
                 throw Error(name, "Expected a generic receiver parameter");
             Ready(name);
             return new($"%s{name.symbol}", type);
@@ -394,7 +421,9 @@ internal sealed partial class MlirFrontend
             List<Value> inputs = [];
             foreach (string type in read.SignatureInputs())
             {
-                if (inputs.Count == 0 && read.ReceiverParameter >= 0)
+                if (inputs.Count == 0 && read.StructReceiver)
+                    inputs.Add(StructReceiver(child, type, true));
+                else if (inputs.Count == 0 && read.ReceiverParameter >= 0)
                 {
                     inputs.Add(ReceiverSlot(child, type, out Value snapshot));
                     inputs.Add(snapshot);
@@ -561,7 +590,9 @@ internal sealed partial class MlirFrontend
                     continue;
                 }
                 if (id == 0 || N(id).kind == NodeKind.Spread) throw Error(node, "CLR calls require positional arguments");
-                Value value = i == 0 && call.ReceiverParameter >= 0 ? ReceiverSlot(id, type, out snapshot) : ContextualExpression(id, type);
+                Value value = i == 0 && call.StructReceiver
+                    ? StructReceiver(id, type, call.Member is ClrMember.FieldSet or ClrMember.Setter)
+                    : i == 0 && call.ReceiverParameter >= 0 ? ReceiverSlot(id, type, out snapshot) : ContextualExpression(id, type);
                 inputs[i++] = ClrArgument(value, type, node);
                 assigned = type == "float" ? inputs[i - 1] : value;
                 id = N(id).next;
@@ -578,14 +609,17 @@ internal sealed partial class MlirFrontend
             Value returned = Call(symbol, result, inputs);
             if (initializer != 0)
             {
+                bool structure = MlirClrType.StructIndex(result) > 0;
+                Value instance = structure ? ReceiverCopy(returned) : returned;
                 for (int child = N(initializer).children; child != 0; child = N(child).next)
                 {
                     Node entry = N(child);
                     DotnetReference setter = import.Initializers[owner.Text(entry.name)];
-                    Value receiver = Convert(returned, setter.ClassType, entry);
+                    Value receiver = structure ? instance : Convert(instance, setter.ClassType, entry);
                     Value value = ClrArgument(Expression(entry.left), setter.Method.Parameters[0].Type, entry);
                     Effect($"__init_{child}", receiver, value);
                 }
+                if (structure) returned = Instruction($"memref.load {instance.Name}[%zero_index] : {instance.Type}", result);
             }
             return result == "i32" ? ExplicitInteger(returned, call.Resolve(call.Definition.Result)) : returned;
         }

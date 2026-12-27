@@ -182,8 +182,20 @@ namespace Example
         public string this[int key] => key == 0 ? "zero" : "other";
     }
 
+    public struct Dimensions
+    {
+        public Dimensions() => Height = 11;
+        public int Height;
+        public int Width { get; init; }
+    }
+
     public struct MeterValue : Contracts.IMeasurement
     {
+        public MeterValue(int value) => Value = value;
+        public int Count;
+        public int Increment() => ++Value;
+        public readonly int Total() => Count + Value;
+        public static MeterValue[] Pair(MeterValue first, MeterValue second) => [first, second];
         public int Value { get; set; }
         int Contracts.IMeasurement.Read() => ++Value;
     }
@@ -279,6 +291,15 @@ internal static class Consumer
 {
     static void Main(string[] args)
     {
+        if (args.Length == 2 && args[0] == "scalars")
+        {
+            Type api = System.Reflection.Assembly.LoadFrom(args[1]).GetType("Config.Scalars", true);
+            Func<decimal, decimal> add = api.GetMethod("plusOne").CreateDelegate<Func<decimal, decimal>>();
+            Func<Half, Half> positive = api.GetMethod("positive").CreateDelegate<Func<Half, Half>>();
+            if (add(9007199254740993.25m) != 9007199254740994.25m || positive((Half)(-2.5)) != (Half)2.5)
+                throw new Exception("Incorrect Decimal or Half signature or arithmetic");
+            return;
+        }
         if (args.Length == 2 && args[0] == "vectors")
         {
             Example.Vectors.CheckCovariance(args[1]);

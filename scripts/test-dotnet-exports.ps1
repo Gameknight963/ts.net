@@ -169,7 +169,9 @@ try {
         dotnet $compiler @options @frameworkReferences --emit-mlir "$output/Framework.mlir" "$source/framework.ts" "$output/Framework.dll"
         if ($LASTEXITCODE) { throw "Framework compilation failed: $mode" }
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/Framework.dll") -join "`n"
-        if ($LASTEXITCODE -or $actual -cne "one/three`n0`ntrue`none`ntrue`nfalse`ntrue 42 42`nfalse 0`ntrue 4294967295 0 0`n0 10`ntrue true`ntrue true`n-9007199254740993`n18446744073709551615`ntrue true") { throw "Unexpected framework calls in ${mode}: $actual" }
+        if ($LASTEXITCODE -or $actual -cne "one/three`n0`ntrue`none`ntrue`nfalse`ntrue 42 42`nfalse 0`ntrue 4294967295 0 0`n0 10`ntrue true`ntrue true`n-9007199254740993`n18446744073709551615`ntrue true`n3 true 1") { throw "Unexpected framework calls in ${mode}: $actual" }
+        $managed = (& dotnet "$client/Consumer.dll" scalars "$output/Framework.dll") -join "`n"
+        if ($LASTEXITCODE -or $managed -cne $actual) { throw "C# calls to framework exports failed in ${mode}: $managed" }
     }
     foreach ($name in 'state', 'state-cycle', 'Overloads', 'Volatile', 'Initializers', 'Extensions', 'Callers', 'Vectors', 'ManagedRefs', 'RefVectors', 'Pointers', 'PointerImports', 'WideUse') {
         if ((Get-FileHash "$root/default/$name.mlir").Hash -ne (Get-FileHash "$root/typed/$name.mlir").Hash) {
@@ -236,6 +238,8 @@ import type { Ptr } from "dotnet";
     if (!$LASTEXITCODE -or $diagnostic -notmatch 'unmanaged element') { throw "Unexpected managed pointer result: $diagnostic" }
 
     $invalid = @{
+        "import type { In } from 'dotnet'; import { MeterValue } from 'dotnet:Example';`n/** @dotnet */ export function bad(x: In<MeterValue>): void { x.value.Count = 2; }" = 'readonly CLR input'
+        'import { MeterValue, Library } from "dotnet:Example"; Library.Reference<MeterValue>(new MeterValue(3));' = 'requires a reference type'
         'import type { Vector, long } from "dotnet"; import { WideNumbers } from "dotnet:Example"; const wrong: Vector<long> = WideNumbers.Addresses();' = 'TS2322'
         "import type { Ref, long, nint } from 'dotnet';`n/** @dotnet */ export function bad(x: Ref<long>): Ref<nint> { return x; }" = 'TS2322'
         'import type { Vector, long } from "dotnet"; import { WideNumbers } from "dotnet:Example"; const signed: Vector<long> = WideNumbers.Values();' = 'TS2322'
