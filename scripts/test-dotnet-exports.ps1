@@ -208,7 +208,7 @@ try {
         dotnet $compiler @options @frameworkReferences --emit-mlir "$output/Framework.mlir" "$source/framework.ts" "$output/Framework.dll"
         if ($LASTEXITCODE) { throw "Framework compilation failed: $mode" }
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/Framework.dll") -join "`n"
-        if ($LASTEXITCODE -or $actual -cne "42 true true true`nfalse 27 true 0 0`n2 5 9 true`n0 b`ntrue 7 false 0`none/three`n0`ntrue`none`ntrue`ntrue`nfalse`ntrue 42 42`nfalse 0`ntrue 4294967295 0 0`n0 10`ntrue true`ntrue true`n-9007199254740993`n18446744073709551615`ntrue true`n3 true 1`nbad argument`ntrue false false true") { throw "Unexpected framework calls in ${mode}: $actual" }
+        if ($LASTEXITCODE -or $actual -cne "42 true true true`n7 16 3`nfalse 27 true 0 0`n2 5 9 true`n0 b`ntrue 7 false 0`none/three`n0`ntrue`none`ntrue`ntrue`nfalse`ntrue 42 42`nfalse 0`ntrue 4294967295 0 0`n0 10`ntrue true`ntrue true`n-9007199254740993`n18446744073709551615`ntrue true`n3 true 1`nbad argument`ntrue false false true") { throw "Unexpected framework calls in ${mode}: $actual" }
         $managed = (& dotnet "$client/Consumer.dll" scalars "$output/Framework.dll") -join "`n"
         if ($LASTEXITCODE -or $managed -cne $actual) { throw "C# calls to framework exports failed in ${mode}: $managed" }
     }

@@ -120,8 +120,8 @@ func (b *irBuilder) prepareDotnetImports(s *session) {
 			} else if decl.Kind == ast.KindClassDeclaration || decl.Kind == ast.KindInterfaceDeclaration && len(decl.Members()) != 0 {
 				b.dotnetClasses[decl] = dotnetClass + len(b.dotnetClasses) + 1
 				for _, member := range decl.Members() {
-					if member.Kind == ast.KindIndexSignature {
-						continue // Alias for get_Item and set_Item, not another CLR member.
+					if member.Kind == ast.KindIndexSignature || member.Kind == ast.KindMethodSignature && member.Name().Kind == ast.KindComputedPropertyName {
+						continue // Index and iterator aliases have no separate CLR member.
 					}
 					// A placeholder constructor and a method-group conversion
 					// have no corresponding constructor in the reference list.

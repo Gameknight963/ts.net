@@ -938,6 +938,8 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
             {
                 yield return $"export interface {leaf}{parameters}{contracts} {{";
                 if (disposal != null) yield return disposal;
+                if (type.Namespace == "System.Collections.Generic" && type.Name == "IEnumerable`1" && FrameworkAssembly(type.Assembly))
+                    yield return $"[Symbol.iterator](this: {leaf}<TClass0>): IterableIterator<TClass0>;";
                 // A TypeScript class must be able to implement the interface.
                 // The CLR checker verifies identity at each actual conversion.
                 yield return $"readonly __tsnetBrand{index}?: never;";

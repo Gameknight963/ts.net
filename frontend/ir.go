@@ -1414,7 +1414,7 @@ func (b *irBuilder) lower(n *ast.Node) int {
 		if len(b.dotnetImports) != 0 && call.Expression.Kind == ast.KindElementAccessExpression &&
 			len(call.Arguments.Nodes) == 0 && !ast.IsOptionalChain(n) {
 			index := call.Expression.AsElementAccessExpression()
-			if b.isDisposeSymbol(index.ArgumentExpression) {
+			if b.isWellKnownSymbol(index.ArgumentExpression, "dispose") {
 				if dispose := b.dotnetDisposer(index.Expression); dispose.method != 0 {
 					return b.emitDotnetCall(n, dispose, index.Expression, nil)
 				}
@@ -1980,6 +1980,11 @@ func (b *irBuilder) lower(n *ast.Node) int {
 		row.fourth = b.lower(s.Statement)
 		b.endControl()
 	case ast.KindForOfStatement, ast.KindForInStatement:
+		if n.Kind == ast.KindForOfStatement && len(b.dotnetImports) != 0 {
+			if loop := b.dotnetForOf(n); loop != 0 {
+				return loop
+			}
+		}
 		s := n.AsForInOrOfStatement()
 		if s.AwaitModifier != nil {
 			if b.awaitReturnOwner == nil || awaitOwner(n) != b.awaitReturnOwner {

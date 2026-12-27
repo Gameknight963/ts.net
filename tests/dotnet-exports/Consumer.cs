@@ -583,6 +583,7 @@ internal static class Consumer
         {
             Type api = System.Reflection.Assembly.LoadFrom(args[1]).GetType("Config.Scalars", true);
             Example.TaskTests.Check(api.Assembly).GetAwaiter().GetResult();
+            Example.SequenceTests.Check(api.Assembly);
             Type owned = api.Assembly.GetType("Resources.Owned", true);
             IDisposable resource = (IDisposable)Activator.CreateInstance(owned);
             if (owned.GetInterfaceMap(typeof(IDisposable)).TargetMethods[0].Name != "Dispose")

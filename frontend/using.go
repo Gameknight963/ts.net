@@ -34,8 +34,8 @@ func (b *irBuilder) hasUsingDeclarations(statements []*ast.Node) bool {
 	return false
 }
 
-func (b *irBuilder) isDisposeSymbol(n *ast.Node) bool {
-	if n == nil || n.Kind != ast.KindPropertyAccessExpression || n.Name().Text() != "dispose" ||
+func (b *irBuilder) isWellKnownSymbol(n *ast.Node, name string) bool {
+	if n == nil || n.Kind != ast.KindPropertyAccessExpression || n.Name().Text() != name ||
 		n.Expression().Kind != ast.KindIdentifier || n.Expression().Text() != "Symbol" {
 		return false
 	}
@@ -56,7 +56,7 @@ func (b *irBuilder) isDisposeSymbol(n *ast.Node) bool {
 func (b *irBuilder) dotnetDisposeAlias(n *ast.Node) bool {
 	if n.Kind != ast.KindPropertyDeclaration || n.Name().Kind != ast.KindComputedPropertyName ||
 		!ast.HasModifier(n, ast.ModifierFlagsReadonly) || ast.HasModifier(n, ast.ModifierFlagsStatic) ||
-		!b.isDisposeSymbol(n.Name().Expression()) {
+		!b.isWellKnownSymbol(n.Name().Expression(), "dispose") {
 		return false
 	}
 	init := n.Initializer()
@@ -77,7 +77,10 @@ func (b *irBuilder) dotnetDisposeAlias(n *ast.Node) bool {
 // The generated Symbol.dispose property has the signature of the actual
 // CLR Dispose method, including explicit implementations via IDisposable.
 func (b *irBuilder) dotnetDisposer(n *ast.Node) dotnetCall {
-	typ := b.c.GetTypeAtLocation(n)
+	return b.dotnetDisposerType(b.c.GetTypeAtLocation(n))
+}
+
+func (b *irBuilder) dotnetDisposerType(typ *checker.Type) dotnetCall {
 	owner := b.dotnetClassType(typ)
 	if owner == 0 {
 		return dotnetCall{}
@@ -85,7 +88,7 @@ func (b *irBuilder) dotnetDisposer(n *ast.Node) dotnetCall {
 	for _, property := range b.c.GetPropertiesOfType(typ) {
 		for _, decl := range property.Declarations {
 			if decl.Parent == nil || b.dotnetClasses[decl.Parent] == 0 || decl.Name() == nil ||
-				decl.Name().Kind != ast.KindComputedPropertyName || !b.isDisposeSymbol(decl.Name().Expression()) {
+				decl.Name().Kind != ast.KindComputedPropertyName || !b.isWellKnownSymbol(decl.Name().Expression(), "dispose") {
 				continue
 			}
 			propertyType := b.c.GetTypeOfSymbol(property)
@@ -103,24 +106,26 @@ func (b *irBuilder) dotnetDisposer(n *ast.Node) dotnetCall {
 	return dotnetCall{}
 }
 
-func (b *irBuilder) disposeResource(n *ast.Node, binding int, call dotnetCall) int {
-	reference := func() int {
-		value := b.node(3, n, n.Name().Text())
-		b.nodes[value-1].symbol = b.nodes[binding-1].symbol
-		b.nodes[value-1].typ = b.nodes[binding-1].typ
-		return value
-	}
-	receiver := reference()
+func (b *irBuilder) resourceReference(n *ast.Node, binding int) int {
+	local := b.nodes[binding-1]
+	value := b.node(3, n, b.texts[local.name-1])
+	b.nodes[value-1].symbol = local.symbol
+	b.nodes[value-1].typ = local.typ
+	return value
+}
+
+func (b *irBuilder) disposeResource(n *ast.Node, binding int, call dotnetCall, typ *checker.Type) int {
+	receiver := b.resourceReference(n, binding)
 	invoke := b.dotnetCallNode(n, "(", call)
 	b.nodes[invoke-1].children = receiver
 	b.nodes[invoke-1].typ = b.typ(b.c.GetVoidType())
 	dispose := b.expressionStatement(n, invoke)
 
-	if b.c.GetPropertyOfType(b.c.GetTypeAtLocation(n.Name()), "__tsnetValueType") != nil {
+	if b.c.GetPropertyOfType(typ, "__tsnetValueType") != nil {
 		return b.usingBlock(n, dispose)
 	}
 	// CLR callers may supply null even for a non-nullable reference.
-	value := reference()
+	value := b.resourceReference(n, binding)
 	missing := b.node(21, n, "null")
 	b.nodes[missing-1].typ = b.typ(b.c.GetNullType())
 	present := b.node(7, n, "!==")
@@ -201,7 +206,7 @@ func (s *usingScope) acquire(statement *ast.Node) bool {
 		if !ok {
 			continue
 		}
-		cleanup := b.disposeResource(decl, binding, dispose)
+		cleanup := b.disposeResource(decl, binding, dispose, b.c.GetTypeAtLocation(decl.Name()))
 		protected := b.node(51, decl, "try")
 		s.append(protected)
 		s.block, s.last = b.usingBlock(decl, 0), 0
