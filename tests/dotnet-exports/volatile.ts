@@ -1,5 +1,19 @@
 import type { int } from "dotnet";
-import { Signals } from "dotnet:Example";
+import { ICounts, Signals } from "dotnet:Example";
+import * as Example from "dotnet:Example";
+
+/** @dotnet Sync.Counter */
+export class Counter implements ICounts {
+    Read(): int { return 5; }
+}
+
+/** @dotnet Sync.Operations */
+export function update(counter: ICounts): int {
+    ICounts.Count = ICounts.Start;
+    Example.ICounts.Delta = counter.Read();
+    ICounts.Add(ICounts.Delta);
+    return Example.ICounts.Count < ICounts.Limit ? ICounts.Count : -1;
+}
 
 /** @dotnet Sync.Operations */
 export function change(signal: Signals): int {

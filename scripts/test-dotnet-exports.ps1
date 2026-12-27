@@ -848,6 +848,8 @@ import { FixedParent } from "dotnet:Example";
         'import { Shape } from "dotnet:Contracts"; new Shape();' = 'TS2674'
         'import { IValue } from "dotnet:Contracts"; const value: IValue = { Value: 3 };' = 'does not implement CLR interface IValue'
         'import { Square, Unit } from "dotnet:Example"; const wrong: Unit = new Square(2);' = 'TS2741'
+        'import { ICounts } from "dotnet:Example"; ICounts.Limit = 2;' = 'TS2540'
+        'import { ICounts } from "dotnet:Example"; function bad(x: ICounts): number { return x.Count; }' = 'TS2339'
         'import { Counter } from "dotnet:Example"; new Counter().Changed = false;' = 'TS2540'
         'import { Counter } from "dotnet:Example"; const f = new Counter().Reset; f();' = 'must be called directly'
         '/** @dotnet */ export function optional(a?: number): number { return a ?? 1; }' = 'required parameters'

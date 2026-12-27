@@ -735,7 +735,10 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
         {
             if (types[i].Definition != 0) continue;
             string id = types[i].OwnerName(i + 1);
-            foreach (DotnetReference method in groups[id]) yield return method;
+            // The value declaration for interface statics precedes the instance interface.
+            IEnumerable<DotnetReference> declared = groups[id];
+            if (types[i].IsInterface) declared = declared.OrderByDescending(m => m.StaticAccessor);
+            foreach (DotnetReference method in declared) yield return method;
             if (types[i].BaseType == 0 && types[i].Interfaces is not { Length: > 0 }) continue;
             string owner = Qualify(types[i].ImportNamespace, types[i].Name);
             HashSet<string> names = groups[id].Where(m => m.Member == ClrMember.Method).Select(m => m.Method.Method).ToHashSet();
@@ -760,7 +763,7 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
                     if (member.Member == ClrMember.Method)
                         contracts.Add(member with { DeclaringArguments = types[contract - 1].TypeArguments,
                             DeclaringNames = ParentArgumentNames(types[i], contract, types) });
-                    else if (member.Member == ClrMember.Getter) contractProperties.Add(member.Method.Method[4..]);
+                    else if (member.Member == ClrMember.Getter && !member.StaticAccessor) contractProperties.Add(member.Method.Method[4..]);
                 }
                 foreach (int inherited in types[contract - 1].Interfaces ?? []) pending.Push(inherited);
             }
@@ -1003,6 +1006,14 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
             string disposal = dispose == null ? null : $"readonly [Symbol.dispose]: {dispose}[\"Dispose\"];";
             if (type.IsInterface)
             {
+                if (statics.Contains(owner) || members[owner].Any(m => m.StaticAccessor))
+                {
+                    string functions = statics.Contains(owner) ? $"typeof import(\"dotnet:{owner}\") & " : "";
+                    yield return $"export const {leaf}: {functions}{{";
+                    foreach (DotnetReference member in members[owner].Where(m => m.StaticAccessor))
+                        yield return member.Declaration(types);
+                    yield return "};";
+                }
                 yield return $"export interface {leaf}{parameters}{contracts} {{";
                 if (disposal != null) yield return disposal;
                 if (type.Namespace == "System.Collections.Generic" && type.Name == "IEnumerable`1" && FrameworkAssembly(type.Assembly))
@@ -1010,7 +1021,7 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
                 // A TypeScript class must be able to implement the interface.
                 // The CLR checker verifies identity at each actual conversion.
                 yield return $"readonly __tsnetBrand{index}?: never;";
-                foreach (DotnetReference member in members[owner]) yield return member.Declaration(types);
+                foreach (DotnetReference member in members[owner].Where(m => !m.StaticAccessor)) yield return member.Declaration(types);
                 foreach (string indexer in NumericIndices(members[owner], types)) yield return indexer;
                 yield return "} }";
                 continue;
@@ -1044,7 +1055,7 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
                 string name = BindingName(child[(owner.Length + 1)..]);
                 if (!classes.TryGetValue(child, out MlirClrType childType))
                     yield return $"static readonly {name}: typeof import(\"dotnet:{child}\");";
-                else if (!childType.IsInterface)
+                else if (!childType.IsInterface || statics.Contains(child) || members[child].Any(m => m.StaticAccessor))
                     yield return $"static readonly {name}: typeof import(\"dotnet:{owner}\").{name};";
             }
             yield return "} }";
@@ -1740,7 +1751,6 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
                 }
                 foreach (FieldDefinitionHandle fieldId in type.GetFields())
                 {
-                    if (isInterface) continue;
                     FieldDefinition field = reader.GetFieldDefinition(fieldId);
                     TrackRequired(typeId, field.Name, field.GetCustomAttributes());
                     if ((field.Attributes & FieldAttributes.Literal) != 0) continue;
@@ -1749,7 +1759,7 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
                     bool family = !shared && visibility is FieldAttributes.Family or FieldAttributes.FamORAssem;
                     if (visibility != FieldAttributes.Public && !family) continue;
                     MethodAttributes fieldAccess = family ? MethodAttributes.Family : MethodAttributes.Public;
-                    if (genericOwner && shared) continue;
+                    if (genericOwner && shared || isInterface && !shared) continue;
                     string fieldName = reader.GetString(field.Name);
                     BlobReader blob = reader.GetBlobReader(field.Signature);
                     if (!Identifier(fieldName) || blob.ReadSignatureHeader().Kind != SignatureKind.Field) continue;
@@ -1788,9 +1798,9 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
                 bool family = instance && !isInterface && (access is MethodAttributes.Family or MethodAttributes.FamORAssem ||
                     abstractType && access == MethodAttributes.Public && reader.StringComparer.Equals(method.Name, ".ctor"));
                 if (access != MethodAttributes.Public && !family) continue;
-                if (!instance && (genericOwner || isInterface && accessors.ContainsKey(id)))
+                if (!instance && (genericOwner || (method.Attributes & (MethodAttributes.Abstract | MethodAttributes.Virtual)) != 0))
                 {
-                    Omit(id, reader.GetString(method.Name), genericOwner ? "a static member on a generic type" : "a static interface accessor");
+                    Omit(id, reader.GetString(method.Name), genericOwner ? "a static member on a generic type" : "a static interface member requiring a type argument");
                     continue;
                 }
                 if (instance && classType == null) continue;
@@ -1800,8 +1810,7 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
                 else if (accessors.TryGetValue(id, out ClrMember accessor) && name.StartsWith(accessor == ClrMember.Getter ? "get_" : "set_", StringComparison.Ordinal))
                     member = accessor;
                 else if ((method.Attributes & MethodAttributes.SpecialName) != 0 && !eventMethods.ContainsKey(id) &&
-                    (instance || !name.StartsWith("op_", StringComparison.Ordinal)) ||
-                    !instance && (method.Attributes & MethodAttributes.Abstract) != 0) continue;
+                    (instance || !name.StartsWith("op_", StringComparison.Ordinal))) continue;
                 if (member != ClrMember.Constructor && !Identifier(name)) continue;
                 string sourceName = member is ClrMember.Getter or ClrMember.Setter ? name[4..] : name;
                 if (!ReadBounds(method, out GenericBound[] bounds))

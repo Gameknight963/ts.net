@@ -101,9 +101,14 @@ func (b *irBuilder) prepareDotnetImports(s *session) {
 				b.dotnetProviders[b.dotnetImports[decl]] = module.Name().Text()
 			} else if decl.Kind == ast.KindVariableStatement {
 				variable := decl.AsVariableStatement().DeclarationList.AsVariableDeclarationList().Declarations.Nodes[0]
-				if variable.Type() != nil && variable.Type().Kind == ast.KindTypeLiteral {
-					// The value side of a bigint enum has one binding per constant.
-					for _, member := range variable.Type().Members() {
+				value := variable.Type()
+				// Interface functions and constants are already bound in the owner module.
+				if value != nil && value.Kind == ast.KindIntersectionType {
+					value = value.AsIntersectionTypeNode().Types.Nodes[1]
+				}
+				if value != nil && value.Kind == ast.KindTypeLiteral {
+					// Static interface accessors and bigint enum constants.
+					for _, member := range value.Members() {
 						b.dotnetImports[member] = len(b.dotnetImports) + 1
 					}
 				} else {
@@ -755,7 +760,7 @@ func (b *irBuilder) dotnetAccessor(property *ast.Node, kind ast.Kind) (int, *ast
 		literal := decl.Kind == ast.KindVariableDeclaration || decl.Kind == ast.KindEnumMember || decl.Kind == ast.KindPropertySignature
 		if decl.Kind == kind || literal && kind == ast.KindGetAccessor {
 			b.checkDotnetAccess(decl, parent, property)
-			if literal || ast.HasModifier(decl, ast.ModifierFlagsStatic) {
+			if literal || parent.Kind == ast.KindTypeLiteral || ast.HasModifier(decl, ast.ModifierFlagsStatic) {
 				if ast.HasModifier(decl, ast.ModifierFlagsStatic) && b.dotnetClasses[decl.Parent] >= dotnetLocal {
 					if !b.directDotnetName(property.Expression(), decl.Parent) {
 						panic("access static CLR properties through the declaring class")
