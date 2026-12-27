@@ -120,7 +120,9 @@ namespace Example
     public enum Access { None = 0, Read = 1, Write = 2, All = -1 }
     public enum Small : byte { Zero, Max = 255 }
     public enum Signed : short { Min = -32768 }
-    public enum Wide : long { Zero }
+    public enum Wide : long { Zero, Min = long.MinValue, Precise = 9_007_199_254_740_993 }
+    public enum WideMask : ulong { High = 1UL << 63, All = ulong.MaxValue }
+    public enum OtherWide : long { Zero }
 
     public class Policy
     {

@@ -97,7 +97,17 @@ func (b *irBuilder) prepareDotnetImports(s *session) {
 				b.dotnetProviders[b.dotnetImports[decl]] = module.Name().Text()
 			} else if decl.Kind == ast.KindVariableStatement {
 				variable := decl.AsVariableStatement().DeclarationList.AsVariableDeclarationList().Declarations.Nodes[0]
-				b.dotnetImports[variable] = len(b.dotnetImports) + 1
+				if variable.Type() != nil && variable.Type().Kind == ast.KindTypeLiteral {
+					// The value side of a bigint enum has one binding per constant.
+					for _, member := range variable.Type().Members() {
+						b.dotnetImports[member] = len(b.dotnetImports) + 1
+					}
+				} else {
+					b.dotnetImports[variable] = len(b.dotnetImports) + 1
+				}
+			} else if decl.Kind == ast.KindTypeAliasDeclaration && ast.HasModifier(decl, ast.ModifierFlagsExport) &&
+				decl.Type().Kind == ast.KindIntersectionType && decl.Type().AsIntersectionTypeNode().Types.Nodes[0].Kind == ast.KindBigIntKeyword {
+				b.dotnetClasses[decl] = dotnetClass + len(b.dotnetClasses) + 1
 			} else if decl.Kind == ast.KindEnumDeclaration {
 				b.dotnetClasses[decl] = dotnetClass + len(b.dotnetClasses) + 1
 				for _, member := range decl.AsEnumDeclaration().Members.Nodes {
@@ -119,6 +129,13 @@ func (b *irBuilder) prepareDotnetImports(s *session) {
 }
 
 func (b *irBuilder) dotnetClassType(t *checker.Type) int {
+	if t != nil && t.Alias().Symbol() != nil {
+		for _, decl := range t.Alias().Symbol().Declarations {
+			if id := b.dotnetClasses[decl]; id != 0 {
+				return id
+			}
+		}
+	}
 	if t != nil && t.Symbol() != nil {
 		for _, decl := range t.Symbol().Declarations {
 			if decl.Kind == ast.KindEnumMember {
@@ -327,7 +344,7 @@ func (b *irBuilder) dotnetAccessor(property *ast.Node, kind ast.Kind) (int, *ast
 		if method == 0 {
 			continue
 		}
-		literal := decl.Kind == ast.KindVariableDeclaration || decl.Kind == ast.KindEnumMember
+		literal := decl.Kind == ast.KindVariableDeclaration || decl.Kind == ast.KindEnumMember || decl.Kind == ast.KindPropertySignature
 		if decl.Kind == kind || literal && kind == ast.KindGetAccessor {
 			if literal || ast.HasModifier(decl, ast.ModifierFlagsStatic) {
 				root := property.Expression()

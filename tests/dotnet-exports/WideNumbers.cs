@@ -9,6 +9,9 @@ public static class WideNumbers
 {
     public const ulong Maximum = ulong.MaxValue;
     public const long Precise = 9_007_199_254_740_993L;
+    public static void Clear(ref Wide value) => value = Wide.Zero;
+    public static Wide Accept(Wide value) => value;
+    public static WideMask Mask(WideMask value) => value;
     public static long Echo(long value) => value;
     public static ulong Unsigned(ulong value) => value;
 

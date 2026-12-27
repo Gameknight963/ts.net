@@ -1,6 +1,6 @@
 import type { Vector, RectangularArray, Ref, In } from "dotnet";
 import type { IValue, IMeasurement, Shape, ITable } from "dotnet:Contracts";
-import { Table, Library, Access, HighBit, Small, Signed, DerivedMeter, Meter, Vectors, VectorReader } from "dotnet:Example";
+import { Table, Library, Access, Wide, WideMask, WideNumbers, HighBit, Small, Signed, DerivedMeter, Meter, Vectors, VectorReader } from "dotnet:Example";
 
 /** @dotnet Config.Meters */
 export function bump<T extends ITable>(input: T): T {
@@ -73,6 +73,15 @@ export function advance<T extends IMeasurement>(input: T, other: T): T {
 /** @dotnet Config.Meters */
 export function snapshot<T extends IMeasurement>(input: T): T {
     return Library.Keep<T>(input, input.Read());
+}
+
+/** @dotnet Config.Meters */
+export function wideEnum(value: Wide, flags: Vector<WideMask>): Wide {
+    const alias: Vector<WideMask> = WideNumbers.Same<WideMask>(flags);
+    alias[0] = WideNumbers.Mask(WideMask.All);
+    if (flags[0] < WideMask.High) return Wide.Zero;
+    if (value === Wide.Precise) return WideNumbers.Accept(value);
+    return Wide.Min;
 }
 
 /** @dotnet Config.Meters */

@@ -40,7 +40,7 @@ public sealed record MlirClrType(string Assembly, string Namespace, string Name,
         {
             "byte" => "ui8", "sbyte" => "si8", "short" => "si16", "ushort" => "ui16", "char" => "i16", "float" => "f32", "uint" => "ui32",
             _ when element.StartsWith("!clr.m", StringComparison.Ordinal) => MethodStorage + element[6..] + "\">",
-            _ when EnumIndex(element, out int index) => EnumStorage + index + "\">",
+            _ when EnumIndex(element, out _) => EnumStorage + element[6..] + "\">",
             _ => element
         };
     public static string Rectangular(string element, int rank) =>
@@ -74,14 +74,24 @@ public sealed record MlirClrType(string Assembly, string Namespace, string Name,
         }
         return !source.StartsWith("memref<?x", StringComparison.Ordinal);
     }
-    public string SignatureName(int index) => IsEnum ? "!clr.e" + index : StorageName(index);
+    public string SignatureName(int index) => !IsEnum ? StorageName(index) :
+        "!clr.e" + index + (EnumUnderlying is "i64" or "ui64" ? ":" + EnumUnderlying : "");
     public static bool EnumIndex(string type, out int index)
     {
         index = 0;
-        return type.StartsWith("!clr.e", StringComparison.Ordinal) && int.TryParse(type.AsSpan(6), out index) && index > 0;
+        if (!type.StartsWith("!clr.e", StringComparison.Ordinal)) return false;
+        ReadOnlySpan<char> suffix = type.AsSpan(6);
+        int separator = suffix.IndexOf(':');
+        if (separator >= 0)
+        {
+            if (suffix[(separator + 1)..] is not ("i64" or "ui64")) return false;
+            suffix = suffix[..separator];
+        }
+        return int.TryParse(suffix, out index) && index > 0;
     }
     public static string StackType(string signature) =>
         signature == "float" ? "f64" :
+        EnumIndex(signature, out _) && signature.IndexOf(':') is > 0 and int split ? signature[(split + 1)..] :
         signature is "byte" or "sbyte" or "short" or "ushort" or "char" or "uint" || EnumIndex(signature, out _) ? "i32" : signature;
     public static int ImportIndex(string? type) =>
         type != null && type.StartsWith(Prefix, StringComparison.Ordinal) && type.EndsWith("\">", StringComparison.Ordinal) &&
@@ -152,12 +162,18 @@ public sealed record MlirClrCall(MlirMethodExport Definition, string[] Arguments
 
 internal static partial class MlirAssemblyEmitter
 {
+    static bool EnumConversion(Storage value, Storage scalar, IReadOnlyList<MlirClrType>? types) =>
+        value.Kind == Kind.ImportedEnum && types != null && value.Parameter > 0 && value.Parameter <= types.Count &&
+        types[value.Parameter - 1].EnumUnderlying is string underlying &&
+        scalar == ClrStorage(MlirClrType.StackType(underlying));
+
     static bool ValidStorageConversion(Storage from, Storage to, IReadOnlyList<MlirClrType>? types, int[][]? bounds) =>
         from.Kind is Kind.Int64 or Kind.UInt64 && to.Kind is Kind.Int64 or Kind.UInt64 ||
         from.Kind == Kind.MethodParameter && to.Kind == Kind.ImportedClass &&
             MlirClrType.CanUpcastParameter(types, bounds, from.Parameter, to.Parameter) ||
-        from.Kind == Kind.Int32 && to.Kind is Kind.UInt8 or Kind.Int8 or Kind.Int16 or Kind.UInt16 or Kind.Char or Kind.UInt32 or Kind.ImportedEnum ||
-        to.Kind == Kind.Int32 && from.Kind is Kind.UInt8 or Kind.Int8 or Kind.Int16 or Kind.UInt16 or Kind.Char or Kind.UInt32 or Kind.ImportedEnum ||
+        EnumConversion(from, to, types) || EnumConversion(to, from, types) ||
+        from.Kind == Kind.Int32 && to.Kind is Kind.UInt8 or Kind.Int8 or Kind.Int16 or Kind.UInt16 or Kind.Char or Kind.UInt32 ||
+        to.Kind == Kind.Int32 && from.Kind is Kind.UInt8 or Kind.Int8 or Kind.Int16 or Kind.UInt16 or Kind.Char or Kind.UInt32 ||
         from.Kind == Kind.MethodParameter && from == to ||
         ValidReferenceConversion(from, to, types);
 

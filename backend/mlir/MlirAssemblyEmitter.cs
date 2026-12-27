@@ -147,7 +147,7 @@ internal static partial class MlirAssemblyEmitter
         "clr_class" when Text(t.DataHex).StartsWith(MlirClrType.MethodPrefix, StringComparison.Ordinal) =>
             new(Kind.MethodParameter, Parameter: int.Parse(Text(t.DataHex).AsSpan(MlirClrType.MethodPrefix.Length))),
         "clr_class" when Text(t.DataHex).StartsWith(MlirClrType.EnumPrefix, StringComparison.Ordinal) =>
-            new(Kind.ImportedEnum, Parameter: int.Parse(Text(t.DataHex).AsSpan(MlirClrType.EnumPrefix.Length))),
+            ClrStorage("!clr.e" + Text(t.DataHex)[MlirClrType.EnumPrefix.Length..]),
         "clr_class" => new(Kind.ClrRecord, Layout: new RecordLayout([], Text(t.DataHex))),
         "clr_record" or "clr_record_list" or "record_list_result" or "clr_record_map" or "clr_numeric_record_map" or "clr_ordered_record_map" => new(t.Kind switch
             { "clr_record_list" => Kind.ClrRecordList, "record_list_result" => Kind.RecordListResult, "clr_record_map" => Kind.ClrRecordMap,

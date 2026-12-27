@@ -353,6 +353,7 @@ internal sealed partial class MlirFrontend
             "f64" => NumericValue(Convert(value, "f64", node), node),
             "i1" => Truthy(value, node),
             "!tsnet.string" => StringValue(value, node),
+            "i64" or "ui64" when value.Type == MlirClrType.StackType(type) => value,
             _ when value.Type == type => value,
             _ when MlirClrType.PointerElement(type) != null => throw Error(node, "Pass a CLR pointer with the exact element type"),
             _ when MlirClrType.ReferenceElement(type) != null => throw Error(node, "Pass a CLR reference with the exact element type"),

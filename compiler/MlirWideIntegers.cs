@@ -17,7 +17,7 @@ internal sealed partial class MlirFrontend
             {
                 NodeKind.Name => C.DotnetTypes.GetValueOrDefault(node.symbol),
                 NodeKind.Assert => C.WideAssertions.GetValueOrDefault(id),
-                NodeKind.Index when C.DotnetTypes.GetValueOrDefault(N(node.left).symbol) is string array && IsClrVector(array) => array[9..^1],
+                NodeKind.Index when C.DotnetTypes.GetValueOrDefault(N(node.left).symbol) is string array && IsClrVector(array) => MlirClrType.StackType(MlirClrType.ArrayElementSignature(array[9..^1])),
                 NodeKind.Call when owner.clrTargets.TryGetValue(id, out string symbol) => owner.clrBindings[symbol].ClrCall.Result,
                 NodeKind.Call => C.DotnetTypes.GetValueOrDefault(N(node.left).symbol),
                 _ => null

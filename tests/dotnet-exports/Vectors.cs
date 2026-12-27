@@ -143,6 +143,10 @@ public static class Vectors
             rebindClass(left, right) != right || left.Value != 3 || copyClass(left, right) != right ||
             left.Value != 5 || right.Value != 100)
             throw new Exception("Argument reassignment changed the wrong receiver");
+        Func<Wide, WideMask[], Wide> wide = api.GetMethod("wideEnum").CreateDelegate<Func<Wide, WideMask[], Wide>>();
+        WideMask[] masks = [WideMask.High];
+        if (wide(Wide.Precise, masks) != Wide.Precise || masks[0] != WideMask.All || wide(Wide.Zero, masks) != Wide.Min)
+            throw new Exception("Incorrect wide enum identity, comparison or constant");
         Func<HighBit, HighBit> highBit = api.GetMethod("highBit").CreateDelegate<Func<HighBit, HighBit>>();
         if (highBit((HighBit)uint.MaxValue) != (HighBit)uint.MaxValue || highBit(0) != HighBit.Set)
             throw new Exception("UInt32 enum was compared as a signed value");

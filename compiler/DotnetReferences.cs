@@ -444,6 +444,16 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
             string owner = Qualify(type.Namespace, type.Name);
             (string module, string leaf) = ImportName(type);
             yield return $"declare module \"dotnet:{module}\" {{";
+            if (type.EnumUnderlying is "i64" or "ui64")
+            {
+                // TypeScript enum initializers cannot represent bigint values.
+                yield return $"export type {leaf} = bigint & {{ readonly __enumBrand: unique symbol }};";
+                yield return $"export const {leaf}: {{";
+                foreach (DotnetReference member in members[owner])
+                    yield return $"readonly {member.Method.Method}: {leaf};";
+                yield return "}; }";
+                continue;
+            }
             if (type.IsEnum)
             {
                 yield return $"export enum {leaf} {{";
@@ -1124,7 +1134,6 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                 SignatureTypeCode nested when nested is SignatureTypeCode.Array or SignatureTypeCode.SZArray =>
                     ReadArray(ref signature, nested, arity, depth + 1),
                 SignatureTypeCode.GenericMethodParameter when signature.ReadCompressedInteger() is int index && index < arity => "!clr.m" + index,
-                SignatureTypeCode.Int64 => "i64", SignatureTypeCode.UInt64 => "ui64",
                 SignatureTypeCode code when IntegerType(code) is string integer => integer,
                 SignatureTypeCode.Single => "float", SignatureTypeCode.Double => "f64",
                 SignatureTypeCode.Boolean => "i1",
@@ -1143,7 +1152,6 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
 
         string ReadType(ref BlobReader signature, int arity) => signature.ReadSignatureTypeCode() switch
         {
-            SignatureTypeCode.Int64 => "i64", SignatureTypeCode.UInt64 => "ui64",
             SignatureTypeCode.Pointer => MlirClrType.Pointer(ReadType(ref signature, arity)),
             SignatureTypeCode shape when shape is SignatureTypeCode.Array or SignatureTypeCode.SZArray =>
                 ReadArray(ref signature, shape, arity),
@@ -1158,6 +1166,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
     static string IntegerType(SignatureTypeCode code) => code switch
     {
         SignatureTypeCode.Int32 => "i32", SignatureTypeCode.UInt32 => "uint",
+        SignatureTypeCode.Int64 => "i64", SignatureTypeCode.UInt64 => "ui64",
         SignatureTypeCode.Byte => "byte", SignatureTypeCode.SByte => "sbyte",
         SignatureTypeCode.Int16 => "short", SignatureTypeCode.UInt16 => "ushort", SignatureTypeCode.Char => "char",
         _ => null
