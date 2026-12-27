@@ -10,6 +10,12 @@ namespace Example;
 public static class ObjectCalls
 {
     public static object? Maybe(object value, bool keep) => keep ? value : null;
+    public static int[]? Items(int[]? input = null) => input;
+    public static int Calls { get; private set; }
+    public static int[] MakeItems() { Calls++; return [12]; }
+    public static int[] Empty() => [];
+    public static string[,]? Matrix(string[,]? input) => input;
+    public static int[][]? Rows(int[][]? input) => input;
     public static string? Text(string? value) => value;
     public static string? MissingText() => null;
     public static object? Pass(object? item) => item;
@@ -46,6 +52,38 @@ internal static class ObjectTests
             fallback.CreateDelegate<Func<object, object, object>>()(null, instance) != instance ||
             pick.Invoke(Activator.CreateInstance(pick.DeclaringType), [null, instance]) != instance)
             throw new Exception("Nullable class results");
+        MethodInfo maybeItems = api.GetMethod("maybeItems");
+        Func<int[], bool, int[]> select = maybeItems.CreateDelegate<Func<int[], bool, int[]>>();
+        Func<int[], int[], int[]> itemsOr = api.GetMethod("itemsOr").CreateDelegate<Func<int[], int[], int[]>>();
+        int[] numbers = [5];
+        int[] empty = [];
+        if (select(numbers, true) != numbers || select(numbers, false) != null ||
+            itemsOr(empty, numbers) != empty || numbers[0] != 5 || itemsOr(null, numbers) != numbers || numbers[0] != 17)
+            throw new Exception("Nullable vector identity or mutation lost");
+        MethodInfo matrix = api.GetMethod("matrix");
+        MethodInfo listMethod = api.GetMethod("list");
+        Func<List<string>, List<string>> echoList = listMethod.CreateDelegate<Func<List<string>, List<string>>>();
+        List<string> labels = ["one"];
+        NullabilityInfo listInfo = context.Create(listMethod.ReturnParameter);
+        if (echoList(labels) != labels || echoList(null) != null || listInfo.ReadState != NullabilityState.Nullable ||
+            listInfo.GenericTypeArguments[0].ReadState != NullabilityState.NotNull)
+            throw new Exception("Incorrect generic reference nullability");
+        MethodInfo rows = api.GetMethod("rows");
+        Func<string[,], string[,]> echoMatrix = matrix.CreateDelegate<Func<string[,], string[,]>>();
+        Func<int[][], int[][]> echoRows = rows.CreateDelegate<Func<int[][], int[][]>>();
+        string[,] text = new string[1, 1];
+        int[][] values = [numbers];
+        if (echoMatrix(text) != text || echoMatrix(null) != null || echoRows(values) != values || echoRows(null) != null)
+            throw new Exception("Nullable array dimensions or identity lost");
+        foreach (MethodInfo method in new[] { matrix, rows })
+        {
+            foreach (ParameterInfo slot in new[] { method.ReturnParameter, method.GetParameters()[0] })
+            {
+                NullabilityInfo annotation = context.Create(slot);
+                if (annotation.ReadState != NullabilityState.Nullable || annotation.ElementType?.ReadState != NullabilityState.NotNull)
+                    throw new Exception("Incorrect array nullability");
+            }
+        }
         MethodInfo maybeText = api.GetMethod("maybeText");
         MethodInfo describe = api.GetMethod("describe");
         Func<string, bool, string> produce = maybeText.CreateDelegate<Func<string, bool, string>>();
@@ -83,6 +121,9 @@ internal static class ObjectTests
         catch (InvalidCastException) { }
         OpCode[] Body(string method) => IlInstructions.Read(api.GetMethod(method).GetMethodBody().GetILAsByteArray())
             .Select(item => item.Code).ToArray();
+        if (!Body("maybeItems").Contains(OpCodes.Ldnull) || !Body("itemsOr").Contains(OpCodes.Ceq) ||
+            Body("itemsOr").Contains(OpCodes.Box) || Body("itemsOr").Contains(OpCodes.Newarr))
+            throw new Exception("Expected a CLR array reference comparison");
         if (!Body("maybeText").Contains(OpCodes.Ldnull) || Body("describe").Contains(OpCodes.Box))
             throw new Exception("Expected direct CLR null strings");
         if (!Body("wrap").Contains(OpCodes.Box) || !Body("unwrap").Contains(OpCodes.Unbox_Any) ||

@@ -219,6 +219,10 @@ internal static partial class MlirAssemblyEmitter
         _ => throw Unsupported("Unsupported managed reference element")
     };
 
+    static bool IsClrReference(Storage type) =>
+        type.Kind is Kind.ClrRecord or Kind.ClrRecordList or Kind.ClrList or Kind.ByteRecord or Kind.ImportedClass ||
+        type is { Kind: Kind.Array, Length: -1 };
+
     static Storage ArrayType(MlirType type)
     {
         if (type.IdentityLayout && type.DefaultMemorySpace && type.Shape.Length > 1 &&
@@ -2537,16 +2541,16 @@ internal static partial class MlirAssemblyEmitter
                         }
                         case "tsnet.clr_record_missing":
                             Arity(0, 1);
-                            if (Result().Kind is not (Kind.ClrRecord or Kind.ClrRecordList or Kind.ClrList or Kind.ByteRecord or Kind.ImportedClass))
-                                throw Unsupported("Expected CLR record or list type");
+                            if (!IsClrReference(Result()))
+                                throw Unsupported("Expected a CLR reference type");
                             Ins(0x14);
                             break;
                         case "tsnet.clr_record_equal":
                         {
                             Arity(2, 1);
-                            var type = f.Values[op.Operands[0]].Type;
-                            if (type.Kind is not (Kind.ClrRecord or Kind.ClrRecordList or Kind.ClrList or Kind.ByteRecord or Kind.ImportedClass))
-                                throw Unsupported("Expected CLR record or list operands");
+                            Storage type = f.Values[op.Operands[0]].Type;
+                            if (!IsClrReference(type))
+                                throw Unsupported("Expected CLR reference operands");
                             Expect(op.Operands[1], type);
                             Expect(op.Results[0].Id, new(Kind.Boolean));
                             Load(op.Operands[0]);
@@ -3399,18 +3403,47 @@ internal static partial class MlirAssemblyEmitter
         {
             writer.Write(32); writer.Write(method);
         }
-        int nullableConstructor;
+        int nullableConstructor, nullableFlagsConstructor;
         void ReferenceAnnotation(int method, int position, string signature, bool nullable)
         {
-            int index = MlirClrType.ImportIndex(signature);
-            if (!MlirClrType.SupportsNullAnnotation(signature) ||
-                index > 0 && (clrTypes == null || clrTypes[index - 1].TypeArguments != null)) return;
-            if (nullableConstructor == 0)
+            if (!MlirClrType.SupportsNullAnnotation(signature)) return;
+            List<byte> flags = [];
+            Append(signature, nullable ? (byte)2 : (byte)1);
+            if (flags.Count == 1)
             {
-                int attribute = Ref("System.Runtime", "System.Runtime.CompilerServices", "NullableAttribute");
-                nullableConstructor = Method(6, attribute, ".ctor", -1, [-20], flags: 1);
+                if (nullableConstructor == 0)
+                    nullableConstructor = Method(6, AttributeType(), ".ctor", -1, [-20], flags: 1);
+                CustomAttribute(method, nullableConstructor, position, [1, 0, flags[0], 0, 0]);
+                return;
             }
-            CustomAttribute(method, nullableConstructor, position, [1, 0, nullable ? (byte)2 : (byte)1, 0, 0]);
+            if (nullableFlagsConstructor == 0)
+                nullableFlagsConstructor = Method(6, AttributeType(), ".ctor", -1, [-13], flags: 1);
+            byte[] blob = new byte[8 + flags.Count];
+            blob[0] = 1;
+            System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(blob.AsSpan(2), flags.Count);
+            flags.CopyTo(blob, 6);
+            CustomAttribute(method, nullableFlagsConstructor, position, blob);
+
+            int AttributeType() => Ref("System.Runtime", "System.Runtime.CompilerServices", "NullableAttribute");
+
+            void Append(string type, byte state)
+            {
+                // Each array layer has a flag, independent of its rank.
+                if (MlirClrType.IsArray(type))
+                {
+                    flags.Add(state);
+                    int rank = Math.Max(1, MlirClrType.RectangularRank(type));
+                    Append(MlirClrType.ArrayElementSignature(type[(7 + 2 * rank)..^1]), 1);
+                    return;
+                }
+                int index = MlirClrType.ImportIndex(type);
+                if (index != 0 || type == "!tsnet.string" || MlirClrType.IsGenericSlot(type))
+                    flags.Add(state);
+                int definition = Math.Max(index, MlirClrType.StructIndex(type));
+                if (definition == 0 || clrTypes?[definition - 1].TypeArguments is not string[] arguments) return;
+                if (index == 0) flags.Add(0);
+                foreach (string argument in arguments) Append(argument, 1);
+            }
         }
         public void ParameterMetadata(int method, MlirMethodExport signature)
         {

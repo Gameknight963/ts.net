@@ -10,6 +10,13 @@ const absent: string | null = ObjectCalls.MissingText();
 console.log(ObjectCalls.Text(null) === null, absent == null, absent === undefined, typeof absent, absent ?? "none");
 console.log(absent == undefined, undefined !== absent, absent !== null, missing == undefined, missing !== undefined);
 console.log(ObjectCalls.Text(absent) === null, ObjectCalls.Text("") ?? "missing", ObjectCalls.Text("null") === null);
+const empty: Vector<int> = ObjectCalls.Empty();
+const selected: Vector<int> = ObjectCalls.Items(empty) ?? ObjectCalls.MakeItems();
+console.log(selected === empty, selected.length, ObjectCalls.Calls);
+const first: Vector<int> | null = ObjectCalls.Items();
+const next: Vector<int> = first ?? ObjectCalls.MakeItems();
+console.log(first === null, ObjectCalls.Items(next) === next, next[0], ObjectCalls.Calls);
+console.log(ObjectCalls.Rows(null) === null, ObjectCalls.Matrix(null) === null, ObjectCalls.Items(null) !== undefined);
 const pair: Vector<ClrObject> = ObjectCalls.Pair(value, box<string>("hello"));
 console.log(ObjectCalls.Same(value, ObjectCalls.Echo(pair[0])), ObjectCalls.Same(value, box<int>(42)),
     ObjectCalls.Kind(pair[0]), cast<int>(pair[0]), cast<string>(pair[1]));

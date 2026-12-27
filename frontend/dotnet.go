@@ -1132,6 +1132,9 @@ func (b *irBuilder) signatureBinding(t *checker.Type) dotnetBindingType {
 		if inner.Flags()&checker.TypeFlagsString != 0 {
 			return dotnetBindingType{kind: dotnetString, mode: dotnetNullable}
 		}
+		if id := b.vectorType(inner, 0); id != 0 {
+			return dotnetBindingType{kind: id, mode: dotnetNullable}
+		}
 		if id := b.dotnetClassType(inner); id != 0 {
 			return dotnetBindingType{kind: id, mode: dotnetNullable}
 		}

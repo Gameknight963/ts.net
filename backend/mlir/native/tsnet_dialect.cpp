@@ -680,10 +680,24 @@ mlir::LogicalResult ClrRecordNewOp::verify() {
         return emitOpError("requires a CLR record result");
     return mlir::success();
 }
+static bool isClrReference(mlir::Type type) {
+    if (mlir::isa<ClrClassType, ClrRecordType, ClrRecordListType, ClrListType, ByteRecordType>(type))
+        return true;
+    mlir::MemRefType array = mlir::dyn_cast<mlir::MemRefType>(type);
+    if (!array)
+        return false;
+    do {
+        if (!array.getLayout().isIdentity() || array.getMemorySpace() ||
+            array.getRank() < 1 || array.getRank() > 32 || array.getNumDynamicDims() != array.getRank())
+            return false;
+        array = mlir::dyn_cast<mlir::MemRefType>(array.getElementType());
+    } while (array);
+    return true;
+}
 mlir::LogicalResult ClrRecordMissingOp::verify() {
     auto *op = getOperation();
-    if (!op->getAttrs().empty() || !mlir::isa<ClrClassType, ClrRecordType, ClrRecordListType, ClrListType, ByteRecordType>(op->getResult(0).getType()))
-        return emitOpError("requires a CLR record or list result");
+    if (!op->getAttrs().empty() || !isClrReference(op->getResult(0).getType()))
+        return emitOpError("requires a CLR reference result");
     return mlir::success();
 }
 mlir::LogicalResult RecordListResultPackOp::verify() {
@@ -710,10 +724,10 @@ mlir::LogicalResult RecordListResultFlagOp::verify() {
 }
 mlir::LogicalResult ClrRecordEqualOp::verify() {
     auto *op = getOperation();
-    if (!op->getAttrs().empty() || !mlir::isa<ClrClassType, ClrRecordType, ClrRecordListType, ClrListType, ByteRecordType>(op->getOperand(0).getType()) ||
+    if (!op->getAttrs().empty() || !isClrReference(op->getOperand(0).getType()) ||
         op->getOperand(0).getType() != op->getOperand(1).getType() ||
         !op->getResult(0).getType().isSignlessInteger(1))
-        return emitOpError("requires matching CLR record or list operands and a boolean result");
+        return emitOpError("requires matching CLR references and a boolean result");
     return mlir::success();
 }
 mlir::OpFoldResult ClrRecordEqualOp::fold(llvm::ArrayRef<mlir::Attribute>) {

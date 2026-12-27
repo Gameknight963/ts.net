@@ -1929,7 +1929,7 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
             ConstantHandle constant = parameter.GetDefaultValue();
             // A null result from ReadConstant means the signature is unsupported.
             object fallback = reader.GetConstant(constant).TypeCode == ConstantTypeCode.NullReference &&
-                (type == "!tsnet.string" || MlirClrType.ImportIndex(type) > 0) ? DBNull.Value : ReadConstant(constant, type);
+                MlirClrType.SupportsNullAnnotation(type) ? DBNull.Value : ReadConstant(constant, type);
             const string space = "System.Runtime.CompilerServices";
             CustomAttributeHandleCollection attributes = parameter.GetCustomAttributes();
             if (attributes.Count == 0) return fallback;

@@ -1,4 +1,4 @@
-import { box, cast, type byte, type int, type float, type Vector } from "dotnet";
+import { box, cast, type byte, type int, type float, type Vector, type RectangularArray } from "dotnet";
 import { List } from "dotnet:System.Collections.Generic";
 import { Object as ClrObject, DayOfWeek } from "dotnet:System";
 
@@ -26,6 +26,32 @@ export function describe(value: string | null): string {
     if (!copy) return "empty";
     copy = maybeText(copy, true);
     return copy ?? "other";
+}
+
+/** @dotnet Jobs.Objects */
+export function maybeItems(input: Vector<int>, keep: boolean): Vector<int> | null {
+    return keep ? input : null;
+}
+
+/** @dotnet Jobs.Objects */
+export function itemsOr(input: Vector<int> | null, other: Vector<int>): Vector<int> {
+    const selected: Vector<int> = input ?? other;
+    if (selected.length > 0) selected[0] = 17;
+    return selected;
+}
+
+/** @dotnet Jobs.Objects */
+export function matrix(input: RectangularArray<string, 2> | null): RectangularArray<string, 2> | null {
+    return input;
+}
+
+/** @dotnet Jobs.Objects */
+export function list(input: List<string> | null): List<string> | null { return input; }
+
+/** @dotnet Jobs.Objects */
+export function rows(input: Vector<Vector<int>> | null): Vector<Vector<int>> | null {
+    if (input === null) return null;
+    return input;
 }
 
 /** @dotnet Jobs.Objects */

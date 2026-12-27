@@ -179,7 +179,7 @@ internal sealed partial class MlirFrontend
                 {
                     if (defaults[i] is not (DBNull or DotnetReference.CallerInfo { Fallback: DBNull })) continue;
                     string type = call.Resolve(method.Parameters[method.Parameters.Length - defaults.Length + i].Type);
-                    DeclareNull(type);
+                    if (!MlirClrType.IsArray(type)) DeclareNull(type);
                 }
             }
             clrBindings.Add(symbol, new(import?.Assembly ?? "", method.Namespace, method.Type, method.Method) { ClrCall = call });
@@ -487,6 +487,7 @@ internal sealed partial class MlirFrontend
 
         Value ReadElement(Value value)
         {
+            if (MlirClrType.IsArray(value.Type)) return value with { ClrArray = true };
             string signature = MlirClrType.ArrayElementSignature(value.Type);
             if (value.Type == "f32") return ExtendSingle(value);
             string stack = MlirClrType.StackType(signature);
@@ -569,7 +570,7 @@ internal sealed partial class MlirFrontend
             _ when value.Type == type => value,
             _ when MlirClrType.PointerElement(type) != null => throw Error(node, "Pass a CLR pointer with the exact element type"),
             _ when MlirClrType.ReferenceElement(type) != null => throw Error(node, "Pass a CLR reference with the exact element type"),
-            _ when MlirClrType.ImportIndex(type) != 0 || MlirClrType.ArrayClassIndex(type) > 0 => Convert(value, type, node),
+            _ when MlirClrType.ImportIndex(type) != 0 || MlirClrType.IsArray(type) => Convert(value, type, node),
             _ => throw Error(node, "Unsupported CLR conversion to " + type)
         };
 
@@ -871,7 +872,8 @@ internal sealed partial class MlirFrontend
                             _ => info.Fallback
                         };
                     }
-                    inputs[i] = argument is DBNull ? Call(NullSymbol(type), type) : ClrArgument(ClrConstant(argument), type, node);
+                    inputs[i] = argument is not DBNull ? ClrArgument(ClrConstant(argument), type, node) :
+                        MlirClrType.IsArray(type) ? MissingRecord(type) : Call(NullSymbol(type), type);
                     i++;
                     continue;
                 }
@@ -905,6 +907,7 @@ internal sealed partial class MlirFrontend
                 return new("", "void");
             }
             Value returned = Call(symbol, result, inputs);
+            if (MlirClrType.IsArray(result)) returned = returned with { ClrArray = true };
             if (result == "!tsnet.string" && call.Definition.NullableReturn)
                 returned = returned with { NullableString = true };
             if (call.Definition.ReadOnlyReturn) readOnlyResults.Add(returned.Name);
