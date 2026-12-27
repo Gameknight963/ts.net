@@ -13,6 +13,7 @@ type dotnetContract struct {
 	members     []dotnetContractMember
 	initializer int
 	base        int
+	ctor        int
 }
 
 type dotnetContractMember struct {
@@ -28,8 +29,9 @@ type dotnetContractMember struct {
 	bounds             [][]int
 }
 type dotnetParameter struct {
-	name string
-	kind int
+	name   string
+	kind   int
+	source *ast.Node
 }
 
 func (b *irBuilder) contractType(n *ast.Node) int {
@@ -148,7 +150,7 @@ func (b *irBuilder) prepareDotnetContracts() {
 						if kind < dotnetLocal+len(b.dotnetEnums) || kind >= dotnetArray || len(contract.node.TypeParameters()) != 0 {
 							panic("expected a non-generic exported CLR base class")
 						}
-						base := b.dotnetContracts[kind-dotnetLocal-len(b.dotnetEnums)].node
+						base := b.dotnetContract(kind).node
 						if base.Kind != ast.KindClassDeclaration || !b.directDotnetName(parent.Expression(), base) {
 							panic("extend a CLR class by its declared name")
 						}
@@ -159,7 +161,8 @@ func (b *irBuilder) prepareDotnetContracts() {
 				}
 			}
 		}
-		constructor, staticFields := false, false
+		contract.ctor = -1
+		staticFields := false
 		for _, n := range contract.node.Members() {
 			member := dotnetContractMember{access: dotnetAccess(n)}
 			if class {
@@ -188,7 +191,7 @@ func (b *irBuilder) prepareDotnetContracts() {
 			if n.Kind == ast.KindConstructor {
 				member.name = ".ctor"
 				member.result = dotnetVoid
-				constructor = true
+				contract.ctor = len(contract.members)
 			} else {
 				if !class && n.Kind != ast.KindMethodSignature && n.Kind != ast.KindPropertySignature ||
 					n.Name().Kind != ast.KindIdentifier || n.QuestionToken() != nil {
@@ -233,7 +236,7 @@ func (b *irBuilder) prepareDotnetContracts() {
 					if kind == dotnetVoid {
 						panic("void CLR method parameter")
 					}
-					member.parameters = append(member.parameters, dotnetParameter{p.Name().Text(), kind})
+					member.parameters = append(member.parameters, dotnetParameter{p.Name().Text(), kind, p})
 				}
 			}
 			contract.members = append(contract.members, member)
@@ -258,15 +261,41 @@ func (b *irBuilder) prepareDotnetContracts() {
 				access: 3, static: true, name: "<Initialize>", result: dotnetVoid, body: contract.node,
 			})
 		}
-		if contract.base != 0 && !constructor {
-			panic("derived CLR classes require an explicit constructor")
-		}
-		if class && !constructor {
+		if class && contract.ctor == -1 {
+			contract.ctor = len(contract.members)
 			b.dotnetImports[contract.node] = next
 			next++
 			contract.members = append(contract.members, dotnetContractMember{access: 6, name: ".ctor", result: dotnetVoid, body: contract.node})
 		}
 	}
+	// A derived class with no constructor inherits its signature and visibility.
+	// It still invokes its immediate base so intermediate initializers run.
+	for i := range b.dotnetContracts {
+		contract := &b.dotnetContracts[i]
+		if contract.base == 0 || contract.members[contract.ctor].body != contract.node {
+			continue
+		}
+		parent := contract
+		for depth := 0; parent.base != 0; depth++ {
+			if depth >= len(b.dotnetContracts) {
+				panic("circular CLR inheritance")
+			}
+			parent = b.dotnetContract(parent.base)
+			inherited := parent.members[parent.ctor]
+			if inherited.body != parent.node || parent.base == 0 {
+				if inherited.access == 1 {
+					panic("private CLR base constructor")
+				}
+				contract.members[contract.ctor].parameters = inherited.parameters
+				contract.members[contract.ctor].access = inherited.access
+				break
+			}
+		}
+	}
+}
+
+func (b *irBuilder) dotnetContract(id int) *dotnetContract {
+	return &b.dotnetContracts[id-dotnetLocal-len(b.dotnetEnums)]
 }
 
 // The first input is the CLR receiver. It is argument zero in the body but
@@ -330,7 +359,7 @@ func (b *irBuilder) lowerDotnetBodies(last int) {
 			b.nodes[id-1].children = receiver
 			if member.name == ".ctor" {
 				b.dotnetConstructor = contract.node
-				if contract.base != 0 {
+				if contract.base != 0 && n.Kind != ast.KindClassDeclaration {
 					statements := n.Body().AsBlock().Statements.Nodes
 					if len(statements) == 0 || statements[0].Kind != ast.KindExpressionStatement ||
 						statements[0].Expression().Kind != ast.KindCallExpression ||
@@ -346,6 +375,9 @@ func (b *irBuilder) lowerDotnetBodies(last int) {
 			var body int
 			if n.Kind == ast.KindClassDeclaration {
 				body = b.node(12, n, "default constructor")
+				if contract.base != 0 {
+					b.nodes[body-1].children = b.forwardDotnetConstructor(contract, receiver)
+				}
 			} else {
 				parameters := b.list(n.Parameters())
 				b.nodes[receiver-1].next = parameters
@@ -361,6 +393,36 @@ func (b *irBuilder) lowerDotnetBodies(last int) {
 		}
 		b.dotnetBodyClass = nil
 	}
+}
+
+func (b *irBuilder) forwardDotnetConstructor(contract *dotnetContract, receiver int) int {
+	n := contract.node
+	parent := b.dotnetContract(contract.base)
+	method := b.dotnetImports[parent.members[parent.ctor].body]
+	call := b.dotnetCallNode(n, "(", dotnetCall{method: method, owner: contract.base, direct: true})
+	b.nodes[call-1].typ = b.typ(b.c.GetVoidType())
+	argument := b.classReference(n, b.thisSymbol)
+	b.nodes[argument-1].typ = b.symbols[b.thisSymbol-1].typ
+	b.nodes[call-1].children = argument
+	previous := receiver
+	for _, p := range contract.members[contract.ctor].parameters {
+		name := b.text(p.name)
+		typ := b.typ(b.c.GetTypeAtLocation(p.source.Name()))
+		b.symbols = append(b.symbols, irSymbol{name: name, typ: typ})
+		symbol := len(b.symbols)
+		b.dotnetTypes[symbol] = dotnetBindingType{kind: p.kind}
+		param := b.node(13, n, p.name)
+		b.nodes[param-1].name = name
+		b.nodes[param-1].typ = typ
+		b.nodes[param-1].symbol = symbol
+		b.nodes[previous-1].next = param
+		previous = param
+		value := b.classReference(n, symbol)
+		b.nodes[value-1].typ = typ
+		b.nodes[argument-1].next = value
+		argument = value
+	}
+	return b.expressionStatement(n, call)
 }
 
 func usesUninitializedThis(n *ast.Node) bool {
@@ -413,7 +475,7 @@ func (b *irBuilder) dotnetInitializeFields(class, constructor *ast.Node, body in
 		fields()
 	}
 	if last != 0 {
-		if b.dotnetSuperCall != nil {
+		if constructor != nil && b.dotnetContract(b.dotnetClasses[class]).base != 0 {
 			base := b.nodes[body-1].children
 			b.nodes[last-1].next = b.nodes[base-1].next
 			b.nodes[base-1].next = first

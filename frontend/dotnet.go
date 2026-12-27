@@ -270,21 +270,12 @@ func (b *irBuilder) extensionCandidates(target, selected *ast.Node) []int {
 }
 
 func (b *irBuilder) dotnetBaseConstructor(n *ast.Node) int {
-	base := b.dotnetContracts[b.dotnetClasses[b.dotnetBodyClass]-dotnetLocal-len(b.dotnetEnums)].base
-	class := b.dotnetContracts[base-dotnetLocal-len(b.dotnetEnums)].node
-	method := b.dotnetImports[class]
-	for _, member := range class.Members() {
-		if member.Kind == ast.KindConstructor {
-			if ast.HasModifier(member, ast.ModifierFlagsPrivate) {
-				panic("private CLR base constructor")
-			}
-			method = b.dotnetImports[member]
-			break
-		}
+	base := b.dotnetContract(b.dotnetContract(b.dotnetClasses[b.dotnetBodyClass]).base)
+	ctor := base.members[base.ctor]
+	if ctor.access == 1 {
+		panic("private CLR base constructor")
 	}
-	if method == 0 {
-		panic("missing CLR base constructor")
-	}
+	method := b.dotnetImports[ctor.body]
 	return b.emitDotnetCall(n, dotnetCall{method: method}, n.Expression(), n.AsCallExpression().Arguments.Nodes)
 }
 
@@ -296,7 +287,11 @@ func (b *irBuilder) lowerDotnetCall(n *ast.Node) int {
 					if !b.directDotnetName(n.Expression(), decl) {
 						panic("construct a CLR class using its declared name")
 					}
-					return b.emitDotnetCall(n, dotnetCall{method: b.dotnetImports[decl]}, nil, nil)
+					var args []*ast.Node
+					if list := n.AsNewExpression().Arguments; list != nil {
+						args = list.Nodes
+					}
+					return b.emitDotnetCall(n, dotnetCall{method: b.dotnetImports[decl]}, nil, args)
 				}
 			}
 		}
@@ -464,7 +459,7 @@ func (b *irBuilder) checkDotnetAccess(decl, class, access *ast.Node) {
 			if id == b.dotnetClasses[class] {
 				return
 			}
-			id = b.dotnetContracts[id-dotnetLocal-len(b.dotnetEnums)].base
+			id = b.dotnetContract(id).base
 		}
 	}
 	if b.dotnetClasses[class] >= dotnetLocal && b.dotnetBodyClass != class &&

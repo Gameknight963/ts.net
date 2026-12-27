@@ -53,6 +53,8 @@ const textCell: MyLib.Cell<string> = new MyLib.Cell<string>("before");
 console.log(textCell.Replace("after"), textCell.Copy().Value, MyLib.Totals.cell(12).Value);
 const measured: MyLib.Measured<MyLib.Gauge> = new MyLib.Measured<MyLib.Gauge>(new MyLib.Gauge());
 console.log(measured.Set(5), measured.Item.Raw);
+const leaf: MyLib.Leaf = new MyLib.Leaf(4, "test");
+console.log(leaf.Last, leaf.More, leaf.Count, leaf.Name, MyLib.Totals.leaf().Last, new MyLib.PublicChild(27).Code);
 const derived: MyLib.Derived = new MyLib.Derived(3);
 const basis: MyLib.Basis = derived;
 console.log(derived.Twice, basis.Value(), basis.Score, derived.Compare(), MyLib.Totals.derived(1).Value());

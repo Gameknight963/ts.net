@@ -922,7 +922,7 @@ func (b *irBuilder) lower(n *ast.Node) int {
 		row.left = b.lower(n.Expression())
 	case ast.KindClassDeclaration, ast.KindClassExpression:
 		if b.dotnetClasses[n] >= dotnetLocal {
-			contract := &b.dotnetContracts[b.dotnetClasses[n]-dotnetLocal-len(b.dotnetEnums)]
+			contract := b.dotnetContract(b.dotnetClasses[n])
 			if contract.initializer != 0 {
 				call := b.dotnetCallNode(n, "(", dotnetCall{method: contract.initializer})
 				b.nodes[call-1].typ = b.typ(b.c.GetVoidType())

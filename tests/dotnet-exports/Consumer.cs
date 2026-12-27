@@ -656,6 +656,13 @@ internal static class Consumer
         Cells<int> cells = new(values);
         if (cells.Replace(18) != 17 || values[0] != 18 || new Cells<string>(["hi"]).Replace("bye") != "hi")
             throw new Exception("Incorrect generic element access");
+        Leaf leaf = new(4, "test");
+        Leaf generated = Totals.leaf();
+        if (leaf.Count != 4 || leaf.Name != "test" || leaf.More != 5 || leaf.Last != 6 || generated.Last != 3 || generated.Count != 1 ||
+            typeof(Leaf).GetConstructor([typeof(int), typeof(string)]).GetParameters()[1].Name != "Name" ||
+            typeof(Leaf).GetField("Count").DeclaringType != typeof(Raw) ||
+            typeof(RestrictedChild).GetConstructors().Length != 0 || new PublicChild(27).Code != 27)
+            throw new Exception("Incorrect inherited constructor or initialization order");
         Derived derived = new(3);
         Basis basis = derived;
         if (derived.Twice != 8 || basis.Value() != 12 || basis.Score != 14 || derived.Compare() != 8 ||

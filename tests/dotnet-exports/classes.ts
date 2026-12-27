@@ -241,3 +241,39 @@ export class Derived extends Basis {
 
 /** @dotnet MyLib.Totals */
 export function derived(input: int): Basis { return new Derived(input); }
+
+/** @dotnet MyLib.Raw */
+export class Raw {
+    constructor(public Count: int, public readonly Name: string) {}
+}
+
+/** @dotnet MyLib.Middle */
+export class Middle extends Raw {
+    More: int = this.Count + 1;
+}
+
+/** @dotnet MyLib.Leaf */
+export class Leaf extends Middle {
+    Last: int = this.More + 1;
+}
+
+/** @dotnet MyLib.Restricted */
+export class Restricted {
+    protected constructor(public Code: int) {}
+}
+
+/** @dotnet MyLib.RestrictedChild */
+export class RestrictedChild extends Restricted {}
+
+/** @dotnet MyLib.PublicChild */
+export class PublicChild extends RestrictedChild {
+    constructor(code: int) { super(code); }
+}
+
+/** @dotnet MyLib.Totals */
+export function leaf(): Leaf {
+    let count: int = 0;
+    const result: Leaf = new Leaf(++count, "test");
+    result.Count = count;
+    return result;
+}
