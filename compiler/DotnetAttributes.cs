@@ -57,7 +57,8 @@ internal sealed partial record DotnetReference
         }
     }
 
-    internal static MlirCustomAttribute[] BindAttributes(Compiler source, string[] annotations, AttributeTargets target)
+    internal static MlirCustomAttribute[] BindAttributes(Compiler source, string[] annotations, AttributeTargets target,
+        List<string> propertyTags = null)
     {
         if (annotations.Length == 0) return null;
         List<MlirCustomAttribute> bound = [];
@@ -84,6 +85,11 @@ internal sealed partial record DotnetReference
                 throw new CompilationException($"{name} requires dedicated CLR metadata");
             (AttributeTargets targets, bool multiple) = bases.Select(type => type.AttributeUsage)
                 .FirstOrDefault(usage => usage != null) ?? (AttributeTargets.All, false);
+            if (propertyTags != null && (targets & AttributeTargets.Property) != 0)
+            {
+                propertyTags.Add(annotation);
+                continue;
+            }
             if ((targets & target) == 0) throw new CompilationException($"{name} cannot be applied to {target}");
             if (!multiple && bound.Any(item => item.Type == id))
                 throw new CompilationException($"Duplicate attribute {name}");

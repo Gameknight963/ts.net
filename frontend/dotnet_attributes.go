@@ -137,7 +137,7 @@ func (b *irBuilder) targetMember(n *ast.Node) string {
 }
 
 type dotnetAnnotations struct {
-	direct, result, constructor []string
+	direct, result, constructor, property []string
 }
 
 func (b *irBuilder) attributesFor(n *ast.Node) *dotnetAnnotations {
@@ -180,8 +180,13 @@ func (b *irBuilder) collectAttributeDecorators(class *ast.Node) {
 
 func (b *irBuilder) bindMethodAttributes(n *ast.Node, symbol int) {
 	b.dotnetAttributes[symbol] = b.attributeTags(n)
-	if attrs := b.dotnetAnnotations[n]; attrs != nil && len(attrs.result) != 0 {
-		b.dotnetReturnAttributes[symbol] = attrs.result
+	if attrs := b.dotnetAnnotations[n]; attrs != nil {
+		if len(attrs.result) != 0 {
+			b.dotnetReturnAttributes[symbol] = attrs.result
+		}
+		if len(attrs.property) != 0 {
+			b.dotnetPropertyTags[symbol] = attrs.property
+		}
 	}
 }
 
@@ -192,6 +197,7 @@ func (b *irBuilder) prepareAttributes(files []*ast.SourceFile) {
 	b.dotnetGlobalAttributes = map[string][]string{}
 	b.dotnetAnnotations = map[*ast.Node]*dotnetAnnotations{}
 	b.dotnetReturnAttributes = map[int][]string{}
+	b.dotnetPropertyTags = map[int][]string{}
 	for _, file := range files {
 		for _, n := range file.Statements.Nodes {
 			if n.Kind != ast.KindExpressionStatement || !dotnetHelper(b.attributeCall(n.Expression()), "attribute") {
@@ -266,7 +272,10 @@ func (b *irBuilder) attributeTarget(n *ast.Node) *ast.Node {
 		panic("expected a direct CLR attribute target")
 	}
 	symbol := b.attributeSymbol(n)
-	if symbol == nil || len(symbol.Declarations) != 1 {
+	pair := symbol != nil && len(symbol.Declarations) == 2 &&
+		(symbol.Declarations[0].Kind == ast.KindGetAccessor && symbol.Declarations[1].Kind == ast.KindSetAccessor ||
+			symbol.Declarations[0].Kind == ast.KindSetAccessor && symbol.Declarations[1].Kind == ast.KindGetAccessor)
+	if symbol == nil || len(symbol.Declarations) != 1 && !pair {
 		panic("ambiguous CLR attribute target; name one declaration without overloads")
 	}
 	declaration := symbol.Declarations[0]
@@ -274,7 +283,8 @@ func (b *irBuilder) attributeTarget(n *ast.Node) *ast.Node {
 		if declaration.Kind == ast.KindFunctionDeclaration || declaration.Kind == ast.KindClassDeclaration {
 			return declaration
 		}
-	} else if declaration.Kind == ast.KindMethodDeclaration || declaration.Kind == ast.KindPropertyDeclaration {
+	} else if declaration.Kind == ast.KindMethodDeclaration || declaration.Kind == ast.KindPropertyDeclaration ||
+		declaration.Kind == ast.KindGetAccessor || declaration.Kind == ast.KindSetAccessor {
 		owner := n.Expression()
 		if !ast.HasModifier(declaration, ast.ModifierFlagsStatic) {
 			if owner.Kind != ast.KindPropertyAccessExpression || owner.Name().Text() != "prototype" {
@@ -341,7 +351,11 @@ func (b *irBuilder) applyAttribute(target *ast.Node, annotation string) {
 		}
 	}
 	metadata := b.attributesFor(declaration)
-	metadata.direct = append(metadata.direct, annotation)
+	if declaration.Kind == ast.KindGetAccessor || declaration.Kind == ast.KindSetAccessor {
+		metadata.property = append(metadata.property, annotation)
+	} else {
+		metadata.direct = append(metadata.direct, annotation)
+	}
 }
 
 func (b *irBuilder) attributeTags(n *ast.Node) []string {

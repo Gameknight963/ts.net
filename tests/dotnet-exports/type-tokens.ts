@@ -34,6 +34,8 @@ export class Lookup<T> {
 export class Player {
     @JsonPropertyNameAttribute("username")
     name: string = "user";
+    @JsonPropertyNameAttribute("display")
+    get DisplayName(): string { return this.name; }
 }
 attribute(target.constructor(Player), JsonConstructorAttribute());
 

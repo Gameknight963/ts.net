@@ -154,6 +154,7 @@ internal sealed class Compiler
     internal readonly Dictionary<int, byte[]> DotnetNullability = [];
     internal readonly Dictionary<int, string[]> DotnetAttributes = [];
     internal readonly Dictionary<int, string[]> DotnetReturnAttributes = [];
+    internal readonly Dictionary<int, string[]> DotnetPropertyAttributes = [];
     internal readonly Dictionary<int, string[]> DotnetTupleNames = [];
     internal readonly Dictionary<int, Tsnet.Mlir.MlirMethodExport> DotnetMemberBodies = [];
     internal readonly Dictionary<int, int[]> DotnetGenerics = [];

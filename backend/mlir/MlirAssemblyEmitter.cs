@@ -40,6 +40,7 @@ public sealed record MlirMethodExport(string Namespace, string Type, string Meth
     public byte[]? ReturnNullability { get; init; }
     public bool SetsRequiredMembers { get; init; }
     public MlirCustomAttribute[]? CustomAttributes { get; init; }
+    public MlirCustomAttribute[]? PropertyAttributes { get; init; }
     public IReadOnlyDictionary<int, string?[]>? TupleNames { get; init; }
     public int InstanceType => StaticMember ? 0 : DeclaringType;
     public int ReceiverCount => InstanceType == 0 ? 0 : 1;
@@ -875,7 +876,7 @@ internal static partial class MlirAssemblyEmitter
                         f.Source.Visibility == "private" ? (exports != null || numericCallbackAdapters.Contains(f.Name) ? 0x93 : 0x91) : 0x96);
             }
         }
-        plan.FinishProperties();
+        plan.FinishProperties(WriteAttributes);
 
         void WriteAttributes(int target, MlirCustomAttribute[]? attributes)
         {
@@ -3325,8 +3326,10 @@ internal static partial class MlirAssemblyEmitter
         }
 
         readonly Dictionary<(int Owner, string Name, string Keys), (int Type, int Getter, int Setter, string Signature, byte[]? Flags, string?[]? Labels)> properties = [];
+        readonly Dictionary<int, MlirCustomAttribute[]> propertyAttributes = [];
         public void PropertyAccessor(int owner, MlirMethodExport method, int id, Func<string, int> type)
         {
+            if (method.PropertyAttributes != null) propertyAttributes.Add(id, method.PropertyAttributes);
             bool setter = method.Result == "void";
             int count = method.Parameters.Length - (setter ? 1 : 0);
             string keys = string.Join("|", method.Parameters.Take(count).Select(p => p.Type));
@@ -3345,19 +3348,23 @@ internal static partial class MlirAssemblyEmitter
             properties[key] = (type(signature), setter ? 0 : id, setter ? id : pair.Setter, signature, flags, labels);
         }
 
-        public void FinishProperties()
+        public void FinishProperties(Action<int, MlirCustomAttribute[]?> writeAttributes)
         {
             foreach (((int owner, string name, string _), (int type, int getter, int setter, string signature, byte[]? flags, string?[]? labels)) in properties)
-                Property(owner, name, type, getter, setter, signature, flags, labels);
+            {
+                int property = Property(owner, name, type, getter, setter, signature, flags, labels);
+                writeAttributes(property, propertyAttributes.GetValueOrDefault(getter) ?? propertyAttributes.GetValueOrDefault(setter));
+            }
         }
 
-        void Property(int owner, string name, int type, int getter, int setter, string signature, byte[]? flags, string?[]? labels)
+        int Property(int owner, string name, int type, int getter, int setter, string signature, byte[]? flags, string?[]? labels)
         {
             int property = Command(38);
             writer.Write(owner); Text(name); writer.Write(type);
             writer.Write(getter); writer.Write(setter);
             ReferenceAnnotation(property, -1, signature, flags);
             TupleNames(property, -1, labels);
+            return property;
         }
 
         public void TypeLayout(int type, ushort pack, uint size)

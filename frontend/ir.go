@@ -58,6 +58,7 @@ type irBuilder struct {
 	dotnetGlobalAttributes map[string][]string
 	dotnetAnnotations      map[*ast.Node]*dotnetAnnotations
 	dotnetReturnAttributes map[int][]string
+	dotnetPropertyTags     map[int][]string
 	dotnetAttributeTypes   []*ast.Node
 	dotnetImports          map[*ast.Node]int
 	dotnetBindings         map[*ast.Symbol]bool
@@ -2295,7 +2296,7 @@ func exportIR(s *session) (result []byte, err error) {
 	b.normalizeDynamicBindings()
 	var data bytes.Buffer
 	put := func(v int) { _ = binary.Write(&data, binary.LittleEndian, int32(v)) }
-	put(0x4152496d)
+	put(0x4152496e)
 	put(len(b.texts))
 	for _, text := range b.texts {
 		put(len(text))
@@ -2535,6 +2536,7 @@ func exportIR(s *session) (result []byte, err error) {
 			put(b.dotnetOwners[symbol])
 			putStrings(b.dotnetAttributes[symbol])
 			putStrings(b.dotnetReturnAttributes[symbol])
+			putStrings(b.dotnetPropertyTags[symbol])
 			putStrings(b.dotnetTupleNames[symbol])
 			put(len(b.dotnetGenerics[symbol]))
 			for i, name := range b.dotnetGenerics[symbol] {

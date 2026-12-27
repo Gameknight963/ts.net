@@ -90,7 +90,7 @@ internal static partial class CompilerFunctions
             r = IrReader.create(NativeFrontend.Read(path.Decode(), experimentalDecorators, project, declarations, callerInfo, c));
         }
         finally { if (referenceTypes == null && declarations != null) File.Delete(declarations); }
-        if (r.integer() != 0x4152496d) { print("tsnetc: unsupported frontend IR version"); exit(1); }
+        if (r.integer() != 0x4152496e) { print("tsnetc: unsupported frontend IR version"); exit(1); }
         int count = r.id();
         for (int i = 0; i < count; i++) { r.text(c); }
         count = r.id(); c.next_type = (int)count; c.types = count == 0 ? 0 : 1;
@@ -455,6 +455,8 @@ internal static partial class CompilerFunctions
             if (attributes.Length > 0) c.DotnetAttributes.Add(symbol, attributes);
             string[] returnAttributes = r.Strings();
             if (returnAttributes.Length > 0) c.DotnetReturnAttributes.Add(symbol, returnAttributes);
+            string[] propertyAttributes = r.Strings();
+            if (propertyAttributes.Length > 0) c.DotnetPropertyAttributes.Add(symbol, propertyAttributes);
             if (r.TupleNames() is string[] labels)
                 c.DotnetTupleNames.Add(symbol, DotnetReference.TupleLabels(type, c.DotnetClasses, labels, exporting: true));
             int arity = r.id();

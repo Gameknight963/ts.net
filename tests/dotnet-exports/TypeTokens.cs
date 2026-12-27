@@ -13,8 +13,9 @@ internal static class TypeTokenTests
         Type player = library.GetType("Framework.Player", true);
         if ((player.Attributes & (TypeAttributes)0x2000) == 0 ||
             player.GetConstructor(Type.EmptyTypes).GetCustomAttribute<JsonConstructorAttribute>() == null ||
-            JsonSerializer.Serialize(Activator.CreateInstance(player), player, new JsonSerializerOptions { IncludeFields = true }) != "{\"username\":\"user\"}")
-            throw new Exception("Incorrect serialization attributes on the class, constructor or field");
+            player.GetField("name").GetCustomAttribute<JsonPropertyNameAttribute>()?.Name != "username" ||
+            JsonSerializer.Serialize(Activator.CreateInstance(player), player) != "{\"display\":\"user\"}")
+            throw new Exception("Incorrect serialization attributes on the class, constructor, field or property");
 
         Type tokens = library.GetType("Jobs.Tokens", true);
         Type lookup = library.GetType("Jobs.Lookup`1", true).MakeGenericType(typeof(int));

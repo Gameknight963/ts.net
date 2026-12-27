@@ -371,6 +371,8 @@ attribute("called");
     if ($LASTEXITCODE -or $result -cne 'decorated|called') { throw "Ordinary decorators or calls were erased: $result" }
 
     $invalidFramework = @{
+        'import { ObsoleteAttribute } from "dotnet:System"; export class Bad { @ObsoleteAttribute() get Name(): string { return ""; } @ObsoleteAttribute() set Name(value: string) {} }' = 'Duplicate attribute'
+        'import { attribute } from "dotnet"; import { STAThreadAttribute } from "dotnet:System"; export class Bad { get Name(): string { return ""; } set Name(value: string) {} } attribute(Bad.prototype.Name, STAThreadAttribute());' = 'cannot be applied to Property'
         'import { ObsoleteAttribute } from "dotnet:System"; @ObsoleteAttribute({ Unknown: "bad" }) export class Bad {}' = 'TS2769'
         'import { ObsoleteAttribute } from "dotnet:System"; @ObsoleteAttribute({ DiagnosticId: String(1) }) export class Bad {}' = 'must be constants'
         'import { ObsoleteAttribute } from "dotnet:System"; const value = { DiagnosticId: "ID" }; @ObsoleteAttribute({ ...value }) export class Bad {}' = 'expected a named CLR attribute argument'

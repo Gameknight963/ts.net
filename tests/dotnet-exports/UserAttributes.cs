@@ -68,6 +68,14 @@ public static class AttributeTests
             assembly.ManifestModule.GetCustomAttribute<CLSCompliantAttribute>()?.IsCompliant != false)
             throw new Exception("Incorrect entry point, assembly or module attributes");
         Type player = assembly.GetType("RefVectors.Player", true);
+        PropertyInfo name = player.GetProperty("Name");
+        if (name.GetCustomAttribute<ObsoleteAttribute>()?.Message != "property" ||
+            name.GetMethod.GetCustomAttribute<LabelAttribute>()?.Name != "getter" ||
+            name.GetMethod.IsDefined(typeof(ObsoleteAttribute)) ||
+            name.SetMethod.IsDefined(typeof(LabelAttribute)) ||
+            player.GetProperty("Other").GetCustomAttribute<ObsoleteAttribute>()?.Message != "write only" ||
+            player.GetProperty("Title").GetCustomAttribute<ObsoleteAttribute>()?.Message != "title")
+            throw new Exception("Incorrect property or accessor attribute target");
         MethodInfo find = player.GetMethod("Find");
         if (find.GetCustomAttribute<DetailsAttribute>() is not
             { Weight: 0.25, Codes: [1, 2], Category: "inherited", Level: Level.High, Levels: [Level.Low, Level.High],

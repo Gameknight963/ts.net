@@ -24,6 +24,13 @@ export class Player {
     @LabelAttribute("decorated", -1, true)
     Find(id: string): string { return id; }
     static Read(): string { return "static"; }
+    private text: string = "value";
+    set Name(value: string) { this.text = value; }
+    @LabelAttribute("getter", 3, true)
+    get Name(): string { return this.text; }
+    @Old("write only")
+    set Other(value: string) { this.text = value; }
+    static get Title(): string { return "player"; }
 }
 
 export function main(): string { return new Player().Find(new Label().Render<string>("separate class")); }
@@ -34,6 +41,8 @@ apply(Player, DeferredAttribute());
 apply(destination.constructor(Player), LabelAttribute("new", 0, true));
 apply(Player.prototype.Find, LabelAttribute("direct", 1, false));
 apply(Player.Read, Old("static"));
+apply(Player.prototype.Name, Old("property"));
+apply(Player.Title, Old("title"));
 apply(destination.parameter(Player.prototype.Find, "id"), ArgumentAttribute("identifier"));
 apply(destination.returnValue(Player.prototype.Find), MaybeNullAttribute());
 

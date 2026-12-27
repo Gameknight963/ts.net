@@ -205,8 +205,9 @@ func (b *irBuilder) prepareDotnetContracts() {
 				continue
 			}
 			if len(b.attributeTags(n)) > 0 && (!class || n.Kind != ast.KindPropertyDeclaration &&
-				(n.Kind != ast.KindMethodDeclaration && n.Kind != ast.KindConstructor || n.Body() == nil)) {
-				panic("@dotnetAttribute requires a concrete CLR method or constructor, or a CLR field")
+				(n.Kind != ast.KindMethodDeclaration && n.Kind != ast.KindConstructor &&
+					n.Kind != ast.KindGetAccessor && n.Kind != ast.KindSetAccessor || n.Body() == nil)) {
+				panic("@dotnetAttribute requires a concrete CLR method or constructor, or a CLR field or accessor")
 			}
 			member := dotnetContractMember{access: dotnetAccess(n)}
 			for _, directive := range dotnetDirectives(n) {

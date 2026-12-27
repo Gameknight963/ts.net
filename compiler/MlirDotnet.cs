@@ -245,6 +245,7 @@ internal sealed partial class MlirFrontend
     {
         if (Source.DotnetOwners.Count == 0) return null;
         Dictionary<string, MlirMethodExport> exports = new(StringComparer.Ordinal);
+        Dictionary<(int Type, bool Static, string Name), (string Accessor, List<string> Tags)> properties = [];
         foreach ((int symbol, int owner) in Source.DotnetOwners)
         {
             bool constant = constantDeclarations.TryGetValue(symbol, out Node function);
@@ -252,9 +253,19 @@ internal sealed partial class MlirFrontend
                 throw new CompilationException("An @dotnet export was removed during compilation");
             if (Source.DotnetMemberBodies.TryGetValue(symbol, out MlirMethodExport instance))
             {
+                List<string> propertyTags = null;
+                if (instance.Accessor && !instance.Indexer &&
+                    (Source.DotnetAttributes.ContainsKey(symbol) || Source.DotnetPropertyAttributes.ContainsKey(symbol)))
+                {
+                    (int, bool, string) key = (instance.DeclaringType, instance.StaticMember, instance.Method[4..]);
+                    if (!properties.TryGetValue(key, out (string Accessor, List<string> Tags) property))
+                        properties.Add(key, property = (FunctionName(function), []));
+                    propertyTags = property.Tags;
+                    if (Source.DotnetPropertyAttributes.TryGetValue(symbol, out string[] direct)) propertyTags.AddRange(direct);
+                }
                 exports.Add(FunctionName(function), instance with
                 {
-                    CustomAttributes = Attributes(function, instance.ReceiverCount, instance.Method == ".ctor")
+                    CustomAttributes = Attributes(function, instance.ReceiverCount, instance.Method == ".ctor", propertyTags)
                 });
                 continue;
             }
@@ -304,12 +315,18 @@ internal sealed partial class MlirFrontend
                 { ReturnNullability = Source.DotnetNullability.GetValueOrDefault(symbol),
                     TupleNames = TupleNames(function), CustomAttributes = Attributes(function) });
         }
+        foreach ((string accessor, List<string> tags) in properties.Values)
+            if (tags.Count != 0)
+                exports[accessor] = exports[accessor] with
+                {
+                    PropertyAttributes = DotnetReference.BindAttributes(Source, tags.ToArray(), AttributeTargets.Property)
+                };
         foreach (MlirMethodExport export in exports.Values)
             if (export.DeclaringType == 0)
                 DotnetReference.CheckNullableSlots(export, Source.DotnetClasses, null);
         return exports;
 
-        MlirCustomAttribute[] Attributes(Node function, int receiverCount = 0, bool constructor = false)
+        MlirCustomAttribute[] Attributes(Node function, int receiverCount = 0, bool constructor = false, List<string> propertyTags = null)
         {
             if (Source.DotnetAttributes.Count == 0 && Source.DotnetReturnAttributes.Count == 0) return null;
             List<MlirCustomAttribute> attributes = [];
@@ -323,7 +340,7 @@ internal sealed partial class MlirFrontend
                 {
                     AttributeTargets target = position > 0 ? AttributeTargets.Parameter :
                         constructor ? AttributeTargets.Constructor : AttributeTargets.Method;
-                    foreach (MlirCustomAttribute attribute in DotnetReference.BindAttributes(Source, tags, target))
+                    foreach (MlirCustomAttribute attribute in DotnetReference.BindAttributes(Source, tags, target, position == 0 ? propertyTags : null))
                         attributes.Add(position == 0 ? attribute : attribute with { Position = position });
                 }
                 position++;
