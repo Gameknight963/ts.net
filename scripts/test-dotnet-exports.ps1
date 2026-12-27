@@ -766,7 +766,7 @@ import { FixedParent } from "dotnet:Example";
         'import { Batch } from "dotnet:Example"; const wrong: string[] = ["x"]; Batch.Last(...wrong);' = 'TS2345'
         'import { Vectors } from "dotnet:Example"; Vectors.Rows(Vectors.Fractions());' = 'TS2345'
         'import { Vectors } from "dotnet:Example"; import type { Vector, sbyte } from "dotnet"; const signed: Vector<sbyte> = Vectors.Bytes();' = 'TS2322'
-        'import { Vectors } from "dotnet:Example"; import type { RectangularArray, Vector, int } from "dotnet"; const mixed: Vector<RectangularArray<int, 2>> = Vectors.Cells();' = 'TS2741'
+        'import { Vectors } from "dotnet:Example"; import type { RectangularArray, Vector, int } from "dotnet"; const mixed: Vector<RectangularArray<int, 2>> = Vectors.Cells();' = 'TS2739.*iterator.*length'
         'import { Vectors } from "dotnet:Example"; Vectors.ReadMatrix(Vectors.Grid());' = 'TS2739'
         'import { Vectors } from "dotnet:Example"; Vectors.Matrix().Get(1);' = 'TS2554'
         'import { Vectors } from "dotnet:Example"; Vectors.Matrix().Set(0,0,false);' = 'TS2345'
