@@ -511,6 +511,8 @@ const (
 	dotnetChar    = 10
 	dotnetFloat   = 11
 	dotnetUInt    = 12
+	dotnetLong    = 13
+	dotnetULong   = 14
 	dotnetRef     = 1
 	dotnetIn      = 2
 	dotnetOut     = 3
@@ -610,6 +612,10 @@ func numericAlias(symbol *ast.Symbol) int {
 		return dotnetSByte
 	case "short":
 		return dotnetShort
+	case "long":
+		return dotnetLong
+	case "ulong":
+		return dotnetULong
 	case "uint":
 		return dotnetUInt
 	case "float":

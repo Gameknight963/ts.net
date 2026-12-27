@@ -336,6 +336,7 @@ internal static class Consumer
         Example.Vectors.Check();
         Example.References.Check();
         Example.Buffers.Check();
+        Example.WideNumbers.Check();
         if (!Config.Values.local() || Config.Values.add(6) != 3 || Config.Values.text() != "" ||
             Config.Values.text(flag: true) != "set" || Config.Values.scale() != 3 ||
             Config.Values.choose(token, new object()) != token)

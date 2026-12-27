@@ -153,7 +153,7 @@ internal static partial class MlirAssemblyEmitter
         if (binding.ClrCall is {} call) return MatchesClrCall(function, call);
         if (binding.Pointer != PointerOperation.None) return MatchesPointerOperation(function, binding.Pointer);
         if (binding.DivisionOpcode != 0)
-            return Signature(Kind.Int32, Kind.Int32, Kind.Int32);
+            return Signature(Kind.Int32, Kind.Int32, Kind.Int32) || Signature(Kind.Int64, Kind.Int64, Kind.Int64);
         if (binding is { Assembly: "Tsnet.Runtime", Namespace: "", Type: "Js", Method: "GetUndefined" })
             return Signature(Kind.Value);
         if (binding == NullBinding) return IsNullSignature(function);

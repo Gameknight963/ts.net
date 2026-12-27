@@ -254,6 +254,7 @@ sealed class AssemblyPlan
             case -23: encoder.Int16(); break;
             case -24: encoder.Char(); break;
             case -25: encoder.Single(); break;
+            case -26: encoder.UInt64(); break;
             case <= FirstTypeParameter and >= FirstTypeParameter - 16:
                 encoder.GenericTypeParameter(FirstTypeParameter - type); break;
             default: encoder.Type(Handle(type), isValueType: externalValueTypes.Contains(type)); break;
@@ -351,6 +352,7 @@ sealed class AssemblyPlan
                 case 0x48: // ldind.i2
                 case 0x49: // ldind.u2
                 case 0x4b: // ldind.u4
+                case 0x4c: // ldind.i8
                 case 0x4e: // ldind.r4
                 case 0x47: // ldind.u1
                 case 0x4a: // ldind.i4
@@ -376,6 +378,7 @@ sealed class AssemblyPlan
                 case 0x51: // stind.ref
                 case 0x81: // stobj
                 case 0x53: // stind.i2
+                case 0x55: // stind.i8
                 case 0x56: // stind.r4
                 case 0x52: // stind.i1
                 case 0x54: // stind.i4

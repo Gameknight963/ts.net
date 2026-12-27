@@ -1,0 +1,106 @@
+using Tsnet.Mlir;
+
+namespace Tsnet.Compiler;
+
+using static CompilerFunctions;
+
+internal sealed partial class MlirFrontend
+{
+    sealed partial class Body
+    {
+        static bool Wide(string type) => type is "i64" or "ui64";
+
+        string WideType(int id)
+        {
+            Node node = N(id);
+            string type = node.kind switch
+            {
+                NodeKind.Name => C.DotnetTypes.GetValueOrDefault(node.symbol),
+                NodeKind.Assert => C.WideAssertions.GetValueOrDefault(id),
+                NodeKind.Call when owner.clrTargets.TryGetValue(id, out string symbol) => owner.clrBindings[symbol].ClrCall.Result,
+                NodeKind.Call => C.DotnetTypes.GetValueOrDefault(N(node.left).symbol),
+                _ => null
+            };
+            return Wide(type) ? type : null;
+        }
+
+        Value WideBits(Value value, string type) => value.Type == type ? value :
+            Instruction($"builtin.unrealized_conversion_cast {value.Name} : {value.Type} to {type}", type);
+
+        Value WideConstant(long bits, string type) =>
+            WideBits(Instruction($"arith.constant {bits} : i64", "i64"), type);
+
+        // Parse the magnitude before applying the sign so Int64.MinValue fits.
+        bool TryWideLiteral(int id, string type, out Value result)
+        {
+            result = default;
+            if (!Wide(type)) return false;
+            Node node = N(id);
+            bool negative = node.kind == NodeKind.Unary && owner.Op(node) == "-";
+            int text = il_bigint_literal_text(negative ? node.left : id, C);
+            if (text == 0) return false;
+            string digits = owner.Text(text);
+            uint radix = digits.Length >= 2 && digits[0] == '0' ? digits[1] switch
+            {
+                'x' or 'X' => 16u, 'o' or 'O' => 8u, 'b' or 'B' => 2u, _ => 10u
+            } : 10u;
+            ulong limit = type == "ui64" ? negative ? 0UL : ulong.MaxValue :
+                negative ? 1UL << 63 : long.MaxValue;
+            ulong magnitude = 0;
+            for (int i = radix == 10 ? 0 : 2; i < digits.Length; i++)
+            {
+                char c = digits[i];
+                uint digit = (uint)(c <= '9' ? c - '0' : char.ToLowerInvariant(c) - 'a' + 10);
+                if (digit >= radix || digit > limit || magnitude > (limit - digit) / radix)
+                    throw Error(node, "Integer literal is outside the CLR 64-bit range");
+                magnitude = magnitude * radix + digit;
+            }
+            result = WideConstant(unchecked(negative ? -(long)magnitude : (long)magnitude), type);
+            return true;
+        }
+
+        Value ContextualExpression(int id, string type)
+        {
+            if (!Wide(type)) return Expression(id);
+            if (TryWideLiteral(id, type, out Value literal)) return literal;
+            if (EagerBinary(N(id), id)) return BinaryExpression(id, type);
+            return Expression(id);
+        }
+
+        Value WideBinary(string op, Value left, Value right, Node node)
+        {
+            if (!Wide(left.Type) || left.Type != right.Type)
+                throw Error(node, "Use matching long or ulong operands");
+            string type = left.Type;
+            bool unsigned = type == "ui64";
+            Value a = WideBits(left, "i64"), b = WideBits(right, "i64");
+            string predicate = op switch
+            {
+                "==" or "===" => "eq", "!=" or "!==" => "ne",
+                "<" => unsigned ? "ult" : "slt", "<=" => unsigned ? "ule" : "sle",
+                ">" => unsigned ? "ugt" : "sgt", ">=" => unsigned ? "uge" : "sge",
+                _ => null
+            };
+            if (predicate != null) return Instruction($"arith.cmpi {predicate}, {a.Name}, {b.Name} : i64", "i1");
+            if (op is "/" or "%")
+            {
+                // MLIR division can discard a divide-by-zero fault. Keep it a CLR call until IL emission.
+                string name = op == "/" ? "div" : "rem";
+                return WideBits(Call($"__tsnet_clr_{name}64{(unsigned ? "_un" : "")}", "i64", a, b), type);
+            }
+            string operation = op switch
+            {
+                "+" => "addi", "-" => "subi", "*" => "muli",
+                "&" => "andi", "|" => "ori", "^" => "xori",
+                "<<" => "shli", ">>" => unsigned ? "shrui" : "shrsi",
+                _ => throw Error(node, "Unsupported 64-bit operator " + op)
+            };
+            if (op is "<<" or ">>")
+            {
+                Value mask = WideConstant(63, "i64");
+                b = Instruction($"arith.andi {b.Name}, {mask.Name} : i64", "i64");
+            }
+            return WideBits(Instruction($"arith.{operation} {a.Name}, {b.Name} : i64", "i64"), type);
+        }
+    }
+}

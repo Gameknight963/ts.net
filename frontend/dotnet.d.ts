@@ -24,6 +24,11 @@ declare module "dotnet" {
     export type float = Numeric<"float">;
     export type uint = Numeric<"uint">;
 
+    const longKind: unique symbol;
+    const ulongKind: unique symbol;
+    export type long = bigint & { readonly [longKind]?: true };
+    export type ulong = bigint & { readonly [ulongKind]?: true };
+
     const pointerKind: unique symbol;
     export interface Ptr<T, K extends ElementKind<T> = ElementKind<T>> {
         readonly [pointerKind]: K;
@@ -47,6 +52,7 @@ declare module "dotnet" {
 
     const vectorKind: unique symbol;
     type ElementKind<T> =
+        typeof longKind extends keyof T ? "long" : typeof ulongKind extends keyof T ? "ulong" :
         Keys["byte"] extends keyof T ? "byte" : Keys["sbyte"] extends keyof T ? "sbyte" :
         Keys["short"] extends keyof T ? "short" : Keys["ushort"] extends keyof T ? "ushort" :
         Keys["char"] extends keyof T ? "char" : Keys["float"] extends keyof T ? "float" :

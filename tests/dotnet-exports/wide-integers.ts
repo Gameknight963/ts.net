@@ -1,0 +1,64 @@
+import type { long, ulong } from "dotnet";
+
+/** @dotnet Config.Wide */
+export function increment(value: long): long {
+    return value + 1n;
+}
+
+/** @dotnet Config.Wide */
+export function divide(value: ulong, divisor: ulong): ulong {
+    return value / divisor;
+}
+
+/** @dotnet Config.Wide */
+export function signed(value: long, divisor: long): long {
+    let total: long = value;
+    total += 9007199254740993n;
+    return total / divisor;
+}
+
+/** @dotnet Config.Wide */
+export function max(): ulong {
+    return 0xffff_ffff_ffff_ffffn;
+}
+
+/** @dotnet Config.Wide */
+export function minimum(): long {
+    return -9223372036854775808n;
+}
+
+/** @dotnet Config.Wide */
+export function high(value: ulong): boolean {
+    return value >= 0x8000000000000000n;
+}
+
+/** @dotnet Config.Wide */
+export function shift(value: ulong, amount: ulong): ulong {
+    return (value >> amount) ^ 1n;
+}
+
+/** @dotnet Config.Wide */
+export function mask(value: long): long {
+    return (value * 3n) & 0xffn;
+}
+
+/** @dotnet Config.Wide */
+export function remainder(value: ulong, divisor: ulong): ulong {
+    return value % divisor;
+}
+
+/** @dotnet Config.Wide */
+export function negate(value: long): long {
+    return -value;
+}
+
+/** @dotnet Config.Wide */
+export function signedShift(value: long, count: long): long {
+    return value >> count;
+}
+
+/** @dotnet Config.Wide */
+export function overflow(): ulong {
+    let value: ulong = 18446744073709551615n;
+    return ++value;
+}

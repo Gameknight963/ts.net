@@ -488,6 +488,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         module.AppendLine("  func.func private @__tsnet_int32(%value: f64) -> i32");
         if (compiler.DotnetTypes.Count != 0 || compiler.DotnetCalls.Count != 0)
         {
+            foreach (string operation in new[] { "div64", "div64_un", "rem64", "rem64_un" })
+                module.AppendLine($"  func.func private @__tsnet_clr_{operation}(i64, i64) -> i64");
             module.AppendLine("  func.func private @__tsnet_clr_div_un(i32, i32) -> i32");
             module.AppendLine("  func.func private @__tsnet_clr_rem_un(i32, i32) -> i32");
             module.AppendLine("  func.func private @__tsnet_clr_div(i32, i32) -> i32");
@@ -1058,6 +1060,10 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         bindings.Add("__tsnet_uint8_read_index", new("Tsnet.Runtime", "", "Js", "MlirReadByteNumberAtLong"));
         bindings.Add("__tsnet_uint8_read_int_index", new("Tsnet.Runtime", "", "Js", "MlirReadByteOrZeroAtLong"));
         string assemblyName = Path.GetFileNameWithoutExtension(path);
+        bindings.Add("__tsnet_clr_div64_un", MlirExternalBinding.UInt32Division);
+        bindings.Add("__tsnet_clr_rem64_un", MlirExternalBinding.UInt32Remainder);
+        bindings.Add("__tsnet_clr_div64", MlirExternalBinding.Int32Division);
+        bindings.Add("__tsnet_clr_rem64", MlirExternalBinding.Int32Remainder);
         bindings.Add("__tsnet_clr_div_un", MlirExternalBinding.UInt32Division);
         bindings.Add("__tsnet_clr_rem_un", MlirExternalBinding.UInt32Remainder);
         bindings.Add("__tsnet_clr_div", MlirExternalBinding.Int32Division);
@@ -1855,7 +1861,9 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             if (plainAssignment)
             {
                 string receiver = reference.Receiver.Type;
-                value = discardResult && CanWriteIntegerBits(reference) &&
+                string element = MlirClrType.PointerElement(receiver) ?? MlirClrType.ReferenceElement(receiver);
+                value = Wide(element) ? ContextualExpression(node.right, element)
+                    : discardResult && CanWriteIntegerBits(reference) &&
                     TryReadBitwiseArrayOperand(N(node.right), out var bits) ? bits
                     : reference.Numeric && discardResult && owner.NoDynamic && IsLogicalExpression(node.right) &&
                     (receiver == Uint32ArrayStorage || MlirCapturePlan.OwnedIntegerStorage(receiver) || MlirCapturePlan.ArrayViewStorage(receiver))
@@ -1869,7 +1877,9 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     ? ReadUint32Bits(reference, target) : PropertyRead(reference, target);
                 if (node.kind == NodeKind.Update)
                 {
-                    if (old.Type == "f64")
+                    if (Wide(old.Type))
+                        value = UpdatedValue(node, op, old);
+                    else if (old.Type == "f64")
                     {
                         old = NumericValue(old, node);
                         value = Arithmetic(op == "++" ? "+" : "-", old, Constant(1), node);
@@ -1888,8 +1898,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 if (op is "&&=" or "||=" or "??=")
                     return LogicalAssignment(op, old, () => StorePropertyResult(reference, Expression(node.right), target, node), node);
                 if (!op.EndsWith('=')) throw Error(node, "Unsupported property assignment " + op);
-                string arithmetic = op[..^1];
-                value = Arithmetic(arithmetic, old, ArithmeticOperand(node.right, arithmetic), node);
+                value = UpdatedValue(node, op, old);
             }
             return StorePropertyResult(reference, value, target, node);
         }
@@ -2549,7 +2558,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     IsPrimitiveParameter(slot.Key) && !owner.captures.LocalArrowCells.ContainsKey(slot.Key) ||
                     owner.captures.NumberStringIterationBindings.Contains(slot.Key) ||
                     owner.captures.PrimitiveLocals.Contains(slot.Key) || owner.captures.PrimitiveIndexLocals.Contains(slot.Key)) continue;
-                if (MlirClrType.PointerElement(C.DotnetTypes.GetValueOrDefault(slot.Key)) != null ||
+                if (Wide(C.DotnetTypes.GetValueOrDefault(slot.Key)) ||
+                    MlirClrType.PointerElement(C.DotnetTypes.GetValueOrDefault(slot.Key)) != null ||
                     IsClrVector(C.DotnetTypes.GetValueOrDefault(slot.Key)) ||
                     MlirClrType.RectangularRank(C.DotnetTypes.GetValueOrDefault(slot.Key)) > 0)
                 {
@@ -3314,6 +3324,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
 
         Value Arithmetic(string op, Value left, Value right, Node node)
         {
+            if (Wide(left.Type) || Wide(right.Type)) return WideBinary(op, left, right, node);
             if ((left.ExplicitInt || right.ExplicitInt) && TryIntegerArithmetic(op, left, right, out Value integerResult))
                 return integerResult;
             if (left.Type == "!tsnet.value" || right.Type == "!tsnet.value" || left.Type == "void" || right.Type == "void")
@@ -3434,7 +3445,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             int kind = MlirCapturePlan.TypedErrorKind(get_token(N(node.right).token, C).text, C);
             return Call("__tsnet_error_instanceof", "i1", AsBaseError(left, node), Integer(kind));
         }
-        Value BinaryExpression(int root)
+        Value BinaryExpression(int root, string expected = null)
         {
             var pending = new Stack<(Node Node, Value? Left, int MissingLiteral)>();
             int current = root;
@@ -3450,7 +3461,10 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 }
                 string op = pending.TryPeek(out var parent) ? owner.Op(parent.Node) : "";
                 Value value;
-                if (op is ("&" or "|" or "^" or "<<" or ">>" or ">>>") && TryReadBitwiseArrayOperand(node, out var bits))
+                if (node.kind is NodeKind.Call or NodeKind.Unary &&
+                    TryWideLiteral(current, parent.Left?.Type ?? WideType(parent.Node.right) ?? expected, out Value literalValue))
+                    value = literalValue;
+                else if (op is ("&" or "|" or "^" or "<<" or ">>" or ">>>") && TryReadBitwiseArrayOperand(node, out var bits))
                     value = bits;
                 else if (owner.NoDynamic && IsNumericOperator(op) && IsLogicalExpression(current))
                     value = NumericLogicalOperand(current);
@@ -3477,6 +3491,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         {
             var n = node;
             string op = owner.Op(n);
+            if (Wide(left.Type) || Wide(right.Type)) return WideBinary(op, left, right, node);
             if (op == "instanceof") return Call("__tsnet_instanceof", "i1", Convert(left, "!tsnet.value", n), Convert(right, "!tsnet.value", n));
             if (op is "+" or "-" or "*" or "/" or "%" or "**" or "&" or "|" or "^" or "<<" or ">>" or ">>>") return Arithmetic(op, left, right, n);
             if (op is "==" or "===" or "!=" or "!==")
@@ -3746,6 +3761,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     var constructor = Call("__tsnet_super_constructor", "!tsnet.value", receiver);
                     return Call("__tsnet_super_call", "!tsnet.value", receiver, constructor, ArgumentArray(n.children));
                 }
+                case NodeKind.Assert when C.WideAssertions.TryGetValue(id, out string wide):
+                    return Expect(ContextualExpression(n.left, wide), wide, n);
                 case NodeKind.Assert: return owner.captures.ErrorValues.Contains(id) || owner.captures.PlainClasses.RecordAssertions.Contains(id) ||
                     owner.captures.OwnedArrayAssertions.Contains(id) ||
                     owner.captures.RegExpMatchAssertions.Contains(id) ? Expression(n.left) : Assertion(n);
@@ -3898,6 +3915,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     {
                         var value = op == "~" && TryReadBitwiseArrayOperand(N(n.left), out var bits)
                             ? bits : ArithmeticOperand(n.left, op, unary: true);
+                        if (Wide(value.Type) && op is "-" or "~")
+                            return WideBinary(op == "-" ? "-" : "^", WideConstant(op == "-" ? 0 : -1, value.Type), value, n);
                         if (owner.NoDynamic && value.Type == "i1")
                             value = BooleanNumber(value);
                         if (owner.NoDynamic && value is { Type: "!tsnet.string", Addition: null })
@@ -4064,7 +4083,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     if (n.kind == NodeKind.Assign && op == "=")
                     {
                         var value = owner.captures.MutableNullableStringLocals.Contains(target.symbol) &&
-                            N(n.right).kind == NodeKind.Null ? PrimitiveArgument(n.right) : Expression(n.right);
+                            N(n.right).kind == NodeKind.Null ? PrimitiveArgument(n.right) : ContextualExpression(n.right, C.DotnetTypes.GetValueOrDefault(target.symbol));
                         var stored = Store(target.symbol, value);
                         if (stored.ExplicitInt || roundSingle) return stored;
                         return value.Addition != null && stored.Type == "!tsnet.string" ? stored : value;
@@ -4520,6 +4539,11 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 "++" or "+=" => "+", "--" or "-=" => "-", "*=" => "*", "/=" => "/", "%=" => "%", "**=" => "**",
                 "&=" => "&", "|=" => "|", "^=" => "^", "<<=" => "<<", ">>=" => ">>", ">>>=" => ">>>", _ => throw Error(node, "Unsupported assignment " + op)
             };
+            if (Wide(previous.Type))
+            {
+                Value operand = node.kind == NodeKind.Update ? WideConstant(1, previous.Type) : ContextualExpression(node.right, previous.Type);
+                return WideBinary(arithmetic, previous, operand, node);
+            }
             Value rhs = node.kind == NodeKind.Update ? Constant(1) : ArithmeticOperand(node.right, arithmetic);
             return Arithmetic(arithmetic, previous, rhs, node);
         }
@@ -4620,6 +4644,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     throw RejectTyped(parameter, "The direct call needs a proven empty options argument");
                 return Boolean(false);
             }
+            if (id != 0 && Wide(owner.ParameterType(parameter))) return ContextualExpression(id, owner.ParameterType(parameter));
             if (IsPrimitiveParameter(parameter.symbol))
                 return PrimitiveArgument(id);
             if (owner.captures.IsStringOrByteViewParameter(parameter.symbol))
@@ -4786,7 +4811,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         using var initializerSource = AtSource(initializer);
                         value = ArgumentArray(initializer.children, type.element);
                     } else value = owner.captures.MutableNullableStringLocals.Contains(n.symbol)
-                        ? PrimitiveArgument(n.left) : Expression(n.left);
+                        ? PrimitiveArgument(n.left) : ContextualExpression(n.left, C.DotnetTypes.GetValueOrDefault(n.symbol));
                     if (owner.captures.PrimitiveLocals.Contains(n.symbol) || owner.captures.PrimitiveIndexLocals.Contains(n.symbol))
                         packedValues[n.symbol] = Expect(value, PrimitiveValueStorage, n);
                     else Store(n.symbol, value, initialize: true);
@@ -4855,7 +4880,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     }
                     EmitReturn(function.Value, owner.StorageType(function.Value) == PrimitiveValueStorage
                         ? PrimitiveReturn(n.left, function.Value) :
-                        n.left != 0 && !owner.captures.PlainClasses.UndefinedRecordListReturns.Contains(id) ? Expression(n.left) :
+                        n.left != 0 && !owner.captures.PlainClasses.UndefinedRecordListReturns.Contains(id) ? ContextualExpression(n.left, owner.StorageType(function.Value)) :
                         owner.captures.PlainClasses.BareRowReturns.Contains(id)
                             ? MissingRecord(owner.StorageType(function.Value)) : null);
                     break;

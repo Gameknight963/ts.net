@@ -249,7 +249,7 @@ internal sealed partial class MlirFrontend
         void InitializeReference(Node binding)
         {
             Value target = ManagedReference(binding);
-            Value initial = Expression(binding.left);
+            Value initial = ContextualExpression(binding.left, MlirClrType.ReferenceElement(target.Type));
             if (MlirClrType.ReferenceElement(initial.Type) != null)
                 referenceAliases[binding.symbol] = Expect(initial, target.Type, binding);
             else
@@ -311,6 +311,8 @@ internal sealed partial class MlirFrontend
 
         Value ClrConstant(object literal) => literal switch
         {
+            long number => WideConstant(number, "i64"),
+            ulong number => WideConstant(unchecked((long)number), "ui64"),
             byte or sbyte or short or ushort or char => ExplicitInteger(Integer(System.Convert.ToInt32(literal))),
             uint number => ExplicitInteger(Integer(unchecked((int)number)), "uint"),
             int number => ExplicitInteger(Integer(number)),
@@ -556,7 +558,7 @@ internal sealed partial class MlirFrontend
                     continue;
                 }
                 if (id == 0 || N(id).kind == NodeKind.Spread) throw Error(node, "CLR calls require positional arguments");
-                Value value = i == 0 && call.ReceiverParameter >= 0 ? ReceiverSlot(id, type, out snapshot) : Expression(id);
+                Value value = i == 0 && call.ReceiverParameter >= 0 ? ReceiverSlot(id, type, out snapshot) : ContextualExpression(id, type);
                 inputs[i++] = ClrArgument(value, type, node);
                 assigned = type == "float" ? inputs[i - 1] : value;
                 id = N(id).next;

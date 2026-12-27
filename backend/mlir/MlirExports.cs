@@ -17,7 +17,7 @@ public sealed record MlirClrType(string Assembly, string Namespace, string Name,
     internal const string PointerPrefix = "ptr:";
     const string PointerStorage = "!tsnet.clr_class<\"" + PointerPrefix;
     public static string? Pointer(string? element) =>
-        element is "byte" or "sbyte" or "short" or "ushort" or "char" or "i32" or "uint" or "i1" or "f64" or "float" ||
+        element is "byte" or "sbyte" or "short" or "ushort" or "char" or "i32" or "uint" or "i64" or "ui64" or "i1" or "f64" or "float" ||
         element != null && EnumIndex(element, out _) ? PointerStorage + element + "\">" : null;
     public static string? PointerElement(string? type) =>
         type != null && type.StartsWith(PointerStorage, StringComparison.Ordinal) && type.EndsWith("\">", StringComparison.Ordinal)
@@ -153,6 +153,7 @@ public sealed record MlirClrCall(MlirMethodExport Definition, string[] Arguments
 internal static partial class MlirAssemblyEmitter
 {
     static bool ValidStorageConversion(Storage from, Storage to, IReadOnlyList<MlirClrType>? types, int[][]? bounds) =>
+        from.Kind is Kind.Int64 or Kind.UInt64 && to.Kind is Kind.Int64 or Kind.UInt64 ||
         from.Kind == Kind.MethodParameter && to.Kind == Kind.ImportedClass &&
             MlirClrType.CanUpcastParameter(types, bounds, from.Parameter, to.Parameter) ||
         from.Kind == Kind.Int32 && to.Kind is Kind.UInt8 or Kind.Int8 or Kind.Int16 or Kind.UInt16 or Kind.Char or Kind.UInt32 or Kind.ImportedEnum ||
@@ -235,6 +236,7 @@ internal static partial class MlirAssemblyEmitter
         _ when MlirClrType.PointerElement(type) is string target => PointerStorage(target),
         _ when MlirClrType.ReferenceElement(type) is string element =>
             ManagedReferenceStorage(ClrStorage(MlirClrType.ArrayElementSignature(element))),
+        "i64" => new(Kind.Int64), "ui64" => new(Kind.UInt64),
         "i32" => new(Kind.Int32), "f64" => new(Kind.Double), "float" => new(Kind.Single), "i1" => new(Kind.Boolean),
         "byte" => new(Kind.UInt8), "ushort" => new(Kind.UInt16), "char" => new(Kind.Char), "uint" => new(Kind.UInt32), "sbyte" => new(Kind.Int8), "short" => new(Kind.Int16),
         "ui32" or "i16" or "ui8" or "si8" or "ui16" or "si16" => ClrStorage(MlirClrType.ArrayElementSignature(type)),

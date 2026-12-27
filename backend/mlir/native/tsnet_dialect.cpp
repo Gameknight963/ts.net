@@ -1015,7 +1015,7 @@ mlir::LogicalResult LocalOp::verify() {
     auto reference = mlir::dyn_cast_or_null<mlir::StringAttr>(space);
     if (reference && reference.getValue() == "tsnet.byref") {
         if (element.isF32() || element.isF64() || element.isSignlessInteger(1) ||
-            element.isInteger(8) || element.isInteger(16) || element.isInteger(32) ||
+            element.isInteger(8) || element.isInteger(16) || element.isInteger(32) || element.isInteger(64) ||
             mlir::isa<StringType, Uint8ArrayType, Uint16ArrayType, Int32ArrayType, ClrClassType, mlir::MemRefType>(element))
             return getOperation()->getAttrs().empty() ? mlir::success() : emitOpError("does not support attributes");
         return emitOpError("unsupported managed reference element");

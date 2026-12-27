@@ -1,4 +1,5 @@
-import type { Ref, int, uint } from "dotnet";
+import { Int64, UInt64, Console } from "dotnet:System";
+import type { long, ulong, Ref, int, uint } from "dotnet";
 import { TryParse } from "dotnet:System.Int32";
 import { TryParse as parseUnsigned } from "dotnet:System.UInt32";
 import { Increment, Exchange } from "dotnet:System.Threading.Interlocked";
@@ -32,3 +33,10 @@ console.log(TryParse("41", parsed), Increment(parsed), parsed.value);
 console.log(TryParse("invalid", parsed), parsed.value);
 console.log(parseUnsigned("4294967295", bits), bits.value, Increment(bits), bits.value);
 console.log(Exchange(parsed, 10), parsed.value);
+
+const count: Ref<long> = { value: 0n };
+console.log(Int64.TryParse("-9007199254740993", count), count.value === -9007199254740993n);
+const wideBits: Ref<ulong> = { value: 0n };
+console.log(UInt64.TryParse("18446744073709551615", wideBits), wideBits.value === UInt64.MaxValue);
+Console.WriteLine(count.value);
+Console.WriteLine(wideBits.value);

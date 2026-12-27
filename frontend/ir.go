@@ -159,6 +159,13 @@ func (b *irBuilder) text(s string) int {
 	return id
 }
 func numericOperand(t *checker.Type) bool {
+	if t.Flags()&checker.TypeFlagsIntersection != 0 {
+		for _, part := range t.Types() {
+			if part.Flags()&checker.TypeFlagsBigIntLike != 0 {
+				return true
+			}
+		}
+	}
 	return numericType(t) || t.Flags()&(checker.TypeFlagsBigIntLike|checker.TypeFlagsAny) != 0
 }
 
@@ -1522,7 +1529,7 @@ func (b *irBuilder) lower(n *ast.Node) int {
 		row.left = b.lower(n.Expression())
 	case ast.KindAsExpression, ast.KindTypeAssertionExpression, ast.KindSatisfiesExpression:
 		id = b.node(9, n, "as")
-		if n.Kind != ast.KindSatisfiesExpression && len(b.dotnetImports) != 0 {
+		if n.Kind != ast.KindSatisfiesExpression && (len(b.dotnetImports) != 0 || b.numericAnnotation(n.Type()) >= dotnetLong) {
 			kind := b.numericAnnotation(n.Type())
 			if kind == 0 {
 				kind = b.clrArgument(b.c.GetTypeAtLocation(n))
@@ -2169,7 +2176,7 @@ func exportIR(s *session) (result []byte, err error) {
 	b.normalizeDynamicBindings()
 	var data bytes.Buffer
 	put := func(v int) { _ = binary.Write(&data, binary.LittleEndian, int32(v)) }
-	put(0x41524962)
+	put(0x41524963)
 	put(len(b.texts))
 	for _, text := range b.texts {
 		put(len(text))

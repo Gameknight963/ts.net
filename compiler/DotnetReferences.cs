@@ -274,7 +274,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
             int[] inherited = type.StartsWith("!clr.m", StringComparison.Ordinal) &&
                 compiler.DotnetBounds.TryGetValue(caller, out int[][] constraints)
                 ? constraints[int.Parse(type.AsSpan(6))] : [];
-            bool scalar = Numeric(type) || type == "i1" || MlirClrType.EnumIndex(type, out _);
+            bool scalar = Numeric(type) || type is "i1" or "i64" or "ui64" || MlirClrType.EnumIndex(type, out _);
             bool reference = index > 0 || type == "!tsnet.string" || type.StartsWith("memref<?x", StringComparison.Ordinal) ||
                 inherited.Any(id => !compiler.DotnetClasses[id - 1].IsInterface);
             if (bound.Flags.HasFlag(GenericParameterAttributes.NotNullableValueTypeConstraint) && !scalar)
@@ -678,6 +678,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
             _ when MlirClrType.PointerElement(type) is string pointee => $"import(\"dotnet\").Ptr<{TypeName(pointee, types)}>",
             _ when MlirClrType.ReferenceElement(type) is string element => $"import(\"dotnet\").Ref<{TypeName(element, types)}>",
             "!tsnet.null" => "null",
+            "i64" => "import(\"dotnet\").long", "ui64" => "import(\"dotnet\").ulong",
             "i32" => "import(\"dotnet\").int",
             "byte" or "sbyte" or "short" or "ushort" or "char" or "float" or "uint" => $"import(\"dotnet\").{type}",
             "f64" => "number", "i1" => "boolean", "!tsnet.string" => "string", "void" => "void",
@@ -1063,6 +1064,8 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
             if (type == null) return null;
             return (MlirClrType.StackType(type), constant.TypeCode) switch
             {
+                ("i64", ConstantTypeCode.Int64) => data.ReadInt64(),
+                ("ui64", ConstantTypeCode.UInt64) => data.ReadUInt64(),
                 ("i32", ConstantTypeCode.UInt32) => data.ReadUInt32(),
                 ("i32", ConstantTypeCode.Int32) => data.ReadInt32(),
                 ("i32", ConstantTypeCode.Byte) => (int)data.ReadByte(),
@@ -1139,6 +1142,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
 
         string ReadType(ref BlobReader signature, int arity) => signature.ReadSignatureTypeCode() switch
         {
+            SignatureTypeCode.Int64 => "i64", SignatureTypeCode.UInt64 => "ui64",
             SignatureTypeCode.Pointer => MlirClrType.Pointer(ReadType(ref signature, arity)),
             SignatureTypeCode shape when shape is SignatureTypeCode.Array or SignatureTypeCode.SZArray =>
                 ReadArray(ref signature, shape, arity),

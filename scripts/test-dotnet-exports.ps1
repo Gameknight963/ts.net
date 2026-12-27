@@ -74,6 +74,12 @@ try {
         if ($LASTEXITCODE -or $actual -cne "$expected`n42`n27`n1.5`n-2147483648`nright`ntrue`ntext one`ninteger 42`ntext three`ninteger 8`n-5`n7") {
             throw "Incorrect imported calls in ${mode}: $actual"
         }
+        dotnet $compiler @options -r "$output/Lib.dll" -r "$output/Consumer.dll" --emit-mlir "$output/WideUse.mlir" "$source/wide-imports.ts" "$output/WideUse.dll"
+        if ($LASTEXITCODE) { throw "64-bit imports failed in $mode" }
+        $actual = (& dotnet exec --runtimeconfig $runtime "$output/WideUse.dll") -join "`n"
+        if ($LASTEXITCODE -or $actual -cne "$expected`ntrue true`ntrue true`ntrue true false`ntrue true`ntrue`ntrue true") {
+            throw "Incorrect 64-bit result in ${mode}: $actual"
+        }
         dotnet $compiler @options --allow-unsafe -r "$output/Pointers.dll" -r "$output/Consumer.dll" --emit-mlir "$output/PointerImports.mlir" "$source/pointer-imports.ts" "$output/PointerImports.dll"
         if ($LASTEXITCODE) { throw "Pointer imports failed in $mode" }
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/PointerImports.dll") -join "`n"
@@ -163,9 +169,9 @@ try {
         dotnet $compiler @options @frameworkReferences --emit-mlir "$output/Framework.mlir" "$source/framework.ts" "$output/Framework.dll"
         if ($LASTEXITCODE) { throw "Framework compilation failed: $mode" }
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/Framework.dll") -join "`n"
-        if ($LASTEXITCODE -or $actual -cne "one/three`n0`ntrue`none`ntrue`nfalse`ntrue 42 42`nfalse 0`ntrue 4294967295 0 0`n0 10") { throw "Unexpected framework calls in ${mode}: $actual" }
+        if ($LASTEXITCODE -or $actual -cne "one/three`n0`ntrue`none`ntrue`nfalse`ntrue 42 42`nfalse 0`ntrue 4294967295 0 0`n0 10`ntrue true`ntrue true`n-9007199254740993`n18446744073709551615") { throw "Unexpected framework calls in ${mode}: $actual" }
     }
-    foreach ($name in 'state', 'state-cycle', 'Overloads', 'Volatile', 'Initializers', 'Extensions', 'Callers', 'Vectors', 'ManagedRefs', 'RefVectors', 'Pointers', 'PointerImports') {
+    foreach ($name in 'state', 'state-cycle', 'Overloads', 'Volatile', 'Initializers', 'Extensions', 'Callers', 'Vectors', 'ManagedRefs', 'RefVectors', 'Pointers', 'PointerImports', 'WideUse') {
         if ((Get-FileHash "$root/default/$name.mlir").Hash -ne (Get-FileHash "$root/typed/$name.mlir").Hash) {
             throw "Default and --no-dynamic module initialization differ for $name"
         }
@@ -230,6 +236,9 @@ import type { Ptr } from "dotnet";
     if (!$LASTEXITCODE -or $diagnostic -notmatch 'unmanaged element') { throw "Unexpected managed pointer result: $diagnostic" }
 
     $invalid = @{
+        "import type { ulong } from 'dotnet';`n/** @dotnet */ export function bad(): ulong { return 18446744073709551616n; }" = 'outside the CLR 64-bit range'
+        "import type { long } from 'dotnet';`n/** @dotnet */ export function bad(): long { return -9223372036854775809n; }" = 'outside the CLR 64-bit range'
+        "import type { long, ulong } from 'dotnet';`n/** @dotnet */ export function bad(a: long, b: ulong): long { return a + b; }" = 'matching long or ulong'
         'import { Buffers } from "dotnet:Example"; Buffers.Allocate();' = '--allow-unsafe'
         "import type { Ptr, int } from 'dotnet';`n/** @dotnet */ export function bad(p: Ptr<int>): int { return p.value; }" = '--allow-unsafe'
         "import { DerivedMeter } from 'dotnet:Example';`n/** @dotnet */ export function sealedBound<T extends DerivedMeter>(x: T): T { return x; }" = 'non-sealed class'
