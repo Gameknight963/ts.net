@@ -71,6 +71,24 @@ namespace Example
         T Value { get; set; }
     }
 
+    public interface IReader<T>
+    {
+        T Load();
+    }
+
+    public interface IFolder<T> : IReader<Box<T>> { }
+
+    public sealed class Folder<T>(T item) : IFolder<T>
+    {
+        Box<T> IReader<Box<T>>.Load() => new(item);
+    }
+
+    public sealed class TwoReaders : IReader<string>, IReader<int>
+    {
+        string IReader<string>.Load() => "alpha";
+        int IReader<int>.Load() => 17;
+    }
+
     public interface IStock
     {
         Box<int> Count { get; }

@@ -94,9 +94,24 @@ func (b *irBuilder) prepareNativeShapeViews(files []*ast.SourceFile, unusedDecla
 	type edge struct{ source, target *checker.Type }
 	var edges []edge
 	seenConversions := map[edge]bool{}
+	imported := func(t *checker.Type) bool {
+		if len(b.dotnetClasses) != 0 && t.Symbol() != nil {
+			for _, declaration := range t.Symbol().Declarations {
+				if b.dotnetClasses[declaration] != 0 {
+					return true
+				}
+			}
+		}
+		return false
+	}
 	var targets func(*checker.Type, *checker.Type)
 	targets = func(source, target *checker.Type) {
 		if source == nil || target == nil || source == target || seenConversions[edge{source, target}] {
+			return
+		}
+		// CLR upcasts preserve the instance. Comparing all member shapes
+		// here can follow generic extension return types indefinitely.
+		if imported(source) && imported(target) {
 			return
 		}
 		seenConversions[edge{source, target}] = true

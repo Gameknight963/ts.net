@@ -1,6 +1,6 @@
 import type { int, Ref, Vector } from "dotnet";
 import type { Container } from "dotnet:Contracts";
-import { BookShelf, Shelf, Box, IBox, Inventory, Stock, Pair_2 as Pair } from "dotnet:Example";
+import { BookShelf, Shelf, Folder, IFolder, IReader_1 as IReader, TwoReaders, Box, IBox, Inventory, Stock, Pair_2 as Pair } from "dotnet:Example";
 import { Boxes } from "dotnet:Config";
 
 const shelf: BookShelf = new BookShelf();
@@ -16,6 +16,15 @@ console.log(stock.Count, stock.View().Count.Value);
 const items: Vector<Box<int>> = Inventory.Items();
 const view: IBox<int> = Inventory.AsInterface(items[0]);
 view.Value++;
+const direct: IBox<int> = items[0];
+direct.Value++;
+const folder: IFolder<string> = new Folder<string>("nested");
+const reader: IReader<Box<string>> = folder;
+console.log(folder.Load().Value, reader.Load().Value, direct.Value);
+const two: TwoReaders = new TwoReaders();
+const textReader: IReader<string> = two;
+const intReader: IReader<int> = two;
+console.log(textReader.Load(), intReader.Load());
 const address: Ref<Box<int>> = { value: items[0] };
 Inventory.Replace(address);
 console.log(items[0].Value, address.value.Value);

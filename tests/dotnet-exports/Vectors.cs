@@ -38,6 +38,10 @@ public static class Vectors
         Action<Box<MeterValue>> change = boxes.GetMethod("change").CreateDelegate<Action<Box<MeterValue>>>();
         Func<BookShelf, Contracts.Container<Box<string>>> asBase = boxes.GetMethod("asBase")
             .CreateDelegate<Func<BookShelf, Contracts.Container<Box<string>>>>();
+        Func<Box<int>, IBox<int>> asView = boxes.GetMethod("asView").CreateDelegate<Func<Box<int>, IBox<int>>>();
+        Box<int> box = new(40);
+        if (!ReferenceEquals(asView(box), box) || box.Value != 41)
+            throw new Exception("Generic interface conversion lost identity or mutation");
         BookShelf shelf = new();
         Contracts.Container<Box<string>> parent = asBase(shelf);
         if (parent != shelf || parent.Get().Value != "updated!")

@@ -1,6 +1,13 @@
 import type { int } from "dotnet";
 import type { Container } from "dotnet:Contracts";
-import { BookShelf, Box, Pair_2 as Pair, MeterValue } from "dotnet:Example";
+import { BookShelf, Box, IBox, Pair_2 as Pair, MeterValue } from "dotnet:Example";
+
+/** @dotnet Config.Boxes */
+export function asView(box: Box<int>): IBox<int> {
+    const view: IBox<int> = box;
+    view.Value++;
+    return view;
+}
 
 /** @dotnet Config.Boxes */
 export function asBase(shelf: BookShelf): Container<Box<string>> {

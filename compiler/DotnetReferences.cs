@@ -448,9 +448,11 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
             while (pending.TryPop(out int contract))
             {
                 if (!visited.Add(contract)) continue;
-                foreach (DotnetReference member in groups[MlirClrType.StorageName(contract)])
+                int definition = types[contract - 1].Definition is > 0 and int source ? source : contract;
+                foreach (DotnetReference member in groups[MlirClrType.StorageName(definition)])
                 {
-                    if (member.Member == ClrMember.Method) contracts.Add(member);
+                    if (member.Member == ClrMember.Method)
+                        contracts.Add(member with { DeclaringArguments = types[contract - 1].TypeArguments });
                     else if (member.Member == ClrMember.Getter) contractProperties.Add(member.Method.Method[4..]);
                 }
                 foreach (int inherited in types[contract - 1].Interfaces ?? []) pending.Push(inherited);
@@ -496,7 +498,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
             // Explicit implementations may differ only by return type. Keep
             // the public overload first so class calls select it.
             foreach (DotnetReference method in contracts)
-                if (names.Contains(method.Method.Method) && results.Add(InheritedSignature(method, null)))
+                if (names.Contains(method.Method.Method) && results.Add(InheritedSignature(method, method.DeclaringArguments)))
                     yield return method with { DeclarationOwner = owner };
         }
     }
@@ -573,23 +575,34 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                 continue;
             }
             string parameters = TypeParameters(type);
-            string heritage = "";
+            string baseClass = null;
             List<string> interfaces = [];
-            List<string> bases = [];
+            List<int> bases = [];
             for (int id = type.BaseType; id != 0 && bases.Count < types.Length; id = types[id - 1].BaseType)
-            {
-                MlirClrType ancestor = types[id - 1];
-                bases.Add(Qualify(ancestor.Namespace, ancestor.Name));
-            }
+                bases.Add(id);
             // Public properties can hide a base property or differ from an
             // explicit interface implementation. Preserve each view's getter.
-            string[] HiddenProperties(IEnumerable<string> inherited)
+            string[] HiddenProperties(IEnumerable<int> inherited)
             {
-                return members[owner].Where(m => m.Member == ClrMember.Getter && !m.StaticAccessor &&
-                    inherited.Any(b => members[b].Any(p => p.Member == ClrMember.Getter && !p.StaticAccessor &&
-                        p.Method.Method == m.Method.Method && p.Method.Result != m.Method.Result &&
-                        !MlirClrType.CanUpcast(types, MlirClrType.ImportIndex(m.Method.Result), MlirClrType.ImportIndex(p.Method.Result)))))
-                    .Select(m => $"\"{m.Method.Method[4..]}\"").ToArray();
+                static bool NumericIndex(DotnetReference member) => member.Indexer && member.Method.Method == "get_Item" &&
+                    member.Method.Parameters.Length == 1 && Numeric(member.Method.Parameters[0].Type);
+                HashSet<string> hidden = [];
+                foreach (int id in inherited)
+                {
+                    MlirClrType ancestor = types[id - 1];
+                    string name = Qualify(ancestor.Namespace, ancestor.Name);
+                    foreach (DotnetReference member in members[owner])
+                    {
+                        bool indexer = NumericIndex(member);
+                        if (!indexer && (member.Member != ClrMember.Getter || member.StaticAccessor)) continue;
+                        if (members[name].Any(p => (indexer ? NumericIndex(p) : p.Member == ClrMember.Getter && !p.StaticAccessor) &&
+                            p.Method.Method == member.Method.Method &&
+                            TypeName(p.Method.Result, types, ancestor.TypeArguments) != TypeName(member.Method.Result, types, member.DeclaringArguments) &&
+                            !MlirClrType.CanUpcast(types, MlirClrType.ImportIndex(member.Method.Result), MlirClrType.ImportIndex(p.Method.Result))))
+                            hidden.Add(indexer ? "number" : $"\"{member.Method.Method[4..]}\"");
+                    }
+                }
+                return hidden.ToArray();
             }
             if (type.BaseType != 0)
             {
@@ -603,7 +616,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                 }
                 baseName += TypeArguments(parent, types);
                 string[] hidden = HiddenProperties(bases);
-                if (hidden.Length == 0) heritage = " extends " + baseName;
+                if (hidden.Length == 0) baseClass = baseName;
                 else interfaces.Add($"Omit<{baseName}, {string.Join(" | ", hidden)}>");
             }
             int[] contractsById = type.Interfaces ?? [];
@@ -618,17 +631,26 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                 (string contractModule, string contractLeaf) = ImportName(contract);
                 if (contractModule == module) alias = contractLeaf;
                 else yield return $"import {{ {contractLeaf} as {alias} }} from \"dotnet:{contractModule}\";";
-                string[] hidden = HiddenProperties([Qualify(contract.Namespace, contract.Name)]);
+                alias += TypeArguments(contract, types);
+                string[] hidden = HiddenProperties([id]);
                 interfaces.Add(hidden.Length == 0 ? alias : $"Omit<{alias}, {string.Join(" | ", hidden)}>");
             }
+            // Keep normal class inheritance (including statics) unless a
+            // shared interface brings different overloads down both paths.
+            bool mergeBase = baseClass != null && interfaces.Count > 0 && contractsById.Any(id =>
+                !MlirClrType.CanUpcast(types, type.BaseType, id) &&
+                MlirClrType.Hierarchy(types, id, true).Any(parent => MlirClrType.CanUpcast(types, type.BaseType, parent)));
+            if (mergeBase) interfaces.Insert(0, baseClass);
+            string heritage = baseClass == null || mergeBase ? "" : " extends " + baseClass;
             string contracts = interfaces.Count == 0 ? "" : " extends " + string.Join(", ", interfaces);
             // TypeScript compares members of separate bases for exact equality.
             // An intersection keeps each extension's own 'this' parameter.
-            if (interfaces.Count > 1 && extended.Any(id => MlirClrType.CanUpcast(types, index + 1, id)))
+            if (interfaces.Count > 1 && (mergeBase || contractsById.Any(id => types[id - 1].Definition != 0) ||
+                extended.Any(id => MlirClrType.CanUpcast(types, index + 1, id))))
             {
                 string alias = $"__tsnetContracts{index}";
-                yield return $"type {alias} = {string.Join(" & ", interfaces)};";
-                contracts = " extends " + alias;
+                yield return $"type {alias}{parameters} = {string.Join(" & ", interfaces)};";
+                contracts = " extends " + alias + parameters;
             }
             if (type.IsInterface)
             {
@@ -648,7 +670,8 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
             foreach (string indexSignature in NumericIndices(members[owner], types)) yield return indexSignature;
             foreach (string name in statics[owner].Select(s => s.ExposedName).Distinct())
             {
-                IEnumerable<string> overloads = bases.Prepend(owner).Where(b => statics[b].Any(m => m.ExposedName == name))
+                IEnumerable<string> overloads = bases.Select(id => Qualify(types[id - 1].Namespace, types[id - 1].Name))
+                    .Prepend(owner).Where(b => statics[b].Any(m => m.ExposedName == name))
                     .Select(b => $"typeof import(\"dotnet:{b}\").{name}");
                 yield return $"static readonly {name}: {string.Join(" & ", overloads)};";
             }
@@ -682,11 +705,8 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
         {
             if (target <= 0) return false;
             if (types[target - 1].Definition != 0) target = types[target - 1].Definition;
-            if (MlirClrType.CanUpcast(types, source, target)) return true;
-            if (types[target - 1].Arity == 0) return false;
-            for (int depth = 0; source > 0 && depth < types.Length; depth++, source = types[source - 1].BaseType)
-                if (types[source - 1].Definition == target) return true;
-            return false;
+            return MlirClrType.Hierarchy(types, source, types[target - 1].IsInterface)
+                .Any(id => id == target || types[id - 1].Definition == target);
         }
         for (int i = 0; i < references.Length; i++)
         {
@@ -736,7 +756,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
             string method = references[ids[0] - 1].ExposedName;
             if (receiver > 0 && inherited.Add((receiver, method)))
                 foreach ((int parent, string overload, List<int> providers) in byMethod[method])
-                    if (parent != receiver && MlirClrType.CanUpcast(types, receiver, parent))
+                    if (parent != receiver && Inherits(receiver, parent))
                         yield return Alias(overload, providers);
             yield return Alias(signature, ids);
 
@@ -1049,8 +1069,8 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
             if (classType != null && !types[typeId - 1].IsStruct)
             {
                 int index = typeId - 1;
-                int[] interfaces = genericOwner ? [] : type.GetInterfaceImplementations()
-                    .Select(i => ClassId(reader.GetInterfaceImplementation(i).Interface)).Where(id => id != 0).Distinct().ToArray();
+                int[] interfaces = type.GetInterfaceImplementations()
+                    .Select(i => ParentId(reader.GetInterfaceImplementation(i).Interface)).Where(id => id != 0).Distinct().ToArray();
                 types[index] = types[index] with { BaseType = ParentId(type.BaseType), IsInterface = isInterface,
                     IsSealed = (type.Attributes & TypeAttributes.Sealed) != 0, Interfaces = interfaces };
             }

@@ -130,19 +130,23 @@ public sealed record MlirClrType(string Assembly, string Namespace, string Name,
     public static bool CanUpcast(IReadOnlyList<MlirClrType>? types, int source, int target)
     {
         if (types == null || target <= 0 || target > types.Count) return false;
+        return Hierarchy(types, source, types[target - 1].IsInterface).Contains(target);
+    }
+
+    public static IEnumerable<int> Hierarchy(IReadOnlyList<MlirClrType> types, int source, bool interfaces)
+    {
         Stack<int> pending = new();
         HashSet<int> visited = [];
         pending.Push(source);
         while (pending.TryPop(out int current))
         {
-            if (current == target) return true;
             if (current <= 0 || current > types.Count || !visited.Add(current)) continue;
+            yield return current;
             MlirClrType type = types[current - 1];
             if (type.BaseType != 0) pending.Push(type.BaseType);
-            if (types[target - 1].IsInterface && type.Interfaces != null)
+            if (interfaces && type.Interfaces != null)
                 foreach (int implemented in type.Interfaces) pending.Push(implemented);
         }
-        return false;
     }
 }
 

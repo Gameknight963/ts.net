@@ -92,20 +92,13 @@ internal sealed partial class MlirFrontend
             if (arguments.Length != method.GenericParameters.Length) throw new CompilationException("Incorrect CLR type argument count");
             MlirClrCall call = new(method, arguments, target, import?.Member ?? ClrMember.Static,
                 import?.StaticAccessor == true ? null : import?.ClassType, import?.VolatileAssembly, import?.InitOnlyAssembly, receiverParameter, import?.ReadOnlyReturnAssembly, import?.ZeroInitialize == true);
-            if (receiverType != 0 && call.Owner != null)
+            int definition = Math.Max(MlirClrType.StructIndex(call.Owner), MlirClrType.ImportIndex(call.Owner));
+            if (definition > 0 && Source.DotnetClasses[definition - 1].Arity != 0)
             {
-                int current = receiverType;
-                for (int depth = 0; current != 0 && depth < Source.DotnetClasses.Length; depth++, current = Source.DotnetClasses[current - 1].BaseType)
-                {
-                    MlirClrType instance = Source.DotnetClasses[current - 1];
-                    if (instance.Definition == 0 || call.Owner != instance.OwnerName(instance.Definition)) continue;
-                    call = call with { Owner = instance.OwnerName(current), TypeArguments = instance.TypeArguments };
-                    break;
-                }
+                int owner = instances.DeclaringType(receiverType, definition);
+                MlirClrType instance = Source.DotnetClasses[owner - 1];
+                call = call with { Owner = instance.OwnerName(owner), TypeArguments = instance.TypeArguments };
             }
-            if (call.TypeArguments == null && Math.Max(MlirClrType.StructIndex(call.Owner), MlirClrType.ImportIndex(call.Owner)) is > 0 and int index &&
-                Source.DotnetClasses[index - 1].Arity != 0)
-                throw new CompilationException($"Missing CLR type arguments for {method.Type}.{method.Method}");
             call = instances.Bind(call);
             if (import?.Defaults is object[] defaults)
             {

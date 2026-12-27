@@ -83,35 +83,58 @@ internal sealed class DotnetTypeInstances
         }
     }
 
+    public int DeclaringType(int receiver, int definition)
+    {
+        int owner = 0;
+        foreach (int id in MlirClrType.Hierarchy(types, receiver, types[definition - 1].IsInterface))
+        {
+            MlirClrType type = types[id - 1];
+            if (type.Definition != definition) continue;
+            if (owner != 0)
+                throw new CompilationException($"Ambiguous CLR interface {type.Name}. Use an explicitly typed interface variable.");
+            owner = id;
+        }
+        return owner != 0 ? owner : throw new CompilationException($"Missing CLR type arguments for {types[definition - 1].Name}");
+    }
+
     public MlirClrType[] All()
     {
         if (added.Count == 0) return types;
-        // Only follow actual base chains. Closing the ancestors of new
-        // nested arguments too can expand D<T> : B<D<Box<T>>> forever.
-        Dictionary<int, int> parents = [];
+        // Close only actual supertypes. Expanding all nested arguments too
+        // can create infinitely many types for D<T> : B<D<Box<T>>>.
+        Dictionary<int, MlirClrType> closed = [];
+        HashSet<int> path = [];
         int end = types.Length + added.Count;
-        for (int id = types.Length + 1; id <= end; id++)
-        {
-            int current = id;
-            HashSet<int> visited = [];
-            while (At(current) is { Definition: > 0 } instance && !parents.ContainsKey(current))
-            {
-                if (!visited.Add(instance.Definition))
-                    throw new CompilationException("Circular CLR base type");
-                int parent = types[instance.Definition - 1].BaseType;
-                if (parent == 0 || At(parent).Definition == 0) break;
-                string signature = Resolve(MlirClrType.StorageName(parent), instance.TypeArguments, [], []);
-                parents.Add(current, MlirClrType.ImportIndex(signature));
-                current = parents[current];
-            }
-        }
+        for (int id = types.Length + 1; id <= end; id++) Close(id);
         MlirClrType[] result = new MlirClrType[types.Length + added.Count];
         types.CopyTo(result, 0);
-        int index = types.Length;
-        foreach ((int definition, string[] arguments) in added)
-            result[index++] = types[definition - 1] with { Definition = definition, TypeArguments = arguments };
-        foreach ((int id, int parent) in parents)
-            result[id - 1] = result[id - 1] with { BaseType = parent };
+        for (int id = types.Length + 1; id <= result.Length; id++)
+            result[id - 1] = closed.TryGetValue(id, out MlirClrType type) ? type : At(id);
         return result;
+
+        void Close(int id)
+        {
+            if (closed.ContainsKey(id)) return;
+            MlirClrType instance = At(id);
+            if (instance.Definition == 0) return;
+            if (!path.Add(instance.Definition) || path.Count > 256)
+                throw new CompilationException("Circular or excessively deep CLR inheritance");
+            MlirClrType definition = types[instance.Definition - 1];
+            Dictionary<string, string> resolved = [];
+            int Parent(int parent)
+            {
+                if (parent == 0 || At(parent).Definition == 0) return parent;
+                string signature = Resolve(MlirClrType.StorageName(parent), instance.TypeArguments, [], resolved);
+                int target = MlirClrType.ImportIndex(signature);
+                Close(target);
+                return target;
+            }
+            closed.Add(id, instance with
+            {
+                BaseType = Parent(definition.BaseType),
+                Interfaces = definition.Interfaces?.Select(Parent).Distinct().ToArray()
+            });
+            path.Remove(instance.Definition);
+        }
     }
 }
