@@ -71,6 +71,12 @@ try {
         if ($LASTEXITCODE -or $actual -cne "$expected`n42`n27`n1.5`n-2147483648`nright`ntrue`ntext one`ninteger 42`ntext three`ninteger 8`n-5`n7") {
             throw "Incorrect imported calls in ${mode}: $actual"
         }
+        dotnet $compiler @options -r "$output/Lib.dll" -r "$output/Consumer.dll" --emit-mlir "$output/Overloads.mlir" "$source/overloads.ts" "$output/Overloads.dll"
+        if ($LASTEXITCODE) { throw "Numeric overload compilation failed in $mode" }
+        $actual = (& dotnet exec --runtimeconfig $runtime "$output/Overloads.dll") -join "`n"
+        if ($LASTEXITCODE -or $actual -cne "$expected`n11 21 21 11`n21 41`n11 21`n1 2`n1 2`nint double`n1 0 0 1`n3 7`n19 6") {
+            throw "Unexpected numeric overloads in ${mode}: $actual"
+        }
         foreach ($name in 'state', 'state-cycle') {
             dotnet $compiler @options -r "$output/Consumer.dll" --emit-mlir "$output/$name.mlir" "$source/$name.ts" "$output/$name.dll"
             if ($LASTEXITCODE) { throw "Module compilation failed for $name in $mode" }
@@ -108,7 +114,7 @@ try {
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/Framework.dll") -join "`n"
         if ($LASTEXITCODE -or $actual -cne "one/three`n0`ntrue`none`ntrue`nfalse") { throw "Unexpected framework calls in ${mode}: $actual" }
     }
-    foreach ($name in 'state', 'state-cycle') {
+    foreach ($name in 'state', 'state-cycle', 'Overloads') {
         if ((Get-FileHash "$root/default/$name.mlir").Hash -ne (Get-FileHash "$root/typed/$name.mlir").Hash) {
             throw "Default and --no-dynamic module initialization differ for $name"
         }
@@ -157,12 +163,12 @@ try {
     }
 
     $invalid = @{
-        'import { Narrow } from "dotnet:Example"; Narrow.Ambiguous(1);' = 'TS2339'
+        'import { Narrow } from "dotnet:Example"; Narrow.Ambiguous(1);' = 'No unique CLR overload'
         'import { NamedPolicy, Policy } from "dotnet:Example"; const p: Policy = new NamedPolicy();' = 'TS2741'
         'import { Batch } from "dotnet:Example"; Batch.Kind();' = 'TS2555'
         'import { Batch } from "dotnet:Example"; Batch.First(1);' = 'TS2345'
         'import { Wide } from "dotnet:Example"; console.log(Wide.Zero);' = 'TS2305'
-        'import { Settings } from "dotnet:Example"; Settings.Ambiguous(1);' = 'TS2339'
+        'import { Settings } from "dotnet:Example"; Settings.Ambiguous(1);' = 'No unique CLR overload'
         'import { ReadOnlyTable } from "dotnet:Example"; new ReadOnlyTable()[0] = "bad";' = 'TS2542'
         'import { Hidden } from "dotnet:Example.Library"; new Hidden();' = 'TS2305'
         'import { GlobalContainer } from "dotnet:"; import { Box } from "dotnet:Example.Library"; new GlobalContainer().Read(new Box(1));' = 'TS2741'
@@ -173,7 +179,9 @@ try {
         '/** @dotnet */ export function missing(a: string[]): number { return a.length; }' = 'explicit int'
         '/** @dotnet */ export function constrained<T extends number>(x: T): T { return x; }' = 'generic constraints'
         '/** @dotnet */ export function invalid(value: void): void {}' = 'only valid as a return type'
-        'import { Ambiguous } from "dotnet:Example.Library"; Ambiguous(1);' = 'TS2305'
+        'import { Numeric } from "dotnet:Example"; import type { int } from "dotnet"; Numeric.Mixed(1 as int, 1 as int);' = 'No unique CLR overload'
+        'import { PartialIndex } from "dotnet:Example"; import type { int } from "dotnet"; new PartialIndex()[1 as int] = 1;' = 'Read-only CLR indexer'
+        'import { PartialIndex } from "dotnet:Example"; import type { int } from "dotnet"; new PartialIndex()[1 as int]++;' = 'Read-only CLR indexer'
         'import { Restricted } from "dotnet:Example.Library"; Restricted(1);' = 'TS2305'
         'import { Describe } from "dotnet:Example.Library"; Describe(false);' = 'TS2769'
         'import { Choose } from "dotnet:Example.Library"; Choose(true, {}, {});' = 'CLR generic arguments'

@@ -51,6 +51,7 @@ type irBuilder struct {
 	dotnetBindings        map[*ast.Symbol]bool
 	dotnetClasses         map[*ast.Node]int
 	dotnetCalls           []dotnetCall
+	dotnetAssertions      []int
 	jsxCalls              map[*ast.Node]*ast.CallExpression
 	calleeSummaries       *calleeSummaries
 	mutableNumberMethods  bool
@@ -1491,6 +1492,15 @@ func (b *irBuilder) lower(n *ast.Node) int {
 		row.left = b.lower(n.Expression())
 	case ast.KindAsExpression, ast.KindTypeAssertionExpression, ast.KindSatisfiesExpression:
 		id = b.node(9, n, "as")
+		if n.Kind != ast.KindSatisfiesExpression && len(b.dotnetImports) != 0 {
+			kind := b.numericAnnotation(n.Type())
+			if kind == 0 {
+				kind = b.clrArgument(b.c.GetTypeAtLocation(n))
+			}
+			if kind != 0 {
+				b.dotnetAssertions = append(b.dotnetAssertions, id, kind)
+			}
+		}
 		row = b.nodes[id-1]
 		row.arrayParameterHint = ownedArrayParameterHint(b.c.GetTypeAtLocation(n))
 		if ast.IsConstAssertion(n) && n.Expression().Kind == ast.KindArrayLiteralExpression {
@@ -2105,7 +2115,7 @@ func exportIR(s *session) (result []byte, err error) {
 	b.normalizeDynamicBindings()
 	var data bytes.Buffer
 	put := func(v int) { _ = binary.Write(&data, binary.LittleEndian, int32(v)) }
-	put(0x41524959)
+	put(0x4152495a)
 	put(len(b.texts))
 	for _, text := range b.texts {
 		put(len(text))
@@ -2220,6 +2230,10 @@ func exportIR(s *session) (result []byte, err error) {
 		for _, arg := range call.arguments {
 			put(arg)
 		}
+	}
+	put(len(b.dotnetAssertions) / 2)
+	for _, value := range b.dotnetAssertions {
+		put(value)
 	}
 	return data.Bytes(), nil
 }

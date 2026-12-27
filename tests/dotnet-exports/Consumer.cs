@@ -45,8 +45,33 @@ namespace Example
         public byte Value { get; set; }
         public const ushort Maximum = ushort.MaxValue;
         public static short Sum(sbyte first, ushort second = 32768) => unchecked((short)(first + second));
-        public static int Ambiguous(byte value) => value;
-        public static int Ambiguous(short value) => value;
+        public static int Ambiguous(byte value) => value + 10;
+        public static int Ambiguous(short value) => value + 20;
+    }
+
+    public class NumericBase
+    {
+        public string Which(int value) => "int";
+    }
+
+    public sealed class PartialIndex
+    {
+        private int stored;
+        public int this[int key] => 19;
+        public int this[double key] { get => stored; set => stored = value; }
+    }
+
+    public sealed class Numeric : NumericBase
+    {
+        private int integral;
+        private int floating;
+        public Numeric(int value) { integral = value; }
+        public Numeric(double value) { floating = (int)value; }
+        public int this[int index] { get => integral; set => integral = value; }
+        public int this[double index] { get => floating; set => floating = value; }
+        public string Which(double value) => "double";
+        public static int Mixed(int a, double b) => 1;
+        public static int Mixed(double a, int b) => 2;
     }
 
     public sealed class Batch(params string[] names)

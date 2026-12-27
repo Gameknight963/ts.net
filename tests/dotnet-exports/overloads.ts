@@ -1,0 +1,23 @@
+import type { int, double, byte, short } from "dotnet";
+import { Access, Narrow, Numeric, PartialIndex, Settings } from "dotnet:Example";
+import { select } from "dotnet:MyLib.Numbers";
+
+const key: int = 1;
+const floating: double = 1;
+console.log(select(key), select(floating), select(1), select(1 as int));
+console.log(select(select(key)), select(select(floating)));
+console.log(Narrow.Ambiguous(1 as byte), Narrow.Ambiguous(1 as short));
+console.log(Settings.Ambiguous(Access.Write), Settings.Ambiguous(key));
+console.log(Numeric.Mixed(key, floating), Numeric.Mixed(floating, key));
+const first: Numeric = new Numeric(key);
+const second: Numeric = new Numeric(floating);
+console.log(first.Which(key), first.Which(floating));
+console.log(first[key], first[floating], second[key], second[floating]);
+first[key] = 2;
+first[floating] = 4;
+first[key]++;
+first[floating] += 3;
+console.log(first[key], first[floating]);
+const partial: PartialIndex = new PartialIndex();
+partial[floating] = 5;
+console.log(partial[key], ++partial[floating]);

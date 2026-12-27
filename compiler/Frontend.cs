@@ -53,7 +53,7 @@ internal static partial class CompilerFunctions
             r = IrReader.create(NativeFrontend.Read(path.Decode(), experimentalDecorators, project, declarations));
         }
         finally { if (referenceTypes == null && declarations != null) File.Delete(declarations); }
-        if (r.integer() != 0x41524959) { print("tsnetc: unsupported frontend IR version"); exit(1); }
+        if (r.integer() != 0x4152495a) { print("tsnetc: unsupported frontend IR version"); exit(1); }
         int count = r.id();
         for (int i = 0; i < count; i++) { r.text(c); }
         count = r.id(); c.next_type = (int)count; c.types = count == 0 ? 0 : 1;
@@ -248,6 +248,16 @@ internal static partial class CompilerFunctions
                 throw new CompilationException("Invalid CLR call");
             c.DotnetCalls.Add(node, (reference, local, Enumerable.Range(0, arity).Select(_ => ClrType(r.id())).ToArray()));
         }
+        Dictionary<int, string> assertions = [];
+        count = r.id();
+        for (int i = 0; i < count; i++)
+        {
+            int node = r.id();
+            if (node == 0 || node > c.node_store.count() || get_node(node, c).kind != NodeKind.Assert ||
+                !assertions.TryAdd(node, ClrType(r.id())))
+                throw new CompilationException("Invalid CLR type assertion");
+        }
+        if (c.DotnetCalls.Count != 0) DotnetReference.ResolveOverloads(c, assertions);
         if (!r.AtEnd) { print("tsnetc: trailing frontend IR data"); exit(1); }
 
         string ClrType(int kind) => kind switch
