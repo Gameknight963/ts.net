@@ -63,6 +63,24 @@ public abstract class BaseBox<T>(T item) : IBox<T>
     public abstract T Read();
 }
 
+public interface IIdentify
+{
+    int Identify();
+}
+
+public abstract class Host : IIdentify
+{
+    protected int Identify() => 1;
+    int IIdentify.Identify() => 2;
+    protected int count;
+    public int Score { get; protected set; }
+    protected abstract int Transform(int input);
+    protected int Offset(int value) => value + 1;
+    protected int Select(int value) => value + 2;
+    public int Select(double value) => (int)value + 100;
+    public int Run(int input) => Transform(input);
+}
+
 public abstract class Source
 {
     protected Source(int count) => Count = count;
@@ -94,6 +112,13 @@ public static class Vectors
         Contracts.Container<int> counter = counted(9);
         if (counter.Get() != 10 || counter.Get(0) != 10 || counter.GetType().BaseType.BaseType != typeof(Contracts.Container<int>))
             throw new Exception("Incorrect generic base dispatch");
+        Type workerType = api.Assembly.GetType("Config.Worker", true);
+        Host worker = (Host)Activator.CreateInstance(workerType);
+        System.Reflection.MethodInfo transform = workerType.GetMethod("Transform",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+        if (transform == null || !transform.IsFamily || transform.GetBaseDefinition().DeclaringType != typeof(Host) ||
+            worker.Run(3) != 6 || worker.Score != 3 || ((IIdentify)worker).Identify() != 2)
+            throw new Exception("Incorrect protected override");
         int[] items = [5, 7];
         foreach (string name in new[] { "ListBase", "ListChild" })
         {

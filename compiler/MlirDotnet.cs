@@ -32,7 +32,7 @@ internal sealed partial class MlirFrontend
             string symbol = $"__clr_{reference}_{local}_" + string.Join("_", arguments.Select(ArgumentId));
             string target = local == 0 ? null : FunctionName(functions[local]);
             DotnetReference import = reference == 0 ? null : Source.DotnetReferences[reference - 1];
-            if (Source.DotnetBaseCalls.Contains(id))
+            if (Source.DotnetBaseCalls.Contains(id) && import?.Member is not (ClrMember.FieldGet or ClrMember.FieldSet))
             {
                 if (import == null || import.Member is not (ClrMember.Constructor or ClrMember.Method or ClrMember.Getter or ClrMember.Setter))
                     throw new CompilationException("Invalid CLR base call");

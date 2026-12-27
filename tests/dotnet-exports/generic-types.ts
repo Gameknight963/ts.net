@@ -1,6 +1,6 @@
 import type { int } from "dotnet";
 import { Container, type Shape } from "dotnet:Contracts";
-import { Values, Series, NamedItem, Item, BaseBox, Parent, Source, Intermediate, BookShelf, Box, IBox, IProducer, ISink, Drawing, Projection, Unit, Pair_2 as Pair, MeterValue } from "dotnet:Example";
+import { Host, Values, Series, NamedItem, Item, BaseBox, Parent, Source, Intermediate, BookShelf, Box, IBox, IProducer, ISink, Drawing, Projection, Unit, Pair_2 as Pair, MeterValue } from "dotnet:Example";
 
 /** @dotnet Config.Boxes */
 export function widen(source: IProducer<Unit>): IProducer<Shape> {
@@ -228,4 +228,25 @@ export function list(first: int): ListChild {
 /** @dotnet Config.Boxes */
 export function series(first: int, second: number): string {
     return new Sequence(first).Kind + new Sequence(second).Kind;
+}
+
+/** @dotnet Config.Worker */
+export class Worker extends Host {
+    constructor() { super(); }
+    protected override Transform(input: int): int {
+        this.count += input;
+        this.Score = super.count;
+        return super.Offset(this.Select(this.Score));
+    }
+    Copy(other: Worker): void { this.count = other.count; }
+    OwnIdentity(): int { return this.Identify(); }
+}
+
+/** @dotnet Config.Boxes */
+export function run(input: int): int {
+    const first: Worker = new Worker();
+    first.Run(4);
+    const second: Worker = new Worker();
+    second.Copy(first);
+    return second.Run(input) + second.Select(input);
 }

@@ -362,6 +362,7 @@ func (b *irBuilder) lowerDotnetBodies(last int) {
 		receiverType := b.typ(self)
 		receiverKind := b.dotnetInstance(self, contract.node, b.dotnetClasses[contract.node])
 		b.dotnetBodyClass = contract.node
+		firstCall := len(b.dotnetCalls)
 		for j := range contract.members {
 			member := &contract.members[j]
 			n := member.body
@@ -444,6 +445,9 @@ func (b *irBuilder) lowerDotnetBodies(last int) {
 			}
 			b.nodes[id-1].left = body
 			b.thisSymbol, b.thisScope = 0, false
+		}
+		for i := firstCall; i < len(b.dotnetCalls); i++ {
+			b.dotnetCalls[i].callerClass = b.dotnetClasses[contract.node]
 		}
 		b.dotnetBodyClass = nil
 	}

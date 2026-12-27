@@ -149,7 +149,7 @@ try {
         dotnet $compiler @options -r "$output/Consumer.dll" -r "$output/RefVectors.dll" --emit-mlir "$output/GenericUse.mlir" "$source/generic-imports.ts" "$output/GenericUse.dll"
         if ($LASTEXITCODE) { throw "Generic imports failed in $mode" }
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/GenericUse.dll") -join '|'
-        if ($LASTEXITCODE -or $actual -cne 'book! book! >book! book!|next 8 8|1 1 1 9|6 1 5|12 12 42 1 3 3|20 19 ok ok next!|ok 19 1|42 true|10 11|nested nested 25|alpha 17|25 77|paired left 5 5|6 5 updated 1.25 9 two|-3|21|17 17 15 16|21|15|139 8 108 15|10 7 12 data 18|fivenext auto child|5 7 9 0 1|pair 6 2 8|intdouble int double') {
+        if ($LASTEXITCODE -or $actual -cne 'book! book! >book! book!|next 8 8|1 1 1 9|6 1 5|12 12 42 1 3 3|20 19 ok ok next!|ok 19 1|42 true|10 11|nested nested 25|alpha 17|25 77|paired left 5 5|6 5 updated 1.25 9 two|-3|21|17 17 15 16|21|15|139 8 108 15|10 7 12 data 18|fivenext auto child|5 7 9 0 1|pair 6 2 8|intdouble int double|6 3 121 107 1 2') {
             throw "Incorrect generic calls in ${mode}: $actual"
         }
         dotnet $compiler @options -r "$output/Consumer.dll" --emit-mlir "$output/Callers.mlir" "$source/callers.ts" "$output/Callers.dll"
@@ -288,7 +288,7 @@ import type { ManagedSample } from "dotnet:Example";
         'new RestrictedChild(9);' = 'TS2674'
         'Wallet.Open(2).balance;' = 'TS2339'
         'Wallet.Open(3).Value = 4;' = 'TS2540'
-        'Wallet.Open(3).Read();' = 'TS2339'
+        'Wallet.Open(3).Read();' = 'TS2445'
     }
     foreach ($entry in $invalidExports.GetEnumerator()) {
         Set-Content "$root/invalid-export.ts" ('import { Position, Wallet, RestrictedChild } from "dotnet:MyLib"; ' + $entry.Key)
@@ -300,6 +300,14 @@ import type { ManagedSample } from "dotnet:Example";
     }
 
     $invalid = @{
+        'import { Host } from "dotnet:Example";
+/** @dotnet */ export function fail(host: Host): void {host["Score"]++;}' = 'Protected CLR member Example.Host.set_Score'
+        'import { Host } from "dotnet:Example";
+/** @dotnet */ export function fail(host: Host): number {return host["count"];}' = 'Protected CLR member Example.Host.count'
+        'import { Host } from "dotnet:Example";
+/** @dotnet */ export function fail(host: Host): number {return host.Offset(5);}' = 'TS2445'
+        'import { Host } from "dotnet:Example"; import type { int } from "dotnet";
+/** @dotnet */ export class Bad extends Host { constructor(){super();} protected override Transform(n:int):int{return n;} Copy(other: Host): int {return other["count"];} }' = 'Protected CLR member Example.Host.count'
         'import { Series } from "dotnet:Example";
 /** @dotnet */ export class Derived extends Series {}
 new Derived();' = 'TS2555'

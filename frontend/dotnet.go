@@ -37,6 +37,7 @@ type dotnetCall struct {
 	arrayType, arrayMember     int
 	node, method, local, owner int
 	direct                     bool
+	callerClass                int
 	arguments                  []int
 	member, line               int
 	expressions                []int

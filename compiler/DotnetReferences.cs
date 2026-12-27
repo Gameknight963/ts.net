@@ -206,7 +206,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
     static IEnumerable<DotnetReference> WithInitializers(DotnetReference[] members, MlirClrType[] types,
         Dictionary<int, HashSet<string>> requirements)
     {
-        ILookup<string, DotnetReference> writes = members.Where(m => !m.StaticAccessor &&
+        ILookup<string, DotnetReference> writes = members.Where(m => !m.StaticAccessor && m.Method.Access == MethodAttributes.Public &&
             m.Member is ClrMember.Setter or ClrMember.FieldSet).ToLookup(m => m.ClassType);
         foreach (DotnetReference member in members)
         {
@@ -286,7 +286,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
 
     static bool BetterTarget(string left, string right) => Converts(left, right) || left == "i32" && right == "uint";
 
-    internal static void ResolveOverloads(Compiler compiler, Dictionary<int, string> argumentTypes)
+    internal static void ResolveOverloads(Compiler compiler, Dictionary<int, string> argumentTypes, Dictionary<int, int> callerClasses)
     {
         DotnetReference[] methods = compiler.DotnetReferences;
         Dictionary<int, int[]> alternatives = [];
@@ -297,7 +297,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
             if (group.Count() < 2) continue;
             // An explicit interface implementation may have the same parameters
             // as a public member. Keep the public declaration's precedence.
-            int[] candidates = group.DistinctBy(i => methods[i].ExactSignature).ToArray();
+            int[] candidates = group.DistinctBy(i => (methods[i].ExactSignature, methods[i].Method.Access)).ToArray();
             DotnetReference first = methods[candidates[0]];
             if (first.Indexer && first.Method.Method == "get_Item" && first.Signature.Inputs == "f64")
                 indexGetters[first.Owner] = candidates;
@@ -324,6 +324,23 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
             return "f64";
         }
 
+        bool Accessible(int id, DotnetReference member)
+        {
+            if (member.Method.Access != MethodAttributes.Family) return true;
+            int owner = MlirClrType.ImportIndex(member.ClassType);
+            MlirClrType[] types = compiler.DotnetClasses;
+            if (owner == 0 || types[owner - 1].IsExportedType) return true; // Local access was checked in the frontend.
+            int caller = callerClasses.GetValueOrDefault(id);
+            if (caller == 0 || !Derives(caller, owner)) return false;
+            if (compiler.DotnetBaseCalls.Contains(id)) return true;
+            if (member.Member == ClrMember.Constructor) return false;
+            int receiver = MlirClrType.ImportIndex(compiler.DotnetReceiverTypes.GetValueOrDefault(id));
+            return Derives(receiver, caller);
+
+            bool Derives(int source, int target) => MlirClrType.Hierarchy(types, source, false)
+                .Any(index => index == target || types[index - 1].Definition == target);
+        }
+
         // The frontend records calls before lowering their operands. Bind inner
         // results first, including the getter of a compound index assignment.
         foreach (int id in compiler.DotnetCalls.Keys.Reverse().ToArray())
@@ -339,8 +356,19 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                 indexGetters.ContainsKey(method.Owner);
             if (!alternatives.TryGetValue(reference - 1, out int[] candidates))
             {
-                if (!update && !assignment) continue;
+                if (!update && !assignment)
+                {
+                    if (!Accessible(id, method))
+                        throw new CompilationException($"Protected CLR member {method.Owner}.{method.Method.Method} requires a derived receiver");
+                    continue;
+                }
                 candidates = [reference - 1];
+            }
+            if (candidates.Any(i => methods[i].Method.Access == MethodAttributes.Family))
+            {
+                candidates = candidates.Where(i => Accessible(id, methods[i])).DistinctBy(i => methods[i].ExactSignature).ToArray();
+                if (candidates.Length == 0)
+                    throw new CompilationException($"Protected CLR member {method.Owner}.{method.Method.Method} requires a derived receiver");
             }
             int selected;
             if (update || assignment)
@@ -348,7 +376,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                 // Resolve the property by its key before considering writability.
                 // Otherwise an int key can silently write to a double indexer.
                 int read = update ? compiler.DotnetCalls[node.left].Reference - 1 :
-                    SelectNumeric(methods, indexGetters[method.Owner], [Argument(Get(node.children).next)]);
+                    SelectNumeric(methods, indexGetters[method.Owner].Where(i => Accessible(id, methods[i])).ToArray(), [Argument(Get(node.children).next)]);
                 if (read < 0) throw new CompilationException($"No unique CLR indexer for {method.Owner} in {method.Assembly}");
                 DotnetReference getter = methods[read];
                 selected = candidates.FirstOrDefault(i => methods[i].Method.Parameters[0].Type == getter.Method.Parameters[0].Type &&
@@ -492,6 +520,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                 return method.RestElement;
             return method.Method.Parameters[position].Type;
         }
+        if (candidates.Length == 0) return -1;
         int[] positions = Enumerable.Range(0, arguments.Count)
             .Where(p => candidates.Any(c => Parameter(c, p) != Parameter(candidates[0], p))).ToArray();
         if (positions.Length == 0 && candidates.Length > 1) return -1;
@@ -554,7 +583,10 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                 return (new(m.ExposedName, m.Method.GenericParameters.Length,
                     string.Join(",", m.VisibleParameters.Select(p => Name(p.Type)))), Name(m.Method.Result));
             }
-            HashSet<(MethodSignature, string)> results = groups[id].Select(m => InheritedSignature(m, null)).ToHashSet();
+            // A protected method does not implement an interface. Retain the
+            // public interface projection even when the signatures coincide.
+            HashSet<(MethodSignature, string)> results = groups[id].Where(m => m.Method.Access == MethodAttributes.Public)
+                .Select(m => InheritedSignature(m, null)).ToHashSet();
             int parent = types[i].BaseType;
             for (int depth = 0; parent != 0 && depth < types.Length; depth++)
             {
@@ -577,7 +609,9 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                     }
                     if (method.Member != ClrMember.Method ||
                         !(names.Contains(method.Method.Method) || contractNames.Contains(method.Method.Method)) ||
-                        !results.Add(InheritedSignature(method, arguments))) continue;
+                        (method.Method.Access == MethodAttributes.Public
+                            ? !results.Add(InheritedSignature(method, arguments))
+                            : results.Contains(InheritedSignature(method, arguments)))) continue;
                     names.Add(method.Method.Method);
                     yield return method with { DeclarationOwner = owner, DeclaringArguments = arguments };
                 }
@@ -758,10 +792,15 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
             yield return $"private __tsnetBrand{index}: never;";
             if (type.IsStruct) yield return "readonly __tsnetValueType: never;";
             if (!members[owner].Any(m => m.Member == ClrMember.Constructor)) yield return "protected constructor(unavailable: never);";
+            // TypeScript requires uniform visibility for overloads. The compiler
+            // checks each candidate's real accessibility before selecting one.
+            HashSet<string> publicMethods = members[owner].Where(m => m.Member == ClrMember.Method &&
+                m.Method.Access == MethodAttributes.Public).Select(m => m.Method.Method).ToHashSet();
             foreach (DotnetReference member in members[owner])
-                yield return (member.Method.Access == MethodAttributes.Family ? "protected " : "") +
+                yield return (member.Method.Access == MethodAttributes.Family &&
+                    (member.Member != ClrMember.Method || !publicMethods.Contains(member.Method.Method)) ? "protected " : "") +
                     (member.StaticAccessor ? "static " : "") + member.Declaration(types);
-            foreach (string indexSignature in NumericIndices(members[owner], types)) yield return indexSignature;
+            foreach (string indexSignature in NumericIndices(members[owner].Where(m => m.Method.Access == MethodAttributes.Public), types)) yield return indexSignature;
             foreach (string name in statics[owner].Select(s => s.ExposedName).Distinct())
             {
                 IEnumerable<string> overloads = bases.Select(id => Qualify(types[id - 1].Namespace, types[id - 1].Name))
@@ -1270,8 +1309,12 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                     if (isInterface) continue;
                     FieldDefinition field = reader.GetFieldDefinition(fieldId);
                     TrackRequired(typeId, field.Name, field.GetCustomAttributes());
-                    if ((field.Attributes & (FieldAttributes.FieldAccessMask | FieldAttributes.Literal)) != FieldAttributes.Public) continue;
+                    if ((field.Attributes & FieldAttributes.Literal) != 0) continue;
                     bool shared = (field.Attributes & FieldAttributes.Static) != 0;
+                    FieldAttributes visibility = field.Attributes & FieldAttributes.FieldAccessMask;
+                    bool family = !shared && visibility is FieldAttributes.Family or FieldAttributes.FamORAssem;
+                    if (visibility != FieldAttributes.Public && !family) continue;
+                    MethodAttributes fieldAccess = family ? MethodAttributes.Family : MethodAttributes.Public;
                     if (genericOwner && shared) continue;
                     string fieldName = reader.GetString(field.Name);
                     BlobReader blob = reader.GetBlobReader(field.Signature);
@@ -1279,10 +1322,10 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                     string volatileAssembly = ReadModifier(ref blob, "IsVolatile");
                     string fieldType = ReadType(ref blob, 0);
                     if (fieldType == null || blob.RemainingBytes != 0) continue;
-                    yield return new DotnetReference(identity, new(space, owner, fieldName, [], fieldType, []), ClrMember.FieldGet, classType, shared)
+                    yield return new DotnetReference(identity, new(space, owner, fieldName, [], fieldType, []) { Access = fieldAccess }, ClrMember.FieldGet, classType, shared)
                         { VolatileAssembly = volatileAssembly, ReadOnlyField = (field.Attributes & FieldAttributes.InitOnly) != 0 };
                     if ((field.Attributes & FieldAttributes.InitOnly) == 0)
-                        yield return new DotnetReference(identity, new(space, owner, fieldName, [new("value", fieldType)], "void", []), ClrMember.FieldSet, classType, shared)
+                        yield return new DotnetReference(identity, new(space, owner, fieldName, [new("value", fieldType)], "void", []) { Access = fieldAccess }, ClrMember.FieldSet, classType, shared)
                             { VolatileAssembly = volatileAssembly };
                 }
             }
@@ -1306,8 +1349,10 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                 MethodAttributes access = method.Attributes & MethodAttributes.MemberAccessMask;
                 bool protectedConstructor = !publicConstructor && reader.StringComparer.Equals(method.Name, ".ctor") &&
                     access is MethodAttributes.Family or MethodAttributes.FamORAssem or MethodAttributes.Public;
-                if (access != MethodAttributes.Public && !protectedConstructor) continue;
                 bool instance = (method.Attributes & MethodAttributes.Static) == 0;
+                bool family = protectedConstructor || instance && !isInterface && !reader.StringComparer.Equals(method.Name, ".ctor") &&
+                    access is MethodAttributes.Family or MethodAttributes.FamORAssem;
+                if (access != MethodAttributes.Public && !family) continue;
                 if (!instance && (genericOwner || isInterface && accessors.ContainsKey(id))) continue;
                 if (instance && classType == null) continue;
                 string name = reader.GetString(method.Name);
@@ -1384,7 +1429,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                     HasAttribute(method.GetCustomAttributes(), "System.Runtime.CompilerServices", "ExtensionAttribute");
                 DotnetReference full = new(identity, new(space, owner, name, parameters.ToArray(), result,
                     Enumerable.Range(0, arity).Select(i => "T" + i).ToArray(), extension, bounds?.Select(bound => bound.Bases).ToArray(), ReadOnlyReturn: readOnly != null)
-                        { Access = protectedConstructor ? MethodAttributes.Family : MethodAttributes.Public }, member,
+                        { Access = family ? MethodAttributes.Family : MethodAttributes.Public }, member,
                     member == ClrMember.Static ? null : classType, !instance && member != ClrMember.Static, Indexer: indexer)
                     {
                         Overridable = (method.Attributes & (MethodAttributes.Virtual | MethodAttributes.Final)) == MethodAttributes.Virtual,

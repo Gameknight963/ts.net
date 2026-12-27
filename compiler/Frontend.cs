@@ -415,6 +415,7 @@ internal static partial class CompilerFunctions
                 owner == 0 ? null : c.DotnetClasses[owner - 1].ParameterBounds,
                 member == 0 ? null : c.DotnetReferences[member - 1].Method.Bounds);
         }
+        Dictionary<int, int> callerClasses = [];
         Dictionary<(int Array, int Member), int> arrayMethods = [];
         List<DotnetReference> additional = [];
         count = r.id();
@@ -423,6 +424,8 @@ internal static partial class CompilerFunctions
             int node = r.id(), array = r.id(), method = array == 0 ? 0 : r.id();
             int reference = r.id();
             if (r.id() != 0) c.DotnetBaseCalls.Add(node);
+            int callerClass = r.id();
+            if (callerClass != 0) callerClasses.Add(node, MlirClrType.ImportIndex(ClrType(callerClass)));
             int receiver = r.id(), local = r.id(), arity = r.id();
             if (receiver != 0)
             {
@@ -478,7 +481,7 @@ internal static partial class CompilerFunctions
                 c.WideAssertions.Add(node, Tsnet.Mlir.MlirClrType.StackType(type));
         foreach ((int _, int call, bool forward) in constructors.Values)
             if (forward) c.DotnetForwardedBaseCalls.Add(call);
-        if (c.DotnetCalls.Count != 0) DotnetReference.ResolveOverloads(c, argumentTypes);
+        if (c.DotnetCalls.Count != 0) DotnetReference.ResolveOverloads(c, argumentTypes, callerClasses);
         if (constructors.Count != 0) BindBaseConstructors(c, constructors);
         if (!r.AtEnd) { print("tsnetc: trailing frontend IR data"); exit(1); }
 
