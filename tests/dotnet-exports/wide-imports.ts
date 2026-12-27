@@ -1,4 +1,4 @@
-import type { long, ulong, Vector, RectangularArray } from "dotnet";
+import type { nint, nuint, Ref, long, ulong, Vector, RectangularArray } from "dotnet";
 import { WideNumbers } from "dotnet:Example";
 import { Wide } from "dotnet:Config";
 
@@ -11,6 +11,12 @@ console.log(Wide.shift(high, 63n) === 0n, Wide.mask(-1n) === 253n);
 console.log(WideNumbers.Echo(9007199254740993n) === WideNumbers.Precise);
 console.log(WideNumbers.Unsigned(high) === WideNumbers.Maximum, Wide.overflow() === 0n);
 console.log(Wide.bounds(), WideNumbers.Default() === precise, WideNumbers.DefaultUnsigned() === high);
+const address: nint = 9007199254740993n;
+const last: nuint = WideNumbers.LastAddress();
+const slot: Ref<nint> = { value: address };
+const addresses: Vector<nint> = WideNumbers.Addresses(address, -1n);
+console.log(WideNumbers.Width(address), WideNumbers.Width(precise), Wide.half(last) === 9223372036854775807n);
+console.log(Wide.update(slot, addresses) === Wide.advance(address), slot.value === -3n, addresses[1] === -1n);
 const values: Vector<ulong> = WideNumbers.Values(high, 7n);
 const alias: Vector<ulong> = WideNumbers.Same<ulong>(values);
 console.log(Wide.bump(alias, 0) === 0n, values[0] === 0n, values[1] === 7n);

@@ -280,9 +280,9 @@ internal sealed partial class MlirFrontend
         {
             string signature = MlirClrType.ArrayElementSignature(value.Type);
             if (value.Type == "f32") return ExtendSingle(value);
-            if (signature != value.Type)
+            string stack = MlirClrType.StackType(signature);
+            if (stack != value.Type)
             {
-                string stack = MlirClrType.StackType(signature);
                 value = Instruction($"builtin.unrealized_conversion_cast {value.Name} : {value.Type} to {stack}", stack);
             }
             return value.Type == "i32" ? ExplicitInteger(value, signature) : value;
@@ -355,7 +355,7 @@ internal sealed partial class MlirFrontend
             "f64" => NumericValue(Convert(value, "f64", node), node),
             "i1" => Truthy(value, node),
             "!tsnet.string" => StringValue(value, node),
-            "i64" or "ui64" when value.Type == MlirClrType.StackType(type) => value,
+            "i64" or "ui64" or MlirClrType.NativeInt or MlirClrType.NativeUInt when value.Type == MlirClrType.StackType(type) => value,
             _ when value.Type == type => value,
             _ when MlirClrType.PointerElement(type) != null => throw Error(node, "Pass a CLR pointer with the exact element type"),
             _ when MlirClrType.ReferenceElement(type) != null => throw Error(node, "Pass a CLR reference with the exact element type"),

@@ -257,6 +257,7 @@ sealed class AssemblyPlan
             case -24: encoder.Char(); break;
             case -25: encoder.Single(); break;
             case -26: encoder.UInt64(); break;
+            case -27: encoder.UIntPtr(); break;
             case <= FirstTypeParameter and >= FirstTypeParameter - 16:
                 encoder.GenericTypeParameter(FirstTypeParameter - type); break;
             default: encoder.Type(Handle(type), isValueType: externalValueTypes.Contains(type)); break;
@@ -348,12 +349,13 @@ sealed class AssemblyPlan
                 case 0xfe03:
                 case 0xfe04:
                 case 0xfe05: pop = 2; push = 1; break;
-                case 0x90: case 0x91: case 0x92: case 0x93: case 0x94: case 0x95: case 0x96: case 0x98: case 0x99: case 0x9a: case 0xa3: pop = 2; push = 1; break;
+                case 0x90: case 0x91: case 0x92: case 0x93: case 0x94: case 0x95: case 0x96: case 0x97: case 0x98: case 0x99: case 0x9a: case 0xa3: pop = 2; push = 1; break;
                 case 0x71: // ldobj
                 case 0x46: // ldind.i1
                 case 0x48: // ldind.i2
                 case 0x49: // ldind.u2
                 case 0x4b: // ldind.u4
+                case 0x4d: // ldind.i
                 case 0x4c: // ldind.i8
                 case 0x4e: // ldind.r4
                 case 0x47: // ldind.u1
@@ -362,6 +364,7 @@ sealed class AssemblyPlan
                 case 0x50: // ldind.ref
                 case 0x65:
                 case 0x66:
+                case 0xe0: // conv.u
                 case 0xd3: // conv.i
                 case 0x69:
                 case 0x6a:
@@ -380,13 +383,14 @@ sealed class AssemblyPlan
                 case 0x51: // stind.ref
                 case 0x81: // stobj
                 case 0x53: // stind.i2
+                case 0xdf: // stind.i
                 case 0x55: // stind.i8
                 case 0x56: // stind.r4
                 case 0x52: // stind.i1
                 case 0x54: // stind.i4
                 case 0x7d: pop = 2; break;
                 case 0x57: pop = 2; break;
-                case 0x9c: case 0x9d: case 0x9e: case 0x9f: case 0xa0: case 0xa1: case 0xa2: case 0xa4: pop = 3; break;
+                case 0x9b: case 0x9c: case 0x9d: case 0x9e: case 0x9f: case 0xa0: case 0xa1: case 0xa2: case 0xa4: pop = 3; break;
                 case 0x28:
                 case 0x6f:
                 case 0x73:

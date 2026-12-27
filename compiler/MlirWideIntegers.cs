@@ -37,7 +37,8 @@ internal sealed partial class MlirFrontend
 
     sealed partial class Body
     {
-        static bool Wide(string type) => type is "i64" or "ui64";
+        static bool Wide(string type) => type is "i64" or "ui64" or MlirClrType.NativeInt or MlirClrType.NativeUInt;
+        static bool UnsignedWide(string type) => type is "ui64" or MlirClrType.NativeUInt;
 
         string WideType(int id)
         {
@@ -62,13 +63,15 @@ internal sealed partial class MlirFrontend
 
         bool TryWideLiteral(int id, string type, out Value result)
         {
-            bool found = owner.TryWideLiteralBits(id, type, out long bits);
+            if (!Wide(type)) { result = default; return false; }
+            bool found = owner.TryWideLiteralBits(id, UnsignedWide(type) ? "ui64" : "i64", out long bits);
             result = found ? WideConstant(bits, type) : default;
             return found;
         }
 
         Value ContextualExpression(int id, string type)
         {
+            if (type is "nint" or "nuint") type = MlirClrType.StackType(type);
             if (!Wide(type)) return Expression(id);
             if (TryWideLiteral(id, type, out Value literal)) return literal;
             if (EagerBinary(N(id), id)) return BinaryExpression(id, type);
@@ -80,7 +83,7 @@ internal sealed partial class MlirFrontend
             if (!Wide(left.Type) || left.Type != right.Type)
                 throw Error(node, "Use matching long or ulong operands");
             string type = left.Type;
-            bool unsigned = type == "ui64";
+            bool unsigned = UnsignedWide(type);
             Value a = WideBits(left, "i64"), b = WideBits(right, "i64");
             string predicate = op switch
             {

@@ -1,5 +1,5 @@
 import { Int64, UInt64, Console } from "dotnet:System";
-import type { long, ulong, Ref, int, uint } from "dotnet";
+import type { long, ulong, nint, Ref, int, uint } from "dotnet";
 import { TryParse } from "dotnet:System.Int32";
 import { TryParse as parseUnsigned } from "dotnet:System.UInt32";
 import { Increment, Exchange } from "dotnet:System.Threading.Interlocked";
@@ -40,3 +40,7 @@ const wideBits: Ref<ulong> = { value: 0n };
 console.log(UInt64.TryParse("18446744073709551615", wideBits), wideBits.value === UInt64.MaxValue);
 Console.WriteLine(count.value);
 Console.WriteLine(wideBits.value);
+
+const address: Ref<nint> = { value: -5n };
+const replacement: nint = 9007199254740993n;
+console.log(Exchange(address, replacement) === -5n, address.value === replacement);

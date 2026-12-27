@@ -328,7 +328,8 @@ internal static partial class CompilerFunctions
                 throw new CompilationException("Invalid CLR argument type");
         }
         foreach ((int node, string type) in argumentTypes)
-            if (type is "i64" or "ui64" && get_node(node, c).kind == NodeKind.Assert) c.WideAssertions.Add(node, type);
+            if (type is "i64" or "ui64" or "nint" or "nuint" && get_node(node, c).kind == NodeKind.Assert)
+                c.WideAssertions.Add(node, Tsnet.Mlir.MlirClrType.StackType(type));
         if (c.DotnetCalls.Count != 0) DotnetReference.ResolveOverloads(c, argumentTypes);
         if (!r.AtEnd) { print("tsnetc: trailing frontend IR data"); exit(1); }
 
@@ -336,7 +337,7 @@ internal static partial class CompilerFunctions
         {
             1 => "i32", 2 => "f64", 3 => "i1", 4 => "!tsnet.string", 5 => "void",
             6 => "byte", 7 => "sbyte", 8 => "short", 9 => "ushort", 10 => "char", 11 => "float", 12 => "uint",
-            13 => "i64", 14 => "ui64",
+            13 => "i64", 14 => "ui64", 15 => "nint", 16 => "nuint",
             >= firstArray when kind - firstArray < arrays.Count => arrays[kind - firstArray].Type,
             >= firstArray => throw new CompilationException("Invalid CLR array reference"),
             int index when index > 65536 && index - 65536 <= c.DotnetClasses.Length =>

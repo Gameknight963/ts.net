@@ -274,7 +274,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
             int[] inherited = type.StartsWith("!clr.m", StringComparison.Ordinal) &&
                 compiler.DotnetBounds.TryGetValue(caller, out int[][] constraints)
                 ? constraints[int.Parse(type.AsSpan(6))] : [];
-            bool scalar = Numeric(type) || type is "i1" or "i64" or "ui64" || MlirClrType.EnumIndex(type, out _);
+            bool scalar = Numeric(type) || type is "i1" or "i64" or "ui64" or "nint" or "nuint" || MlirClrType.EnumIndex(type, out _);
             bool reference = index > 0 || type == "!tsnet.string" || type.StartsWith("memref<?x", StringComparison.Ordinal) ||
                 inherited.Any(id => !compiler.DotnetClasses[id - 1].IsInterface);
             if (bound.Flags.HasFlag(GenericParameterAttributes.NotNullableValueTypeConstraint) && !scalar)
@@ -690,7 +690,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
             "!tsnet.null" => "null",
             "i64" => "import(\"dotnet\").long", "ui64" => "import(\"dotnet\").ulong",
             "i32" => "import(\"dotnet\").int",
-            "byte" or "sbyte" or "short" or "ushort" or "char" or "float" or "uint" => $"import(\"dotnet\").{type}",
+            "byte" or "sbyte" or "short" or "ushort" or "char" or "float" or "uint" or "nint" or "nuint" => $"import(\"dotnet\").{type}",
             "f64" => "number", "i1" => "boolean", "!tsnet.string" => "string", "void" => "void",
             _ when MlirClrType.RectangularRank(type) is > 1 and int rank =>
                 $"import(\"dotnet\").RectangularArray<{TypeName(type[(7 + 2 * rank)..^1], types)}, {rank}>",
@@ -756,7 +756,8 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                     FieldDefinition field = reader.GetFieldDefinition(fieldId);
                     if ((field.Attributes & FieldAttributes.Static) != 0 || reader.GetString(field.Name) != "value__") continue;
                     BlobReader blob = reader.GetBlobReader(field.Signature);
-                    if (blob.ReadSignatureHeader().Kind == SignatureKind.Field && IntegerType(blob.ReadSignatureTypeCode()) is string underlying)
+                    if (blob.ReadSignatureHeader().Kind == SignatureKind.Field && IntegerType(blob.ReadSignatureTypeCode()) is string underlying &&
+                        underlying is not ("nint" or "nuint"))
                         yield return new(identity, space, name, EnumUnderlying: underlying);
                 }
                 continue;
@@ -1165,6 +1166,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
 
     static string IntegerType(SignatureTypeCode code) => code switch
     {
+        SignatureTypeCode.IntPtr => "nint", SignatureTypeCode.UIntPtr => "nuint",
         SignatureTypeCode.Int32 => "i32", SignatureTypeCode.UInt32 => "uint",
         SignatureTypeCode.Int64 => "i64", SignatureTypeCode.UInt64 => "ui64",
         SignatureTypeCode.Byte => "byte", SignatureTypeCode.SByte => "sbyte",

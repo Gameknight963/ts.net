@@ -1,4 +1,17 @@
-import type { long, ulong, int, Vector, RectangularArray } from "dotnet";
+import type { long, ulong, nint, nuint, Ref, int, Vector, RectangularArray } from "dotnet";
+
+/** @dotnet Config.Wide */
+export function advance(x: nint): nint { return x + 1n; }
+
+/** @dotnet Config.Wide */
+export function half(x: nuint): nuint { return x >> 1n; }
+
+/** @dotnet Config.Wide */
+export function update(x: Ref<nint>, y: Vector<nint>): nint {
+    y[0] = x.value;
+    x.value = -3n;
+    return ++y[0];
+}
 
 /** @dotnet Config.Wide */
 export function bounds(low: long = -9223372036854775808n, high: ulong = 0xffff_ffff_ffff_ffffn): boolean {

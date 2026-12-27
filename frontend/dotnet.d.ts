@@ -26,8 +26,12 @@ declare module "dotnet" {
 
     const longKind: unique symbol;
     const ulongKind: unique symbol;
+    const nintKind: unique symbol;
+    const nuintKind: unique symbol;
     export type long = bigint & { readonly [longKind]?: true };
     export type ulong = bigint & { readonly [ulongKind]?: true };
+    export type nint = bigint & { readonly [nintKind]?: true };
+    export type nuint = bigint & { readonly [nuintKind]?: true };
 
     const pointerKind: unique symbol;
     export interface Ptr<T, K extends ElementKind<T> = ElementKind<T>> {
@@ -52,6 +56,7 @@ declare module "dotnet" {
 
     const vectorKind: unique symbol;
     type ElementKind<T> =
+        typeof nintKind extends keyof T ? "nint" : typeof nuintKind extends keyof T ? "nuint" :
         typeof longKind extends keyof T ? "long" : typeof ulongKind extends keyof T ? "ulong" :
         Keys["byte"] extends keyof T ? "byte" : Keys["sbyte"] extends keyof T ? "sbyte" :
         Keys["short"] extends keyof T ? "short" : Keys["ushort"] extends keyof T ? "ushort" :

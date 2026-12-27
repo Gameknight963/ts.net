@@ -77,7 +77,7 @@ try {
         dotnet $compiler @options -r "$output/Lib.dll" -r "$output/Consumer.dll" --emit-mlir "$output/WideUse.mlir" "$source/wide-imports.ts" "$output/WideUse.dll"
         if ($LASTEXITCODE) { throw "64-bit imports failed in $mode" }
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/WideUse.dll") -join "`n"
-        if ($LASTEXITCODE -or $actual -cne "$expected`ntrue true`ntrue true`ntrue true false`ntrue true`ntrue`ntrue true`ntrue true true`ntrue true true`ntrue true") {
+        if ($LASTEXITCODE -or $actual -cne "$expected`ntrue true`ntrue true`ntrue true false`ntrue true`ntrue`ntrue true`ntrue true true`n1 2 true`ntrue true true`ntrue true true`ntrue true") {
             throw "Incorrect 64-bit result in ${mode}: $actual"
         }
         dotnet $compiler @options --allow-unsafe -r "$output/Pointers.dll" -r "$output/Consumer.dll" --emit-mlir "$output/PointerImports.mlir" "$source/pointer-imports.ts" "$output/PointerImports.dll"
@@ -169,7 +169,7 @@ try {
         dotnet $compiler @options @frameworkReferences --emit-mlir "$output/Framework.mlir" "$source/framework.ts" "$output/Framework.dll"
         if ($LASTEXITCODE) { throw "Framework compilation failed: $mode" }
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/Framework.dll") -join "`n"
-        if ($LASTEXITCODE -or $actual -cne "one/three`n0`ntrue`none`ntrue`nfalse`ntrue 42 42`nfalse 0`ntrue 4294967295 0 0`n0 10`ntrue true`ntrue true`n-9007199254740993`n18446744073709551615") { throw "Unexpected framework calls in ${mode}: $actual" }
+        if ($LASTEXITCODE -or $actual -cne "one/three`n0`ntrue`none`ntrue`nfalse`ntrue 42 42`nfalse 0`ntrue 4294967295 0 0`n0 10`ntrue true`ntrue true`n-9007199254740993`n18446744073709551615`ntrue true") { throw "Unexpected framework calls in ${mode}: $actual" }
     }
     foreach ($name in 'state', 'state-cycle', 'Overloads', 'Volatile', 'Initializers', 'Extensions', 'Callers', 'Vectors', 'ManagedRefs', 'RefVectors', 'Pointers', 'PointerImports', 'WideUse') {
         if ((Get-FileHash "$root/default/$name.mlir").Hash -ne (Get-FileHash "$root/typed/$name.mlir").Hash) {
@@ -236,6 +236,8 @@ import type { Ptr } from "dotnet";
     if (!$LASTEXITCODE -or $diagnostic -notmatch 'unmanaged element') { throw "Unexpected managed pointer result: $diagnostic" }
 
     $invalid = @{
+        'import type { Vector, long } from "dotnet"; import { WideNumbers } from "dotnet:Example"; const wrong: Vector<long> = WideNumbers.Addresses();' = 'TS2322'
+        "import type { Ref, long, nint } from 'dotnet';`n/** @dotnet */ export function bad(x: Ref<long>): Ref<nint> { return x; }" = 'TS2322'
         'import type { Vector, long } from "dotnet"; import { WideNumbers } from "dotnet:Example"; const signed: Vector<long> = WideNumbers.Values();' = 'TS2322'
         "import type { ulong } from 'dotnet';`n/** @dotnet */ export function bad(value: ulong = -1n): ulong { return value; }" = 'outside the CLR 64-bit range'
         "import type { ulong } from 'dotnet';`n/** @dotnet */ export function bad(): ulong { return 18446744073709551616n; }" = 'outside the CLR 64-bit range'

@@ -12,6 +12,10 @@ public static class WideNumbers
     public static void Clear(ref Wide value) => value = Wide.Zero;
     public static Wide Accept(Wide value) => value;
     public static WideMask Mask(WideMask value) => value;
+    public static nint[] Addresses(params nint[] values) => values;
+    public static nuint LastAddress() => nuint.MaxValue;
+    public static int Width(nint value) => 1;
+    public static int Width(long value) => 2;
     public static long Default(long value = Precise) => value;
     public static ulong DefaultUnsigned(ulong value = Maximum) => value;
     public static long Echo(long value) => value;
@@ -24,6 +28,17 @@ public static class WideNumbers
 
     internal static void Check()
     {
+        nint address = nint.MaxValue;
+        nint[] addresses = [0];
+        if (Config.Wide.advance(address) != nint.MinValue || Config.Wide.half(nuint.MaxValue) != (nuint)nint.MaxValue ||
+            Config.Wide.update(ref address, addresses) != nint.MinValue || address != -3 || addresses[0] != nint.MinValue)
+            throw new Exception("Incorrect native integer operation");
+        MethodInfo update = typeof(Config.Wide).GetMethod("update");
+        OpCode[] operations = IlInstructions.Read(update.GetMethodBody().GetILAsByteArray()).Select(i => i.Code).ToArray();
+        if (update.ReturnType != typeof(nint) || update.GetParameters()[0].ParameterType != typeof(nint).MakeByRefType() ||
+            !operations.Contains(OpCodes.Ldind_I) || !operations.Contains(OpCodes.Stind_I) ||
+            !operations.Contains(OpCodes.Ldelem_I) || !operations.Contains(OpCodes.Stelem_I))
+            throw new Exception("Expected native integer reference and array access");
         ParameterInfo[] parameters = typeof(Config.Wide).GetMethod("bounds").GetParameters();
         if (!Config.Wide.bounds() || Config.Wide.bounds(high: 0) || !Config.Wide.localBounds() ||
             !Equals(parameters[0].DefaultValue, long.MinValue) || !Equals(parameters[1].DefaultValue, Maximum))

@@ -43,7 +43,7 @@ internal static partial class MlirAssemblyEmitter
     static readonly MlirExternalBinding NullBinding = new("Tsnet.Runtime", "", "Js", "MlirNull");
     static readonly MlirExternalBinding BoxStringBinding = new("Tsnet.Runtime", "", "Js", "MlirBoxString");
     static readonly MlirExternalBinding CollectionViewBlockBinding = new("Tsnet.Runtime", "", "Js", "MlirCollectionViewBlock");
-    enum Kind { Double, Boolean, Int32, Int64, UInt64, Index, Array, Pointer, ManagedReference, ByteReadBuffer, ByteRecord, ByteView, Uint16View, TextDecoder, String, Value, Null, Number, OptionalBoolean, OptionalString,
+    enum Kind { Double, Boolean, Int32, Int64, UInt64, NativeInt, NativeUInt, Index, Array, Pointer, ManagedReference, ByteReadBuffer, ByteRecord, ByteView, Uint16View, TextDecoder, String, Value, Null, Number, OptionalBoolean, OptionalString,
         CollectionBlock, CollectionView, ClrRecord, ClrRecordList, RecordListResult, ClrRecordMap, ClrNumericRecordMap, ClrOrderedRecordMap, ClrList, ClrWeakMap,
         ClrRecordSelf, ClrRecordSelfList, ClrRecordSelfOrderedMap, ClrDelegate, ClrNumberDelegate, ClrNumberDelegateList, Error, MethodParameter, ImportedClass, ImportedEnum,
         UInt8, Int8, Int16, UInt16, Char, Single, UInt32,
@@ -59,7 +59,7 @@ internal static partial class MlirAssemblyEmitter
             Kind.Double => -3, Kind.Single => -25, Kind.UInt32 => -18, Kind.Boolean => -2, Kind.Int32 => -6,
             Kind.UInt8 => -20, Kind.UInt16 => -21, Kind.Int8 => -22, Kind.Int16 => -23, Kind.Char => -24,
             Kind.MethodParameter => AssemblyPlan.MethodParameter(Parameter),
-            Kind.Int64 or Kind.Index => -16, Kind.UInt64 => -26,
+            Kind.Int64 or Kind.Index => -16, Kind.UInt64 => -26, Kind.NativeInt => -9, Kind.NativeUInt => -27,
             Kind.ByteReadBuffer => -13,
             Kind.Array => Element switch { Kind.Boolean => -14, Kind.String => -15, Kind.Value => -7, _ => -12 },
             Kind.String or Kind.OptionalString => -4, Kind.Value or Kind.Null => -5, Kind.Number => -10, Kind.OptionalBoolean => -11, _ => -1
@@ -140,6 +140,8 @@ internal static partial class MlirAssemblyEmitter
         "clr_number_array_delegate" => new(Kind.ClrNumberArrayDelegate),
         "clr_list" when t.Element is {} element => new(Kind.ClrList, List: new(UnborrowedType(element))),
         "clr_weak_map" when t.Element is {} element => new(Kind.ClrWeakMap, List: new(UnborrowedType(element))),
+        "clr_class" when Text(t.DataHex) == "native:i" => new(Kind.NativeInt),
+        "clr_class" when Text(t.DataHex) == "native:u" => new(Kind.NativeUInt),
         "clr_class" when Text(t.DataHex).StartsWith(MlirClrType.PointerPrefix, StringComparison.Ordinal) =>
             PointerStorage(Text(t.DataHex)[MlirClrType.PointerPrefix.Length..]),
         "clr_class" when Text(t.DataHex).StartsWith(MlirClrType.ImportPrefix, StringComparison.Ordinal) =>
@@ -187,7 +189,7 @@ internal static partial class MlirAssemblyEmitter
     }
     static Storage ManagedReferenceStorage(Storage element) => element.Kind switch
     {
-        Kind.Boolean or Kind.String or Kind.Double or Kind.Single or Kind.Int32 or Kind.UInt32 or Kind.Int64 or Kind.UInt64 or Kind.Char or
+        Kind.Boolean or Kind.String or Kind.Double or Kind.Single or Kind.Int32 or Kind.UInt32 or Kind.Int64 or Kind.UInt64 or Kind.NativeInt or Kind.NativeUInt or Kind.Char or
         Kind.Int8 or Kind.UInt8 or Kind.Int16 or Kind.UInt16 or Kind.ImportedClass or Kind.ImportedEnum or
         Kind.MethodParameter or Kind.ByteReadBuffer or Kind.Uint16Array or Kind.Int32Array =>
             new(Kind.ManagedReference, Element: element.Kind, Parameter: element.Parameter),
@@ -210,7 +212,7 @@ internal static partial class MlirAssemblyEmitter
             return new(Kind.Array, 1, Kind.Pointer, Nested: new(element));
         if (element is { Kind: Kind.Array, Length: -1 })
             return new(Kind.Array, type.Shape[0], Kind.Array, Nested: new(element));
-        if (element.Kind is Kind.Int32 or Kind.Int64 or Kind.UInt64 or Kind.UInt8 or Kind.Int8 or Kind.UInt16 or Kind.Char or Kind.UInt32 or Kind.Single or Kind.Int16)
+        if (element.Kind is Kind.Int32 or Kind.Int64 or Kind.UInt64 or Kind.NativeInt or Kind.NativeUInt or Kind.UInt8 or Kind.Int8 or Kind.UInt16 or Kind.Char or Kind.UInt32 or Kind.Single or Kind.Int16)
             return new(Kind.Array, type.Shape[0], element.Kind);
         if (element.Kind is Kind.ImportedClass or Kind.ImportedEnum or Kind.MethodParameter)
             return new(Kind.Array, type.Shape[0], element.Kind, Parameter: element.Parameter);
@@ -234,7 +236,7 @@ internal static partial class MlirAssemblyEmitter
             var result = op.Results[0];
             if ((op.Name == "tsnet.local" && Type(result.Type) is
                 { Kind: Kind.Array, Length: 1, Element: Kind.Double or Kind.Boolean or Kind.Int32 or Kind.String or Kind.RecordListResult or Kind.ImportedClass }) ||
-                (op.Name == "memref.alloca" && Type(result.Type) is { Kind: Kind.Array, Length: 1, Element: Kind.Array or Kind.Pointer or Kind.Int64 or Kind.UInt64 }))
+                (op.Name == "memref.alloca" && Type(result.Type) is { Kind: Kind.Array, Length: 1, Element: Kind.Array or Kind.Pointer or Kind.Int64 or Kind.UInt64 or Kind.NativeInt or Kind.NativeUInt }))
                 slots.Add(result.Id);
             else if (op.Name == "arith.constant" && result.Type.Kind == "index" &&
                 op.Attributes is [{ NameHex: var name, Value: { Kind: "integer" } value }] &&
@@ -476,7 +478,7 @@ internal static partial class MlirAssemblyEmitter
             Kind.StringOrByteView => stringOrByteView != 0 ? stringOrByteView : stringOrByteView = plan.Ref("Tsnet.Runtime", "", "StringOrByteView", valueType: true),
             Kind.PrimitiveValue => primitiveValue != 0 ? primitiveValue : primitiveValue = plan.Ref("Tsnet.Runtime", "", "PrimitiveValue", valueType: true),
             Kind.Array when storage.Rank > 1 => plan.RectangularArray(IlType(storage.Item()), storage.Rank),
-            Kind.Array when storage.Element is Kind.UInt8 or Kind.Int8 or Kind.UInt16 or Kind.Char or Kind.UInt32 or Kind.Single or Kind.Int16 or Kind.Int32 or Kind.Int64 or Kind.UInt64 => plan.ArrayType(IlType(storage.Item())),
+            Kind.Array when storage.Element is Kind.UInt8 or Kind.Int8 or Kind.UInt16 or Kind.Char or Kind.UInt32 or Kind.Single or Kind.Int16 or Kind.Int32 or Kind.Int64 or Kind.UInt64 or Kind.NativeInt or Kind.NativeUInt => plan.ArrayType(IlType(storage.Item())),
             Kind.Array when storage.Element == Kind.Array => plan.ArrayType(IlType(storage.Item())),
             Kind.Array when storage.Element is Kind.ImportedClass or Kind.ImportedEnum or Kind.MethodParameter => plan.ArrayType(IlType(storage.Item())),
             Kind.Array when storage.Element == Kind.PrimitiveValue => plan.ArrayType(IlType(new(Kind.PrimitiveValue))),
@@ -1326,6 +1328,7 @@ internal static partial class MlirAssemblyEmitter
                     Kind.Char or Kind.UInt16 => store ? 0x53 : 0x49,
                     Kind.Int32 => store ? 0x54 : 0x4a,
                     Kind.UInt32 => store ? 0x54 : 0x4b,
+                    Kind.NativeInt or Kind.NativeUInt => store ? 0xdf : 0x4d,
                     Kind.Int64 or Kind.UInt64 => store ? 0x55 : 0x4c,
                     Kind.Single => store ? 0x56 : 0x4e,
                     Kind.Double => store ? 0x57 : 0x4f,
@@ -1349,7 +1352,7 @@ internal static partial class MlirAssemblyEmitter
                     Kind.Int8 or Kind.UInt8 or Kind.Boolean => 1,
                     Kind.Int16 or Kind.UInt16 or Kind.Char => 2,
                     Kind.Int32 or Kind.UInt32 or Kind.Single => 4,
-                    Kind.Double or Kind.Int64 or Kind.UInt64 => 8,
+                    Kind.Double or Kind.Int64 or Kind.UInt64 or Kind.NativeInt or Kind.NativeUInt => 8,
                     _ => throw Unsupported("Unsupported CLR pointer element")
                 };
                 Load(arguments[1]);
@@ -1644,6 +1647,10 @@ internal static partial class MlirAssemblyEmitter
                             if (!ValidStorageConversion(sourceType, Result(), importedTypes, exports?.GetValueOrDefault(f.Name)?.Bounds))
                                 throw Unsupported("Unsupported storage conversion");
                             Load(op.Operands[0]);
+                            if (Result().Kind is Kind.NativeInt or Kind.NativeUInt)
+                                Ins(Result().Kind == Kind.NativeInt ? 0xd3 : 0xe0); // conv.i / conv.u
+                            if (sourceType.Kind is Kind.NativeInt or Kind.NativeUInt)
+                                Ins(sourceType.Kind == Kind.NativeInt ? 0x6a : 0x6e); // conv.i8 / conv.u8
                             // With a class bound, box !!T leaves the original reference on the stack.
                             if (sourceType.Kind == Kind.MethodParameter && Result().Kind == Kind.ImportedClass)
                                 Ins(0x8c, IlType(sourceType));
@@ -1885,7 +1892,7 @@ internal static partial class MlirAssemblyEmitter
                             if (scalarLocals.Contains(op.Results[0].Id))
                             {
                                 // Generic receiver slots are populated directly from the parameter.
-                                if (Result().Element is Kind.MethodParameter or Kind.Pointer or Kind.Int64 or Kind.UInt64) break;
+                                if (Result().Element is Kind.MethodParameter or Kind.Pointer or Kind.Int64 or Kind.UInt64 or Kind.NativeInt or Kind.NativeUInt) break;
                                 // Reset even when the allocation site runs repeatedly.
                                 if (Result().Element == Kind.RecordListResult)
                                 {
@@ -1908,6 +1915,8 @@ internal static partial class MlirAssemblyEmitter
                                 Kind.Int16 => plan.Ref("System.Runtime", "System", "Int16"),
                                 Kind.Int64 => plan.Ref("System.Runtime", "System", "Int64"),
                                 Kind.UInt64 => plan.Ref("System.Runtime", "System", "UInt64"),
+                                Kind.NativeInt => plan.Ref("System.Runtime", "System", "IntPtr"),
+                                Kind.NativeUInt => plan.Ref("System.Runtime", "System", "UIntPtr"),
                                 Kind.UInt32 => plan.Ref("System.Runtime", "System", "UInt32"),
                                 Kind.Single => plan.Ref("System.Runtime", "System", "Single"),
                                 Kind.Char => plan.Ref("System.Runtime", "System", "Char"),
@@ -1997,6 +2006,7 @@ internal static partial class MlirAssemblyEmitter
                                 Kind.Int16 => store ? 0x9d : 0x92,
                                 Kind.UInt16 or Kind.Char => store ? 0x9d : 0x93,
                                 Kind.Single => store ? 0xa0 : 0x98,
+                                Kind.NativeInt or Kind.NativeUInt => store ? 0x9b : 0x97,
                                 Kind.Int64 or Kind.UInt64 => store ? 0x9f : 0x96,
                                 Kind.UInt32 => store ? 0x9e : 0x95,
                                 Kind.Int32 => store ? 0x9e : 0x94,
@@ -2814,7 +2824,7 @@ internal static partial class MlirAssemblyEmitter
                     if (op.Results.Length == 1 && op.Name is not ("tsnet.try_catch" or "tsnet.try_finally") &&
                         !refOrigins.ContainsKey(op.Results[0].Id) &&
                         !(op.Name == "tsnet.local" && Result().Element == Kind.MethodParameter) &&
-                        !(op.Name == "memref.alloca" && scalarLocals.Contains(op.Results[0].Id) && Result().Element is Kind.Pointer or Kind.Int64 or Kind.UInt64))
+                        !(op.Name == "memref.alloca" && scalarLocals.Contains(op.Results[0].Id) && Result().Element is Kind.Pointer or Kind.Int64 or Kind.UInt64 or Kind.NativeInt or Kind.NativeUInt))
                         Store(op.Results[0].Id);
                     if (stopFlow?.Calls.Contains(op) == true)
                     {

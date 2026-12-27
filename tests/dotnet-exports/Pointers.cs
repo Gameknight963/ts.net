@@ -39,6 +39,10 @@ public static unsafe class Buffers
         if (bits[1] != 0 || units[1] != 'B' || single[1] != 1.5f || flags[1] || values[1] != 1.5)
             throw new Exception("Incorrect pointer element size");
 
+        nuint* native = stackalloc nuint[] { nuint.MaxValue, 0 };
+        Config.Pointers.native(native);
+        if (native[1] != (nuint)nint.MaxValue) throw new Exception("Incorrect native pointer access");
+
         long* signed = stackalloc long[] { long.MinValue, 0 };
         ulong* high = stackalloc ulong[] { ulong.MaxValue, 0 };
         Config.Pointers.wide(signed, high);
