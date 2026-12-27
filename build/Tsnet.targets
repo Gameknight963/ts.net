@@ -60,7 +60,11 @@
   </Target>
 
   <Import Project="$(MSBuildSDKsPath)/Microsoft.NET.Sdk/targets/Microsoft.NET.Sdk.Common.targets" />
+  <Import Project="$(MSBuildSDKsPath)/../Microsoft.NETCoreSdk.BundledVersions.props" />
+  <Import Project="$(MSBuildSDKsPath)/Microsoft.NET.Sdk/targets/Microsoft.NET.Sdk.Shared.targets" />
+  <Import Project="$(MSBuildSDKsPath)/Microsoft.NET.Sdk/targets/Microsoft.NET.Sdk.FrameworkReferenceResolution.targets" />
   <PropertyGroup>
+    <RuntimeIdentifierGraphPath Condition="'$(RuntimeIdentifierGraphPath)' == ''">$(BundledRuntimeIdentifierGraphFile)</RuntimeIdentifierGraphPath>
     <RestoreProjectStyle>PackageReference</RestoreProjectStyle>
     <Version Condition="'$(Version)' == ''">1.0.0</Version>
     <Authors Condition="'$(Authors)' == ''">$(AssemblyName)</Authors>
@@ -74,7 +78,7 @@
     <PropertyGroup>
       <_TsnetLibraryTypes>$(IntermediateOutputPath)$(AssemblyName).d.ts</_TsnetLibraryTypes>
     </PropertyGroup>
-    <Exec Command="dotnet &quot;$(TsnetCompiler)&quot; --emit-reference-types &quot;$(_TsnetLibraryTypes)&quot; @(_TsnetReference->'-r &quot;%(FullPath)&quot;', ' ') &quot;$(_TsnetAssembly)&quot;" />
+    <Exec Command="dotnet &quot;$(TsnetCompiler)&quot; --emit-reference-types &quot;$(_TsnetLibraryTypes)&quot; $(_TsnetReferenceArgs) &quot;$(_TsnetAssembly)&quot;" />
     <ItemGroup>
       <Content Update="@(Content)" Condition="'%(Content.Pack)' == ''" Pack="false" />
       <None Include="$(_TsnetAssembly);$(_TsnetOutput)Tsnet.Runtime.dll" Pack="true" PackagePath="lib/$(TargetFramework)/" />
@@ -84,7 +88,7 @@
   </Target>
 
   <UsingTask TaskName="Microsoft.NET.Build.Tasks.ResolvePackageAssets" AssemblyFile="$(MicrosoftNETBuildTasksAssembly)" />
-  <Target Name="TsnetPackageReferences" Condition="'@(PackageReference)' != ''">
+  <Target Name="ResolvePackageAssets" Condition="'@(PackageReference)' != '' or '@(PackageDownload)' != ''">
     <PropertyGroup>
       <ProjectAssetsFile Condition="'$(ProjectAssetsFile)' == ''">$(MSBuildProjectExtensionsPath)project.assets.json</ProjectAssetsFile>
     </PropertyGroup>
@@ -99,12 +103,43 @@
                           Condition="'@(_TsnetMissing)' == ''">
       <Output TaskParameter="CompileTimeAssemblies" ItemName="_TsnetReference" />
       <Output TaskParameter="RuntimeAssemblies" ItemName="_TsnetCopyLocal" />
+      <Output TaskParameter="FrameworkReferences" ItemName="TransitiveFrameworkReference" />
+      <Output TaskParameter="PackageFolders" ItemName="AssetsFilePackageFolder" />
     </ResolvePackageAssets>
+  </Target>
+
+  <Target Name="TsnetBaseFramework" BeforeTargets="ProcessFrameworkReferences"
+          Condition="'@(FrameworkReference)' != '' or '@(PackageReference)' != ''">
+    <ItemGroup>
+      <FrameworkReference Include="Microsoft.NETCore.App" Exclude="@(FrameworkReference)" IsImplicitlyDefined="true" PrivateAssets="all" />
+    </ItemGroup>
+  </Target>
+
+  <!-- Microsoft.Common replaces ResolveFrameworkReferences with an empty target
+       in JavaScript projects. Supply the SDK's resolved targeting pack paths. -->
+  <Target Name="TsnetTargetingPacks" BeforeTargets="ResolveTargetingPackAssets"
+          DependsOnTargets="ProcessFrameworkReferences;ResolvePackageAssets">
+    <GetPackageDirectory Items="@(TargetingPack)" PackageFolders="@(AssetsFilePackageFolder)">
+      <Output TaskParameter="Output" ItemName="ResolvedTargetingPack" />
+    </GetPackageDirectory>
+    <ItemGroup>
+      <ResolvedTargetingPack Condition="'%(ResolvedTargetingPack.Path)' == ''">
+        <Path>%(ResolvedTargetingPack.PackageDirectory)</Path>
+      </ResolvedTargetingPack>
+    </ItemGroup>
+  </Target>
+
+  <Target Name="TsnetFrameworkReferences" DependsOnTargets="ResolveTargetingPackAssets"
+          Condition="'@(FrameworkReference->WithMetadataValue('IsImplicitlyDefined', 'true')->Count())' != '@(FrameworkReference->Count())'">
+    <ItemGroup>
+      <_TsnetReference Include="@(Reference)" Condition="'%(Reference.FrameworkReferenceName)' != ''" />
+      <Reference Remove="@(_TsnetReference)" />
+    </ItemGroup>
   </Target>
 
   <!-- The JavaScript SDK disables ResolveAssemblyReferences. Use MSBuild's
        resolver for explicit DLLs and the outputs of managed projects. -->
-  <Target Name="TsnetResolveReferences" DependsOnTargets="ResolveProjectReferences;TsnetPackageReferences">
+  <Target Name="TsnetResolveReferences" DependsOnTargets="ResolveProjectReferences;ResolvePackageAssets;TsnetFrameworkReferences">
     <ItemGroup>
       <_TsnetProjectDll Include="@(_ResolvedProjectReferencePaths)" Condition="'%(_ResolvedProjectReferencePaths.Extension)' == '.dll'" />
     </ItemGroup>
@@ -120,6 +155,15 @@
       <Output TaskParameter="ResolvedDependencyFiles" ItemName="_TsnetReference" />
       <Output TaskParameter="CopyLocalFiles" ItemName="_TsnetCopyLocal" />
     </ResolveAssemblyReference>
+    <PropertyGroup Condition="'@(_TsnetReference)' != ''">
+      <_TsnetList>$(IntermediateOutputPath)$(MSBuildProjectName).references.txt</_TsnetList>
+      <_TsnetReferenceArgs>--reference-list &quot;$(_TsnetList)&quot;</_TsnetReferenceArgs>
+    </PropertyGroup>
+    <WriteLinesToFile Condition="'$(_TsnetList)' != ''" File="$(_TsnetList)" Lines="@(_TsnetReference->'%(FullPath)')"
+                      Overwrite="true" WriteOnlyWhenDifferent="true" />
+    <ItemGroup>
+      <FileWrites Include="$(_TsnetList)" Condition="'$(_TsnetList)' != ''" />
+    </ItemGroup>
   </Target>
 
   <!-- Editor builds can run before the compiler or referenced projects have
@@ -131,7 +175,7 @@
   <Target Name="TsnetGenerateReferenceTypes" DependsOnTargets="TsnetResolveReferences">
     <Error Condition="'$(TsnetReferenceTypes)' == ''" Text="Set TsnetReferenceTypes to a .d.ts output path." />
     <Exec Condition="'@(_TsnetMissing)' == ''"
-          Command="dotnet &quot;$(TsnetCompiler)&quot; --emit-reference-types &quot;$(TsnetReferenceTypes)&quot; @(_TsnetReference->'-r &quot;%(FullPath)&quot;', ' ')" />
+          Command="dotnet &quot;$(TsnetCompiler)&quot; --emit-reference-types &quot;$(TsnetReferenceTypes)&quot; $(_TsnetReferenceArgs)" />
   </Target>
 
   <Target Name="TsnetCompile" BeforeTargets="CoreCompile" DependsOnTargets="TsnetResolveReferences" Condition="'$(DesignTimeBuild)' != 'true'">
@@ -144,14 +188,21 @@
       <_TsnetFlags Condition="'$(TsnetReferenceTypes)' != ''">$(_TsnetFlags) --emit-reference-types &quot;$(TsnetReferenceTypes)&quot;</_TsnetFlags>
     </PropertyGroup>
     <MakeDir Directories="$(_TsnetOutput)" />
-    <Exec Command="dotnet &quot;$(TsnetCompiler)&quot; $(_TsnetFlags) @(_TsnetReference->'-r &quot;%(FullPath)&quot;', ' ') --project &quot;$(TsnetConfig)&quot; &quot;$(TsnetEntryPoint)&quot; &quot;$(_TsnetAssembly)&quot;"
+    <Exec Command="dotnet &quot;$(TsnetCompiler)&quot; $(_TsnetFlags) $(_TsnetReferenceArgs) --project &quot;$(TsnetConfig)&quot; &quot;$(TsnetEntryPoint)&quot; &quot;$(_TsnetAssembly)&quot;"
           StandardErrorImportance="High" />
     <Copy SourceFiles="@(_TsnetCopyLocal)" DestinationFolder="$(_TsnetOutput)" SkipUnchangedFiles="true">
       <Output TaskParameter="CopiedFiles" ItemName="FileWrites" />
     </Copy>
     <Copy SourceFiles="$(TsnetRuntime)" DestinationFiles="$(_TsnetOutput)Tsnet.Runtime.dll" SkipUnchangedFiles="true" />
+    <ItemGroup>
+      <_TsnetRuntime Include="@(_UsedRuntimeFramework)" />
+      <_TsnetRuntime Include="Microsoft.NETCore.App" Condition="'@(_TsnetRuntime)' == ''" Version="10.0.0" />
+    </ItemGroup>
+    <PropertyGroup>
+      <_TsnetFrameworks>@(_TsnetRuntime->'{"name":"%(Identity)","version":"%(Version)"}', ',')</_TsnetFrameworks>
+    </PropertyGroup>
     <WriteLinesToFile File="$(_TsnetOutput)$(AssemblyName).runtimeconfig.json" Overwrite="true" WriteOnlyWhenDifferent="true"
-                      Lines='{"runtimeOptions":{"tfm":"net10.0","framework":{"name":"Microsoft.NETCore.App","version":"10.0.0"}}}' />
+                      Lines='{"runtimeOptions":{"tfm":"$(TargetFramework)","frameworks":[$(_TsnetFrameworks)]}}' />
     <ItemGroup>
       <FileWrites Include="$(_TsnetAssembly);$(_TsnetOutput)$(AssemblyName).runtimeconfig.json;$(_TsnetOutput)Tsnet.Runtime.dll" />
       <FileWrites Include="$(TsnetReferenceTypes)" Condition="'$(TsnetReferenceTypes)' != ''" />

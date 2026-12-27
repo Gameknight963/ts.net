@@ -46,7 +46,7 @@ internal static class NativeFrontend
 internal sealed class TypeScriptDiagnosticsException(string message) : Exception(message);
 internal static class Program
 {
-    const string Usage = "Usage: tsnetc [--reference LIB.dll] [--emit-reference-types FILE.d.ts] [--backend mlir|il] [--debug] [--no-dynamic] [--no-optimize] [--emit-mlir FILE] [--mlir-pipeline PASSES] [--project TSCONFIG] [--experimentalDecorators] INPUT.ts OUTPUT.dll\n       tsnetc [--reference LIB.dll] --emit-reference-types FILE.d.ts [LIBRARY.dll]\n--debug disables JIT optimization for managed debugging. --no-dynamic requires typed MLIR output and rejects dynamic runtime operations. --no-optimize disables MLIR optimization passes.";
+    const string Usage = "Usage: tsnetc [--reference LIB.dll] [--reference-list FILE] [--emit-reference-types FILE.d.ts] [--backend mlir|il] [--debug] [--no-dynamic] [--no-optimize] [--emit-mlir FILE] [--mlir-pipeline PASSES] [--project TSCONFIG] [--experimentalDecorators] INPUT.ts OUTPUT.dll\n       tsnetc [--reference LIB.dll] [--reference-list FILE] --emit-reference-types FILE.d.ts [LIBRARY.dll]\n--debug disables JIT optimization for managed debugging. --no-dynamic requires typed MLIR output and rejects dynamic runtime operations. --no-optimize disables MLIR optimization passes.";
     static int Main(string[] args)
     {
         try
@@ -56,6 +56,7 @@ internal static class Program
             args = args.Where(arg => arg != "--experimentalDecorators").ToArray();
             string project = null;
             string referenceTypes = null;
+            string referenceList = null;
             List<string> references = [];
             string backend = "mlir", mlirOutput = null, mlirPipeline = null;
             bool noOptimize = false, noDynamic = false, debug = false;
@@ -88,6 +89,15 @@ internal static class Program
                         throw new CompilationException("--mlir-pipeline requires one pass pipeline");
                     mlirPipeline = args[i];
                 }
+                else if (args[i] == "--reference-list")
+                {
+                    if (referenceList != null || ++i == args.Length || args[i].Length == 0 || args[i].StartsWith('-'))
+                        throw new CompilationException("--reference-list requires one file path");
+                    referenceList = Path.GetFullPath(args[i]);
+                    string directory = Path.GetDirectoryName(referenceList);
+                    foreach (string path in File.ReadLines(referenceList))
+                        if (!string.IsNullOrWhiteSpace(path)) references.Add(Path.GetFullPath(path, directory));
+                }
                 else if (args[i] is "--reference" or "-r")
                 {
                     if (++i == args.Length || args[i].Length == 0 || args[i].StartsWith('-'))
@@ -106,6 +116,9 @@ internal static class Program
                 else positional.Add(args[i]);
             }
             args = positional.ToArray();
+            if (referenceList != null && new[] { referenceTypes, mlirOutput, args.ElementAtOrDefault(1) }
+                .Any(path => path != null && referenceList.Equals(Path.GetFullPath(path), StringComparison.OrdinalIgnoreCase)))
+                throw new CompilationException("--reference-list must differ from output files");
             if (referenceTypes != null && args.Concat(references).Append(mlirOutput).Append(project)
                 .Any(path => path != null && referenceTypes.Equals(Path.GetFullPath(path), StringComparison.OrdinalIgnoreCase)))
                 throw new CompilationException("--emit-reference-types must differ from other inputs and outputs");

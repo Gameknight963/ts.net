@@ -180,12 +180,20 @@ export function add(value: int): int { return Api.Get().Value + value; }
     }
 
     # The consumer only sees the package, including its transitive dependencies.
+    Set-Content $project ((Get-Content $project -Raw).Replace('</Project>',
+        '<ItemGroup><FrameworkReference Include="Microsoft.AspNetCore.App" /></ItemGroup></Project>'))
     Set-Content "$directory/article.tsx" ($source + @'
 
 import { Result } from "dotnet:Values.Data";
+import { HttpMethods } from "dotnet:Microsoft.AspNetCore.Http";
+import { String as Text } from "dotnet:System";
 /** @dotnet Bridge.Operations */
 export function read(result: Result): int { return result.Value; }
+/** @dotnet Bridge.Operations */
+export function isGet(suffix: string): boolean { return HttpMethods.IsGet(Text.Concat("G", suffix)); }
 '@)
+    dotnet restore $project --source $feed --packages $packages -v:q
+    if ($LASTEXITCODE) { throw 'Failed to restore ASP.NET Core framework reference' }
     dotnet pack $project --no-restore -c Release -o $feed "-p:PackageVersion=$version" -p:TsnetNoDynamic=true -v:q
     if ($LASTEXITCODE) { throw 'Failed to pack TypeScript library' }
     $consumer = "$directory/Package Consumer"
@@ -195,6 +203,7 @@ export function read(result: Result): int { return result.Value; }
     Set-Content "$consumer/Program.cs" @'
 System.Func<int, int> add = Bridge.Operations.add;
 System.Func<Values.Data.Result, int> read = Bridge.Operations.read;
+if (!Bridge.Operations.isGet("ET") || Bridge.Operations.isGet("ONE")) throw new System.Exception("Framework call failed");
 if (typeof(Bridge.Operations).Assembly.GetType("Program", true).IsPublic) throw new System.Exception("Public entry helper");
 System.Console.WriteLine(add(read(Example.Api.Get())));
 '@
@@ -211,8 +220,10 @@ System.Console.WriteLine(add(read(Example.Api.Get())));
 import type { int } from "dotnet";
 import { Operations } from "dotnet:Bridge";
 import { Api } from "dotnet:Example";
+import { HttpMethods } from "dotnet:Microsoft.AspNetCore.Http";
 const answer: int = Operations.add(Operations.read(Api.Get()));
 console.log(answer);
+console.log(Operations.isGet("ET"), HttpMethods.IsPost("POST"));
 '@
     Set-Content "$consumer/invalid.ts" @'
 import { Operations } from "dotnet:Bridge";
@@ -233,7 +244,20 @@ Operations.read("invalid");
     dotnet build "$tsClient/Client.esproj" --no-restore -c Release -p:TsnetNoDynamic=true -v:q
     if ($LASTEXITCODE) { throw 'Failed to compile TypeScript consumer' }
     $answer = & dotnet "$tsClient/bin/Release/net10.0/Client.dll"
-    if ($LASTEXITCODE -or $answer -cne '104') { throw "Unexpected TypeScript library result: $answer" }
+    if ($LASTEXITCODE -or ($answer -join '|') -cne '104|true true') { throw "Unexpected TypeScript library result: $answer" }
+    foreach ($configFile in "$output/Article.runtimeconfig.json", "$tsClient/bin/Release/net10.0/Client.runtimeconfig.json") {
+        $folder = Split-Path -Parent $configFile
+        if (Get-ChildItem $folder -Filter 'Microsoft.AspNetCore*.dll') { throw 'Copied shared framework assemblies' }
+        $config = Get-Content $configFile -Raw | ConvertFrom-Json
+        if ($config.runtimeOptions.frameworks.name -notcontains 'Microsoft.AspNetCore.App') {
+            throw 'Missing ASP.NET Core runtime framework'
+        }
+    }
+    Set-Content $project ($template.Replace('</Project>', '<ItemGroup><FrameworkReference Include="No.Such.Framework" /></ItemGroup></Project>'))
+    $diagnostic = (& dotnet build $project --no-restore -c Release -v:q) -join " "
+    if (!$LASTEXITCODE -or $diagnostic -notmatch 'NETSDK1073.*No.Such.Framework') {
+        throw "Unknown framework was not diagnosed: $diagnostic"
+    }
     foreach ($name in 'Article', 'Tsnet.Runtime') {
         if ((Get-FileHash "$installed/lib/net10.0/$name.dll").Hash -ne (Get-FileHash "$output/$name.dll").Hash) {
             throw "Wrong $name assembly in package"
