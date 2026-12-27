@@ -457,6 +457,7 @@ internal static partial class MlirAssemblyEmitter
             MlirClrType type = importedTypes[index - 1];
             if (type.IsEnum != (kind == Kind.ImportedEnum) || type.IsStruct != (kind == Kind.ImportedStruct))
                 throw Unsupported("Incorrect CLR type signature");
+            if (type.IsSystemObject) return obj;
             if (importedHandles.TryGetValue(index, out int handle)) return handle;
             if (type.Definition != 0)
             {
@@ -905,6 +906,18 @@ internal static partial class MlirAssemblyEmitter
                         _ => [array, plan.ArrayType(-6), -5]
                     };
                     f.Method = plan.Method(6, helper, "Set", -1, parameters, flags: 0);
+                    continue;
+                }
+                if (call.ObjectConversion != ClrObjectConversion.None)
+                {
+                    if (call.Arguments is not [string argument] || f.Inputs.Length != 1)
+                        throw Unsupported("Invalid CLR object conversion");
+                    Storage type = ClrStorage(argument);
+                    bool reference = type.Kind is Kind.Array or Kind.String or Kind.ImportedClass;
+                    f.Method = TypeToken(type);
+                    f.CallOpcode = call.ObjectConversion == ClrObjectConversion.Box
+                        ? reference ? 0 : 0x8c // box, or preserve the reference
+                        : reference ? 0x74 : 0xa5; // castclass or unbox.any
                     continue;
                 }
                 if (call.TypeFromHandle is MlirMethodExport getType)
@@ -2440,7 +2453,7 @@ internal static partial class MlirAssemblyEmitter
                                 foreach (int operand in op.Operands) Load(operand);
                                 if (callee.TypeToken != 0) Ins(0xd0, callee.TypeToken);
                                 if (callee.VolatileField) Ins(0xfe13);
-                                Ins(callee.CallOpcode, callee.Method);
+                                if (callee.CallOpcode != 0) Ins(callee.CallOpcode, callee.Method);
                             }
                             break;
                         }

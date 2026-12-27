@@ -2,6 +2,7 @@ using System.Reflection;
 
 namespace Tsnet.Mlir;
 
+public enum ClrObjectConversion { None, Box, Cast }
 public enum ClrMember { Static, Constructor, Base, Method, Getter, Setter, FieldGet, FieldSet, FieldAddress, ElementAddress }
 public sealed record MlirCustomAttribute(int Type, string[] Parameters, byte[] Blob, int Position = 0);
 public sealed record MlirFieldExport(string Type, FieldAttributes Attributes)
@@ -21,6 +22,7 @@ public sealed record MlirClrType(string Assembly, string Namespace, string Name,
         int.TryParse(Name.AsSpan(tick + 1), out int count) ? count : 0;
     public IReadOnlyDictionary<string, object>? EnumMembers { get; init; }
     public bool IsDelegate { get; init; }
+    public bool IsSystemObject { get; init; }
     public bool IsAttributeRoot { get; init; }
     public (AttributeTargets Targets, bool Multiple)? AttributeUsage { get; init; }
     public MlirCustomAttribute[]? CustomAttributes { get; init; }
@@ -228,6 +230,7 @@ public sealed record MlirClrType(string Assembly, string Namespace, string Name,
 public sealed record MlirClrCall(MlirMethodExport Definition, string[] Arguments, string? Local,
     ClrMember Member = ClrMember.Static, string? Owner = null, string? VolatileAssembly = null, string? InitOnlyAssembly = null, string? ReceiverParameter = null, string? ReadOnlyReturnAssembly = null, bool ZeroInitialize = false, string? PointerReceiver = null, string[]? TypeArguments = null)
 {
+    public ClrObjectConversion ObjectConversion { get; init; }
     public MlirMethodExport? TypeFromHandle { get; init; }
     public string? BoundDelegate { get; init; }
     public bool VirtualTarget { get; init; }

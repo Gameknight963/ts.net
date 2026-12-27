@@ -1,5 +1,6 @@
 import "./tasks";
 import "./type-tokens";
+import "./objects";
 import "./sequences";
 import { Abs } from "dotnet:System.Math";
 import { TrimStart } from "dotnet:System.MemoryExtensions";

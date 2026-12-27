@@ -585,6 +585,7 @@ internal static class Consumer
             Example.TaskTests.Check(api.Assembly).GetAwaiter().GetResult();
             Example.SequenceTests.Check(api.Assembly);
             Example.TypeTokenTests.Check(api.Assembly);
+            Example.ObjectTests.Check(api.Assembly);
             Type owned = api.Assembly.GetType("Resources.Owned", true);
             IDisposable resource = (IDisposable)Activator.CreateInstance(owned);
             if (owned.GetInterfaceMap(typeof(IDisposable)).TargetMethods[0].Name != "Dispose")

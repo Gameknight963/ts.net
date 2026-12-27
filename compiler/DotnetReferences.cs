@@ -15,6 +15,7 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
     string[] DeclaringArguments { get; init; }
     internal string ConversionName { get; init; }
     internal MlirMethodExport TypeFromHandle { get; init; }
+    internal ClrObjectConversion ObjectConversion { get; init; }
     string ExposedName => ConversionName ?? Method.Method;
     internal string RestElement { get; init; }
     internal string VolatileAssembly { get; init; }
@@ -95,11 +96,21 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
             int index = ids[key] - 1;
             if (classes[index].IsStruct) classes[index] = classes[index] with { IsUnmanaged = true };
         }
+        int objectId = Array.FindIndex(classes, type => type is { Namespace: "System", Name: "Object" } &&
+            FrameworkAssembly(type.Assembly)) + 1;
+        // ELEMENT_TYPE_OBJECT has no TypeRef. Keep the signature usable
+        // even when the caller did not request the framework's members.
+        if (objectId == 0 && files.Length > 0)
+        {
+            classes = [.. classes, new("System.Runtime", "System", "Object")];
+            objectId = classes.Length;
+        }
+        if (objectId > 0) classes[objectId - 1] = classes[objectId - 1] with { IsSystemObject = true };
         MlirClrType[] definitions = classes;
         DotnetTypeInstances instances = new(definitions);
         Dictionary<int, HashSet<string>> requirements = [];
         List<(string Scalar, int Contract)> implementations = [];
-        DotnetReference[] members = files.SelectMany(path => Methods(path, ids, definitions, requirements, instances, implementations, forwarders)).ToArray();
+        DotnetReference[] members = files.SelectMany(path => Methods(path, ids, definitions, requirements, instances, implementations, forwarders, objectId)).ToArray();
         Dictionary<string, string> owners = [];
         void Register(string name, string assembly)
         {
@@ -173,6 +184,17 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
                 declarations[i] = setter with { OverloadParameters = [key, null] };
         }
         AddImplicitArguments(declarations, classes);
+        if (objectId > 0)
+        {
+            string assembly = classes[objectId - 1].Assembly;
+            string storage = MlirClrType.StorageName(objectId);
+            declarations = [
+                new(assembly, new("", "", "box", [new("value", "!clr.m0")], storage, ["T"]), ClrMember.Static)
+                    { ObjectConversion = ClrObjectConversion.Box },
+                new(assembly, new("", "", "cast", [new("value", storage)], "!clr.m0", ["T"]), ClrMember.Static)
+                    { ObjectConversion = ClrObjectConversion.Cast },
+                .. declarations];
+        }
         foreach (DotnetReference reference in declarations)
         {
             if (reference.Member != ClrMember.Static ||
@@ -817,8 +839,6 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
         int disposable = Array.FindIndex(types, t => t.IsInterface && t.Namespace == "System" &&
             t.Name == "IDisposable" && FrameworkAssembly(t.Assembly)) + 1;
         ILookup<string, DotnetReference> members = references.Where(r => r.Member != ClrMember.Static).ToLookup(r => r.Owner);
-        HashSet<int> extended = references.Where(r => r.Method.Extension)
-            .Select(r => MlirClrType.ImportIndex(r.Method.Parameters[0].Type)).Where(id => id > 0).ToHashSet();
         Dictionary<string, MlirClrType> classes = types.Where(t => t.Definition == 0).ToDictionary(t => Qualify(t.ImportNamespace, t.Name));
         HashSet<string> owners = new(StringComparer.Ordinal);
         // Retain the original type indices for signatures and inherited members.
@@ -873,6 +893,14 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
             {
                 static bool NumericIndex(DotnetReference member) => member.Indexer && member.Method.Method == "get_Item" &&
                     member.Method.Parameters.Length == 1 && Numeric(member.Method.Parameters[0].Type);
+                bool CompatibleResult(string derived, string parent)
+                {
+                    int result = MlirClrType.ImportIndex(derived);
+                    // A generic class can hide a base property with a type parameter.
+                    // Its projected Omit<Base, ...> no longer carries private base members.
+                    return result > 0 && types[result - 1].Definition == 0 &&
+                        MlirClrType.CanUpcast(types, result, MlirClrType.ImportIndex(parent));
+                }
                 HashSet<string> hidden = [];
                 foreach (int id in inherited)
                 {
@@ -881,12 +909,14 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
                     foreach (DotnetReference member in members[owner])
                     {
                         bool indexer = NumericIndex(member);
-                        if (!indexer && (member.Member != ClrMember.Getter || member.StaticAccessor)) continue;
+                        if (!indexer && (member.Member is not (ClrMember.Getter or ClrMember.FieldGet) || member.StaticAccessor)) continue;
+                        string getter = member.Member == ClrMember.FieldGet ? "get_" + member.Method.Method : member.Method.Method;
                         if (members[name].Any(p => (indexer ? NumericIndex(p) : p.Member == ClrMember.Getter && !p.StaticAccessor) &&
-                            p.Method.Method == member.Method.Method &&
-                            TypeName(p.Method.Result, types, ancestor.TypeArguments) != TypeName(member.Method.Result, types, member.DeclaringArguments) &&
-                            !MlirClrType.CanUpcast(types, MlirClrType.ImportIndex(member.Method.Result), MlirClrType.ImportIndex(p.Method.Result))))
-                            hidden.Add(indexer ? "number" : $"\"{member.Method.Method[4..]}\"");
+                            p.Method.Method == getter &&
+                            (member.Method.Access != p.Method.Access ||
+                             TypeName(p.Method.Result, types, ancestor.TypeArguments) != TypeName(member.Method.Result, types, member.DeclaringArguments) &&
+                             !CompatibleResult(member.Method.Result, p.Method.Result))))
+                            hidden.Add(indexer ? "number" : $"\"{getter[4..]}\"");
                     }
                 }
                 return hidden.ToArray();
@@ -934,8 +964,7 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
             string contracts = interfaces.Count == 0 ? "" : " extends " + string.Join(", ", interfaces);
             // TypeScript compares members of separate bases for exact equality.
             // An intersection keeps each extension's own 'this' parameter.
-            if (interfaces.Count > 1 && (mergeBase || contractsById.Any(id => types[id - 1].Definition != 0) ||
-                extended.Any(id => MlirClrType.CanUpcast(types, index + 1, id))))
+            if (interfaces.Count > 1)
             {
                 string alias = $"__tsnetContracts{index}";
                 yield return $"type {alias}{parameters} = {string.Join(" & ", interfaces)};";
@@ -1188,6 +1217,8 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
 
     string Declaration(MlirClrType[] types, bool receiverSyntax = false, bool delegateConstructor = false)
     {
+        if (ObjectConversion != ClrObjectConversion.None)
+            return $"declare module \"dotnet\" {{ export function {Method.Method}<T0>(value: {TypeName(Method.Parameters[0].Type, types)}): {TypeName(Method.Result, types)}; }}";
         if (TypeFromHandle != null)
             return $"declare module \"dotnet\" {{ export function typeOf<T>(): {TypeName(Method.Result, types)}; }}";
         string Named(string type, int position)
@@ -1485,7 +1516,8 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
             TypeDefinition type = reader.GetTypeDefinition(handle);
             const TypeAttributes staticClass = TypeAttributes.Abstract | TypeAttributes.Sealed;
             if (!PublicType(reader, type, out string space, out string name) ||
-                (type.BaseType.IsNil && (type.Attributes & TypeAttributes.Interface) == 0)) continue;
+                (type.BaseType.IsNil && (type.Attributes & TypeAttributes.Interface) == 0 &&
+                    !(space == "System" && name == "Object" && FrameworkAssembly(identity)))) continue;
             if ((type.Attributes & staticClass) == staticClass && type.GetProperties().Count == 0 &&
                 !type.GetFields().Select(reader.GetFieldDefinition).Any(f =>
                     (f.Attributes & (FieldAttributes.FieldAccessMask | FieldAttributes.Literal)) == FieldAttributes.Public)) continue;
@@ -1533,7 +1565,7 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
 
     static IEnumerable<DotnetReference> Methods(string path, Dictionary<MlirClrType, int> ids, MlirClrType[] types,
         Dictionary<int, HashSet<string>> requirements, DotnetTypeInstances instances,
-        List<(string Scalar, int Contract)> implementations, DotnetForwarders forwarders)
+        List<(string Scalar, int Contract)> implementations, DotnetForwarders forwarders, int objectId)
     {
         using FileStream stream = File.OpenRead(path);
         using PEReader pe = new(stream);
@@ -2004,6 +2036,7 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
                 SignatureTypeCode.Single => "float", SignatureTypeCode.Double => "f64",
                 SignatureTypeCode.Boolean => "i1",
                 SignatureTypeCode.String => "!tsnet.string",
+                SignatureTypeCode.Object when objectId > 0 => MlirClrType.StorageName(objectId),
                 SignatureTypeCode.TypeHandle when ClassType(signature.ReadTypeHandle()) is string type &&
                     (MlirClrType.ImportIndex(type) > 0 || MlirClrType.StructIndex(type) > 0 || MlirClrType.EnumIndex(type, out _)) => type,
                 _ => null
@@ -2025,6 +2058,7 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
                 ReadArray(ref signature, shape, arity, depth),
             SignatureTypeCode.Single => "float", SignatureTypeCode.Double => "f64", SignatureTypeCode.Boolean => "i1",
             SignatureTypeCode.String => "!tsnet.string", SignatureTypeCode.Void => "void",
+            SignatureTypeCode.Object when objectId > 0 => MlirClrType.StorageName(objectId),
             SignatureTypeCode.TypeHandle => ClassType(signature.ReadTypeHandle()),
             SignatureTypeCode.GenericMethodParameter when signature.ReadCompressedInteger() is int index && index < arity => "!clr.m" + index,
             SignatureTypeCode code => IntegerType(code)

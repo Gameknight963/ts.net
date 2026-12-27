@@ -206,6 +206,11 @@ try {
         $expectedInheritance = @('45','9','16','1','11','-1','21','42','20','23','24','25','26',
             'true','2','true','36','9','true','true','18','9','16','true','17','seventeen','read','12','aa','42') -join "`n"
         if ($LASTEXITCODE -or $actual -cne $expectedInheritance) { throw "Incorrect inherited calls in ${mode}: $actual" }
+        dotnet $compiler @options -r "$output/Consumer.dll" --emit-mlir "$output/Objects.mlir" "$source/object-imports.ts" "$output/Objects.dll"
+        if ($LASTEXITCODE) { throw "Object import compilation failed in $mode" }
+        $actual = & dotnet exec --runtimeconfig $runtime "$output/Objects.dll"
+        if ($LASTEXITCODE -or $actual -cne 'true false Int32 42 hello') { throw "Incorrect object conversions in ${mode}: $actual" }
+
         dotnet $compiler @options @frameworkReferences --emit-mlir "$output/Framework.mlir" "$source/framework.ts" "$output/Framework.dll"
         if ($LASTEXITCODE) { throw "Framework compilation failed: $mode" }
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/Framework.dll") -join "`n"
@@ -213,7 +218,7 @@ try {
         $managed = (& dotnet "$client/Consumer.dll" scalars "$output/Framework.dll") -join "`n"
         if ($LASTEXITCODE -or $managed -cne $actual) { throw "C# calls to framework exports failed in ${mode}: $managed" }
     }
-    foreach ($name in 'state', 'state-cycle', 'Overloads', 'Volatile', 'Initializers', 'Extensions', 'Callers', 'Vectors', 'ManagedRefs', 'RefVectors', 'Pointers', 'PointerImports', 'WideUse', 'GenericUse') {
+    foreach ($name in 'state', 'state-cycle', 'Overloads', 'Volatile', 'Initializers', 'Extensions', 'Callers', 'Vectors', 'ManagedRefs', 'RefVectors', 'Pointers', 'PointerImports', 'WideUse', 'GenericUse', 'Objects') {
         if ((Get-FileHash "$root/default/$name.mlir").Hash -ne (Get-FileHash "$root/typed/$name.mlir").Hash) {
             throw "Default and --no-dynamic module initialization differ for $name"
         }
@@ -291,6 +296,11 @@ import type { ManagedSample } from "dotnet:Example";
     if (!$LASTEXITCODE -or $diagnostic -notmatch 'unmanaged element') { throw "Unexpected struct pointer result: $diagnostic" }
 
     $invalidFramework = @{
+        'import {box} from "dotnet"; box<undefined>(undefined);' = 'CLR generic arguments require'
+        'import {cast, box} from "dotnet"; cast<{id:number}>(box<number>(4));' = 'CLR generic arguments require'
+        'import {box} from "dotnet"; box<number>("abc");' = 'TS2345'
+        'import {box, type Ref, type int} from "dotnet"; box<Ref<int>>({value:1});' = 'CLR generic arguments require'
+        'import {box} from "dotnet"; import {Func_2 as Func, Object as ClrObject} from "dotnet:System"; new Func<number, ClrObject>(box<number>);' = 'Call box<T>'
         'import { typeOf } from "dotnet"; typeOf<{ id: number }>();' = 'CLR generic arguments require'
         'import { typeOf } from "dotnet"; typeOf();' = 'CLR generic arguments require'
         'import { typeOf } from "dotnet"; import { Func, Type } from "dotnet:System"; new Func<Type>(typeOf<number>);' = 'Call typeOf<T>'

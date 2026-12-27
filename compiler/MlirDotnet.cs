@@ -144,6 +144,11 @@ internal sealed partial class MlirFrontend
                 call = call with { Owner = instance.OwnerName(owner), TypeArguments = instance.TypeArguments };
             }
             call = instances.Bind(call);
+            if (import != null && import.ObjectConversion != ClrObjectConversion.None)
+            {
+                if (delegateType != null) throw new CompilationException($"Call {method.Method}<T>() directly");
+                call = call with { ObjectConversion = import.ObjectConversion };
+            }
             if (import?.TypeFromHandle != null)
             {
                 if (delegateType != null) throw new CompilationException("Call typeOf<T>() directly");

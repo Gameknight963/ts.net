@@ -1,0 +1,56 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
+using System.Reflection.Emit;
+
+namespace Example;
+
+public static class ObjectCalls
+{
+    public static object Echo(object value) => value;
+    public static object[] Pair(object first, object second) => [first, second];
+    public static bool Same(object left, object right) => ReferenceEquals(left, right);
+    public static string Kind(object value) => value.GetType().Name;
+}
+
+internal static class ObjectTests
+{
+    public static void Check(Assembly assembly)
+    {
+        Type api = assembly.GetType("Jobs.Objects", true);
+        Func<object, object> echo = api.GetMethod("echo").CreateDelegate<Func<object, object>>();
+        Func<T, object> Box<T>() => api.GetMethod("wrap").MakeGenericMethod(typeof(T)).CreateDelegate<Func<T, object>>();
+        Func<object, T> Cast<T>() => api.GetMethod("unwrap").MakeGenericMethod(typeof(T)).CreateDelegate<Func<object, T>>();
+        object instance = new();
+        if (echo(instance) != instance || echo(null) != null || Box<object>()(instance) != instance ||
+            Cast<object>()(instance) != instance || Cast<string>()(null) != null || Box<int?>()(null) != null)
+            throw new Exception("Object identity lost");
+        object small = Box<byte>()(3);
+        if (small is not byte || Cast<byte>()(small) != 3) throw new Exception("Boxing widened a byte");
+        try { Cast<int>()(small); throw new Exception("Invalid unboxing accepted"); }
+        catch (InvalidCastException) { }
+
+        object[] items = new object[5];
+        Func<object[], object[]> pack = api.GetMethod("pack").CreateDelegate<Func<object[], object[]>>();
+        if (pack(items) != items || items[0] is not (byte)12 || items[1] is not 2.5f ||
+            items[2] is not DayOfWeek.Friday || items[3] is not "ok" || items[4] != items)
+            throw new Exception("Object array contents or identity changed");
+        List<object> list = new();
+        Func<List<object>, object, bool> collect = api.GetMethod("collect").CreateDelegate<Func<List<object>, object, bool>>();
+        if (!collect(list, instance) || list[0] != instance || list[1] is not 42)
+            throw new Exception("Incorrect object list");
+        Func<object, int> readInt = api.GetMethod("readInt").CreateDelegate<Func<object, int>>();
+        Func<object, string> readString = api.GetMethod("readString").CreateDelegate<Func<object, string>>();
+        if (readInt(list[1]) != 42 || readString(null) != null || readString(items[3]) != items[3] as string)
+            throw new Exception("Incorrect object conversion");
+        try { readString(instance); throw new Exception("Invalid reference cast accepted"); }
+        catch (InvalidCastException) { }
+        OpCode[] Body(string method) => IlInstructions.Read(api.GetMethod(method).GetMethodBody().GetILAsByteArray())
+            .Select(item => item.Code).ToArray();
+        if (!Body("wrap").Contains(OpCodes.Box) || !Body("unwrap").Contains(OpCodes.Unbox_Any) ||
+            !Body("readString").Contains(OpCodes.Castclass) || Body("echo").Contains(OpCodes.Box) ||
+            Body("pack").Count(opcode => opcode == OpCodes.Box) != 3)
+            throw new Exception("Expected direct CLR object conversions");
+    }
+}

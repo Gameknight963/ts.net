@@ -69,6 +69,7 @@ sealed class AssemblyPlan
     readonly Dictionary<int, EntityHandle> handles = [];
     readonly MetadataBuilder metadata = new();
     TypeReferenceHandle nullableType;
+    int objectType;
     readonly int entry;
     readonly string name;
     static readonly UTF8Encoding Utf8 = new(false, true);
@@ -279,6 +280,11 @@ sealed class AssemblyPlan
 
     void EncodeType(SignatureTypeEncoder encoder, int type)
     {
+        if (type == objectType)
+        {
+            encoder.Object();
+            return;
+        }
         if (pointerTypes.TryGetValue(type, out int pointee))
         {
             EncodeType(encoder.Pointer(), pointee);
@@ -666,6 +672,7 @@ sealed class AssemblyPlan
                 space = default;
             }
             handles.Add(reference.Id, scope);
+            if (reference is { Assembly: "System.Runtime", Namespace: "System", Name: "Object" }) objectType = reference.Id;
         }
         metadata.AddTypeDefinition(0, default, metadata.GetOrAddString("<Module>"), default, MetadataTokens.FieldDefinitionHandle(1), MetadataTokens.MethodDefinitionHandle(1));
         nullableType = metadata.AddTypeReference(assemblies["System.Runtime"], metadata.GetOrAddString("System"), metadata.GetOrAddString("Nullable`1"));
