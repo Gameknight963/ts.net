@@ -31,6 +31,7 @@ type dotnetContractMember struct {
 	paramArray         bool
 	symbol             int
 	result             int
+	resultMode         int
 	parameters         []dotnetParameter
 	generics           []string
 	bounds             [][]int
@@ -39,6 +40,7 @@ type dotnetParameter struct {
 	name string
 	kind int
 	typ  *checker.Type
+	mode int
 }
 
 func (b *irBuilder) contractType(n *ast.Node) int {
@@ -256,7 +258,19 @@ func (b *irBuilder) prepareDotnetContracts() {
 			if n.Kind == ast.KindSetAccessor {
 				member.result = dotnetVoid
 			} else if n.Kind != ast.KindConstructor {
-				member.result = b.contractType(n.Type())
+				if n.Kind == ast.KindMethodDeclaration || n.Kind == ast.KindMethodSignature || n.Kind == ast.KindFunctionType {
+					if n.Type() == nil {
+						panic("@dotnet members require explicit types")
+					}
+					ref := b.refType(b.c.GetTypeFromTypeNode(n.Type()))
+					if ref.mode == dotnetOut {
+						panic("cannot return a CLR out reference")
+					}
+					member.result, member.resultMode = ref.kind, ref.mode
+				}
+				if member.resultMode == 0 {
+					member.result = b.contractType(n.Type())
+				}
 			}
 			if n.Kind == ast.KindPropertySignature || n.Kind == ast.KindPropertyDeclaration {
 				if member.result == dotnetVoid {
@@ -274,11 +288,20 @@ func (b *irBuilder) prepareDotnetContracts() {
 					if param.Initializer != nil || p.Name().Kind != ast.KindIdentifier || p.Name().Text() == "this" || param.QuestionToken != nil || param.DotDotDotToken != nil {
 						panic("expected required CLR method parameters")
 					}
-					kind := b.contractType(p.Type())
+					if p.Type() == nil {
+						panic("@dotnet members require explicit types")
+					}
+					ref := b.refType(b.c.GetTypeFromTypeNode(p.Type()))
+					kind := ref.kind
+					if ref.mode == 0 {
+						kind = b.contractType(p.Type())
+					} else if ast.IsParameterPropertyDeclaration(p, n) || n.Kind == ast.KindSetAccessor {
+						panic("CLR reference parameters cannot be stored as properties")
+					}
 					if kind == dotnetVoid {
 						panic("void CLR method parameter")
 					}
-					member.parameters = append(member.parameters, dotnetParameter{p.Name().Text(), kind, nil})
+					member.parameters = append(member.parameters, dotnetParameter{name: p.Name().Text(), kind: kind, mode: ref.mode})
 				}
 			}
 			contract.members = append(contract.members, member)
@@ -335,7 +358,11 @@ func (b *irBuilder) prepareDotnetContracts() {
 							ctor.paramArray = true
 							element = b.dotnetParamsElement(typ)
 						}
-						kind := numericAlias(element.Alias().Symbol())
+						ref := b.refType(element)
+						kind := ref.kind
+						if kind == 0 {
+							kind = numericAlias(element.Alias().Symbol())
+						}
 						if kind == 0 {
 							kind = b.clrGenericArgument(element)
 						}
@@ -345,7 +372,7 @@ func (b *irBuilder) prepareDotnetContracts() {
 						if ctor.paramArray {
 							kind = b.arrayTypeID(1, kind)
 						}
-						ctor.parameters = append(ctor.parameters, dotnetParameter{p.Name().Text(), kind, typ})
+						ctor.parameters = append(ctor.parameters, dotnetParameter{p.Name().Text(), kind, typ, ref.mode})
 					}
 					contract.members = append(contract.members, ctor)
 					next++
@@ -430,7 +457,7 @@ func (b *irBuilder) lowerDotnetBodies(last int) {
 			if n.Kind == ast.KindMethodDeclaration || n.Kind == ast.KindGetAccessor {
 				b.recordTupleNames(n.Type(), symbol)
 			}
-			b.dotnetTypes[symbol] = dotnetBindingType{kind: member.result}
+			b.dotnetTypes[symbol] = dotnetBindingType{kind: member.result, mode: member.resultMode}
 			b.dotnetOwners[symbol] = b.text(contract.owner)
 			b.nodes[id-1].name = name
 			b.nodes[id-1].symbol = symbol
@@ -535,7 +562,7 @@ func (b *irBuilder) forwardDotnetConstructor(contract *dotnetContract, ctor *dot
 		typ := b.typ(p.typ)
 		b.symbols = append(b.symbols, irSymbol{name: name, typ: typ})
 		symbol := len(b.symbols)
-		b.dotnetTypes[symbol] = dotnetBindingType{kind: p.kind}
+		b.dotnetTypes[symbol] = dotnetBindingType{kind: p.kind, mode: p.mode}
 		param := b.node(13, n, p.name)
 		b.nodes[param-1].name = name
 		b.nodes[param-1].typ = typ

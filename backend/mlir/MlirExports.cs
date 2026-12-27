@@ -329,6 +329,7 @@ internal static partial class MlirAssemblyEmitter
                     call.VolatileAssembly == null ? 0 : plan.Ref(call.VolatileAssembly, "System.Runtime.CompilerServices", "IsVolatile"));
             method = plan.Method(6, owner, signature.Method, ilType(ClrStorage(signature.Result)),
                 signature.Parameters.Select(p => ilType(ClrStorage(p.Type))).ToArray(), flags: call.Owner == null ? 0 : 1);
+            plan.RequiredParameterModifiers(method, signature.Parameters);
             if (call.ReadOnlyReturnAssembly != null)
                 plan.RequiredReturnModifier(method, plan.Ref(call.ReadOnlyReturnAssembly, "System.Runtime.InteropServices", "InAttribute"));
             if (call.InitOnlyAssembly != null)

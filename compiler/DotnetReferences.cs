@@ -1711,13 +1711,16 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
                         parameters.Add(new("args", vector));
                         continue;
                     }
+                    string requiredIn = ReadModifier(ref signature, "InAttribute", "System.Runtime.InteropServices");
                     BlobReader peek = signature;
                     bool byReference = peek.ReadSignatureTypeCode() == SignatureTypeCode.ByReference;
+                    if (requiredIn != null && (!byReference || !FrameworkAssembly(requiredIn))) break;
                     if (byReference) signature = peek;
                     string input = ReadType(ref signature, arity);
                     if (input is null or "void" || byReference && MlirClrType.PointerElement(input) != null) break;
                     if (byReference) input = MlirClrType.Reference(input);
-                    parameters.Add(new("arg" + i, input));
+                    parameters.Add(new("arg" + i, input, Direction: requiredIn == null ? ParameterAttributes.None : ParameterAttributes.In,
+                        RequiredInAssembly: requiredIn));
                 }
                 if (parameters.Count != count || signature.RemainingBytes != 0) continue;
                 Dictionary<int, string[]> tupleNames = null;

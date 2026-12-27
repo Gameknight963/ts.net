@@ -31,6 +31,7 @@ sealed class AssemblyPlan
         public int Id = id, Owner = owner, Attributes = attributes, Result = result;
         public int[] Parameters = parameters;
         public int RequiredReturnModifier;
+        public Dictionary<int, int>? RequiredParameterModifiers;
         public bool ParamArray;
         public SortedDictionary<int, int>? ParameterFlags;
         public Dictionary<int, string>? ParameterNames;
@@ -196,6 +197,7 @@ sealed class AssemblyPlan
                 case 12: specifications.Add((id, reader.ReadInt32(), [reader.ReadInt32()])); break;
                 case 29: specifications.Add((id, reader.ReadInt32(), Parameters(reader))); break;
                 case 30: fieldReferences.Add((id, reader.ReadInt32(), reader.ReadInt32(), reader.ReadInt32(), Text(reader))); break;
+                case 44: (methodRows[id].RequiredParameterModifiers ??= []).Add(reader.ReadInt32(), reader.ReadInt32()); break;
                 case 31: methodRows[id].RequiredReturnModifier = reader.ReadInt32(); break;
                 case 32: extensions.Add(id); break;
                 case 39: setsRequiredMembers.Add(id); break;
@@ -345,9 +347,13 @@ sealed class AssemblyPlan
                 else EncodeType(result.Type(), method.Result);
             },
             parameters => {
-                foreach (int parameter in method.Parameters) {
+                for (int i = 0; i < method.Parameters.Length; i++) {
+                    int parameter = method.Parameters[i];
+                    ParameterTypeEncoder slot = parameters.AddParameter();
+                    if (method.RequiredParameterModifiers?.TryGetValue(i, out int modifier) == true)
+                        slot.CustomModifiers().AddModifier(Handle(modifier), isOptional: false);
                     bool byReference = byReferenceTypes.TryGetValue(parameter, out int element);
-                    EncodeType(parameters.AddParameter().Type(isByRef: byReference), byReference ? element : parameter);
+                    EncodeType(slot.Type(isByRef: byReference), byReference ? element : parameter);
                 }
             });
         return metadata.GetOrAddBlob(signature);
@@ -763,7 +769,7 @@ sealed class AssemblyPlan
                         if (method.ParameterAnnotations?.TryGetValue(annotation.Key, out List<(int Constructor, byte[] Blob)>? items) == true)
                             foreach ((int ctor, byte[] blob) in items)
                                 metadata.AddCustomAttribute(parameter, Handle(ctor), metadata.GetOrAddBlob(blob));
-                        if (annotation.Key == 0 && byReferenceTypes.ContainsKey(method.Result) ||
+                        if (annotation.Key == 0 && method.RequiredReturnModifier != 0 && byReferenceTypes.ContainsKey(method.Result) ||
                             annotation.Value == (int)ParameterAttributes.In && annotation.Key > 0 &&
                             byReferenceTypes.ContainsKey(method.Parameters[annotation.Key - 1]))
                         {

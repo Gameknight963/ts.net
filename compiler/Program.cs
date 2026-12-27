@@ -201,7 +201,10 @@ internal static class Program
             if (!allowUnsafe)
             {
                 static bool Pointer(string type) => Tsnet.Mlir.MlirClrType.PointerElement(type) != null;
-                if (compiler.DotnetTypes.Values.Any(Pointer) || compiler.DotnetCalls.Values.Any(call =>
+                if (compiler.DotnetTypes.Values.Any(Pointer) ||
+                    compiler.DotnetClasses.Any(type => type.IsExportedType && type.ContractMethods?.Any(method =>
+                        Pointer(method.Result) || method.Parameters.Any(parameter => Pointer(parameter.Type))) == true) ||
+                    compiler.DotnetCalls.Values.Any(call =>
                     call.Reference != 0 && compiler.DotnetReferences[call.Reference - 1].Method is { } signature &&
                     (Pointer(signature.Result) || signature.Parameters.Any(parameter => Pointer(parameter.Type)))))
                     throw new CompilationException("CLR pointer use requires --allow-unsafe");

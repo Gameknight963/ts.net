@@ -2439,6 +2439,7 @@ func exportIR(s *session) (result []byte, err error) {
 		for _, member := range contract.members {
 			putName(member.name)
 			put(member.result)
+			put(member.resultMode)
 			put(member.symbol)
 			if member.name == ".ctor" && contract.base != 0 {
 				put(member.baseCall)
@@ -2486,6 +2487,7 @@ func exportIR(s *session) (result []byte, err error) {
 				for _, p := range member.parameters {
 					putName(p.name)
 					put(p.kind)
+					put(p.mode)
 				}
 			}
 		}

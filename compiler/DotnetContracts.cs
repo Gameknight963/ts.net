@@ -5,6 +5,19 @@ namespace Tsnet.Compiler;
 
 internal static partial class CompilerFunctions
 {
+    static (string, ParameterAttributes) ParameterMode(string type, int mode, MlirClrType[] types) => mode switch
+    {
+        0 => (type, ParameterAttributes.None),
+        4 => (MlirClrType.Pointer(type, types) ?? throw new CompilationException("Ptr requires an unmanaged element type"), ParameterAttributes.None),
+        1 or 2 or 3 when type != "void" => (MlirClrType.Reference(type),
+            mode == 1 ? ParameterAttributes.None : mode == 2 ? ParameterAttributes.In : ParameterAttributes.Out),
+        _ => throw new CompilationException("Invalid CLR reference")
+    };
+
+    static bool SameDirections(MlirMethodExport left, MlirMethodExport right) =>
+        left.ReadOnlyReturn == right.ReadOnlyReturn &&
+        left.Parameters.Select(p => p.Direction).SequenceEqual(right.Parameters.Select(p => p.Direction));
+
     static void CheckOverrides(Compiler compiler)
     {
         MlirClrType[] types = compiler.DotnetClasses;
@@ -74,7 +87,7 @@ internal static partial class CompilerFunctions
                 if (match == null || match.HasSpecialConstraints || match.Method.Access != method.Access ||
                     (match.Indexer || match.Member is ClrMember.Getter or ClrMember.Setter) != method.Accessor ||
                     match.Indexer != method.Indexer || match.Method.EventName != method.EventName ||
-                    match.Method.Result != method.Result || !Enumerable.Range(0, method.GenericParameters.Length).All(slot =>
+                    match.Method.Result != method.Result || !SameDirections(match.Method, method) || !Enumerable.Range(0, method.GenericParameters.Length).All(slot =>
                         method.Bounds[slot].ToHashSet().SetEquals(match.Method.Bounds[slot])))
                     throw new CompilationException($"Override {type.Name}.{method.Method} must match the inherited CLR signature");
                 compiler.DotnetMemberBodies[symbol] = method with { Override = true };
@@ -211,7 +224,7 @@ internal static partial class CompilerFunctions
                         body.EventName == method.EventName && body.Method == method.Method && body.Result == result && body.GenericParameters.Length == method.GenericParameters.Length &&
                         Enumerable.Range(0, slots.Length).All(i => body.Bounds[i].ToHashSet().SetEquals(
                             method.Bounds[i].Select(bound => MlirClrType.ImportIndex(call.Resolve(MlirClrType.StorageName(bound)))))) &&
-                        body.Parameters.Select(p => p.Type).SequenceEqual(method.Parameters.Select(p => call.Resolve(p.Type)))))
+                        SameDirections(body, method) && body.Parameters.Select(p => p.Type).SequenceEqual(method.Parameters.Select(p => call.Resolve(p.Type)))))
                         continue;
                     throw new CompilationException($"{type.Name} must implement the exact CLR signature of {contract.Name}.{method.Method}");
                 }
@@ -304,13 +317,16 @@ internal static partial class CompilerFunctions
         bool isStatic = false;
         MethodAttributes access = MethodAttributes.Public;
         Dictionary<string, MlirFieldExport> staticFields = [];
+        bool readOnlyReturn = false;
         int count = reader.id();
         for (int i = 0; i < count; i++)
         {
             string name = reader.Name();
             if (!DotnetReference.Identifier(name) && (contract.IsInterface || name is not (".ctor" or "<Initialize>")))
                 throw new CompilationException($"Invalid CLR {category} member {contract.Name}.{name}");
-            string type = resolve(reader.id());
+            (string type, ParameterAttributes resultDirection) = ParameterMode(resolve(reader.id()), reader.id(), types);
+            readOnlyReturn = resultDirection == ParameterAttributes.In;
+            if (resultDirection == ParameterAttributes.Out) throw new CompilationException("Cannot return a CLR out reference");
             int symbol = reader.id();
             bool paramArray = false;
             int origin = 0;
@@ -362,7 +378,14 @@ internal static partial class CompilerFunctions
             }
             MlirExportParameter[] parameters = new MlirExportParameter[reader.id()];
             for (int j = 0; j < parameters.Length; j++)
-                parameters[j] = new(reader.Name(), resolve(reader.id()), ParamArray: paramArray && j == parameters.Length - 1);
+            {
+                string parameter = reader.Name();
+                (string input, ParameterAttributes direction) = ParameterMode(resolve(reader.id()), reader.id(), types);
+                bool requiresModifier = direction == ParameterAttributes.In && !isStatic && name != ".ctor" &&
+                    access is MethodAttributes.Public or MethodAttributes.Family;
+                parameters[j] = new(parameter, input, Direction: direction, ParamArray: paramArray && j == parameters.Length - 1,
+                    RequiredInAssembly: requiresModifier ? "System.Runtime" : null);
+            }
             if (property is 3 or 4)
             {
                 bool getter = property == 3;
@@ -446,7 +469,7 @@ internal static partial class CompilerFunctions
                 inputs += "->" + result;
             if (!signatures.Add((name, generics?.Length ?? 0, inputs)))
                 throw new CompilationException($"Duplicate CLR {category} member {contract.Name}.{name}");
-            MlirMethodExport signature = new(contract.Namespace, contract.Name, name, parameters, result, generics ?? [], Bounds: bounds)
+            MlirMethodExport signature = new(contract.Namespace, contract.Name, name, parameters, result, generics ?? [], Bounds: bounds, ReadOnlyReturn: readOnlyReturn)
                 {
                     Access = access, EventName = eventName, Operator = operatorAlias != null,
                     Accessor = indexer || kind is ClrMember.Getter or ClrMember.Setter,
@@ -456,6 +479,7 @@ internal static partial class CompilerFunctions
             methods.Add(signature);
             members.Add(new(contract.Assembly, signature, kind, owner, StaticAccessor: isStatic, Indexer: indexer)
                 {
+                    ReadOnlyReturnAssembly = readOnlyReturn ? "System.Runtime" : null,
                     AbstractMember = contract.IsInterface,
                     DelegateInvoke = contract.IsDelegate,
                     ConversionName = operatorAlias,

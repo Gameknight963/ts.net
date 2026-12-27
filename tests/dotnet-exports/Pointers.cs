@@ -69,6 +69,9 @@ public static unsafe class Buffers
         if (Config.Pointers.next(numbers + 1, -1) != numbers || numbers[0] != 11 ||
             Config.Pointers.previous(numbers + 2, 1) != numbers + 1 || numbers[1] != 27 || numbers[2] != 30)
             throw new Exception("Incorrect pointer offset or mutation");
+        Config.IAdvance advance = new Config.Advance();
+        if (advance.Step(numbers) != numbers + 1 || numbers[1] != 29)
+            throw new Exception("Incorrect virtual pointer call");
         byte* bytes = stackalloc byte[] { 1, 2, 3, 4 };
         Config.Pointers.fill(bytes + 1, 2, 255);
         if (bytes[0] != 1 || bytes[1] != 255 || bytes[2] != 255 || bytes[3] != 4)

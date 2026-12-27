@@ -6,6 +6,7 @@ import "./classes";
 import "./constants";
 import "./vectors";
 import "./references";
+import "./ref-methods";
 import "./wide-integers";
 import { add, identity, mixed, multiply, quotient, remainder, second } from "./math";
 

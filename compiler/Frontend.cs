@@ -391,16 +391,8 @@ internal static partial class CompilerFunctions
         for (int i = 0; i < count; i++)
         {
             int symbol = r.id();
-            string type = ClrType(r.id());
-            int passing = r.id();
-            if (passing == 4)
-                type = Tsnet.Mlir.MlirClrType.Pointer(type, c.DotnetClasses) ?? throw new CompilationException("Ptr requires an unmanaged element type");
-            else if (passing != 0)
-            {
-                if (passing > 3 || type == "void") throw new CompilationException("Invalid CLR reference");
-                if (passing > 1) c.DotnetDirections.Add(symbol, passing == 2 ? System.Reflection.ParameterAttributes.In : System.Reflection.ParameterAttributes.Out);
-                type = Tsnet.Mlir.MlirClrType.Reference(type);
-            }
+            (string type, System.Reflection.ParameterAttributes direction) = ParameterMode(ClrType(r.id()), r.id(), c.DotnetClasses);
+            if (direction != System.Reflection.ParameterAttributes.None) c.DotnetDirections.Add(symbol, direction);
             int owner = r.id();
             string[] attributes = r.Attributes();
             if (attributes.Length > 0) c.DotnetAttributes.Add(symbol, attributes);

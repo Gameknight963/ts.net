@@ -18,7 +18,7 @@ public sealed record MlirExternalBinding(string Assembly, string Namespace, stri
 }
 public sealed record MlirConstantExport(string Namespace, string Type, string Name, string Signature, object Value);
 public sealed record MlirExportParameter(string Name, string Type, object? Default = null,
-    System.Reflection.ParameterAttributes Direction = System.Reflection.ParameterAttributes.None, bool ParamArray = false);
+    System.Reflection.ParameterAttributes Direction = System.Reflection.ParameterAttributes.None, bool ParamArray = false, string? RequiredInAssembly = null);
 public sealed record MlirMethodExport(string Namespace, string Type, string Method, MlirExportParameter[] Parameters,
     string Result, string[] GenericParameters, bool Extension = false, int[][]? Bounds = null, bool ReadOnlyReturn = false)
 {
@@ -836,18 +836,7 @@ internal static partial class MlirAssemblyEmitter
                     for (int i = 0; i < exported.GenericParameters.Length; i++)
                         plan.GenericParameter(f.Method, exported.GenericParameters[i],
                             exported.Bounds?[i].Select(id => ImportedType(id, Kind.ImportedClass)).ToArray() ?? []);
-                    if (exported.ReadOnlyReturn)
-                    {
-                        plan.RequiredReturnModifier(f.Method, plan.Ref("System.Runtime", "System.Runtime.InteropServices", "InAttribute"));
-                        plan.ParameterDirection(f.Method, 0, System.Reflection.ParameterAttributes.None);
-                    }
-                    for (int i = 0; i < exported.Parameters.Length; i++)
-                    {
-                        if (exported.Parameters[i].Direction != System.Reflection.ParameterAttributes.None)
-                            plan.ParameterDirection(f.Method, i + 1, exported.Parameters[i].Direction);
-                        plan.ParameterName(f.Method, i + 1, exported.Parameters[i].Name);
-                        if (exported.Parameters[i].Default is object value) plan.ParameterDefault(f.Method, i + 1, value);
-                    }
+                    plan.ParameterMetadata(f.Method, exported);
                     if (exported.TupleNames != null)
                         foreach ((int position, string?[] labels) in exported.TupleNames)
                             plan.TupleNames(f.Method, position, labels);
@@ -3238,8 +3227,7 @@ internal static partial class MlirAssemblyEmitter
                 for (int i = 0; i < method.GenericParameters.Length; i++)
                     GenericParameter(id, method.GenericParameters[i],
                         method.Bounds![i].Select(bound => type(MlirClrType.StorageName(bound))).ToArray());
-                for (int i = 0; i < method.Parameters.Length; i++)
-                    ParameterName(id, i + 1, method.Parameters[i].Name);
+                ParameterMetadata(id, method);
                 if (method.Accessor) PropertyAccessor(owner, method, id, type);
             }
         }
@@ -3395,6 +3383,32 @@ internal static partial class MlirAssemblyEmitter
         public void ExtensionMethod(int method)
         {
             writer.Write(32); writer.Write(method);
+        }
+        public void ParameterMetadata(int method, MlirMethodExport signature)
+        {
+            if (signature.ReadOnlyReturn)
+            {
+                RequiredReturnModifier(method, Ref("System.Runtime", "System.Runtime.InteropServices", "InAttribute"));
+                ParameterDirection(method, 0, System.Reflection.ParameterAttributes.None);
+            }
+            RequiredParameterModifiers(method, signature.Parameters);
+            for (int i = 0; i < signature.Parameters.Length; i++)
+            {
+                MlirExportParameter parameter = signature.Parameters[i];
+                if (parameter.Direction != System.Reflection.ParameterAttributes.None)
+                    ParameterDirection(method, i + 1, parameter.Direction);
+                ParameterName(method, i + 1, parameter.Name);
+                if (parameter.Default is object value) ParameterDefault(method, i + 1, value);
+            }
+        }
+        public void RequiredParameterModifiers(int method, MlirExportParameter[] parameters)
+        {
+            for (int i = 0; i < parameters.Length; i++)
+            {
+                if (parameters[i].RequiredInAssembly is not string assembly) continue;
+                int modifier = Ref(assembly, "System.Runtime.InteropServices", "InAttribute");
+                writer.Write(44); writer.Write(method); writer.Write(i); writer.Write(modifier);
+            }
         }
         public void RequiredReturnModifier(int method, int modifier)
         {

@@ -1,5 +1,18 @@
 import type { Ptr, int, byte, uint, float, char, long, ulong, nuint } from "dotnet";
 
+/** @dotnet Config.IAdvance */
+export interface IAdvance {
+    Step(p: Ptr<int>): Ptr<int>;
+}
+
+/** @dotnet Config.Advance */
+export class Advance implements IAdvance {
+    Step(p: Ptr<int>): Ptr<int> {
+        p[1] += 2;
+        return p.add(1);
+    }
+}
+
 /** @dotnet Config.Pointers */
 export function next(buffer: Ptr<int>, offset: int): Ptr<int> {
     buffer[offset]++;

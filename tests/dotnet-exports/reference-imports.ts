@@ -1,3 +1,4 @@
+import "./ref-method-imports";
 import type { In, Ref, int, uint, Vector } from "dotnet";
 import { References, Meter, Vectors, Access } from "dotnet:Example";
 import { References as Exported } from "dotnet:Config";

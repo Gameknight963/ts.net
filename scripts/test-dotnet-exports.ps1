@@ -103,7 +103,7 @@ try {
         dotnet $compiler @options --allow-unsafe -r "$output/Pointers.dll" -r "$output/Consumer.dll" --emit-mlir "$output/PointerImports.mlir" "$source/pointer-imports.ts" "$output/PointerImports.dll"
         if ($LASTEXITCODE) { throw "Pointer imports failed in $mode" }
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/PointerImports.dll") -join "`n"
-        if ($LASTEXITCODE -or $actual -cne "2 1 22 0`n37 37`ntrue true`n43 8") { throw "Incorrect pointer access in ${mode}: $actual" }
+        if ($LASTEXITCODE -or $actual -cne "2 1 22 0`n37 37`n24 24`ntrue true`n43 8") { throw "Incorrect pointer access in ${mode}: $actual" }
         $managed = (& dotnet "$client/Consumer.dll" samples "$output/PointerImports.dll") -join "`n"
         if ($LASTEXITCODE -or $managed -cne $actual) { throw "Incorrect struct pointer exports in ${mode}: $managed" }
         dotnet $compiler @options -r "$output/Lib.dll" -r "$output/Consumer.dll" --emit-mlir "$output/Overloads.mlir" "$source/overloads.ts" "$output/Overloads.dll"
@@ -128,7 +128,7 @@ try {
         dotnet $compiler @options -r "$output/Consumer.dll" -r "$output/Lib.dll" --emit-mlir "$output/ManagedRefs.mlir" "$source/reference-imports.ts" "$output/ManagedRefs.dll"
         if ($LASTEXITCODE) { throw "Managed reference compilation failed in $mode" }
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/ManagedRefs.dll") -join "`n"
-        if ($LASTEXITCODE -or $actual -cne "10 10`n11 11 12`n$expected`n24 24`n24 48`n96 48`n2.5 true ok!`n1 true true`n4294967295 3 4`n5 false ok!!`n123 123`n18 18") {
+        if ($LASTEXITCODE -or $actual -cne "$expected`n3 55 19 43`n10 10`n11 11 12`n24 24`n24 48`n96 48`n2.5 true ok!`n1 true true`n4294967295 3 4`n5 false ok!!`n123 123`n18 18") {
             throw "Incorrect managed references in ${mode}: $actual"
         }
         dotnet $compiler @options -r "$output/Consumer.dll" -r "$output/Lib.dll" --emit-mlir "$output/Vectors.mlir" "$source/vector-imports.ts" "$output/Vectors.dll"
@@ -339,6 +339,27 @@ type Invalid = Long<int, int, int, int, int, int, int, int>;
     }
 
     $invalid = @{
+        'import type { In, Out, Ref, Ptr, int } from "dotnet";
+/** @dotnet */ export class Bad { wrong(input: In<int>): Ref<int> {return input;} }' = 'Cannot return a writable reference'
+        'import type { In, Out, Ref, Ptr, int } from "dotnet";
+/** @dotnet */ export class Bad { bad(): Out<int> {return { value: 1 };} }' = 'cannot return a CLR out'
+        'import type { In, Out, Ref, Ptr, int } from "dotnet";
+/** @dotnet */ export class Bad { Get(): Ref<int> {const temp: Ref<int> = {value:1}; return temp;} }' = 'Cannot return a CLR reference to a local'
+        'import type { In, Out, Ref, Ptr, int } from "dotnet";
+/** @dotnet */ export class Bad { Get(slot:Ref<int>): Ref<int> {return slot;} Bad(): Ref<int> {const temp: Ref<int> = {value:1}; return this.Get(temp);} }' = 'Cannot return a CLR reference to a local'
+        'import type { In, Out, Ref, Ptr, int } from "dotnet";
+/** @dotnet */ export class Bad { constructor(public slot: Ref<int>) {} }' = 'cannot be stored as properties'
+        'import type { In, Out, Ref, Ptr, int } from "dotnet";
+/** @dotnet */ export class Bad { Test(slot: Out<int>): void {} }' = 'Assign out parameter'
+        'import type { In, Out, Ref, Ptr, int } from "dotnet";
+/** @dotnet */ export class Bad { Swap(slot: Ptr<int>): Ptr<int> {return slot;} }' = '--allow-unsafe'
+        'import type { In, Out, Ref, Ptr, int } from "dotnet";
+/** @dotnet */ export class Bad { Set(input: In<int>): void {input.value++;} }' = 'TS2540'
+        'import type { Ref, In, int } from "dotnet";
+/** @dotnet */ export interface I { F(x: In<int>): void; }
+/** @dotnet */ export class C implements I { F(x: Ref<int>): void { x.value++; } }' = 'must implement the exact CLR signature'
+        'import type { Ptr, int } from "dotnet";
+/** @dotnet */ export interface Unsafe { Next(p: Ptr<int>): Ptr<int>; }' = '--allow-unsafe'
         '/** @dotnet */ export function wrong(/** @dotnetAttribute Example.DeferredAttribute */ input: number): number { return input; }' = 'cannot be applied to Parameter'
         '/** @dotnet */ export class Bad {
  /** @dotnetAttribute Example.ArgumentAttribute("x") */ readonly x: number = 1; }' = 'requires a concrete CLR method'
