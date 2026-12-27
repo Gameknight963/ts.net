@@ -662,6 +662,22 @@ internal static class Consumer
         Measured<Example.ReadingTicket> sample = new(measurement);
         if (sample.Get().Value != 41 || typeof(Measured<>).GetGenericArguments()[0].GetGenericParameterConstraints()[0] != typeof(IReading))
             throw new Exception("Missing class constraint");
+        if (sample.Set(4) != 4 || sample.Item.Value != 4 || sample.Both(new Gauge()) != 16 || sample.Item.Value != 6)
+            throw new Exception("Incorrect constrained struct field call");
+        sample.Update();
+        if (sample.Visits != 1 || sample.Item.Value != 7)
+            throw new Exception("Generic field update lost its receiver");
+        Frozen<Example.ReadingTicket> frozen = new(measurement);
+        if (frozen.Set(5) != 41 || frozen.Item.Value != 41 || new Frozen<Gauge>(new Gauge()).Set(5) != 10)
+            throw new Exception("Incorrect readonly generic receiver");
+        sample.ReplaceDuringWrite(new Example.ReadingTicket { Value = 7 });
+        if (sample.Item.Value != 12) throw new Exception("Struct setter lost the field address");
+        Gauge original = new();
+        Gauge replacement = new();
+        Measured<Gauge> holder = new(original);
+        holder.ReplaceDuringWrite(replacement);
+        if (original.Raw != 12 || holder.Item != replacement || replacement.Raw != 1)
+            throw new Exception("Class setter did not retain the evaluated receiver");
         if (Choice.Read(chooser.Keep(12, "reading", measurement)) != 41)
             throw new Exception("Constrained generic member lost a value type argument");
         Gauge gauge = new();

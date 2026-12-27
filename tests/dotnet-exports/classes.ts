@@ -174,5 +174,33 @@ export class Cells<T> {
 /** @dotnet MyLib.Measured */
 export class Measured<T extends Reading> {
     constructor(public Item: T) {}
+    Visits: int = 0;
     Get(): T { return this.Item; }
+    Visit(): Measured<T> { this.Visits++; return this; }
+    Update(): void { this.Visit().Item.Value++; }
+    Set(value: int): int {
+        this.Item.Value = value;
+        return this.Item.Value;
+    }
+    Both<U extends Reading>(other: U): int {
+        this.Item.Value += 2;
+        other.Value += 3;
+        return this.Item.Value + other.Value;
+    }
+    Swap(next: T): int {
+        this.Item = next;
+        return 12;
+    }
+    ReplaceDuringWrite(next: T): void {
+        this.Item.Value = this.Swap(next);
+    }
+}
+
+/** @dotnet MyLib.Frozen */
+export class Frozen<T extends Reading> {
+    constructor(public readonly Item: T) {}
+    Set(value: int): int {
+        this.Item.Value = value;
+        return this.Item.Value;
+    }
 }

@@ -424,9 +424,9 @@ internal static partial class CompilerFunctions
             {
                 string type = ClrType(receiver);
                 int index = Math.Max(MlirClrType.ImportIndex(type), MlirClrType.StructIndex(type));
-                if (index == 0 || c.DotnetClasses[index - 1] is { Definition: 0, Arity: > 0 })
+                if (index == 0 ? !MlirClrType.IsGenericSlot(type) : c.DotnetClasses[index - 1] is { Definition: 0, Arity: > 0 })
                     throw new CompilationException("Invalid CLR receiver");
-                c.DotnetReceiverTypes.Add(node, index);
+                c.DotnetReceiverTypes.Add(node, type);
             }
             if (array != 0)
             {

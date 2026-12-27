@@ -561,9 +561,11 @@ func (b *irBuilder) dotnetReceiverType(receiver *ast.Node) int {
 		if receiver.Kind == ast.KindThisKeyword && b.dotnetTypes[b.thisSymbol].kind >= dotnetLocal {
 			return b.dotnetTypes[b.thisSymbol].kind
 		}
-		if id := b.dotnetClassType(b.c.GetTypeAtLocation(receiver)); id != 0 {
-			return id
+		t := b.c.GetTypeAtLocation(receiver)
+		if t != nil && t.Flags()&checker.TypeFlagsTypeParameter != 0 {
+			return b.clrArgument(t)
 		}
+		return b.dotnetClassType(t)
 	}
 	return 0
 }

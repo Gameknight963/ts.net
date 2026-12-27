@@ -402,10 +402,19 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
         }
     }
 
-    static int[] Inherited(Compiler compiler, int caller, string argument, int[][] methodBounds = null) =>
-        argument.StartsWith("!clr.m", StringComparison.Ordinal) &&
-        (methodBounds ?? compiler.DotnetBounds.GetValueOrDefault(caller)) is int[][] bounds &&
-        int.TryParse(argument.AsSpan(6), out int position) && (uint)position < bounds.Length ? bounds[position] : [];
+    internal static int[] Inherited(Compiler compiler, int caller, string argument, int[][] methodBounds = null)
+    {
+        if (!MlirClrType.IsGenericSlot(argument)) return [];
+        int position = int.Parse(argument.AsSpan(6));
+        if (argument[5] == 't')
+        {
+            if (!compiler.DotnetMemberBodies.TryGetValue(caller, out MlirMethodExport method)) return [];
+            string[][] constraints = compiler.DotnetClasses[method.DeclaringType - 1].ParameterBounds;
+            return position < constraints.Length ? constraints[position].Select(MlirClrType.ImportIndex).ToArray() : [];
+        }
+        int[][] bounds = methodBounds ?? compiler.DotnetBounds.GetValueOrDefault(caller);
+        return bounds != null && position < bounds.Length ? bounds[position] : [];
+    }
 
     static (string Scalar, int Contract)[] ScalarImplementations(MlirClrType[] types, int parent)
     {

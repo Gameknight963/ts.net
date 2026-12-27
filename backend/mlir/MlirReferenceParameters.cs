@@ -87,7 +87,7 @@ internal static partial class MlirAssemblyEmitter
             if (exports?.GetValueOrDefault(name) is MlirMethodExport local)
                 return index < local.ReceiverCount ? ParameterAttributes.None : local.Parameters[index - local.ReceiverCount].Direction;
             if (bindings?.GetValueOrDefault(name)?.ClrCall is not MlirClrCall call) return ParameterAttributes.None;
-            if (call.HasReceiver) index -= call.ReceiverParameter >= 0 ? 2 : 1;
+            if (call.HasReceiver) index -= call.ReceiverParameter != null ? 2 : 1;
             return index < 0 ? ParameterAttributes.None : call.Definition.Parameters[index].Direction;
         }
 

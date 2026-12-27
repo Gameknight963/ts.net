@@ -33,8 +33,9 @@ internal sealed partial class MlirFrontend
             string target = local == 0 ? null : FunctionName(functions[local]);
             DotnetReference import = reference == 0 ? null : Source.DotnetReferences[reference - 1];
             Node call = get_node(id, Source);
-            int parameter = -1;
-            int receiverType = Source.DotnetReceiverTypes.GetValueOrDefault(id);
+            string parameter = null;
+            string receiverSignature = Source.DotnetReceiverTypes.GetValueOrDefault(id);
+            int receiverType = Math.Max(MlirClrType.ImportIndex(receiverSignature), MlirClrType.StructIndex(receiverSignature));
             if (import is { StaticAccessor: false, Member: ClrMember.Getter or ClrMember.Setter or ClrMember.Method or ClrMember.FieldGet or ClrMember.FieldSet } &&
                 MlirClrType.ImportIndex(import.ClassType) is > 0 and int ownerIndex &&
                 Source.DotnetClasses[ownerIndex - 1] is { IsInterface: true } or { Arity: > 0 })
@@ -47,23 +48,24 @@ internal sealed partial class MlirFrontend
                 string inputType = input.kind == NodeKind.Name ? Source.DotnetTypes.GetValueOrDefault(input.symbol) : null;
                 if (dereference)
                     inputType = MlirClrType.ReferenceElement(inputType) is string element ? MlirClrType.ArrayElementSignature(element) : null;
-                if (inputType?.StartsWith("!clr.m", StringComparison.Ordinal) == true)
+                if (MlirClrType.IsGenericSlot(receiverSignature)) inputType = receiverSignature;
+                if (MlirClrType.IsGenericSlot(inputType))
                 {
-                    int position = int.Parse(inputType.AsSpan(6));
                     MlirClrType owner = Source.DotnetClasses[ownerIndex - 1];
                     if (owner.IsInterface)
                     {
-                        parameter = position;
-                        symbol += "_receiver" + position;
+                        parameter = inputType;
+                        symbol += "_receiver" + inputType[5..];
                     }
                     if (owner.Arity > 0)
                     {
                         int parent = id;
                         while (parent != 0 && get_node(parent, Source).kind != NodeKind.Function)
                             parent = captures.Parents.at(parent);
-                        if (parent == 0 || !Source.DotnetBounds.TryGetValue(get_node(parent, Source).symbol, out int[][] bounds) ||
-                            position >= bounds.Length) throw Error(call, "Missing CLR generic constraint");
-                        receiverType = instances.DeclaringType(bounds[position], ownerIndex);
+                        int caller = parent == 0 ? 0 : get_node(parent, Source).symbol;
+                        int[] bounds = DotnetReference.Inherited(Source, caller, inputType);
+                        if (bounds.Length == 0) throw Error(call, "Missing CLR generic constraint");
+                        receiverType = instances.DeclaringType(bounds, ownerIndex);
                     }
                 }
             }
@@ -102,7 +104,7 @@ internal sealed partial class MlirFrontend
 
         Source.DotnetClasses = instances.All();
 
-        void Declare(string symbol, DotnetReference import, string target, string[] arguments, int receiverParameter = -1, int receiverType = 0)
+        void Declare(string symbol, DotnetReference import, string target, string[] arguments, string receiverParameter = null, int receiverType = 0)
         {
             if (clrBindings.ContainsKey(symbol)) return;
             if (import is { LocalBody: > 0 }) target = FunctionName(functions[import.LocalBody]);
@@ -518,6 +520,12 @@ internal sealed partial class MlirFrontend
         Value ReceiverSlot(int id, string type, out Value snapshot)
         {
             Node name = N(id);
+            if (name.kind != NodeKind.Name && !(name.kind == NodeKind.Property && owner.Text(name.name) == "value"))
+            {
+                Value address = StructReceiver(id, type, false);
+                snapshot = PropertyRead(new(address, default, false), name);
+                return address;
+            }
             snapshot = Expression(id);
             if (name.kind == NodeKind.Property && owner.Text(name.name) == "value")
             {
@@ -546,7 +554,7 @@ internal sealed partial class MlirFrontend
             {
                 if (inputs.Count == 0 && read.StructReceiver)
                     inputs.Add(StructReceiver(child, type, true));
-                else if (inputs.Count == 0 && read.ReceiverParameter >= 0)
+                else if (inputs.Count == 0 && read.ReceiverParameter != null)
                 {
                     inputs.Add(ReceiverSlot(child, type, out Value snapshot));
                     inputs.Add(snapshot);
@@ -720,7 +728,7 @@ internal sealed partial class MlirFrontend
                 if (id == 0 || N(id).kind == NodeKind.Spread) throw Error(node, "CLR calls require positional arguments");
                 Value value = i == 0 && call.StructReceiver
                     ? StructReceiver(id, type, call.Member is ClrMember.FieldSet or ClrMember.Setter)
-                    : i == 0 && call.ReceiverParameter >= 0 ? ReceiverSlot(id, type, out snapshot) : ContextualExpression(id, type);
+                    : i == 0 && call.ReceiverParameter != null ? ReceiverSlot(id, type, out snapshot) : ContextualExpression(id, type);
                 if (i == 0 && call.StructReceiver && MlirClrType.PointerElement(value.Type) != null)
                 {
                     symbol = owner.PointerReceiver(symbol, value.Type);
@@ -731,7 +739,7 @@ internal sealed partial class MlirFrontend
                 id = N(id).next;
             }
             if (id != initializer) throw Error(node, "Too many CLR arguments");
-            if (call.ReceiverParameter >= 0) inputs = [inputs[0], snapshot, .. inputs.AsSpan(1)];
+            if (call.ReceiverParameter != null) inputs = [inputs[0], snapshot, .. inputs.AsSpan(1)];
             string result = call.Result;
             if (result == "void")
             {

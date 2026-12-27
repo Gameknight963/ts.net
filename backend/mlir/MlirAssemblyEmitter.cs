@@ -301,7 +301,8 @@ internal static partial class MlirAssemblyEmitter
         public int Method, NextLocal, NextLabel;
         public int CallOpcode = 0x28;
         public bool VolatileField, PackArrayIndices;
-        public int ReceiverParameter = -1, ReceiverInterface;
+        public Storage? ReceiverParameter;
+        public int ReceiverInterface;
     }
 
     internal static byte[] Emit(MlirModuleSnapshot module, string assemblyName,
@@ -882,9 +883,9 @@ internal static partial class MlirAssemblyEmitter
                 }
                 f.Method = BindClrCall(plan, binding, call, byName, IlType);
                 f.VolatileField = call.VolatileAssembly != null;
-                if (call.ReceiverParameter >= 0)
+                if (call.ReceiverParameter != null)
                 {
-                    f.ReceiverParameter = call.ReceiverParameter;
+                    f.ReceiverParameter = ClrStorage(call.ReceiverParameter);
                     f.ReceiverInterface = MlirClrType.ImportIndex(call.Owner);
                 }
                 f.CallOpcode = call.Member switch
@@ -2302,23 +2303,29 @@ internal static partial class MlirAssemblyEmitter
                             } else if (classStorage.TryDefaultConstruction(callee, op, definitions, bindings, out int constructor, out int[] constructorArgs)) {
                                 foreach (int operand in constructorArgs) Load(operand);
                                 Ins(0x28, constructor);
-                            } else if (callee.ReceiverParameter >= 0) {
-                                int parameter = callee.ReceiverParameter;
+                            } else if (callee.ReceiverParameter is Storage genericSlot) {
                                 int receiver = op.Operands[0];
-                                int[][]? bounds = exports?.GetValueOrDefault(f.Name)?.Bounds;
+                                MlirMethodExport? method = exports?.GetValueOrDefault(f.Name);
+                                int parameter = genericSlot.Parameter;
+                                IEnumerable<int>? bounds = null;
+                                if (genericSlot.Kind == Kind.MethodParameter && method?.Bounds is {} methodBounds && parameter < methodBounds.Length)
+                                    bounds = methodBounds[parameter];
+                                else if (genericSlot.Kind == Kind.TypeParameter && method is { DeclaringType: > 0 } &&
+                                    importedTypes?[method.DeclaringType - 1].ParameterBounds is {} classBounds && parameter < classBounds.Length)
+                                    bounds = classBounds[parameter].Select(MlirClrType.ImportIndex);
                                 if (f.Values[receiver].Type.Kind != Kind.ManagedReference || callee.CallOpcode != 0x6f ||
-                                    bounds == null || parameter >= bounds.Length || importedTypes == null ||
-                                    callee.ReceiverInterface <= 0 || !importedTypes[callee.ReceiverInterface - 1].IsInterface ||
-                                    !bounds[parameter].Any(id => MlirClrType.CanUpcast(importedTypes, id, callee.ReceiverInterface)))
+                                    bounds == null || importedTypes == null || callee.ReceiverInterface <= 0 ||
+                                    !importedTypes[callee.ReceiverInterface - 1].IsInterface ||
+                                    !bounds.Any(id => MlirClrType.CanUpcast(importedTypes, id, callee.ReceiverInterface)))
                                     throw Unsupported("Invalid constrained interface receiver");
-                                int generic = AssemblyPlan.MethodParameter(parameter);
+                                int generic = IlType(genericSlot);
                                 if (op.Operands.Length == 2) Load(receiver);
                                 else
                                 {
                                     // Arguments may reassign the receiver. Classes keep the original
                                     // reference, while mutable structs need the live variable's address.
-                                    if (!genericDefaults.TryGetValue(parameter, out int zero))
-                                        genericDefaults[parameter] = zero = Local(new(Kind.MethodParameter, Parameter: parameter));
+                                    if (!genericDefaults.TryGetValue(generic, out int zero))
+                                        genericDefaults[generic] = zero = Local(genericSlot);
                                     int live = f.NextLabel++, ready = f.NextLabel++;
                                     Ins(0xfe0c, zero);
                                     Ins(0x8c, generic);

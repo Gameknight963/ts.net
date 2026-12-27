@@ -64,7 +64,8 @@ public sealed record MlirClrType(string Assembly, string Namespace, string Name,
         type != null && type.StartsWith("memref<1x", StringComparison.Ordinal) && type.EndsWith(ReferenceSuffix, StringComparison.Ordinal)
             ? type[9..^ReferenceSuffix.Length] : null;
 
-    public static string ParameterSlot(int index) => Reference("!clr.m" + index);
+    public static bool IsGenericSlot(string? type) => type != null &&
+        (type.StartsWith("!clr.m", StringComparison.Ordinal) || type.StartsWith("!clr.t", StringComparison.Ordinal));
     public static string ArrayElementSignature(string element) => element switch
     {
         NativeInt => "nint", NativeUInt => "nuint",
@@ -210,7 +211,7 @@ public sealed record MlirClrType(string Assembly, string Namespace, string Name,
 }
 
 public sealed record MlirClrCall(MlirMethodExport Definition, string[] Arguments, string? Local,
-    ClrMember Member = ClrMember.Static, string? Owner = null, string? VolatileAssembly = null, string? InitOnlyAssembly = null, int ReceiverParameter = -1, string? ReadOnlyReturnAssembly = null, bool ZeroInitialize = false, string? PointerReceiver = null, string[]? TypeArguments = null)
+    ClrMember Member = ClrMember.Static, string? Owner = null, string? VolatileAssembly = null, string? InitOnlyAssembly = null, string? ReceiverParameter = null, string? ReadOnlyReturnAssembly = null, bool ZeroInitialize = false, string? PointerReceiver = null, string[]? TypeArguments = null)
 {
     public bool HasReceiver => Owner != null && Member != ClrMember.Constructor;
     public bool StructReceiver => HasReceiver && MlirClrType.StructIndex(Owner) > 0;
@@ -222,19 +223,19 @@ public sealed record MlirClrCall(MlirMethodExport Definition, string[] Arguments
     };
     public IEnumerable<string> Inputs()
     {
-        bool receiver = ReceiverParameter >= 0;
+        bool receiver = ReceiverParameter != null;
         foreach (string input in SignatureInputs())
         {
             yield return MlirClrType.StackType(input);
             if (!receiver) continue;
-            yield return "!clr.m" + ReceiverParameter;
+            yield return ReceiverParameter!;
             receiver = false;
         }
     }
     public IEnumerable<string> SignatureInputs()
     {
         if (HasReceiver) yield return StructReceiver ? PointerReceiver ?? MlirClrType.Reference(Owner!) :
-            ReceiverParameter < 0 ? Owner! : MlirClrType.ParameterSlot(ReceiverParameter);
+            ReceiverParameter == null ? Owner! : MlirClrType.Reference(ReceiverParameter);
         foreach (MlirExportParameter p in Definition.Parameters) yield return Resolve(p.Type);
     }
     public IReadOnlyDictionary<string, string>? ResolvedTypes { get; init; }
