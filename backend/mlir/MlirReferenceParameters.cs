@@ -70,6 +70,9 @@ internal static partial class MlirAssemblyEmitter
             }
 
             if (method == null || afterOptimization) continue;
+            if (method.ReadOnlyReceiver)
+                CheckRegion(function.Blocks, new("this", "", Direction: ParameterAttributes.In),
+                    function.Blocks[0].Arguments[0].Id, method.ReadOnlyReturn);
             for (int i = 0; i < method.Parameters.Length; i++)
             {
                 MlirExportParameter parameter = method.Parameters[i];
@@ -86,9 +89,11 @@ internal static partial class MlirAssemblyEmitter
         {
             string name = Callee(operation);
             if (exports?.GetValueOrDefault(name) is MlirMethodExport local)
-                return index < local.ReceiverCount ? ParameterAttributes.None : local.Parameters[index - local.ReceiverCount].Direction;
+                return index < local.ReceiverCount
+                    ? local.ReadOnlyReceiver ? ParameterAttributes.In : ParameterAttributes.None
+                    : local.Parameters[index - local.ReceiverCount].Direction;
             if (bindings?.GetValueOrDefault(name)?.ClrCall is not MlirClrCall call) return ParameterAttributes.None;
-            if (index == 0 && call.StructReceiver && call.Definition.ReadOnlyReceiver)
+            if (index == 0 && call.StructReceiver && (call.Definition.ReadOnlyReceiver || call.Member == ClrMember.FieldGet))
                 return ParameterAttributes.In;
             if (call.HasReceiver) index -= call.NeedsReceiverSnapshot ? 2 : 1;
             return index < 0 ? ParameterAttributes.None : call.Definition.Parameters[index].Direction;

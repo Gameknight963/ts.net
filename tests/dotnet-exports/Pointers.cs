@@ -100,6 +100,22 @@ public static unsafe class Buffers
 
     internal static void Check()
     {
+        Type marker = typeof(System.Runtime.CompilerServices.IsReadOnlyAttribute);
+        Config.Mutable mutable = new(7);
+        Config.Stamp stamp = new(14);
+        Config.Snapshot snapshot = new(mutable, new());
+        if (!typeof(Config.Stamp).IsDefined(marker) || !typeof(Config.Stamp).GetField("Value").IsInitOnly ||
+            !typeof(Config.Mutable).GetMethod("Read").IsDefined(marker) ||
+            typeof(Config.Mutable).GetMethod("Increment").IsDefined(marker) ||
+            mutable.OnCopy() != 8 || mutable.Value != 7 || snapshot.Next() != 8 || snapshot.Item.Value != 7 ||
+            snapshot.Update() != 1 || snapshot.Target.Count != 1 ||
+            Config.Geometry.readSame(in mutable, ref mutable) != 8 || mutable.Value != 8 ||
+            Read(in stamp, ref stamp) != 17)
+            throw new Exception("Incorrect exported readonly struct semantics");
+
+        static int Read(in Config.Stamp source, ref Config.Stamp alias) => source.Read(Replace(ref alias));
+        static int Replace(ref Config.Stamp alias) { alias = new(17); return 0; }
+
         Config.Cell<string> message = new("start");
         Config.Cell<int> cell = new(3);
         Config.CellPair<int>* groups = stackalloc Config.CellPair<int>[] { new(cell, cell), new(cell, cell) };

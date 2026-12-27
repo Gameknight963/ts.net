@@ -343,7 +343,7 @@ internal static partial class CompilerFunctions
         bool isStatic = false;
         MethodAttributes access = MethodAttributes.Public;
         Dictionary<string, MlirFieldExport> staticFields = [];
-        bool readOnlyReturn = false;
+        bool readOnlyReturn = false, readOnlyReceiver = false;
         byte[] returnFlags = null;
         Dictionary<int, string[]> tupleNames = null;
         string[] ReadNames(string signature) => reader.TupleNames() is string[] names
@@ -373,6 +373,7 @@ internal static partial class CompilerFunctions
                 paramArray = reader.id() != 0;
             }
             isStatic = reader.id() != 0;
+            readOnlyReceiver = reader.id() != 0 || contract.IsReadOnlyStruct && !isStatic && name != ".ctor";
             access = (MethodAttributes)reader.id();
             if (origin != 0)
             {
@@ -390,6 +391,8 @@ internal static partial class CompilerFunctions
             string operatorName = property == 7 ? reader.Name() : null;
             if (property is 1 or 2 && reader.Strings() is { Length: > 0 } tags)
                 fieldTags.Add((index, isStatic, name), tags);
+            if (readOnlyReceiver && property is 2 or 4)
+                throw new CompilationException($"Readonly struct {contract.Name} cannot declare writable member {name}");
             if (!contract.IsInterface && property is 1 or 2)
             {
                 FieldAttributes attributes = (FieldAttributes)access;
@@ -518,6 +521,7 @@ internal static partial class CompilerFunctions
                 {
                     TupleNames = tupleNames, ReturnNullability = result == "void" ? null : returnFlags, Access = access, EventName = eventName, Operator = operatorAlias != null,
                     Accessor = indexer || kind is ClrMember.Getter or ClrMember.Setter,
+                    ReadOnlyReceiver = readOnlyReceiver,
                     DeclaringType = symbol == 0 ? 0 : index + 1, StaticMember = isStatic
                 };
             if (symbol != 0) bodies.Add(symbol, signature);

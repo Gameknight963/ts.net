@@ -2531,6 +2531,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 if (binding.right != 0) CollectPattern(binding.right);
             }
         }
+        int readOnlyThis;
+
         public void Emit()
         {
             using var functionSource = AtSource(function ?? default);
@@ -2543,7 +2545,10 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 // A struct instance method already receives its caller's address as argument zero.
                 if (C.DotnetMemberBodies.TryGetValue(f.symbol, out MlirMethodExport member) &&
                     member.InstanceType > 0 && C.DotnetClasses[member.InstanceType - 1].IsStruct)
+                {
                     structReceiver = N(f.children).symbol;
+                    if (member.ReadOnlyReceiver) readOnlyThis = structReceiver;
+                }
                 foreach (var p in owner.Parameters(f))
                 {
                     if (owner.captures.PlainClasses.Receivers.ContainsKey(p.symbol)) continue;

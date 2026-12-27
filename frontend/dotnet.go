@@ -1408,6 +1408,10 @@ func (b *irBuilder) prepareDotnetExports(files []*ast.SourceFile) {
 					continue
 				}
 				if n.Kind == ast.KindInterfaceDeclaration || n.Kind == ast.KindClassDeclaration || n.Kind == ast.KindTypeAliasDeclaration {
+					readOnly := owner == "readonly struct" || strings.HasPrefix(owner, "readonly struct ")
+					if readOnly {
+						owner = strings.TrimPrefix(owner, "readonly ")
+					}
 					valueType := owner == "struct" || strings.HasPrefix(owner, "struct ")
 					if valueType {
 						if n.Kind != ast.KindClassDeclaration {
@@ -1415,7 +1419,7 @@ func (b *irBuilder) prepareDotnetExports(files []*ast.SourceFile) {
 						}
 						owner = strings.TrimSpace(strings.TrimPrefix(owner, "struct"))
 					}
-					b.dotnetContracts = append(b.dotnetContracts, dotnetContract{node: n, owner: owner, valueType: valueType})
+					b.dotnetContracts = append(b.dotnetContracts, dotnetContract{node: n, owner: owner, valueType: valueType, readOnly: readOnly})
 					continue
 				}
 				if n.Kind == ast.KindEnumDeclaration {

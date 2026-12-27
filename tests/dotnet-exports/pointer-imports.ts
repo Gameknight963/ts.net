@@ -1,6 +1,6 @@
-import type { Ptr, int } from "dotnet";
+import type { Ptr, Ref, In, int } from "dotnet";
 import { Buffers, Small, Sample, Reordered, Storage } from "dotnet:Example";
-import { Pointers, IAdvance, Advance, Geometry, Point, IPoint, Segment, Packet, Cell, CellPair } from "dotnet:Config";
+import { Pointers, IAdvance, Advance, Geometry, Point, IPoint, Segment, Packet, Cell, CellPair, Mutable, Stamp } from "dotnet:Config";
 
 const buffer: Ptr<int> = Buffers.Allocate();
 let index: int = 1;
@@ -46,6 +46,15 @@ const copied: Ptr<Sample> = copy(samples);
 const sample: Sample = copied.value;
 console.log(sample.Code, sample.Reading.Meter.Value);
 Buffers.FreeSamples(samples);
+
+const shared: Ref<Mutable> = { value: new Mutable(8) };
+console.log(shared.value.OnCopy(), shared.value.Value, readSame(shared, shared), shared.value.Value);
+console.log(new Stamp(4).Read(1));
+
+/** @dotnet Config.Samples */
+export function readSame(input: In<Mutable>, alias: Ref<Mutable>): int {
+    return input.value.Read(alias.value.Increment());
+}
 
 const cell: Cell<int> = new Cell<int>(3);
 console.log(Geometry.change(cell, 7).Value, cell.Value, cell.Change(9), cell.Value);

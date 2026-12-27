@@ -619,6 +619,11 @@ internal sealed partial class MlirFrontend
             if (node.kind == NodeKind.Name && !Captured(node.symbol) && HasReceiverSlot(node.symbol))
             {
                 Ready(node);
+                if (readOnlyThis != 0 && node.symbol == readOnlyThis && !readOnlyCall)
+                {
+                    if (write) throw Error(node, "Cannot modify this in a readonly struct member");
+                    return ReceiverCopy(Expression(id));
+                }
                 return Expect(new($"%s{node.symbol}", ReceiverSlotType(node.symbol)), type, node);
             }
             if (node.kind == NodeKind.Index || node.kind == NodeKind.Property && owner.Text(node.name) == "value")
@@ -912,7 +917,8 @@ internal sealed partial class MlirFrontend
                 if (id == 0 || N(id).kind == NodeKind.Spread) throw Error(node, "CLR calls require positional arguments");
                 Value value = i == 0 && call.AddressableStruct
                     ? StructReceiver(id, type, call.Member is ClrMember.FieldSet or ClrMember.Setter,
-                        call.Definition.ReadOnlyReceiver && (MlirClrType.ReferenceElement(call.Result) == null || call.Definition.ReadOnlyReturn))
+                        call.Member == ClrMember.FieldGet || call.Definition.ReadOnlyReceiver &&
+                        (MlirClrType.ReferenceElement(call.Result) == null || call.Definition.ReadOnlyReturn))
                     : i == 0 && call.NeedsReceiverSnapshot ? ReceiverSlot(id, type, out snapshot) : ContextualExpression(id, type);
                 if (i == 0 && call.StructReceiver && MlirClrType.PointerElement(value.Type) != null)
                 {

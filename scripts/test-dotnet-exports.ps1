@@ -103,7 +103,7 @@ try {
         dotnet $compiler @options --allow-unsafe -r "$output/Pointers.dll" -r "$output/Consumer.dll" --emit-mlir "$output/PointerImports.mlir" "$source/pointer-imports.ts" "$output/PointerImports.dll"
         if ($LASTEXITCODE) { throw "Pointer imports failed in $mode" }
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/PointerImports.dll") -join "`n"
-        if ($LASTEXITCODE -or $actual -cne "2 1 22 0`n37 37`n24 24`ntrue true`n43 8`n7 3 3 9`n9 21`n7 17`n9 12 10`n12 7 7 1407") { throw "Incorrect pointer access in ${mode}: $actual" }
+        if ($LASTEXITCODE -or $actual -cne "2 1 22 0`n37 37`n24 24`ntrue true`n43 8`n9 8 9 9`n4`n7 3 3 9`n9 21`n7 17`n9 12 10`n12 7 7 1407") { throw "Incorrect pointer access in ${mode}: $actual" }
         $managed = (& dotnet "$client/Consumer.dll" samples "$output/PointerImports.dll") -join "`n"
         if ($LASTEXITCODE -or $managed -cne $actual) { throw "Incorrect struct pointer exports in ${mode}: $managed" }
         dotnet $compiler @options -r "$output/Lib.dll" -r "$output/Consumer.dll" --emit-mlir "$output/Overloads.mlir" "$source/overloads.ts" "$output/Overloads.dll"
@@ -393,6 +393,20 @@ type Invalid = Long<int, int, int, int, int, int, int, int>;
     }
 
     $invalid = @{
+        '/** @dotnet readonly struct */ export class Bad { constructor(public value: number) {} }' = 'cannot declare writable member'
+        '/** @dotnet struct */ export class Bad {
+    value: number = 0;
+    /** @dotnet readonly */
+    Update(): void { this.value++; }
+}' = 'Cannot modify this in a readonly struct member'
+        '/** @dotnet struct */ export class Bad {
+    /** @dotnet readonly */
+    static Test(): void {}
+}' = 'requires a struct instance method'
+        '/** @dotnet */ export class Bad {
+    /** @dotnet readonly */
+    Test(): void {}
+}' = 'requires a struct instance method'
         '/** @dotnet struct */ export class Cycle<T> { constructor(public next: Cycle<Cycle<T>>) {} }' = 'CLR struct layout is nested too deeply'
         '/** @dotnet struct */ export class Cycle<T> { constructor(public next: Cycle<T>) {} }' = 'Recursive CLR struct layout'
         '/** @dotnet struct

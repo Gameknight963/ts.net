@@ -2404,7 +2404,7 @@ func exportIR(s *session) (result []byte, err error) {
 		switch contract.node.Kind {
 		case ast.KindClassDeclaration:
 			if contract.valueType {
-				put(3)
+				put(3 + boolInt(contract.readOnly))
 			} else {
 				put(1)
 			}
@@ -2466,6 +2466,7 @@ func exportIR(s *session) (result []byte, err error) {
 				put(boolInt(member.paramArray))
 			}
 			put(boolInt(member.static))
+			put(boolInt(member.readOnly))
 			put(member.access)
 			if member.property {
 				put(1 + boolInt(member.writable))

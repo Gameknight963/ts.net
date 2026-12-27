@@ -735,6 +735,7 @@ internal static partial class MlirAssemblyEmitter
                 if (definition.IsStruct || definition.IsEnum) plan.ValueType(type);
                 if (definition.PackingSize != 0 || definition.Size != 0)
                     plan.TypeLayout(type, definition.PackingSize, definition.Size);
+                if (definition.IsReadOnlyStruct) plan.ReadOnlyMarker(type);
                 WriteAttributes(type, definition.CustomAttributes);
                 if (definition.IsClosure)
                 {
@@ -848,6 +849,8 @@ internal static partial class MlirAssemblyEmitter
                     if (exported.Accessor || exported.EventName != null || exported.Operator) attributes |= (int)System.Reflection.MethodAttributes.SpecialName;
                     f.Method = plan.Method(5, owner, exported.Method, IlType(ClrStorage(exported.Result)),
                         exported.Parameters.Select(p => IlType(ClrStorage(p.Type))).ToArray(), flags: attributes);
+                    if (exported.ReadOnlyReceiver && !importedTypes![exported.InstanceType - 1].IsReadOnlyStruct)
+                        plan.ReadOnlyMarker(f.Method);
                     WriteAttributes(f.Method, exported.CustomAttributes);
                     if (exported.EventName != null)
                         plan.EventAccessor(owner, exported, f.Method, IlType(ClrStorage(exported.Parameters[0].Type)));
@@ -3229,6 +3232,17 @@ internal static partial class MlirAssemblyEmitter
             writer.Write(blob.Length);
             writer.Write(blob);
         }
+        int readOnlyConstructor;
+        public void ReadOnlyMarker(int target)
+        {
+            if (readOnlyConstructor == 0)
+            {
+                int attribute = Ref("System.Runtime", "System.Runtime.CompilerServices", "IsReadOnlyAttribute");
+                readOnlyConstructor = Method(6, attribute, ".ctor", -1, [], flags: 1);
+            }
+            CustomAttribute(target, readOnlyConstructor, -1, [1, 0, 0, 0]);
+        }
+
         int tupleConstructor;
         void TupleNames(int target, int index, string?[]? names)
         {

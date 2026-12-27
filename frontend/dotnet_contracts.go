@@ -9,6 +9,7 @@ import (
 
 type dotnetContract struct {
 	valueType   bool
+	readOnly    bool
 	node        *ast.Node
 	owner       string
 	parents     []int
@@ -22,6 +23,7 @@ type dotnetContract struct {
 type dotnetContractMember struct {
 	name               string
 	fieldTags          []string
+	readOnly           bool
 	property, writable bool
 	static             bool
 	event, indexer     bool
@@ -207,6 +209,14 @@ func (b *irBuilder) prepareDotnetContracts() {
 			}
 			member := dotnetContractMember{access: dotnetAccess(n)}
 			for _, directive := range dotnetDirectives(n) {
+				if directive == "readonly" {
+					if !contract.valueType || ast.HasModifier(n, ast.ModifierFlagsStatic) ||
+						n.Kind != ast.KindMethodDeclaration && n.Kind != ast.KindGetAccessor {
+						panic("@dotnet readonly requires a struct instance method or getter")
+					}
+					member.readOnly = true
+					continue
+				}
 				if directive != "event" && directive != "indexer" && directive != "operator" && !strings.HasPrefix(directive, "operator ") {
 					continue
 				}

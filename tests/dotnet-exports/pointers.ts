@@ -1,4 +1,4 @@
-import type { Ptr, Vector, int, byte, uint, float, char, long, ulong, nuint } from "dotnet";
+import type { Ptr, Vector, Ref, In, int, byte, uint, float, char, long, ulong, nuint } from "dotnet";
 
 /** @dotnet Config.IAdvance */
 export interface IAdvance {
@@ -7,6 +7,7 @@ export interface IAdvance {
 
 /** @dotnet Config.Advance */
 export class Advance implements IAdvance {
+    Count: int = 0;
     Step(p: Ptr<int>): Ptr<int> {
         p[1] += 2;
         return p.add(1);
@@ -150,4 +151,32 @@ export function change(input: Cell<int>, value: int): Cell<int> {
 /** @dotnet Config.Geometry */
 export function changeCellPair(entries: Ptr<CellPair<int>>, value: int): int {
     return entries[1].Right.Change(value);
+}
+
+/** @dotnet readonly struct Config.Stamp */
+export class Stamp {
+    constructor(public readonly Value: int) {}
+    Read(ignored: int): int { return this.Value; }
+}
+
+/** @dotnet struct Config.Mutable */
+export class Mutable {
+    constructor(public Value: int) {}
+    /** @dotnet readonly */
+    Read(ignored: int): int { return this.Value; }
+    Increment(): int { return ++this.Value; }
+    /** @dotnet readonly */
+    OnCopy(): int { return this.Increment(); }
+}
+
+/** @dotnet Config.Geometry */
+export function readSame(source: In<Mutable>, alias: Ref<Mutable>): int {
+    return source.value.Read(alias.value.Increment());
+}
+
+/** @dotnet readonly struct Config.Snapshot */
+export class Snapshot {
+    constructor(public readonly Item: Mutable, public readonly Target: Advance) {}
+    Next(): int { return this.Item.Increment(); }
+    Update(): int { return ++this.Target.Count; }
 }
