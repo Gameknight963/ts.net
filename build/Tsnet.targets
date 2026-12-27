@@ -57,19 +57,30 @@
     <ItemGroup>
       <_TsnetProjectDll Include="@(_ResolvedProjectReferencePaths)" Condition="'%(_ResolvedProjectReferencePaths.Extension)' == '.dll'" />
     </ItemGroup>
+    <ItemGroup Condition="'$(DesignTimeBuild)' == 'true'">
+      <_TsnetMissing Include="@(_TsnetProjectDll)" Condition="!Exists('%(_TsnetProjectDll.FullPath)')" />
+      <_TsnetMissing Include="@(Reference)" Condition="'%(Reference.HintPath)' != '' and !Exists('%(Reference.HintPath)')" />
+    </ItemGroup>
     <ResolveAssemblyReference Assemblies="@(Reference)" AssemblyFiles="@(_TsnetProjectDll)"
                               SearchPaths="{HintPathFromItem};{RawFileName}" FindRelatedFiles="false"
                               FindSatellites="false" FindSerializationAssemblies="false"
-                              Condition="'@(Reference);@(_TsnetProjectDll)' != ';'">
+                              Condition="'@(_TsnetMissing)' == '' and '@(Reference);@(_TsnetProjectDll)' != ';'">
       <Output TaskParameter="ResolvedFiles" ItemName="_TsnetReference" />
       <Output TaskParameter="ResolvedDependencyFiles" ItemName="_TsnetReference" />
       <Output TaskParameter="CopyLocalFiles" ItemName="_TsnetCopyLocal" />
     </ResolveAssemblyReference>
   </Target>
 
+  <!-- Editor builds can run before the compiler or referenced projects have
+       been built. Keep the last declarations until their inputs are ready. -->
+  <Target Name="TsnetDesignTimeReferences" AfterTargets="ResolveReferences"
+          Condition="'$(DesignTimeBuild)' == 'true' and '$(TsnetReferenceTypes)' != '' and Exists('$(TsnetCompiler)')"
+          DependsOnTargets="TsnetGenerateReferenceTypes" />
+
   <Target Name="TsnetGenerateReferenceTypes" DependsOnTargets="TsnetResolveReferences">
     <Error Condition="'$(TsnetReferenceTypes)' == ''" Text="Set TsnetReferenceTypes to a .d.ts output path." />
-    <Exec Command="dotnet &quot;$(TsnetCompiler)&quot; --emit-reference-types &quot;$(TsnetReferenceTypes)&quot; @(_TsnetReference->'-r &quot;%(FullPath)&quot;', ' ')" />
+    <Exec Condition="'@(_TsnetMissing)' == ''"
+          Command="dotnet &quot;$(TsnetCompiler)&quot; --emit-reference-types &quot;$(TsnetReferenceTypes)&quot; @(_TsnetReference->'-r &quot;%(FullPath)&quot;', ' ')" />
   </Target>
 
   <Target Name="TsnetCompile" BeforeTargets="CoreCompile" DependsOnTargets="TsnetResolveReferences" Condition="'$(DesignTimeBuild)' != 'true'">
