@@ -49,6 +49,8 @@ type irBuilder struct {
 	dotnetGenerics        map[int][]int
 	dotnetImports         map[*ast.Node]int
 	dotnetBindings        map[*ast.Symbol]bool
+	dotnetExtensions      map[*ast.Node][]int
+	dotnetProviders       map[int]string
 	dotnetClasses         map[*ast.Node]int
 	dotnetCalls           []dotnetCall
 	dotnetAssertions      []int

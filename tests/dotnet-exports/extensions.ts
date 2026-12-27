@@ -1,0 +1,8 @@
+import { Counter, Extras as Tools } from "dotnet:Example";
+import type { int } from "dotnet";
+
+const counter: Counter = new Counter(3);
+const amount: int = 4;
+console.log(counter.Increase(), counter.Increase(amount), Tools.Increase(counter, 2));
+console.log(counter.Choose("ok", "bad"), "test".Wrap(), amount.Adjust());
+console.log(counter.Self().Value, "yes".Self());

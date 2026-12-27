@@ -90,6 +90,10 @@ try {
             $ErrorActionPreference = 'Stop'
         }
         if ($LASTEXITCODE -ne 1 -or $early -notmatch 'before initialization') { throw "Invalid cycle result in ${mode}: $early" }
+        dotnet $compiler @options -r "$output/Consumer.dll" --emit-mlir "$output/Extensions.mlir" "$source/extensions.ts" "$output/Extensions.dll"
+        if ($LASTEXITCODE) { throw "Extension compilation failed in $mode" }
+        $actual = (& dotnet exec --runtimeconfig $runtime "$output/Extensions.dll") -join '|'
+        if ($LASTEXITCODE -or $actual -cne '4 8 10|ok [test] 6|10 yes') { throw "Extension check failed in ${mode}: $actual" }
         dotnet $compiler @options -r "$output/Consumer.dll" --emit-mlir "$output/Initializers.mlir" "$source/initializers.ts" "$output/Initializers.dll"
         if ($LASTEXITCODE) { throw "Initializer compilation failed in $mode" }
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/Initializers.dll") -join '|'
@@ -122,7 +126,7 @@ try {
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/Framework.dll") -join "`n"
         if ($LASTEXITCODE -or $actual -cne "one/three`n0`ntrue`none`ntrue`nfalse") { throw "Unexpected framework calls in ${mode}: $actual" }
     }
-    foreach ($name in 'state', 'state-cycle', 'Overloads', 'Volatile', 'Initializers') {
+    foreach ($name in 'state', 'state-cycle', 'Overloads', 'Volatile', 'Initializers', 'Extensions') {
         if ((Get-FileHash "$root/default/$name.mlir").Hash -ne (Get-FileHash "$root/typed/$name.mlir").Hash) {
             throw "Default and --no-dynamic module initialization differ for $name"
         }
@@ -143,7 +147,7 @@ try {
     $editor = "$root/refs.d.ts"
     dotnet $compiler --emit-reference-types "$root/overloads.d.ts" -r "$client/Consumer.dll" -r "$client/Lib.dll"
     if ($LASTEXITCODE) { throw 'Failed to emit overloaded declarations' }
-    tsc.cmd --noEmit --strict --target es2022 --module commonjs frontend/dotnet.d.ts "$root/overloads.d.ts" "$source/overloads.ts"
+    tsc.cmd --noEmit --strict --target es2022 --module commonjs frontend/dotnet.d.ts "$root/overloads.d.ts" "$source/overloads.ts" "$source/extensions.ts" "$source/initializers.ts"
     if ($LASTEXITCODE) { throw 'The editor and compiler disagree on numeric overload results' }
     Set-Content "$root/editor.ts" 'const value: number = 42;'
     dotnet $compiler --emit-reference-types $editor -r "$client/Consumer.dll" "$root/editor.ts" "$root/Editor.dll"
@@ -175,6 +179,9 @@ try {
     }
 
     $invalid = @{
+        'console.log("x".Wrap());' = 'import the .NET extension method'
+        'import type { Extras } from "dotnet:Example"; console.log("x".Wrap());' = 'import the .NET extension method'
+        'import * as E from "dotnet:Example"; console.log("x".Wrap());' = 'ambiguous .NET extension method'
         '/** @dotnet Sample.Extensions extension */ export function empty(): number { return 1; }' = 'requires a receiver'
         '/** @dotnet Sample.Outer+Inner extension */ export function nested(x: number): number { return x; }' = 'top-level class'
         'import { Item } from "dotnet:Example"; new Item(2);' = 'TS2559'

@@ -469,6 +469,50 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
             if (split >= 0 && !classes.ContainsKey(owner))
                 yield return $"declare module \"dotnet:{owner[..split]}\" {{ export * as {owner[(split + 1)..]} from \"dotnet:{owner}\"; }}";
         }
+        foreach (string extension in ExtensionDeclarations(references, types, library)) yield return extension;
+    }
+
+    static IEnumerable<string> ExtensionDeclarations(DotnetReference[] references, MlirClrType[] types, string library)
+    {
+        // Aliases share the static reference ID. Keep them after all declarations
+        // so they cannot renumber the signatures or imported classes.
+        Dictionary<(string Module, string Name, string Signature), List<int>> aliases = [];
+        ILookup<string, DotnetReference> members = references.Where(r => r.ClassType != null && !r.StaticAccessor)
+            .ToLookup(r => r.Member is ClrMember.Getter or ClrMember.Setter ? r.Method.Method[4..] : r.Method.Method);
+        for (int i = 0; i < references.Length; i++)
+        {
+            DotnetReference method = references[i];
+            if (!method.Method.Extension || library != null && method.Assembly != library || !method.VisibleParameters.Any()) continue;
+            string receiver = method.Method.Parameters[0].Type;
+            int index = MlirClrType.ImportIndex(receiver);
+            string module = null;
+            string name;
+            if (index > 0)
+            {
+                if (members[method.Method.Method].Any(other =>
+                    MlirClrType.CanUpcast(types, index, MlirClrType.ImportIndex(other.ClassType)) ||
+                    MlirClrType.CanUpcast(types, MlirClrType.ImportIndex(other.ClassType), index))) continue;
+                (module, name) = ImportName(types[index - 1]);
+            }
+            else
+            {
+                name = receiver switch
+                {
+                    "!tsnet.string" => "String", "i1" => "Boolean", _ when Numeric(receiver) => "Number",
+                    _ when receiver.StartsWith("!clr.m", StringComparison.Ordinal) => "Object", _ => null
+                };
+                if (name == null) continue;
+            }
+            (string, string, string) key = (module, name, method.Declaration(types, receiverSyntax: true));
+            if (!aliases.TryGetValue(key, out List<int> ids)) aliases.Add(key, ids = []);
+            ids.Add(i + 1);
+        }
+        foreach (((string module, string name, string signature), List<int> ids) in aliases)
+        {
+            string start = module == null ? "" : $"declare module \"dotnet:{module}\" {{ export ";
+            string end = module == null ? "" : " }";
+            yield return $"{start}interface {name} {{\n/** @tsnetExtension {string.Join(" ", ids)} */\n{signature}\n}}{end}";
+        }
     }
 
     static string Qualify(string space, string name) => space.Length == 0 ? name : space + "." + name;
@@ -495,7 +539,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
         }
     }
 
-    string Declaration(MlirClrType[] types)
+    string Declaration(MlirClrType[] types, bool receiverSyntax = false)
     {
         string generics = Method.GenericParameters.Length == 0 ? "" : "<" + string.Join(", ", Method.GenericParameters) + ">";
         string initializer = Initializers == null ? null : "{ " + string.Join(" ", Initializers.Select(pair =>
@@ -510,7 +554,11 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
         }
         string Parameter(MlirExportParameter parameter, int position)
         {
-            if (RestElement == null || parameter != Method.Parameters[^1])
+            if (receiverSyntax && position == 0)
+                return $"this: {OverloadParameters?[position] ?? TypeName(parameter.Type, types)}";
+            // A parameter rename must not distinguish otherwise identical providers.
+            if (receiverSyntax) parameter = parameter with { Name = "arg" + position };
+            if (RestElement == null || position != Method.Parameters.Length - 1)
                 return $"{parameter.Name}: {OverloadParameters?[position] ?? TypeName(parameter.Type, types)}";
             string element = OverloadParameters?[position] ?? TypeName(RestElement, types);
             string rest = RequireRestArgument ? $"{element}, ...{element}[]" : $"...{element}[]";
@@ -520,6 +568,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
         }
         string result = ": " + TypeName(Method.Result, types);
         string name = Member is ClrMember.Getter or ClrMember.Setter ? Method.Method[4..] : Method.Method;
+        if (receiverSyntax) return $"{name}{generics}({parameters}){result};";
         return Member switch
         {
             ClrMember.Static when Literal != null => $"declare module \"dotnet:{Owner}\" {{ export const {name}{result}; }}",
@@ -739,8 +788,10 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                     if (parameters.Where((p, index) => index != position).Any(p => p.Name == parameterName)) continue;
                     parameters[position] = parameters[position] with { Name = parameterName };
                 }
+                bool extension = member == ClrMember.Static && count > 0 &&
+                    HasAttribute(method.GetCustomAttributes(), "System.Runtime.CompilerServices", "ExtensionAttribute");
                 DotnetReference full = new(identity, new(space, owner, name, parameters.ToArray(), result,
-                    Enumerable.Range(0, arity).Select(i => "T" + i).ToArray()), member,
+                    Enumerable.Range(0, arity).Select(i => "T" + i).ToArray(), extension), member,
                     member == ClrMember.Static ? null : classType, !instance && member != ClrMember.Static, Indexer: indexer)
                     {
                         RestElement = rest, InitOnlyAssembly = initOnly,

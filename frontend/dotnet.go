@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/microsoft/typescript-go/internal/ast"
@@ -49,10 +50,45 @@ func (b *irBuilder) prepareDotnetImports(s *session) {
 	b.dotnetImports = map[*ast.Node]int{}
 	b.dotnetBindings = map[*ast.Symbol]bool{}
 	b.dotnetClasses = map[*ast.Node]int{}
+	b.dotnetExtensions = map[*ast.Node][]int{}
+	b.dotnetProviders = map[int]string{}
+	extension := func(decl *ast.Node) bool {
+		if decl.Kind != ast.KindInterfaceDeclaration || len(decl.Members()) != 1 {
+			return false
+		}
+		method := decl.Members()[0]
+		for _, doc := range method.JSDoc(file) {
+			tags := doc.AsJSDoc().Tags
+			if tags == nil {
+				continue
+			}
+			for _, tag := range tags.Nodes {
+				if tag.Kind != ast.KindJSDocUnknownTag || tag.TagName().Text() != "tsnetExtension" {
+					continue
+				}
+				for _, field := range strings.Fields(file.Text()[tag.TagName().End():tag.End()]) {
+					id, err := strconv.Atoi(field)
+					if err != nil || b.dotnetProviders[id] == "" {
+						panic("invalid .NET extension declaration")
+					}
+					b.dotnetExtensions[method] = append(b.dotnetExtensions[method], id)
+				}
+				return true
+			}
+		}
+		return false
+	}
 	for _, module := range file.Statements.Nodes {
+		if extension(module) {
+			continue
+		}
 		for _, decl := range module.Body().AsModuleBlock().Statements.Nodes {
+			if extension(decl) {
+				continue
+			}
 			if decl.Kind == ast.KindFunctionDeclaration {
 				b.dotnetImports[decl] = len(b.dotnetImports) + 1
+				b.dotnetProviders[b.dotnetImports[decl]] = module.Name().Text()
 			} else if decl.Kind == ast.KindVariableStatement {
 				variable := decl.AsVariableStatement().DeclarationList.AsVariableDeclarationList().Declarations.Nodes[0]
 				b.dotnetImports[variable] = len(b.dotnetImports) + 1
@@ -90,6 +126,41 @@ func (b *irBuilder) dotnetClassType(t *checker.Type) int {
 	return 0
 }
 
+// An import granting receiver syntax may have no runtime uses of its own.
+func importsExtension(file *ast.SourceFile, provider string, name string) bool {
+	for _, statement := range file.Statements.Nodes {
+		if statement.Kind != ast.KindImportDeclaration {
+			continue
+		}
+		clause := statement.AsImportDeclaration().ImportClause
+		if clause == nil || clause.IsTypeOnly() {
+			continue
+		}
+		module := statement.ModuleSpecifier().Text()
+		member := name
+		if module != provider {
+			split := strings.LastIndexByte(provider, '.')
+			if split < 0 || provider[:split] != module {
+				continue
+			}
+			member = provider[split+1:]
+		}
+		bindings := clause.AsImportClause().NamedBindings
+		if bindings == nil {
+			continue
+		}
+		if bindings.Kind == ast.KindNamespaceImport {
+			return true
+		}
+		for _, binding := range bindings.Elements() {
+			if !binding.IsTypeOnly() && binding.AsImportSpecifier().PropertyNameOrName().Text() == member {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (b *irBuilder) lowerDotnetCall(n *ast.Node) int {
 	signature := b.c.GetResolvedSignature(n)
 	if signature == nil || signature.Declaration() == nil {
@@ -97,6 +168,20 @@ func (b *irBuilder) lowerDotnetCall(n *ast.Node) int {
 	}
 	decl := signature.Declaration()
 	call := dotnetCall{method: b.dotnetImports[decl]}
+	extensions := b.dotnetExtensions[decl]
+	if len(extensions) != 0 {
+		for _, id := range extensions {
+			if importsExtension(ast.GetSourceFileOfNode(n), b.dotnetProviders[id], decl.Name().Text()) {
+				if call.method != 0 {
+					panic("ambiguous .NET extension method: use a static call")
+				}
+				call.method = id
+			}
+		}
+		if call.method == 0 {
+			panic("import the .NET extension method or its declaring class: " + decl.Name().Text())
+		}
+	}
 	target := n.Expression()
 	var receiver *ast.Node
 	if call.method == 0 {
@@ -136,7 +221,18 @@ func (b *irBuilder) lowerDotnetCall(n *ast.Node) int {
 				kind = b.clrArgument(b.c.GetTypeFromTypeNode(args[i]))
 			}
 		} else {
-			for j, p := range decl.Parameters() {
+			parameters := decl.Parameters()
+			if len(extensions) != 0 {
+				input := parameters[0].Type()
+				if input.Kind == ast.KindTypeReference && input.AsTypeReferenceNode().TypeName.Text() == t.Name().Text() {
+					kind = b.clrArgument(b.c.GetTypeAtLocation(receiver))
+				}
+				parameters = parameters[1:] // TypeScript keeps 'this' outside the ordinary argument list.
+			}
+			for j, p := range parameters {
+				if kind != 0 {
+					break
+				}
 				if p.Type().Kind == ast.KindTypeReference && p.Type().AsTypeReferenceNode().TypeName.Text() == t.Name().Text() {
 					kind = b.clrArgument(b.c.GetTypeOfSymbol(signature.Parameters()[j]))
 					break
