@@ -4,7 +4,8 @@ import { add as sum } from "dotnet:Lib.Math";
 import { cube } from "dotnet:MyLib.Calc+Arithmetic+More";
 import { identity, pick, second } from "dotnet:MyLib.Generic";
 import { Choose, Describe, Print } from "dotnet:Example.Library";
-import { Library as Console } from "dotnet:Example";
+import { Library as Console, $class as Widget, $return as Tools } from "dotnet:Example";
+import { $new as create, $enum as Child } from "dotnet:Example.class";
 import * as Example from "dotnet:Example";
 import * as Generic from "dotnet:MyLib.Generic";
 import { Calc } from "dotnet:MyLib";
@@ -93,3 +94,9 @@ console.log(grid.get_Item(2, 3), offset[2], keys.get_Entry(4), keys.get_Entry("b
 const path: MyLib.Distance = MyLib.Distance.op_Implicit(2);
 const both: MyLib.Distance = MyLib.Distance.op_Addition(path, new MyLib.Distance(40));
 console.log(MyLib.Distance.op_ExplicitToInt32(both), MyLib.Distance.op_ExplicitToDouble(path), MyLib.Distance.op_LessThan(path, both), MyLib.Distance.op_Addition(path, 6).Value);
+
+const widget: Widget = create(3);
+const child: Child = new Example.$class.$enum();
+const generic: Example.class_1<int> = new Example.class_1<int>();
+console.log(widget.default(), widget.$constructor(), child.Value, new Example._class().default(),
+    generic.Echo(5), Tools.$switch(widget), widget.$switch(), new MyLib.$class(12).Value);

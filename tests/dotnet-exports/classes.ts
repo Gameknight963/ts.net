@@ -1,5 +1,10 @@
 import type { int, Vector } from "dotnet";
 
+/** @dotnet MyLib.class */
+export class Keyword {
+    constructor(public readonly Value: int) {}
+}
+
 /** @dotnet MyLib.Distance */
 export class Distance {
     constructor(public readonly Value: int) {}

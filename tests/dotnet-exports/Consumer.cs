@@ -251,6 +251,22 @@ namespace Example
         public static int Read(TargetUnit input) => 1;
     }
 
+    public class @class(int value)
+    {
+        public static @class @new(int @in) => new(@in);
+        public int @default() => value;
+        public int constructor() => value + 1;
+        public sealed class @enum { public int Value => 7; }
+    }
+
+    public class @class<T> { public T Echo(T item) => item; }
+    public sealed class _class() : @class(4) { }
+
+    public static class @return
+    {
+        public static int @switch(this @class item) => item.@default() + 2;
+    }
+
     public class Invoice
     {
         public Invoice(Receipt receipt) { Total = receipt.Value; }
@@ -890,6 +906,9 @@ internal static class Consumer
         if (MyLib.Calc.Arithmetic.More.cube(3) != 27 || MyLib.Calc.Arithmetic.square(3) != 9 ||
             MyLib.Tools.Calc.Arithmetic.negate(3) != -3)
             throw new Exception("Unexpected nested method result");
+        MyLib.@class keyword = new(12);
+        if (keyword.Value != 12 || keyword.GetType().FullName != "MyLib.class")
+            throw new Exception("Expected unescaped CLR names");
         int sum = Numbers.add(b: 1, a: int.MaxValue);
         int difference = Numbers.subtract(3, 5);
         int product = Numbers.multiply(int.MaxValue, int.MaxValue);

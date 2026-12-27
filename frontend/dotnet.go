@@ -248,7 +248,8 @@ func importsExtension(file *ast.SourceFile, provider string, name string) bool {
 			return true
 		}
 		for _, binding := range bindings.Elements() {
-			if !binding.IsTypeOnly() && binding.AsImportSpecifier().PropertyNameOrName().Text() == member {
+			imported := binding.AsImportSpecifier().PropertyNameOrName().Text()
+			if !binding.IsTypeOnly() && (imported == member || module != provider && imported == "$"+member) {
 				return true
 			}
 		}

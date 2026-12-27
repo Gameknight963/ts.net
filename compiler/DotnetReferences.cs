@@ -86,10 +86,11 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
         DotnetReference[] members = files.SelectMany(path => Methods(path, ids, definitions, requirements, instances, implementations)).ToArray();
         HashSet<string> reserved = classes.Where(t => t.Arity == 0).Select(t => Qualify(t.Namespace, t.Name)).ToHashSet();
         reserved.UnionWith(members.Select(member => member.Owner));
-        for (int i = 0; i < classes.Length; i++)
+        reserved.UnionWith(members.Where(m => m.Member == ClrMember.Static).Select(m => m.Owner + "." + m.ExposedName));
+        foreach (int i in Enumerable.Range(0, definitions.Length).Where(i => definitions[i].Arity != 0)
+            .OrderBy(i => definitions[i].Arity).ThenBy(i => definitions[i].Name, StringComparer.Ordinal))
         {
             MlirClrType type = classes[i];
-            if (type.Arity == 0) continue;
             string leaf = type.Name[..type.Name.LastIndexOf('`')];
             if (!reserved.Add(Qualify(type.Namespace, leaf)))
             {
@@ -920,12 +921,12 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
             {
                 IEnumerable<string> overloads = bases.Select(id => Qualify(types[id - 1].Namespace, types[id - 1].Name))
                     .Prepend(owner).Where(b => statics[b].Any(m => m.ExposedName == name))
-                    .Select(b => $"typeof import(\"dotnet:{b}\").{name}");
-                yield return $"static readonly {name}: {string.Join(" & ", overloads)};";
+                    .Select(b => $"typeof import(\"dotnet:{b}\").{BindingName(name)}");
+                yield return $"static readonly {BindingName(name)}: {string.Join(" & ", overloads)};";
             }
             foreach (string child in nested[owner])
             {
-                string name = child[(owner.Length + 1)..];
+                string name = BindingName(child[(owner.Length + 1)..]);
                 if (!classes.TryGetValue(child, out MlirClrType childType))
                     yield return $"static readonly {name}: typeof import(\"dotnet:{child}\");";
                 else if (!childType.IsInterface)
@@ -937,7 +938,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
         {
             int split = Math.Max(owner.LastIndexOf('.'), owner.LastIndexOf('+'));
             if (split >= 0 && !classes.ContainsKey(owner))
-                yield return $"declare module \"dotnet:{owner[..split]}\" {{ export * as {owner[(split + 1)..]} from \"dotnet:{owner}\"; }}";
+                yield return $"declare module \"dotnet:{owner[..split]}\" {{ export * as {BindingName(owner[(split + 1)..])} from \"dotnet:{owner}\"; }}";
         }
         foreach (string extension in ExtensionDeclarations(references, types, library)) yield return extension;
     }
@@ -1093,9 +1094,10 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
 
     static (string Module, string Leaf) ImportName(MlirClrType type)
     {
-        if (type.DeclarationName != null) return (type.Namespace, type.DeclarationName);
         int split = type.Name.LastIndexOf('+');
-        return split < 0 ? (type.Namespace, type.Name) : (Qualify(type.Namespace, type.Name[..split]), type.Name[(split + 1)..]);
+        string module = split < 0 ? type.Namespace : Qualify(type.Namespace, type.Name[..split]);
+        string leaf = type.DeclarationName ?? type.Name[(split + 1)..];
+        return (module, BindingName(leaf));
     }
 
     static IEnumerable<string> NumericIndices(IEnumerable<DotnetReference> members, MlirClrType[] types)
@@ -1161,6 +1163,8 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
             ? $"import(\"dotnet\").In<{TypeName(element, types, DeclaringArguments)}>" : TypeName(Method.Result, types, DeclaringArguments);
         string result = ": " + returnType;
         string name = Member is ClrMember.Getter or ClrMember.Setter ? Method.Method[4..] : ExposedName;
+        if (Member == ClrMember.Static) name = BindingName(name);
+        else if (name == "constructor" || StaticAccessor && name == "prototype") name = "$" + name;
         if (delegateConstructor) return $"constructor(callback: ({parameters}) => {returnType});";
         if (receiverSyntax) return $"{name}{generics}({parameters}){result};";
         return Member switch
@@ -1845,6 +1849,12 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
         SignatureTypeCode.Int16 => "short", SignatureTypeCode.UInt16 => "ushort", SignatureTypeCode.Char => "char",
         _ => null
     };
+
+    // '$' is valid in TypeScript but excluded from imported CLR identifiers.
+    // Escape only projected names, leaving module paths and metadata intact.
+    static string BindingName(string name) => ReservedParameter(name) || name is
+        "any" or "unknown" or "never" or "number" or "bigint" or "boolean" or "string" or "symbol" or
+        "object" or "undefined" or "intrinsic" or "constructor" or "prototype" ? "$" + name : name;
 
     static bool ReservedParameter(string name) => name is
         "arguments" or "await" or "break" or "case" or "catch" or "class" or "const" or "continue" or
