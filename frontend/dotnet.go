@@ -265,14 +265,14 @@ func (b *irBuilder) lowerDotnetCall(n *ast.Node) int {
 		if args := n.TypeArguments(); i < len(args) {
 			kind = b.numericAnnotation(args[i])
 			if kind == 0 {
-				kind = b.clrArgument(b.c.GetTypeFromTypeNode(args[i]))
+				kind = b.clrGenericArgument(b.c.GetTypeFromTypeNode(args[i]))
 			}
 		} else {
 			parameters := decl.Parameters()
 			if len(extensions) != 0 {
 				input := parameters[0].Type()
 				if input.Kind == ast.KindTypeReference && input.AsTypeReferenceNode().TypeName.Text() == t.Name().Text() {
-					kind = b.clrArgument(b.c.GetTypeAtLocation(receiver))
+					kind = b.clrGenericArgument(b.c.GetTypeAtLocation(receiver))
 				}
 				parameters = parameters[1:] // TypeScript keeps 'this' outside the ordinary argument list.
 			}
@@ -281,13 +281,13 @@ func (b *irBuilder) lowerDotnetCall(n *ast.Node) int {
 					break
 				}
 				if p.Type().Kind == ast.KindTypeReference && p.Type().AsTypeReferenceNode().TypeName.Text() == t.Name().Text() {
-					kind = b.clrArgument(b.c.GetTypeOfSymbol(signature.Parameters()[j]))
+					kind = b.clrGenericArgument(b.c.GetTypeOfSymbol(signature.Parameters()[j]))
 					break
 				}
 			}
 		}
 		if kind == 0 {
-			panic("CLR generic arguments require a supported scalar or imported class")
+			panic("CLR generic arguments require a supported scalar, array or imported class")
 		}
 		call.arguments = append(call.arguments, kind)
 	}
@@ -431,6 +431,13 @@ func (b *irBuilder) emitDotnetCall(n *ast.Node, call dotnetCall, receiver *ast.N
 	b.nodes[call.node-1].children = children
 	b.nodes[call.node-1].typ = b.typ(b.c.GetTypeAtLocation(n))
 	return call.node
+}
+
+func (b *irBuilder) clrGenericArgument(t *checker.Type) int {
+	if array := b.vectorType(t, 0); array != 0 {
+		return array
+	}
+	return b.clrArgument(t)
 }
 
 func (b *irBuilder) clrArgument(t *checker.Type) int {

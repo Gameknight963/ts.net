@@ -93,7 +93,7 @@ try {
         dotnet $compiler @options -r "$output/Consumer.dll" -r "$output/Lib.dll" --emit-mlir "$output/Vectors.mlir" "$source/vector-imports.ts" "$output/Vectors.dll"
         if ($LASTEXITCODE) { throw "Vector compilation failed in $mode" }
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/Vectors.dll") -join "`n"
-        if ($LASTEXITCODE -or $actual -cne "$expected`n255 -128 0 0 127 -32768 65535`n0 256 8 32 64`n24`nint double true`n1 5 3 3.75 true one!`n5 6 2`n2 20 21 21`n20 10 30`n9 6`n12992`nx/y 1 3`n11 32 10 9") {
+        if ($LASTEXITCODE -or $actual -cne "$expected`n255 -128 0 0 127 -32768 65535`n0 256 8 32 64`n24`nint double true`n1 5 3 3.75 true one!`n5 6 2`n2 20 21 21`n20 10 30`n9 6`n12992`nx/y 1 3`n11 32 10 9`n42 6 true") {
             throw "Incorrect .NET vectors in ${mode}: $actual"
         }
         dotnet $compiler @options -r "$output/Consumer.dll" --emit-mlir "$output/RefVectors.mlir" "$source/reference-vectors.ts" "$output/RefVectors.dll"
@@ -197,6 +197,7 @@ try {
     }
 
     $invalid = @{
+        'import { Vectors, Library } from "dotnet:Example"; import type { Vector, int } from "dotnet"; Library.Choose<Vector<int>>(true, Vectors.Numbers(), Vectors.Fractions());' = 'TS2345'
         'import { Meter } from "dotnet:Example"; let item: Meter; console.log(item.Value);' = 'TS2454'
         'import { Vectors } from "dotnet:Example"; import type { Vector } from "dotnet"; const wrong: Vector<number> = Vectors.Permissions();' = 'TS2322'
         'import { Vectors, Access } from "dotnet:Example"; import type { Vector } from "dotnet"; const wrong: Vector<Access> = Vectors.Fractions();' = 'TS2322'

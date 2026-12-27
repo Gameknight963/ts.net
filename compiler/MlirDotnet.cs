@@ -16,11 +16,17 @@ internal sealed partial class MlirFrontend
     void DeclareClrCalls(string assemblyName)
     {
         clrExports = DotnetExports(assemblyName);
+        Dictionary<string, int> argumentIds = new(StringComparer.Ordinal);
+        int ArgumentId(string type)
+        {
+            if (!argumentIds.TryGetValue(type, out int id))
+                argumentIds.Add(type, id = argumentIds.Count);
+            return id;
+        }
         foreach ((int id, (int reference, int local, string[] arguments)) in Source.DotnetCalls)
         {
             if (reference != 0 && Source.DotnetReferences[reference - 1].Literal != null) continue;
-            string symbol = $"__clr_{reference}_{local}_" + string.Join("_", arguments.Select(t =>
-                MlirClrType.ImportIndex(t) is > 0 and int index ? "r" + index : t[(t.LastIndexOf('.') + 1)..]));
+            string symbol = $"__clr_{reference}_{local}_" + string.Join("_", arguments.Select(ArgumentId));
             clrTargets.Add(id, symbol);
             string target = local == 0 ? null : FunctionName(functions[local]);
             DotnetReference import = reference == 0 ? null : Source.DotnetReferences[reference - 1];

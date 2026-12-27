@@ -46,6 +46,8 @@ public static class Vectors
     public static string Kind(double[] numbers) => "double";
     public static bool Same(int[] first, int[] second) => ReferenceEquals(first, second);
     public static DerivedMeter[] Meters() => [new DerivedMeter { Value = 12 }];
+    public static Meter[][] MeterRows() => [Meters()];
+    public static Meter[,] MeterGrid() => new Meter[,] { { new Meter { Value = 5 } } };
     public static int Read(Meter[] meters) => meters[0].Value;
 
     public static void CheckCovariance(string path)

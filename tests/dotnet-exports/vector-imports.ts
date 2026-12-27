@@ -1,5 +1,6 @@
 import type { int, Vector, RectangularArray, byte, sbyte, short, ushort } from "dotnet";
-import { Batch, Vectors } from "dotnet:Example";
+import { identity } from "dotnet:MyLib.Generic";
+import { Batch, Vectors, Meter, Library } from "dotnet:Example";
 import { Vectors as Exported } from "dotnet:Config";
 
 const bytes: Vector<byte> = Vectors.Bytes();
@@ -41,3 +42,12 @@ const empty: int[] = [];
 console.log(new Batch().Score(0, ...xs, xs[0] = 9, ...xs));
 console.log(new Batch(...names).Names, new Batch().Score(1, ...empty), Batch.Last(...[1, 2, 3]));
 console.log(Vectors.Total(...xs), Vectors.SelectWidth(small, ...xs), Vectors.Change(...xs), xs[0]);
+
+const rows: Vector<Vector<Meter>> = Vectors.MeterRows();
+const table: RectangularArray<Meter, 2> = Vectors.MeterGrid();
+const picked: Vector<Meter> = Library.Choose(true, rows[0], Vectors.Meters());
+const pickedRows: Vector<Vector<Meter>> = Library.Choose<Vector<Vector<Meter>>>(false, Vectors.MeterRows(), rows);
+const pickedTable: RectangularArray<Meter, 2> = Library.Choose(true, table, Vectors.MeterGrid());
+picked[0].Value = 42;
+pickedTable.Get(0, 0).Value++;
+console.log(pickedRows[0][0].Value, table.Get(0, 0).Value, Vectors.Same(identity(numbers), numbers));
