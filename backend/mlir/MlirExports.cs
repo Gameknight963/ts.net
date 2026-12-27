@@ -32,6 +32,7 @@ public sealed record MlirClrType(string Assembly, string Namespace, string Name,
     public bool IsExceptionRoot { get; init; }
     public static bool IsException(IReadOnlyList<MlirClrType>? types, int id) =>
         types != null && Hierarchy(types, id, false).Any(index => types[index - 1].IsExceptionRoot);
+    public int[]? UnmanagedSlots { get; init; }
     public bool ExplicitLayout { get; init; }
     public ushort PackingSize { get; init; }
     public uint Size { get; init; }

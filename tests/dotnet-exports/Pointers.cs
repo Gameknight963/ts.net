@@ -24,13 +24,46 @@ public struct ManagedSample
     public NamedSample Item;
 }
 
+public struct Storage<TUnused, TValue>
+{
+    public TValue Value;
+}
+
+public struct Reordered<T, U>
+{
+    public Storage<U, T> Item;
+}
+
+public struct HiddenReference<T>(T value, string label)
+{
+    public T Value = value;
+    public readonly string Name => label;
+}
+
 public static unsafe class Buffers
 {
     unsafe delegate Sample* Copy(Sample* input);
+    unsafe delegate Storage<string, int>* Advance(Storage<string, int>* items);
+    unsafe delegate int Edit(Config.CellPair<int>* input, Reordered<int, string>* output);
 
     internal static void CheckSamples(string path)
     {
-        MethodInfo method = Assembly.LoadFrom(path).GetType("Config.Samples", true).GetMethod("copy");
+        Type samples = Assembly.LoadFrom(path).GetType("Config.Samples", true);
+        Advance advance = samples.GetMethod("advanceStorage").CreateDelegate<Advance>();
+        Storage<string, int>* items = stackalloc Storage<string, int>[2];
+        items[1].Value = 7;
+        if (advance(items) != items + 1 || items[1].Value != 8)
+            throw new Exception("Incorrect generic pointer return");
+        MethodInfo editMethod = samples.GetMethod("edit");
+        Edit edit = editMethod.CreateDelegate<Edit>();
+        Config.CellPair<int>* cells = stackalloc Config.CellPair<int>[2];
+        cells[0] = new(new(1), new(2));
+        cells[1] = new(new(3), new(4));
+        Reordered<int, string> output = default;
+        if (edit(cells, &output) != 4 || cells[1].Right.Value != 42 || cells[0].Right.Value != 2 ||
+            output.Item.Value != 42 || editMethod.GetParameters()[0].ParameterType != typeof(Config.CellPair<int>*))
+            throw new Exception("Incorrect generic struct pointer round trip");
+        MethodInfo method = samples.GetMethod("copy");
         Copy copy = method.CreateDelegate<Copy>();
         Sample* values = stackalloc Sample[3];
         values[0] = new Sample { Code = 20, Reading = new Reading { Meter = new MeterValue(10) } };
@@ -51,6 +84,8 @@ public static unsafe class Buffers
         return values;
     }
     public static void FreeSamples(Sample* values) => NativeMemory.Free(values);
+
+    public static Storage<T, int>* NextStorage<T>(Storage<T, int>* input) => input + 1;
 
     public static int Calls { get; private set; }
     public static int* Allocate() => (int*)NativeMemory.AllocZeroed(4, sizeof(int));

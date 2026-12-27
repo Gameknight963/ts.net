@@ -8,7 +8,7 @@ internal sealed class DotnetTypeInstances
 {
     readonly MlirClrType[] types;
     readonly Dictionary<(int Definition, string Arguments), int> ids = [];
-    readonly List<(int Definition, string[] Arguments)> added = [];
+    readonly List<(int Definition, string[] Arguments, bool Unmanaged)> added = [];
 
     public DotnetTypeInstances(MlirClrType[] types)
     {
@@ -26,10 +26,20 @@ internal sealed class DotnetTypeInstances
         (int, string) key = (definition, string.Join("|", arguments));
         if (!ids.TryGetValue(key, out int id))
         {
-            added.Add((definition, arguments));
+            MlirClrType type = types[definition - 1];
+            bool unmanaged = type.IsUnmanaged || type.UnmanagedSlots != null &&
+                type.UnmanagedSlots.All(slot => Pointer(arguments[slot]) != null);
+            added.Add((definition, arguments, unmanaged));
             ids.Add(key, id = types.Length + added.Count);
         }
         return types[definition - 1].OwnerName(id);
+    }
+
+    public string Pointer(string element)
+    {
+        int id = MlirClrType.StructIndex(element);
+        if (id == 0) return MlirClrType.Pointer(element, types);
+        return At(id).IsUnmanaged ? MlirClrType.StructPointer(id) : null;
     }
 
     // Keep the original signature for the CLR member reference. MLIR needs
@@ -67,8 +77,8 @@ internal sealed class DotnetTypeInstances
     MlirClrType At(int id)
     {
         if (id <= types.Length) return types[id - 1];
-        (int definition, string[] arguments) = added[id - types.Length - 1];
-        return types[definition - 1] with { Definition = definition, TypeArguments = arguments };
+        (int definition, string[] arguments, bool unmanaged) = added[id - types.Length - 1];
+        return types[definition - 1] with { Definition = definition, TypeArguments = arguments, IsUnmanaged = unmanaged };
     }
 
     string Resolve(string signature, string[] owner, string[] method, Dictionary<string, string> resolved)
@@ -87,6 +97,8 @@ internal sealed class DotnetTypeInstances
                     throw new CompilationException("Invalid CLR generic parameter");
                 result = arguments[position];
             }
+            else if (MlirClrType.PointerElement(type) is string pointee)
+                result = Pointer(Substitute(pointee)) ?? throw new CompilationException("Ptr requires an unmanaged element type");
             else if (MlirClrType.ReferenceElement(type) is string element)
                 result = MlirClrType.Reference(Substitute(MlirClrType.ArrayElementSignature(element)));
             else if (type.StartsWith("memref<?x", StringComparison.Ordinal))
@@ -124,7 +136,7 @@ internal sealed class DotnetTypeInstances
         HashSet<int> active = [];
         Dictionary<int, bool> complete = [];
         for (int i = start; i < types.Length; i++)
-            if (types[i] is { IsStruct: true, DeclaredFields: not null })
+            if (types[i].IsStruct)
                 types[i] = types[i] with { IsUnmanaged = Visit(i + 1) };
 
         bool Visit(int id)
@@ -142,6 +154,15 @@ internal sealed class DotnetTypeInstances
                     string storage = type.TypeArguments == null ? field.Type : Resolve(field.Type, type.TypeArguments, [], resolved);
                     int nested = MlirClrType.StructIndex(storage);
                     unmanaged &= nested != 0 ? Visit(nested) : MlirClrType.Pointer(storage, types) != null;
+                }
+            }
+            else if (type.UnmanagedSlots != null && type.TypeArguments != null)
+            {
+                foreach (int slot in type.UnmanagedSlots)
+                {
+                    string argument = type.TypeArguments[slot];
+                    int nested = MlirClrType.StructIndex(argument);
+                    unmanaged &= nested != 0 ? Visit(nested) : MlirClrType.Pointer(argument, types) != null;
                 }
             }
             else

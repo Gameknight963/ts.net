@@ -73,30 +73,11 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
         string Project(string assembly, string space) => aliases.TryGetValue(assembly, out string prefix)
             ? space.Length == 0 ? prefix : prefix + "." + space : space;
         string[] files = paths.Keys.ToArray();
-        Dictionary<MlirClrType, List<MlirClrType>> dependencies = [];
+        Dictionary<MlirClrType, List<LayoutField>> dependencies = [];
         classes = files.SelectMany(path => Classes(path, dependencies, forwarders)).ToArray();
         Dictionary<MlirClrType, int> ids = new();
         for (int i = 0; i < classes.Length; i++) ids.Add(classes[i] with { EnumUnderlying = null, IsStruct = false }, i + 1);
-        // A struct qualifies only after every instance field has been proved
-        // unmanaged. Cycles, missing assemblies and unknown field shapes stay out.
-        foreach (List<MlirClrType> fields in dependencies.Values)
-            for (int i = 0; i < fields.Count; i++) fields[i] = forwarders.Resolve(fields[i]);
-        HashSet<MlirClrType> unmanaged = [];
-        foreach (MlirClrType key in ids.Keys)
-            if (classes[ids[key] - 1].IsEnum) unmanaged.Add(key);
-        bool changed;
-        do
-        {
-            changed = false;
-            foreach ((MlirClrType key, List<MlirClrType> fields) in dependencies)
-                if (ids.ContainsKey(key) && !unmanaged.Contains(key) && fields.All(unmanaged.Contains))
-                    changed |= unmanaged.Add(key);
-        } while (changed);
-        foreach (MlirClrType key in unmanaged)
-        {
-            int index = ids[key] - 1;
-            if (classes[index].IsStruct) classes[index] = classes[index] with { IsUnmanaged = true };
-        }
+        CheckUnmanagedFields(dependencies, ids, classes, forwarders);
         int objectId = Array.FindIndex(classes, type => type is { Namespace: "System", Name: "Object" } &&
             FrameworkAssembly(type.Assembly)) + 1;
         // ELEMENT_TYPE_OBJECT has no TypeRef. Keep the signature usable
@@ -1547,31 +1528,7 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
         return type;
     }
 
-    static List<MlirClrType> FieldDependencies(MetadataReader reader, string identity, TypeDefinition type)
-    {
-        List<MlirClrType> dependencies = [];
-        foreach (FieldDefinitionHandle handle in type.GetFields())
-        {
-            FieldDefinition field = reader.GetFieldDefinition(handle);
-            if ((field.Attributes & FieldAttributes.Static) != 0) continue;
-            BlobReader signature = reader.GetBlobReader(field.Signature);
-            if (signature.ReadSignatureHeader().Kind != SignatureKind.Field) return null;
-            SignatureTypeCode code = signature.ReadSignatureTypeCode();
-            while (code is SignatureTypeCode.OptionalModifier or SignatureTypeCode.RequiredModifier)
-            {
-                signature.ReadTypeHandle();
-                code = signature.ReadSignatureTypeCode();
-            }
-            if (IntegerType(code) != null || code is SignatureTypeCode.Boolean or SignatureTypeCode.Single or
-                SignatureTypeCode.Double or SignatureTypeCode.Pointer) continue;
-            if (code != SignatureTypeCode.TypeHandle ||
-                TypeIdentity(reader, identity, signature.ReadTypeHandle()) is not MlirClrType dependency) return null;
-            dependencies.Add(dependency);
-        }
-        return dependencies;
-    }
-
-    static IEnumerable<MlirClrType> Classes(string path, Dictionary<MlirClrType, List<MlirClrType>> dependencies,
+    static IEnumerable<MlirClrType> Classes(string path, Dictionary<MlirClrType, List<LayoutField>> dependencies,
         DotnetForwarders forwarders)
     {
         using FileStream stream = File.OpenRead(path);
@@ -1621,7 +1578,7 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
                     "Double" or "TypedReference" or "ArgIterator" or "RuntimeArgumentHandle" or "Enum") continue;
                 if (type.GetCustomAttributes().Any(attribute =>
                     MarkerAssembly(reader, identity, AttributeType(reader, attribute), "System.Runtime.CompilerServices", "IsByRefLikeAttribute") != null)) continue;
-                if (FieldDependencies(reader, identity, type) is List<MlirClrType> fields)
+                if (FieldDependencies(reader, identity, type) is List<LayoutField> fields)
                     dependencies[new(identity, space, name)] = fields;
                 yield return new(identity, space, name, IsStruct: true);
                 continue;
@@ -2203,7 +2160,7 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
         {
             SignatureTypeCode.GenericTypeParameter => "!clr.t" + signature.ReadCompressedInteger(),
             SignatureTypeCode.GenericTypeInstance => ReadInstance(ref signature, arity, depth),
-            SignatureTypeCode.Pointer => MlirClrType.Pointer(ReadType(ref signature, arity, depth + 1), types),
+            SignatureTypeCode.Pointer => instances.Pointer(ReadType(ref signature, arity, depth + 1)),
             SignatureTypeCode shape when shape is SignatureTypeCode.Array or SignatureTypeCode.SZArray =>
                 ReadArray(ref signature, shape, arity, depth),
             SignatureTypeCode.Single => "float", SignatureTypeCode.Double => "f64", SignatureTypeCode.Boolean => "i1",

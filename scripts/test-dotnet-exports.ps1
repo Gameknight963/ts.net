@@ -306,6 +306,20 @@ import type { int, Ptr } from "dotnet";
     } finally { $ErrorActionPreference = 'Stop' }
     if (!$LASTEXITCODE -or $diagnostic -notmatch 'unmanaged element') { throw "Unexpected nested struct pointer result: $diagnostic" }
 
+    foreach ($element in 'Reordered<string, int>', 'HiddenReference<int>', 'CellPair<string>') {
+        Set-Content "$root/invalid.ts" @"
+import type { int, Ptr } from "dotnet";
+import type { HiddenReference, Reordered } from "dotnet:Example";
+import type { CellPair } from "dotnet:Config";
+/** @dotnet */ export function bad(p: Ptr<$element>): void {}
+"@
+        try {
+            $ErrorActionPreference = 'Continue'
+            $diagnostic = (& dotnet $compiler --allow-unsafe --no-dynamic -r "$client/Consumer.dll" -r "$client/Pointers.dll" "$root/invalid.ts" "$root/Invalid.dll" 2>&1) -join "`n"
+        } finally { $ErrorActionPreference = 'Stop' }
+        if (!$LASTEXITCODE -or $diagnostic -notmatch 'unmanaged element') { throw "Unexpected $element pointer result: $diagnostic" }
+    }
+
     $invalidFramework = @{
         'import { ValueTuple_2 as Pair } from "dotnet:System"; import type { NamedTuple, int } from "dotnet";
 type A = NamedTuple<Pair<int,string>, ["first", "second"]>;

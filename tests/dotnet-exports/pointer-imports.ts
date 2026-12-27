@@ -1,6 +1,6 @@
 import type { Ptr, int } from "dotnet";
-import { Buffers, Small, Sample } from "dotnet:Example";
-import { Pointers, IAdvance, Advance, Geometry, Point, IPoint, Segment, Packet, Cell } from "dotnet:Config";
+import { Buffers, Small, Sample, Reordered, Storage } from "dotnet:Example";
+import { Pointers, IAdvance, Advance, Geometry, Point, IPoint, Segment, Packet, Cell, CellPair } from "dotnet:Config";
 
 const buffer: Ptr<int> = Buffers.Allocate();
 let index: int = 1;
@@ -25,6 +25,20 @@ export function copy(p: Ptr<Sample>): Ptr<Sample> {
     p.add(1).value.Code++;
     p[1].Reading.Meter.Increment();
     return p.add(2).sub(1);
+}
+
+/** @dotnet Config.Samples */
+export function advanceStorage(p: Ptr<Storage<string, int>>): Ptr<Storage<string, int>> {
+    const result: Ptr<Storage<string, int>> = Buffers.NextStorage<string>(p);
+    result.value.Value++;
+    return result;
+}
+
+/** @dotnet Config.Samples */
+export function edit(p: Ptr<CellPair<int>>, output: Ptr<Reordered<int, string>>): int {
+    const previous: int = Geometry.changeCellPair(p, 42);
+    output.value.Item.Value = p[1].Right.Value;
+    return previous;
 }
 
 const samples: Ptr<Sample> = Buffers.AllocateSamples();
