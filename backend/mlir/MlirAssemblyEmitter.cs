@@ -476,7 +476,7 @@ internal static partial class MlirAssemblyEmitter
             Kind.StringOrByteView => stringOrByteView != 0 ? stringOrByteView : stringOrByteView = plan.Ref("Tsnet.Runtime", "", "StringOrByteView", valueType: true),
             Kind.PrimitiveValue => primitiveValue != 0 ? primitiveValue : primitiveValue = plan.Ref("Tsnet.Runtime", "", "PrimitiveValue", valueType: true),
             Kind.Array when storage.Rank > 1 => plan.RectangularArray(IlType(storage.Item()), storage.Rank),
-            Kind.Array when storage.Element is Kind.UInt8 or Kind.Int8 or Kind.UInt16 or Kind.Char or Kind.UInt32 or Kind.Single or Kind.Int16 or Kind.Int32 => plan.ArrayType(IlType(storage.Item())),
+            Kind.Array when storage.Element is Kind.UInt8 or Kind.Int8 or Kind.UInt16 or Kind.Char or Kind.UInt32 or Kind.Single or Kind.Int16 or Kind.Int32 or Kind.Int64 or Kind.UInt64 => plan.ArrayType(IlType(storage.Item())),
             Kind.Array when storage.Element == Kind.Array => plan.ArrayType(IlType(storage.Item())),
             Kind.Array when storage.Element is Kind.ImportedClass or Kind.ImportedEnum or Kind.MethodParameter => plan.ArrayType(IlType(storage.Item())),
             Kind.Array when storage.Element == Kind.PrimitiveValue => plan.ArrayType(IlType(new(Kind.PrimitiveValue))),
@@ -1906,6 +1906,8 @@ internal static partial class MlirAssemblyEmitter
                                 Kind.UInt8 => plan.Ref("System.Runtime", "System", "Byte"),
                                 Kind.Int8 => plan.Ref("System.Runtime", "System", "SByte"),
                                 Kind.Int16 => plan.Ref("System.Runtime", "System", "Int16"),
+                                Kind.Int64 => plan.Ref("System.Runtime", "System", "Int64"),
+                                Kind.UInt64 => plan.Ref("System.Runtime", "System", "UInt64"),
                                 Kind.UInt32 => plan.Ref("System.Runtime", "System", "UInt32"),
                                 Kind.Single => plan.Ref("System.Runtime", "System", "Single"),
                                 Kind.Char => plan.Ref("System.Runtime", "System", "Char"),
@@ -1995,6 +1997,7 @@ internal static partial class MlirAssemblyEmitter
                                 Kind.Int16 => store ? 0x9d : 0x92,
                                 Kind.UInt16 or Kind.Char => store ? 0x9d : 0x93,
                                 Kind.Single => store ? 0xa0 : 0x98,
+                                Kind.Int64 or Kind.UInt64 => store ? 0x9f : 0x96,
                                 Kind.UInt32 => store ? 0x9e : 0x95,
                                 Kind.Int32 => store ? 0x9e : 0x94,
                                 Kind.ImportedClass or Kind.Array => store ? 0xa2 : 0x9a,
@@ -2811,7 +2814,7 @@ internal static partial class MlirAssemblyEmitter
                     if (op.Results.Length == 1 && op.Name is not ("tsnet.try_catch" or "tsnet.try_finally") &&
                         !refOrigins.ContainsKey(op.Results[0].Id) &&
                         !(op.Name == "tsnet.local" && Result().Element == Kind.MethodParameter) &&
-                        !(op.Name == "memref.alloca" && Result().Element is Kind.Pointer or Kind.Int64 or Kind.UInt64))
+                        !(op.Name == "memref.alloca" && scalarLocals.Contains(op.Results[0].Id) && Result().Element is Kind.Pointer or Kind.Int64 or Kind.UInt64))
                         Store(op.Results[0].Id);
                     if (stopFlow?.Calls.Contains(op) == true)
                     {

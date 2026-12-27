@@ -39,6 +39,12 @@ public static unsafe class Buffers
         if (bits[1] != 0 || units[1] != 'B' || single[1] != 1.5f || flags[1] || values[1] != 1.5)
             throw new Exception("Incorrect pointer element size");
 
+        long* signed = stackalloc long[] { long.MinValue, 0 };
+        ulong* high = stackalloc ulong[] { ulong.MaxValue, 0 };
+        Config.Pointers.wide(signed, high);
+        if (signed[1] != long.MaxValue || high[1] != long.MaxValue)
+            throw new Exception("Incorrect 64-bit pointer access");
+
         MethodInfo next = typeof(Config.Pointers).GetMethod("next");
         OpCode[] instructions = IlInstructions.Read(next.GetMethodBody().GetILAsByteArray()).Select(i => i.Code).ToArray();
         if (next.ReturnType != typeof(int*) || next.GetParameters()[0].ParameterType != typeof(int*) ||

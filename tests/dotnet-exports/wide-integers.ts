@@ -1,4 +1,4 @@
-import type { long, ulong } from "dotnet";
+import type { long, ulong, int, Vector, RectangularArray } from "dotnet";
 
 /** @dotnet Config.Wide */
 export function increment(value: long): long {
@@ -61,4 +61,16 @@ export function signedShift(value: long, count: long): long {
 export function overflow(): ulong {
     let value: ulong = 18446744073709551615n;
     return ++value;
+}
+
+/** @dotnet Config.Wide */
+export function bump(items: Vector<ulong>, i: int): ulong {
+    return ++items[i];
+}
+
+/** @dotnet Config.Wide */
+export function copy(row: Vector<long>, matrix: RectangularArray<long, 2>): Vector<long> {
+    row[0] = 9007199254740993n;
+    matrix.Set(0, 1, 1n + row[0]);
+    return row;
 }

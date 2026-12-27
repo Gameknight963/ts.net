@@ -219,7 +219,7 @@ internal static partial class MlirAssemblyEmitter
     {
         if (rank is >= 2 and <= 32 && element is { Kind: Kind.Array, Length: -1 })
             return new(Kind.Array, Element: Kind.Array, Nested: new(element), Rank: rank);
-        if (rank is < 2 or > 32 || element.Kind is not (Kind.UInt8 or Kind.Int8 or Kind.UInt16 or Kind.Char or Kind.UInt32 or Kind.Int16 or Kind.Int32 or Kind.Boolean or Kind.Double or Kind.Single or Kind.String or Kind.ImportedClass or Kind.ImportedEnum or Kind.MethodParameter))
+        if (rank is < 2 or > 32 || element.Kind is not (Kind.UInt8 or Kind.Int8 or Kind.UInt16 or Kind.Char or Kind.UInt32 or Kind.Int64 or Kind.UInt64 or Kind.Int16 or Kind.Int32 or Kind.Boolean or Kind.Double or Kind.Single or Kind.String or Kind.ImportedClass or Kind.ImportedEnum or Kind.MethodParameter))
             throw Unsupported("Unsupported CLR rectangular array");
         return new(Kind.Array, Element: element.Kind, Parameter: element.Parameter, Rank: rank);
     }
@@ -240,7 +240,7 @@ internal static partial class MlirAssemblyEmitter
         "i32" => new(Kind.Int32), "f64" => new(Kind.Double), "float" => new(Kind.Single), "i1" => new(Kind.Boolean),
         "byte" => new(Kind.UInt8), "ushort" => new(Kind.UInt16), "char" => new(Kind.Char), "uint" => new(Kind.UInt32), "sbyte" => new(Kind.Int8), "short" => new(Kind.Int16),
         "ui32" or "i16" or "ui8" or "si8" or "ui16" or "si16" => ClrStorage(MlirClrType.ArrayElementSignature(type)),
-        "memref<?xui32>" or "memref<?xi16>" or "memref<?xui8>" or "memref<?xsi8>" or "memref<?xui16>" or "memref<?xsi16>" =>
+        "memref<?xi64>" or "memref<?xui64>" or "memref<?xui32>" or "memref<?xi16>" or "memref<?xui8>" or "memref<?xsi8>" or "memref<?xui16>" or "memref<?xsi16>" =>
             new(Kind.Array, Element: ClrStorage(type[9..^1]).Kind),
         "memref<?xi32>" => new(Kind.Array, Element: Kind.Int32),
         "memref<?xf32>" => new(Kind.Array, Element: Kind.Single),

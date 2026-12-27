@@ -77,7 +77,7 @@ try {
         dotnet $compiler @options -r "$output/Lib.dll" -r "$output/Consumer.dll" --emit-mlir "$output/WideUse.mlir" "$source/wide-imports.ts" "$output/WideUse.dll"
         if ($LASTEXITCODE) { throw "64-bit imports failed in $mode" }
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/WideUse.dll") -join "`n"
-        if ($LASTEXITCODE -or $actual -cne "$expected`ntrue true`ntrue true`ntrue true false`ntrue true`ntrue`ntrue true") {
+        if ($LASTEXITCODE -or $actual -cne "$expected`ntrue true`ntrue true`ntrue true false`ntrue true`ntrue`ntrue true`ntrue true true`ntrue true") {
             throw "Incorrect 64-bit result in ${mode}: $actual"
         }
         dotnet $compiler @options --allow-unsafe -r "$output/Pointers.dll" -r "$output/Consumer.dll" --emit-mlir "$output/PointerImports.mlir" "$source/pointer-imports.ts" "$output/PointerImports.dll"
@@ -236,6 +236,7 @@ import type { Ptr } from "dotnet";
     if (!$LASTEXITCODE -or $diagnostic -notmatch 'unmanaged element') { throw "Unexpected managed pointer result: $diagnostic" }
 
     $invalid = @{
+        'import type { Vector, long } from "dotnet"; import { WideNumbers } from "dotnet:Example"; const signed: Vector<long> = WideNumbers.Values();' = 'TS2322'
         "import type { ulong } from 'dotnet';`n/** @dotnet */ export function bad(): ulong { return 18446744073709551616n; }" = 'outside the CLR 64-bit range'
         "import type { long } from 'dotnet';`n/** @dotnet */ export function bad(): long { return -9223372036854775809n; }" = 'outside the CLR 64-bit range'
         "import type { long, ulong } from 'dotnet';`n/** @dotnet */ export function bad(a: long, b: ulong): long { return a + b; }" = 'matching long or ulong'

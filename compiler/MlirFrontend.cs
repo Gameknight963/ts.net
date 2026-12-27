@@ -1861,7 +1861,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             if (plainAssignment)
             {
                 string receiver = reference.Receiver.Type;
-                string element = MlirClrType.PointerElement(receiver) ?? MlirClrType.ReferenceElement(receiver);
+                string element = IsClrVector(receiver) ? receiver[9..^1] : MlirClrType.PointerElement(receiver) ?? MlirClrType.ReferenceElement(receiver);
                 value = Wide(element) ? ContextualExpression(node.right, element)
                     : discardResult && CanWriteIntegerBits(reference) &&
                     TryReadBitwiseArrayOperand(N(node.right), out var bits) ? bits

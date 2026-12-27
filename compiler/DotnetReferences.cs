@@ -1124,6 +1124,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                 SignatureTypeCode nested when nested is SignatureTypeCode.Array or SignatureTypeCode.SZArray =>
                     ReadArray(ref signature, nested, arity, depth + 1),
                 SignatureTypeCode.GenericMethodParameter when signature.ReadCompressedInteger() is int index && index < arity => "!clr.m" + index,
+                SignatureTypeCode.Int64 => "i64", SignatureTypeCode.UInt64 => "ui64",
                 SignatureTypeCode code when IntegerType(code) is string integer => integer,
                 SignatureTypeCode.Single => "float", SignatureTypeCode.Double => "f64",
                 SignatureTypeCode.Boolean => "i1",

@@ -12,6 +12,11 @@ public static class WideNumbers
     public static long Echo(long value) => value;
     public static ulong Unsigned(ulong value) => value;
 
+    public static ulong[] Values(params ulong[] values) => values;
+    public static T[] Same<T>(T[] values) => values;
+    public static long[][] Rows() => [[Precise]];
+    public static long[,] Matrix() => new long[1, 2];
+
     internal static void Check()
     {
         if (Config.Wide.increment(Precise) != Precise + 1 || Config.Wide.increment(long.MaxValue) != long.MinValue ||
@@ -36,6 +41,12 @@ public static class WideNumbers
             throw new Exception("Expected division overflow");
         }
         catch (OverflowException) { }
+        ulong[] values = [Maximum, 0];
+        if (Config.Wide.bump(values, 0) != 0 || values[0] != 0) throw new Exception("Lost UInt64 array mutation");
+        long[] row = [0];
+        long[,] matrix = Matrix();
+        if (Config.Wide.copy(row, matrix) != row || row[0] != Precise || matrix[0, 1] != Precise + 1)
+            throw new Exception("Incorrect Int64 array storage");
         MethodInfo divide = typeof(Config.Wide).GetMethod("divide");
         OpCode[] body = IlInstructions.Read(divide.GetMethodBody().GetILAsByteArray()).Select(i => i.Code).ToArray();
         if (divide.ReturnType != typeof(ulong) || divide.GetParameters().Any(p => p.ParameterType != typeof(ulong)) ||

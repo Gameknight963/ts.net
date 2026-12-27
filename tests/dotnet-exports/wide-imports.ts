@@ -1,4 +1,4 @@
-import type { long, ulong } from "dotnet";
+import type { long, ulong, Vector, RectangularArray } from "dotnet";
 import { WideNumbers } from "dotnet:Example";
 import { Wide } from "dotnet:Config";
 
@@ -10,3 +10,11 @@ console.log(Wide.divide(high, 2n) === 9223372036854775807n, Wide.high(high), Wid
 console.log(Wide.shift(high, 63n) === 0n, Wide.mask(-1n) === 253n);
 console.log(WideNumbers.Echo(9007199254740993n) === WideNumbers.Precise);
 console.log(WideNumbers.Unsigned(high) === WideNumbers.Maximum, Wide.overflow() === 0n);
+const values: Vector<ulong> = WideNumbers.Values(high, 7n);
+const alias: Vector<ulong> = WideNumbers.Same<ulong>(values);
+console.log(Wide.bump(alias, 0) === 0n, values[0] === 0n, values[1] === 7n);
+const rows: Vector<Vector<long>> = WideNumbers.Rows();
+const matrix: RectangularArray<long, 2> = WideNumbers.Matrix();
+rows[0][0] = 0n;
+Wide.copy(rows[0], matrix);
+console.log(rows[0][0] === precise, matrix.Get(0, 1) === 9007199254740994n);

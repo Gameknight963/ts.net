@@ -229,7 +229,7 @@ internal sealed partial class MlirFrontend
             return item.Type == "i32" ? ExplicitInteger(item, signature) : item;
         }
 
-        static bool IsClrVector(string type) => type is "memref<?xi16>" or "memref<?xui8>" or "memref<?xsi8>" or "memref<?xui16>" or "memref<?xsi16>" or
+        static bool IsClrVector(string type) => type is "memref<?xi64>" or "memref<?xui64>" or "memref<?xi16>" or "memref<?xui8>" or "memref<?xsi8>" or "memref<?xui16>" or "memref<?xsi16>" or
             "memref<?xi32>" or "memref<?xf64>" or
             "memref<?xi1>" or "memref<?x!tsnet.string>" || type?.StartsWith("memref<?xmemref<?x", StringComparison.Ordinal) == true ||
             type?.StartsWith("memref<?x", StringComparison.Ordinal) == true && MlirClrType.RectangularRank(type) == 0 &&
@@ -463,7 +463,7 @@ internal sealed partial class MlirFrontend
                 Node source = N(argument);
                 if (source.kind != NodeKind.Spread)
                 {
-                    parts.Add((ClrArgument(Expression(argument), element, source), null));
+                    parts.Add((ClrArgument(ContextualExpression(argument, element), element, source), null));
                     singles++;
                     return;
                 }

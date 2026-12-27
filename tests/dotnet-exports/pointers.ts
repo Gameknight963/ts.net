@@ -1,4 +1,4 @@
-import type { Ptr, int, byte, uint, float, char } from "dotnet";
+import type { Ptr, int, byte, uint, float, char, long, ulong } from "dotnet";
 
 /** @dotnet Config.Pointers */
 export function next(buffer: Ptr<int>, offset: int): Ptr<int> {
@@ -25,4 +25,10 @@ export function widths(bits: Ptr<uint>, units: Ptr<char>, numbers: Ptr<float>, f
     numbers[1] = numbers[0] + 0.25;
     flags[1] = !flags[0];
     values[1] = values[0] * 2;
+}
+
+/** @dotnet Config.Pointers */
+export function wide(signed: Ptr<long>, bits: Ptr<ulong>): void {
+    signed[1] = signed.value - 1n;
+    bits[1] = bits.value >> 1n;
 }
