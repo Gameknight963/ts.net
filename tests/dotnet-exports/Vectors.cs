@@ -240,6 +240,14 @@ public static class Vectors
         Func<Money, Money, Money> sum = api.GetMethod("combine").CreateDelegate<Func<Money, Money, Money>>();
         Func<Money, Money, Money> checkedSum = api.GetMethod("checkedSum").CreateDelegate<Func<Money, Money, Money>>();
         Func<bool> convert = api.GetMethod("convert").CreateDelegate<Func<bool>>();
+        Func<int, int> add = api.GetMethod("implicit").CreateDelegate<Func<int, int>>();
+        Func<int> order = api.GetMethod("order").CreateDelegate<Func<int>>();
+        if (add(39) != 42 || order() != 1242 || Receipt.Order != 1234)
+            throw new Exception("Incorrect implicit operator or argument evaluation order");
+        byte[] addBody = add.Method.GetMethodBody().GetILAsByteArray();
+        if (IlInstructions.Read(addBody).Where(i => i.Code == OpCodes.Call)
+            .Count(i => add.Method.Module.ResolveMethod(BitConverter.ToInt32(addBody, i.Operand)).Name == "op_Implicit") != 3)
+            throw new Exception("Expected one implicit call per converted argument");
         if (!convert() || sum(int.MaxValue, 1).Cents != int.MinValue || checkedSum(2, 3).Cents != 5)
             throw new Exception("Incorrect operator or conversion");
         try

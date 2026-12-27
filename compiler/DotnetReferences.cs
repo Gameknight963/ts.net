@@ -21,6 +21,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
     internal bool ReadOnlyField { get; init; }
     internal int LocalBody { get; init; }
     internal bool DelegateInvoke { get; init; }
+    internal Dictionary<int, DotnetReference[]> ImplicitArguments { get; init; }
     internal bool Virtual { get; init; }
     internal bool ReusesSlot { get; init; }
     internal bool Overridable { get; init; }
@@ -135,7 +136,48 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                 keys.TryGetValue((setter.Owner, setter.Method.Parameters[0].Type), out string key))
                 declarations[i] = setter with { OverloadParameters = [key, null] };
         }
+        AddImplicitArguments(declarations, classes);
         return declarations;
+    }
+
+    // Widen the TypeScript parameter only. CLR signatures, delegates, and
+    // overload resolution must continue to use the real parameter type.
+    static void AddImplicitArguments(DotnetReference[] methods, MlirClrType[] types)
+    {
+        bool Eligible(DotnetReference method)
+        {
+            if (method.Member != ClrMember.Static || !method.Method.Operator ||
+                method.Method.Method != "op_Implicit" || method.Method.GenericParameters.Length != 0 ||
+                method.Method.Parameters is not [MlirExportParameter input] || method.Defaults != null) return false;
+            int source = Math.Max(MlirClrType.ImportIndex(input.Type), MlirClrType.StructIndex(input.Type));
+            int target = Math.Max(MlirClrType.ImportIndex(method.Method.Result), MlirClrType.StructIndex(method.Method.Result));
+            if (target <= 0 || types[target - 1].Arity != 0 || types[target - 1].IsInterface ||
+                source <= 0 && input.Type is not ("i32" or "f64" or "i1" or "!tsnet.string") ||
+                source > 0 && (types[source - 1].Arity != 0 || types[source - 1].IsInterface)) return false;
+            return DeclaredBy(target) || source > 0 && DeclaredBy(source);
+
+            bool DeclaredBy(int index) => types[index - 1].Assembly == method.Assembly &&
+                Qualify(types[index - 1].Namespace, types[index - 1].Name) == method.Owner;
+        }
+        ILookup<string, DotnetReference> operators = methods.Where(Eligible).ToLookup(m => m.Method.Result);
+        if (operators.Count == 0) return;
+        foreach (IGrouping<(string, ClrMember, string), int> group in Enumerable.Range(0, methods.Length)
+            .GroupBy(i => (methods[i].Owner, methods[i].Member, methods[i].ExposedName)))
+        {
+            if (group.Count() != 1) continue;
+            int index = group.First();
+            DotnetReference method = methods[index];
+            if (method.Member is not (ClrMember.Method or ClrMember.Static) || method.Indexer || method.DelegateInvoke ||
+                method.Method.Extension || method.Method.GenericParameters.Length != 0 || method.RestElement != null ||
+                method.Method.Method is "op_Implicit" or "op_Explicit" or "op_CheckedExplicit") continue;
+            Dictionary<int, DotnetReference[]> inputs = null;
+            for (int i = 0; i < method.Method.Parameters.Length; i++)
+            {
+                string type = method.Method.Parameters[i].Type;
+                if (operators.Contains(type)) (inputs ??= []).Add(i, operators[type].ToArray());
+            }
+            if (inputs != null) methods[index] = method with { ImplicitArguments = inputs };
+        }
     }
 
     // CLR conversions can differ only by return type. TypeScript chooses
@@ -1083,7 +1125,12 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
             // A parameter rename must not distinguish otherwise identical providers.
             if (receiverSyntax) parameter = parameter with { Name = "arg" + position };
             if (RestElement == null || position != Method.Parameters.Length - 1)
-                return $"{parameter.Name}: {OverloadParameters?[position] ?? TypeName(parameter.Type, types, DeclaringArguments)}";
+            {
+                string input = OverloadParameters?[position] ?? TypeName(parameter.Type, types, DeclaringArguments);
+                if (ImplicitArguments?.TryGetValue(position, out DotnetReference[] operators) == true)
+                    input += " | " + string.Join(" | ", operators.Select(m => TypeName(m.Method.Parameters[0].Type, types)).Distinct());
+                return $"{parameter.Name}: {input}";
+            }
             string element = OverloadParameters?[position] ?? TypeName(RestElement, types, DeclaringArguments);
             string rest = RequireRestArgument ? $"{element}, ...{element}[]" : $"...{element}[]";
             if (initializer != null)
@@ -1510,7 +1557,11 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                     HasAttribute(method.GetCustomAttributes(), "System.Runtime.CompilerServices", "ExtensionAttribute");
                 DotnetReference full = new(identity, new(space, owner, name, parameters.ToArray(), result,
                     Enumerable.Range(0, arity).Select(i => "T" + i).ToArray(), extension, bounds?.Select(bound => bound.Bases).ToArray(), ReadOnlyReturn: readOnly != null)
-                        { Access = family ? MethodAttributes.Family : MethodAttributes.Public, EventName = eventMethods.GetValueOrDefault(id) }, member,
+                        {
+                            Access = family ? MethodAttributes.Family : MethodAttributes.Public,
+                            EventName = eventMethods.GetValueOrDefault(id),
+                            Operator = (method.Attributes & MethodAttributes.SpecialName) != 0 && name.StartsWith("op_", StringComparison.Ordinal)
+                        }, member,
                     member == ClrMember.Static ? null : classType, !instance && member != ClrMember.Static, Indexer: indexer)
                     {
                         DelegateInvoke = isDelegate,

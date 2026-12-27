@@ -88,7 +88,7 @@ try {
         dotnet $compiler @options --reference "$output/Lib.dll" -r "$output/Consumer.dll" --emit-mlir "$output/Imports.mlir" "$source/imports.ts" "$output/Imports.dll"
         if ($LASTEXITCODE) { throw "Import compilation failed: $mode" }
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/Imports.dll") -join "`n"
-        if ($LASTEXITCODE -or $actual -cne "$expected`n42`n27`n1.5`n-2147483648`nright`ntrue`ntext one`ninteger 42`ntext three`ninteger 8`n-5`n7`n16 -2 -1 true`n42 hello 65 -1 true 3.125`ntrue`n4 10 14`n14 test true`n27 28 ok`ntest true`n8 8 16`n19 19 7`nwest 7 9 10`nbefore after 12`n10 5`n6 5 4 test 3 27`n8 12 14 8 6`n6 6 1`nb 2 13`n10 1 26 3`n8`n8 12 12`n47 48 49 2`ntrue formatted=9`nformatted=12`ndefault`n12 10 entry4 b! updated5`n42 2.5 true") {
+        if ($LASTEXITCODE -or $actual -cne "$expected`n42`n27`n1.5`n-2147483648`nright`ntrue`ntext one`ninteger 42`ntext three`ninteger 8`n-5`n7`n16 -2 -1 true`n42 hello 65 -1 true 3.125`ntrue`n4 10 14`n14 test true`n27 28 ok`ntest true`n8 8 16`n19 19 7`nwest 7 9 10`nbefore after 12`n10 5`n6 5 4 test 3 27`n8 12 14 8 6`n6 6 1`nb 2 13`n10 1 26 3`n8`n8 12 12`n47 48 49 2`ntrue formatted=9`nformatted=12`ndefault`n12 10 entry4 b! updated5`n42 2.5 true 8") {
             throw "Incorrect imported calls in ${mode}: $actual"
         }
         dotnet $compiler @options -r "$output/Lib.dll" -r "$output/Consumer.dll" --emit-mlir "$output/WideUse.mlir" "$source/wide-imports.ts" "$output/WideUse.dll"
@@ -576,7 +576,11 @@ import { FixedParent } from "dotnet:Example";
         'import { Box } from "dotnet:Example"; import type { int } from "dotnet"; const x: Box<int> = new Box<number>(3.5);' = 'Unsupported conversion between imported CLR classes'
         'import type { Ref } from "dotnet"; import { Device, MeterValue } from "dotnet:Example"; const slot: Ref<MeterValue> = new Device().View; slot.value.Count = 1;' = 'readonly CLR result'
         'import { Device } from "dotnet:Example"; new Device().View.value.Count = 4;' = 'readonly CLR result'
-        'import { Money } from "dotnet:Example"; Money.op_Addition(new Money(1), 2);' = 'TS2345'
+        'import { Money } from "dotnet:Example"; Money.op_Addition(new Money(1), "2");' = 'TS2345'
+        'import { Money } from "dotnet:Example"; Money.op_Addition(new Money(1), 2.5);' = 'No exact implicit CLR conversion'
+        'import { Money } from "dotnet:Example"; Money.op_Addition(new Money(1), 2147483648);' = 'No exact implicit CLR conversion'
+        'import { Money, Receipt } from "dotnet:Example"; Receipt.AmountOnly(new Money(1));' = 'TS2739'
+        'import { SourceUnit, TargetUnit } from "dotnet:Example"; TargetUnit.Read(new SourceUnit());' = 'Ambiguous implicit conversion'
         "import type { Ptr } from 'dotnet'; import type { Sample } from 'dotnet:Example';`n/** @dotnet */ export function bad(p: Ptr<Sample>): Sample { return p.value; }" = '--allow-unsafe'
         'import { Device } from "dotnet:Example"; const device: Device = new Device(); device.Original.Count = 3;' = 'readonly CLR field'
         "import { Reading } from 'dotnet:Example'; import type { In } from 'dotnet';`n/** @dotnet */ export function bad(input: In<Reading>): void { input.value.Meter.Value++; }" = 'readonly CLR input'

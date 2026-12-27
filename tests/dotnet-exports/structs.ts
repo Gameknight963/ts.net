@@ -1,6 +1,6 @@
 import type { Ref, In, Vector, int } from "dotnet";
 import { op_ExplicitToSystem_Int32 } from "dotnet:Example.Money";
-import { Money, Device, Reading, Dimensions, MeterValue, Library } from "dotnet:Example";
+import { Receipt, Money, Device, Reading, Dimensions, MeterValue, Library } from "dotnet:Example";
 
 /** @dotnet Config.Meters */
 export function combine(a: Money, b: Money): Money {
@@ -18,6 +18,19 @@ export function convert(): boolean {
     return op_ExplicitToSystem_Int32(value) === 7 && Money.op_ExplicitToInt32(value) === -1 &&
         Money.op_ExplicitToUInt32(value) === 7 && Money.op_CheckedExplicit(value) === 7 &&
         Money.op_ExplicitToAmount(value).Value === 14 && Money.op_ExplicitToExample_Amount(value).Value === 7;
+}
+
+/** @dotnet Config.Meters */
+export function implicit(input: int): int {
+    const value: Money = Money.op_Addition(input, 2);
+    return Money.op_Addition(value, 1).Cents;
+}
+
+/** @dotnet Config.Meters */
+export function order(): int {
+    Receipt.Order = 0;
+    const sum: int = Receipt.Read(Receipt.Next(1), Receipt.Next(3));
+    return Receipt.Order + sum + Receipt.Exact(2);
 }
 
 /** @dotnet Config.Meters */

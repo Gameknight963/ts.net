@@ -8,6 +8,7 @@ internal sealed partial class MlirFrontend
 {
     readonly Dictionary<string, MlirExternalBinding> clrBindings = [];
     readonly Dictionary<int, string> clrTargets = [];
+    readonly Dictionary<DotnetReference, string> implicitOperators = [];
     readonly Dictionary<int, int> clrInitializers = [];
     readonly Dictionary<int, object> exportDefaults = [];
     readonly Dictionary<int, Node> constantDeclarations = [];
@@ -83,6 +84,14 @@ internal sealed partial class MlirFrontend
             if (receiverType != 0) symbol += "_type" + receiverType;
             clrTargets.Add(id, symbol);
             Declare(symbol, import, target, arguments, parameter, receiverType, delegateType);
+            if (import?.ImplicitArguments != null && delegateType == null)
+            {
+                foreach (DotnetReference conversion in import.ImplicitArguments.Values.SelectMany(items => items))
+                {
+                    string name = $"__implicit_{implicitOperators.Count}";
+                    if (implicitOperators.TryAdd(conversion, name)) Declare(name, conversion, null, []);
+                }
+            }
             if (import?.Initializers == null || Source.DotnetForwardedBaseCalls.Contains(id)) continue;
             int argument = import.Member == ClrMember.Base ? get_node(call.children, Source).next : call.children;
             int fixedCount = import.Method.Parameters.Length - (import.Defaults?.Length ?? 0) - (import.RestElement == null ? 0 : 1);
@@ -714,6 +723,33 @@ internal sealed partial class MlirFrontend
             }
         }
 
+        Value ImplicitArgument(Value value, string target, DotnetReference[] operators, Node node)
+        {
+            if (value.Type == target || MlirClrType.CanUpcast(C.DotnetClasses,
+                MlirClrType.ImportIndex(value.Type), MlirClrType.ImportIndex(target))) return value;
+            int index = Math.Max(MlirClrType.ImportIndex(target), MlirClrType.StructIndex(target));
+            MlirClrType destination = C.DotnetClasses[index - 1];
+            string source = value.ExplicitInt ? (value.Int32Unsigned ? "uint" : "i32") : value.Type;
+            DotnetReference selected = null;
+            foreach (DotnetReference candidate in operators)
+            {
+                string input = candidate.Method.Parameters[0].Type;
+                if (input != source && !(input == "i32" && value.NumberConstant is double literal &&
+                    double.IsInteger(literal) && literal is >= int.MinValue and <= int.MaxValue)) continue;
+                if (selected != null)
+                {
+                    if (input == selected.Method.Parameters[0].Type)
+                        throw Error(node, $"Ambiguous implicit conversion to {destination.Name} between " +
+                            $"{selected.Method.Type}.op_Implicit in {selected.Assembly} and {candidate.Method.Type}.op_Implicit in {candidate.Assembly}");
+                    if (input != source) continue;
+                }
+                selected = candidate;
+            }
+            if (selected == null) throw Error(node, $"No exact implicit CLR conversion to {destination.Name} in {destination.Assembly}");
+            Value inputValue = ClrArgument(value, selected.Method.Parameters[0].Type, node);
+            return Call(owner.implicitOperators[selected], target, inputValue);
+        }
+
         Value ClrCall(int callId, Node node, string symbol)
         {
             MlirClrCall call = owner.clrBindings[symbol].ClrCall;
@@ -778,7 +814,13 @@ internal sealed partial class MlirFrontend
                     symbol = owner.PointerReceiver(symbol, value.Type);
                     inputs[i++] = value;
                 }
-                else inputs[i++] = ClrArgument(value, type, node);
+                else
+                {
+                    int position = i - (call.HasReceiver ? 1 : 0);
+                    if (import?.ImplicitArguments?.TryGetValue(position, out DotnetReference[] operators) == true)
+                        value = ImplicitArgument(value, type, operators, N(id));
+                    inputs[i++] = ClrArgument(value, type, node);
+                }
                 assigned = type == "float" ? inputs[i - 1] : value;
                 id = N(id).next;
             }

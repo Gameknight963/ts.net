@@ -240,6 +240,29 @@ namespace Example
         public static int op_ExplicitToInt32(Money value) => -1;
     }
 
+    public sealed class SourceUnit
+    {
+        public static implicit operator TargetUnit(SourceUnit value) => new();
+    }
+
+    public sealed class TargetUnit
+    {
+        public static implicit operator TargetUnit(SourceUnit value) => new();
+        public static int Read(TargetUnit input) => 1;
+    }
+
+    public sealed class Receipt(int value)
+    {
+        public static int Order;
+        public int Value { get; } = value;
+        public static int Next(int step) { Order = Order * 10 + step; return step; }
+        public static implicit operator Receipt(int step) => new(Next(step + 1));
+        public static int Read(Receipt first, Receipt second) => first.Value + second.Value;
+        public static int Exact(Receipt value) => -1;
+        public static int Exact(int value) => value;
+        public static int AmountOnly(Amount value) => value.Value;
+    }
+
     public sealed class Signals
     {
         public volatile int Value;
