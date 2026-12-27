@@ -96,6 +96,10 @@ try {
         if ($LASTEXITCODE -or $actual -cne "$expected`nint double true`n1 5 3 3.75 true one!") {
             throw "Incorrect .NET vectors in ${mode}: $actual"
         }
+        dotnet $compiler @options -r "$output/Consumer.dll" --emit-mlir "$output/RefVectors.mlir" "$source/reference-vectors.ts" "$output/RefVectors.dll"
+        if ($LASTEXITCODE) { throw "Reference vector compilation failed in $mode" }
+        $actual = & dotnet "$client/Consumer.dll" vectors "$output/RefVectors.dll"
+        if ($LASTEXITCODE -or $actual -cne '12 12 42 1 3') { throw "Reference vector check failed in ${mode}: $actual" }
         dotnet $compiler @options -r "$output/Consumer.dll" --emit-mlir "$output/Callers.mlir" "$source/callers.ts" "$output/Callers.dll"
         if ($LASTEXITCODE) { throw "Caller information compilation failed in $mode" }
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/Callers.dll") -join ';'
@@ -139,7 +143,7 @@ try {
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/Framework.dll") -join "`n"
         if ($LASTEXITCODE -or $actual -cne "one/three`n0`ntrue`none`ntrue`nfalse") { throw "Unexpected framework calls in ${mode}: $actual" }
     }
-    foreach ($name in 'state', 'state-cycle', 'Overloads', 'Volatile', 'Initializers', 'Extensions', 'Callers', 'Vectors') {
+    foreach ($name in 'state', 'state-cycle', 'Overloads', 'Volatile', 'Initializers', 'Extensions', 'Callers', 'Vectors', 'RefVectors') {
         if ((Get-FileHash "$root/default/$name.mlir").Hash -ne (Get-FileHash "$root/typed/$name.mlir").Hash) {
             throw "Default and --no-dynamic module initialization differ for $name"
         }
@@ -192,6 +196,7 @@ try {
     }
 
     $invalid = @{
+        'import type { Vector } from "dotnet"; import { DerivedMeter, Meter } from "dotnet:Example"; function bad(x: Vector<Meter>): Vector<DerivedMeter> { return x; }' = 'TS2322'
         'import { Vectors } from "dotnet:Example"; Vectors.Same([1,2], Vectors.Numbers());' = 'TS2741'
         'import { Vectors } from "dotnet:Example"; Vectors.Same(Vectors.Fractions(), Vectors.Numbers());' = 'TS2345'
         'import { Vectors } from "dotnet:Example"; Vectors.Numbers().length = 5;' = 'TS2540'

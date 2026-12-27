@@ -481,7 +481,7 @@ func (b *irBuilder) vectorType(t *checker.Type) int {
 		if element == 0 {
 			element = b.clrArgument(args[0])
 		}
-		if element >= dotnetInt && element <= dotnetString {
+		if element >= dotnetInt && element <= dotnetString || element > dotnetClass && element < dotnetVector {
 			return dotnetVector + element
 		}
 	}

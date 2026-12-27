@@ -2,6 +2,21 @@ using System;
 
 namespace Example;
 
+public interface IReader
+{
+    int Count(string label);
+}
+
+public class BaseReader : IReader
+{
+    int IReader.Count(string label) => label.Length;
+}
+
+public sealed class VectorReader : BaseReader
+{
+    public int Count(Meter[] meters) => meters.Length;
+}
+
 public static class Vectors
 {
     public static int[] Numbers() => [1, 2, 3];
@@ -11,6 +26,23 @@ public static class Vectors
     public static string Kind(int[] numbers) => "int";
     public static string Kind(double[] numbers) => "double";
     public static bool Same(int[] first, int[] second) => ReferenceEquals(first, second);
+    public static DerivedMeter[] Meters() => [new DerivedMeter { Value = 12 }];
+    public static int Read(Meter[] meters) => meters[0].Value;
+
+    public static void CheckCovariance(string path)
+    {
+        Type api = System.Reflection.Assembly.LoadFrom(path).GetType("Config.Meters", true);
+        Func<Meter[], Meter, Meter> replace = api.GetMethod("replace").CreateDelegate<Func<Meter[], Meter, Meter>>();
+        Func<DerivedMeter[], Meter[]> widen = api.GetMethod("widen").CreateDelegate<Func<DerivedMeter[], Meter[]>>();
+        DerivedMeter[] items = Meters();
+        DerivedMeter first = items[0];
+        DerivedMeter next = new();
+        if (!ReferenceEquals(widen(items), items) || replace(items, next) != first || items[0] != next)
+            throw new Exception("Reference vector identity lost");
+        try { replace(items, new Meter()); throw new Exception("Invalid array store succeeded"); }
+        catch (ArrayTypeMismatchException) { }
+        if (items[0] != next) throw new Exception("Failed store changed the vector");
+    }
 
     public static void Check()
     {

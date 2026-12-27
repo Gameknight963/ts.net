@@ -247,6 +247,11 @@ internal static class Consumer
 {
     static void Main(string[] args)
     {
+        if (args.Length == 2 && args[0] == "vectors")
+        {
+            Example.Vectors.CheckCovariance(args[1]);
+            return;
+        }
         if (args.Length == 2 && args[0] == "volatile")
         {
             VolatileFields.Check(args[1]);

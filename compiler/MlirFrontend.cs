@@ -2034,9 +2034,11 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             }
             if (value.Type == type) return value;
             int targetIndex = MlirClrType.ImportIndex(type);
-            if (targetIndex > 0)
+            int vectorIndex = MlirClrType.VectorClassIndex(type);
+            if (targetIndex > 0 || vectorIndex > 0)
             {
-                if (!MlirClrType.CanUpcast(C.DotnetClasses, MlirClrType.ImportIndex(value.Type), targetIndex))
+                int source = vectorIndex > 0 ? MlirClrType.VectorClassIndex(value.Type) : MlirClrType.ImportIndex(value.Type);
+                if (!MlirClrType.CanUpcast(C.DotnetClasses, source, vectorIndex > 0 ? vectorIndex : targetIndex))
                     throw Error(node, "Unsupported conversion between imported CLR classes");
                 return Instruction($"builtin.unrealized_conversion_cast {value.Name} : {value.Type} to {type}", type);
             }
@@ -2756,8 +2758,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             if (IsClrVector(C.DotnetTypes.GetValueOrDefault(symbol)))
             {
                 if (Captured(symbol) || !initialize) throw Error(binding, "Cannot capture or reassign a CLR vector binding");
-                packedValues[symbol] = Expect(value, C.DotnetTypes[symbol], binding);
-                return value;
+                return packedValues[symbol] = Convert(value, C.DotnetTypes[symbol], binding);
             }
             if (owner.captures.NumericArrayLocals.Contains(symbol) && (value.Type != "f64" || value.Addition != null))
                 throw RejectTyped(binding, "The numeric array local requires a numeric value");

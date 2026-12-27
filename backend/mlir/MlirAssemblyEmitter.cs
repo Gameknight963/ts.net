@@ -173,6 +173,8 @@ internal static partial class MlirAssemblyEmitter
         var element = Type(type.Element);
         if (element.Kind == Kind.Int32)
             return new(Kind.Array, type.Shape[0], Kind.Int32);
+        if (element.Kind == Kind.ImportedClass && type.Shape[0] == -1)
+            return new(Kind.Array, Element: Kind.ImportedClass, Parameter: element.Parameter);
         if (element.Kind is Kind.RecordListResult or Kind.ImportedClass && type.Shape[0] == 1)
             return new(Kind.Array, 1, element.Kind, element.Layout, Parameter: element.Parameter);
         if (element.Kind is not (Kind.Double or Kind.Boolean or Kind.String or Kind.Value or Kind.Null or Kind.PrimitiveValue or Kind.ClrRecord or Kind.ClrRecordList or Kind.ClrRecordMap or Kind.ClrNumericRecordMap or Kind.ClrOrderedRecordMap or Kind.ClrList or Kind.ClrDelegate or
@@ -421,6 +423,7 @@ internal static partial class MlirAssemblyEmitter
             Kind.StringOrByteView => stringOrByteView != 0 ? stringOrByteView : stringOrByteView = plan.Ref("Tsnet.Runtime", "", "StringOrByteView", valueType: true),
             Kind.PrimitiveValue => primitiveValue != 0 ? primitiveValue : primitiveValue = plan.Ref("Tsnet.Runtime", "", "PrimitiveValue", valueType: true),
             Kind.Array when storage.Element == Kind.Int32 => plan.ArrayType(-6),
+            Kind.Array when storage.Element == Kind.ImportedClass => plan.ArrayType(ImportedType(storage.Parameter, false)),
             Kind.Array when storage.Element == Kind.PrimitiveValue => plan.ArrayType(IlType(new(Kind.PrimitiveValue))),
             Kind.Array when storage.Element == Kind.ByteReadBuffer => plan.ArrayType(-13),
             Kind.Array when storage.Element == Kind.StringOrByteView => plan.ArrayType(IlType(new(storage.Element))),
@@ -1173,7 +1176,7 @@ internal static partial class MlirAssemblyEmitter
                 bool scalar = scalarLocals.Contains(value.Id);
                 if (storage is { Kind: Kind.Array, Element: Kind.RecordListResult } && !scalar)
                     throw Unsupported("A record list result slot must be a scalar local");
-                if (storage is { Kind: Kind.Array, Element: Kind.ImportedClass } && !scalar)
+                if (storage is { Kind: Kind.Array, Length: 1, Element: Kind.ImportedClass } && !scalar)
                     throw Unsupported("An imported class slot must be a scalar local");
                 f.Values.Add(value.Id, (storage, Local(scalar ? new(storage.Element, Layout: storage.Layout, Parameter: storage.Parameter) : storage)));
             }
@@ -1732,6 +1735,7 @@ internal static partial class MlirAssemblyEmitter
                             Ins(0x8d, Result().Element switch
                             {
                                 Kind.Int32 => plan.Ref("System.Runtime", "System", "Int32"),
+                                Kind.ImportedClass => ImportedType(Result().Parameter, false),
                                 Kind.Boolean => boolean, Kind.String => text, Kind.Value or Kind.Null => obj,
                                 Kind.PrimitiveValue => IlType(new(Kind.PrimitiveValue)),
                                 Kind.ClrRecord => clrRecords.Record(Result().Layout!).Type,
@@ -1810,6 +1814,7 @@ internal static partial class MlirAssemblyEmitter
                             {
                                 Kind.Boolean => store ? 0x9c : 0x91,
                                 Kind.Int32 => store ? 0x9e : 0x94,
+                                Kind.ImportedClass => store ? 0xa2 : 0x9a,
                                 Kind.String or Kind.Value or Kind.Null or Kind.ClrRecord or Kind.ClrRecordList or Kind.ClrRecordMap or Kind.ClrNumericRecordMap or Kind.ClrOrderedRecordMap or Kind.ClrList or Kind.ClrWeakMap or Kind.ClrNumberDelegateList or Kind.ClrDelegate or
                                     Kind.ClrNumberUnaryDelegate or Kind.ClrNumberPromise or Kind.ClrNumberResolver or Kind.ClrNumberPromiseList or Kind.ClrStringArrayList or Kind.ClrNumberArrayPromise or
                                     Kind.ByteReadBuffer or Kind.ByteRecord or Kind.TextDecoder or Kind.Error or Kind.Uint32Array or Kind.Uint16Array or Kind.Int32Array or Kind.NumericArray or Kind.BitArray or Kind.StringArray or Kind.NumericMap or Kind.NumericSet or Kind.RegExp or Kind.RegExpArray => store ? 0xa2 : 0x9a,

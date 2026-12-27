@@ -281,6 +281,14 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
             HashSet<string> contractProperties = [];
             HashSet<int> visited = [];
             Stack<int> pending = new(types[i].Interfaces ?? []);
+            // A new overload can hide an explicit interface method inherited
+            // through a base class, even when the base declares no public method.
+            int ancestor = types[i].BaseType;
+            for (int depth = 0; ancestor != 0 && depth < types.Length; depth++)
+            {
+                foreach (int inherited in types[ancestor - 1].Interfaces ?? []) pending.Push(inherited);
+                ancestor = types[ancestor - 1].BaseType;
+            }
             while (pending.TryPop(out int contract))
             {
                 if (!visited.Add(contract)) continue;
@@ -988,6 +996,8 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                 SignatureTypeCode.Double => "memref<?xf64>",
                 SignatureTypeCode.Boolean => "memref<?xi1>",
                 SignatureTypeCode.String => "memref<?x!tsnet.string>",
+                SignatureTypeCode.TypeHandle when ClassType(signature.ReadTypeHandle()) is string element &&
+                    MlirClrType.ImportIndex(element) > 0 => $"memref<?x{element}>",
                 _ => null
             };
         }
