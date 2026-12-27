@@ -13,6 +13,10 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
     string DeclarationOwner { get; init; }
     internal string RestElement { get; init; }
     internal string VolatileAssembly { get; init; }
+    internal string InitOnlyAssembly { get; init; }
+    bool SetsRequiredMembers { get; init; }
+    internal Dictionary<string, DotnetReference> Initializers { get; init; }
+    internal HashSet<string> RequiredNames { get; init; }
     bool RequireRestArgument { get; init; }
     string[] OverloadParameters { get; init; }
 
@@ -26,7 +30,9 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
         Dictionary<MlirClrType, int> ids = new();
         for (int i = 0; i < classes.Length; i++) ids.Add(classes[i] with { EnumUnderlying = null }, i + 1);
         MlirClrType[] definitions = classes;
-        DotnetReference[] methods = files.SelectMany(path => Methods(path, ids, definitions))
+        Dictionary<int, HashSet<string>> requirements = [];
+        DotnetReference[] members = files.SelectMany(path => Methods(path, ids, definitions, requirements)).ToArray();
+        DotnetReference[] methods = WithInitializers(members, definitions, requirements)
             .GroupBy(m => (m.Owner, m.Member, m.ExactSignature))
             .Select(group => group.Any(m => m.Defaults == null) ? group.Where(m => m.Defaults == null) : group)
             .Where(group => group.Count() == 1).Select(group => group.Single())
@@ -64,6 +70,39 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
     // Ordinary number accepts all numeric annotations. When a call's result
     // depends on the choice, also give the TypeScript checker enough information
     // to select the exact overload before checking the surrounding expression.
+    static IEnumerable<DotnetReference> WithInitializers(DotnetReference[] members, MlirClrType[] types,
+        Dictionary<int, HashSet<string>> requirements)
+    {
+        ILookup<string, DotnetReference> writes = members.Where(m => !m.StaticAccessor &&
+            m.Member is ClrMember.Setter or ClrMember.FieldSet).ToLookup(m => m.ClassType);
+        foreach (DotnetReference member in members)
+        {
+            if (member.InitOnlyAssembly != null) continue;
+            if (member.Member != ClrMember.Constructor)
+            {
+                yield return member;
+                continue;
+            }
+            Dictionary<string, DotnetReference> setters = [];
+            HashSet<string> required = [];
+            HashSet<int> visited = [];
+            for (int id = MlirClrType.ImportIndex(member.ClassType); id > 0 && visited.Add(id); id = types[id - 1].BaseType)
+            {
+                if (requirements.TryGetValue(id, out HashSet<string> names)) required.UnionWith(names);
+                foreach (DotnetReference write in writes[MlirClrType.StorageName(id)])
+                    setters.TryAdd(write.Member == ClrMember.Setter ? write.Method.Method[4..] : write.Method.Method, write);
+            }
+            if (required.Count == 0 && setters.Values.All(s => s.InitOnlyAssembly == null))
+                yield return member;
+            else
+            {
+                if (member.SetsRequiredMembers) required.Clear();
+                if (required.IsSubsetOf(setters.Keys))
+                    yield return member with { Initializers = setters, RequiredNames = required };
+            }
+        }
+    }
+
     static IEnumerable<DotnetReference> DeclareOverloads(IEnumerable<DotnetReference> group)
     {
         DotnetReference[] methods = group.ToArray();
@@ -181,7 +220,11 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                 int child = node.children;
                 if (method.Member == ClrMember.Method) child = Get(child).next;
                 List<string> actual = [];
-                for (; child != 0; child = Get(child).next) actual.Add(Argument(child));
+                for (; child != 0; child = Get(child).next)
+                {
+                    if (method.Initializers != null && actual.Count == method.VisibleParameters.Count()) break;
+                    actual.Add(Argument(child));
+                }
                 selected = SelectNumeric(methods, candidates, actual);
             }
             if (selected < 0)
@@ -455,13 +498,25 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
     string Declaration(MlirClrType[] types)
     {
         string generics = Method.GenericParameters.Length == 0 ? "" : "<" + string.Join(", ", Method.GenericParameters) + ">";
+        string initializer = Initializers == null ? null : "{ " + string.Join(" ", Initializers.Select(pair =>
+            pair.Key + (RequiredNames.Contains(pair.Key) ? "" : "?") + ": " +
+            TypeName(pair.Value.Method.Parameters[0].Type, types) + ";")) + " }";
         string parameters = string.Join(", ", VisibleParameters.Select(Parameter));
+        if (initializer != null && RestElement == null)
+        {
+            string argument = "__init";
+            while (Method.Parameters.Any(p => p.Name == argument)) argument += "_";
+            parameters += (parameters.Length == 0 ? "" : ", ") + argument + (RequiredNames.Count == 0 ? "?" : "") + ": " + initializer;
+        }
         string Parameter(MlirExportParameter parameter, int position)
         {
             if (RestElement == null || parameter != Method.Parameters[^1])
                 return $"{parameter.Name}: {OverloadParameters?[position] ?? TypeName(parameter.Type, types)}";
             string element = OverloadParameters?[position] ?? TypeName(RestElement, types);
-            return RequireRestArgument ? $"...{parameter.Name}: [{element}, ...{element}[]]" : $"...{parameter.Name}: {element}[]";
+            string rest = RequireRestArgument ? $"{element}, ...{element}[]" : $"...{element}[]";
+            if (initializer != null)
+                return $"...{parameter.Name}: [{rest}, {initializer}]" + (RequiredNames.Count == 0 ? $" | [{rest}]" : "");
+            return RequireRestArgument ? $"...{parameter.Name}: [{rest}]" : $"...{parameter.Name}: {element}[]";
         }
         string result = ": " + TypeName(Method.Result, types);
         string name = Member is ClrMember.Getter or ClrMember.Setter ? Method.Method[4..] : Method.Method;
@@ -554,7 +609,8 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
         }
     }
 
-    static IEnumerable<DotnetReference> Methods(string path, Dictionary<MlirClrType, int> ids, MlirClrType[] types)
+    static IEnumerable<DotnetReference> Methods(string path, Dictionary<MlirClrType, int> ids, MlirClrType[] types,
+        Dictionary<int, HashSet<string>> requirements)
     {
         using FileStream stream = File.OpenRead(path);
         using PEReader pe = new(stream);
@@ -597,7 +653,9 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
             {
                 foreach (PropertyDefinitionHandle property in type.GetProperties())
                 {
-                    PropertyAccessors access = reader.GetPropertyDefinition(property).GetAccessors();
+                    PropertyDefinition definition = reader.GetPropertyDefinition(property);
+                    TrackRequired(typeId, definition.Name, definition.GetCustomAttributes());
+                    PropertyAccessors access = definition.GetAccessors();
                     if (!access.Getter.IsNil) accessors[access.Getter] = ClrMember.Getter;
                     if (!access.Setter.IsNil) accessors[access.Setter] = ClrMember.Setter;
                 }
@@ -605,24 +663,13 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                 {
                     if (isInterface) continue;
                     FieldDefinition field = reader.GetFieldDefinition(fieldId);
+                    TrackRequired(typeId, field.Name, field.GetCustomAttributes());
                     if ((field.Attributes & (FieldAttributes.FieldAccessMask | FieldAttributes.Literal)) != FieldAttributes.Public) continue;
                     bool shared = (field.Attributes & FieldAttributes.Static) != 0;
                     string fieldName = reader.GetString(field.Name);
                     BlobReader blob = reader.GetBlobReader(field.Signature);
                     if (!Identifier(fieldName) || blob.ReadSignatureHeader().Kind != SignatureKind.Field) continue;
-                    string volatileAssembly = null;
-                    BlobReader modifier = blob;
-                    if (modifier.ReadSignatureTypeCode() == SignatureTypeCode.RequiredModifier)
-                    {
-                        EntityHandle markerHandle = modifier.ReadTypeHandle();
-                        if (markerHandle.Kind != HandleKind.TypeReference) continue;
-                        TypeReference marker = reader.GetTypeReference((TypeReferenceHandle)markerHandle);
-                        if (marker.ResolutionScope.Kind != HandleKind.AssemblyReference ||
-                            !reader.StringComparer.Equals(marker.Namespace, "System.Runtime.CompilerServices") ||
-                            !reader.StringComparer.Equals(marker.Name, "IsVolatile")) continue;
-                        volatileAssembly = reader.GetAssemblyReference((AssemblyReferenceHandle)marker.ResolutionScope).GetAssemblyName().FullName;
-                        blob = modifier;
-                    }
+                    string volatileAssembly = ReadModifier(ref blob, "IsVolatile");
                     string fieldType = ReadType(ref blob, 0);
                     if (fieldType == null || blob.RemainingBytes != 0) continue;
                     yield return new DotnetReference(identity, new(space, owner, fieldName, [], fieldType, []), ClrMember.FieldGet, classType, shared)
@@ -657,6 +704,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                 bool indexer = member == ClrMember.Getter && count > 0 || member == ClrMember.Setter && count > 1;
                 if (indexer && instance) member = ClrMember.Method;
                 else if (indexer || member == ClrMember.Setter && count == 0) continue;
+                string initOnly = member == ClrMember.Setter && instance ? ReadModifier(ref signature, "IsExternalInit") : null;
                 string result = ReadType(ref signature, arity);
                 if (result == null) continue;
                 List<MlirExportParameter> parameters = [];
@@ -694,7 +742,11 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                 DotnetReference full = new(identity, new(space, owner, name, parameters.ToArray(), result,
                     Enumerable.Range(0, arity).Select(i => "T" + i).ToArray()), member,
                     member == ClrMember.Static ? null : classType, !instance && member != ClrMember.Static, Indexer: indexer)
-                    { RestElement = rest };
+                    {
+                        RestElement = rest, InitOnlyAssembly = initOnly,
+                        SetsRequiredMembers = member == ClrMember.Constructor && HasAttribute(method.GetCustomAttributes(),
+                            "System.Diagnostics.CodeAnalysis", "SetsRequiredMembersAttribute")
+                    };
                 yield return full;
                 if (count == 0 || indexer || member is ClrMember.Getter or ClrMember.Setter) continue;
                 // Short overloads allow omission without permitting explicit undefined.
@@ -716,29 +768,60 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
 
         static bool IsVector(BlobReader signature) => signature.ReadSignatureTypeCode() == SignatureTypeCode.SZArray;
 
+        string ReadModifier(ref BlobReader signature, string name)
+        {
+            BlobReader copy = signature;
+            if (copy.ReadSignatureTypeCode() != SignatureTypeCode.RequiredModifier) return null;
+            string assembly = MarkerAssembly(copy.ReadTypeHandle(), "System.Runtime.CompilerServices", name);
+            if (assembly != null) signature = copy;
+            return assembly;
+        }
+
+        string MarkerAssembly(EntityHandle handle, string space, string name)
+        {
+            if (handle.Kind == HandleKind.TypeDefinition)
+            {
+                TypeDefinition type = reader.GetTypeDefinition((TypeDefinitionHandle)handle);
+                return reader.StringComparer.Equals(type.Namespace, space) && reader.StringComparer.Equals(type.Name, name)
+                    ? identity : null;
+            }
+            if (handle.Kind != HandleKind.TypeReference) return null;
+            TypeReference marker = reader.GetTypeReference((TypeReferenceHandle)handle);
+            if (marker.ResolutionScope.Kind != HandleKind.AssemblyReference ||
+                !reader.StringComparer.Equals(marker.Namespace, space) || !reader.StringComparer.Equals(marker.Name, name)) return null;
+            return reader.GetAssemblyReference((AssemblyReferenceHandle)marker.ResolutionScope).GetAssemblyName().FullName;
+        }
+
+        void TrackRequired(int id, StringHandle name, CustomAttributeHandleCollection attributes)
+        {
+            if (!HasAttribute(attributes, "System.Runtime.CompilerServices", "RequiredMemberAttribute")) return;
+            if (!requirements.TryGetValue(id, out HashSet<string> names)) requirements.Add(id, names = []);
+            names.Add(reader.GetString(name));
+        }
+
+        bool HasAttribute(CustomAttributeHandleCollection attributes, string space, string name)
+        {
+            foreach (CustomAttributeHandle attr in attributes)
+            {
+                EntityHandle ctor = reader.GetCustomAttribute(attr).Constructor;
+                EntityHandle parent = ctor.Kind switch
+                {
+                    HandleKind.MethodDefinition => reader.GetMethodDefinition((MethodDefinitionHandle)ctor).GetDeclaringType(),
+                    HandleKind.MemberReference => reader.GetMemberReference((MemberReferenceHandle)ctor).Parent,
+                    _ => default
+                };
+                if (!parent.IsNil && MarkerAssembly(parent, space, name) != null) return true;
+            }
+            return false;
+        }
+
         bool HasParamArray(MethodDefinition method, int count)
         {
             foreach (ParameterHandle id in method.GetParameters())
             {
                 Parameter parameter = reader.GetParameter(id);
                 if (parameter.SequenceNumber != count) continue;
-                foreach (CustomAttributeHandle attr in parameter.GetCustomAttributes())
-                {
-                    EntityHandle ctor = reader.GetCustomAttribute(attr).Constructor;
-                    if (ctor.Kind == HandleKind.MethodDefinition)
-                    {
-                        TypeDefinition local = reader.GetTypeDefinition(reader.GetMethodDefinition((MethodDefinitionHandle)ctor).GetDeclaringType());
-                        if (reader.StringComparer.Equals(local.Namespace, "System") &&
-                            reader.StringComparer.Equals(local.Name, "ParamArrayAttribute")) return true;
-                        continue;
-                    }
-                    if (ctor.Kind != HandleKind.MemberReference) continue;
-                    EntityHandle parent = reader.GetMemberReference((MemberReferenceHandle)ctor).Parent;
-                    if (parent.Kind != HandleKind.TypeReference) continue;
-                    TypeReference type = reader.GetTypeReference((TypeReferenceHandle)parent);
-                    if (reader.StringComparer.Equals(type.Namespace, "System") &&
-                        reader.StringComparer.Equals(type.Name, "ParamArrayAttribute")) return true;
-                }
+                return HasAttribute(parameter.GetCustomAttributes(), "System", "ParamArrayAttribute");
             }
             return false;
         }

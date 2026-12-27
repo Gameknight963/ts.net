@@ -42,7 +42,7 @@ public sealed record MlirClrType(string Assembly, string Namespace, string Name,
 }
 
 public sealed record MlirClrCall(MlirMethodExport Definition, string[] Arguments, string? Local,
-    ClrMember Member = ClrMember.Static, string? Owner = null, string? VolatileAssembly = null)
+    ClrMember Member = ClrMember.Static, string? Owner = null, string? VolatileAssembly = null, string? InitOnlyAssembly = null)
 {
     public bool HasReceiver => Owner != null && Member != ClrMember.Constructor;
     public string Result => Member == ClrMember.Constructor ? Owner! : MlirClrType.StackType(Resolve(Definition.Result));
@@ -85,6 +85,8 @@ internal static partial class MlirAssemblyEmitter
                     call.VolatileAssembly == null ? 0 : plan.Ref(call.VolatileAssembly, "System.Runtime.CompilerServices", "IsVolatile"));
             method = plan.Method(6, owner, signature.Method, ilType(ClrStorage(signature.Result)),
                 signature.Parameters.Select(p => ilType(ClrStorage(p.Type))).ToArray(), flags: call.Owner == null ? 0 : 1);
+            if (call.InitOnlyAssembly != null)
+                plan.RequiredReturnModifier(method, plan.Ref(call.InitOnlyAssembly, "System.Runtime.CompilerServices", "IsExternalInit"));
             foreach (string parameter in signature.GenericParameters) plan.GenericParameter(method, parameter);
         }
         return call.Arguments.Length == 0 ? method :

@@ -90,6 +90,10 @@ try {
             $ErrorActionPreference = 'Stop'
         }
         if ($LASTEXITCODE -ne 1 -or $early -notmatch 'before initialization') { throw "Invalid cycle result in ${mode}: $early" }
+        dotnet $compiler @options -r "$output/Consumer.dll" --emit-mlir "$output/Initializers.mlir" "$source/initializers.ts" "$output/Initializers.dll"
+        if ($LASTEXITCODE) { throw "Initializer compilation failed in $mode" }
+        $actual = (& dotnet exec --runtimeconfig $runtime "$output/Initializers.dll") -join '|'
+        if ($LASTEXITCODE -or $actual -cne 'five 8 5 9 1234|9 default 7 6|2 10') { throw "Initializer check failed in ${mode}: $actual" }
         dotnet $compiler @options -r "$output/Consumer.dll" --emit-mlir "$output/Volatile.mlir" "$source/volatile.ts" "$output/Volatile.dll"
         if ($LASTEXITCODE) { throw "Volatile field compilation failed in $mode" }
         $actual = & dotnet "$client/Consumer.dll" volatile "$output/Volatile.dll"
@@ -118,7 +122,7 @@ try {
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/Framework.dll") -join "`n"
         if ($LASTEXITCODE -or $actual -cne "one/three`n0`ntrue`none`ntrue`nfalse") { throw "Unexpected framework calls in ${mode}: $actual" }
     }
-    foreach ($name in 'state', 'state-cycle', 'Overloads', 'Volatile') {
+    foreach ($name in 'state', 'state-cycle', 'Overloads', 'Volatile', 'Initializers') {
         if ((Get-FileHash "$root/default/$name.mlir").Hash -ne (Get-FileHash "$root/typed/$name.mlir").Hash) {
             throw "Default and --no-dynamic module initialization differ for $name"
         }
@@ -171,6 +175,12 @@ try {
     }
 
     $invalid = @{
+        'import { Item } from "dotnet:Example"; new Item(2);' = 'TS2559'
+        'import { Item } from "dotnet:Example"; new Item(2, {Name:"x"});' = 'TS2741'
+        'import { Item } from "dotnet:Example"; new Item(2, {Rank:1});' = 'TS2741'
+        'import { Item } from "dotnet:Example"; new Item().Size = 3;' = 'TS2540'
+        'import { Item } from "dotnet:Example"; new Item(2, {Name:"x", Rank:false});' = 'TS2322'
+        'import { Item } from "dotnet:Example"; new Item(2, {} as any);' = 'requires a trailing object literal'
         'import { Narrow } from "dotnet:Example"; Narrow.Ambiguous(1);' = 'No unique CLR overload'
         'import { NamedPolicy, Policy } from "dotnet:Example"; const p: Policy = new NamedPolicy();' = 'TS2741'
         'import { Batch } from "dotnet:Example"; Batch.Kind();' = 'TS2555'

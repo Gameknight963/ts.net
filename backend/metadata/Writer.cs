@@ -26,6 +26,7 @@ sealed class AssemblyPlan
     {
         public int Id = id, Owner = owner, Attributes = attributes, Result = result;
         public int[] Parameters = parameters;
+        public int RequiredReturnModifier;
         public SortedDictionary<int, int>? ParameterFlags;
         public Dictionary<int, string>? ParameterNames;
         public List<string> GenericParameters = [];
@@ -162,6 +163,7 @@ sealed class AssemblyPlan
                 case 12: specifications.Add((id, reader.ReadInt32(), [reader.ReadInt32()])); break;
                 case 29: specifications.Add((id, reader.ReadInt32(), Parameters(reader))); break;
                 case 30: fieldReferences.Add((id, reader.ReadInt32(), reader.ReadInt32(), reader.ReadInt32(), Text(reader))); break;
+                case 31: methodRows[id].RequiredReturnModifier = reader.ReadInt32(); break;
                 default: throw new InvalidDataException("Unknown IL plan command");
             }
         }
@@ -223,7 +225,12 @@ sealed class AssemblyPlan
         bool instance = external ? (method.Attributes & 1) != 0 : (method.Attributes & (int)MethodAttributes.Static) == 0;
         int genericCount = external && (method.Attributes & 2) != 0 ? 1 : method.GenericParameters.Count;
         new BlobEncoder(signature).MethodSignature(genericParameterCount: genericCount, isInstanceMethod: instance).Parameters(method.Parameters.Length,
-            result => { if (method.Result == -1) result.Void(); else EncodeType(result.Type(), method.Result); },
+            result =>
+            {
+                if (method.RequiredReturnModifier != 0)
+                    result.CustomModifiers().AddModifier(Handle(method.RequiredReturnModifier), isOptional: false);
+                if (method.Result == -1) result.Void(); else EncodeType(result.Type(), method.Result);
+            },
             parameters => {
                 foreach (int parameter in method.Parameters) {
                     bool byReference = byReferenceTypes.TryGetValue(parameter, out int element);

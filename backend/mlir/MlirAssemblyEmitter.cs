@@ -2665,6 +2665,10 @@ internal static partial class MlirAssemblyEmitter
             int id = Command(code); writer.Write(owner); writer.Write(code == 6 ? (flags & 1) | (generic ? 2 : 0) : flags); writer.Write(result);
             writer.Write(args.Length); foreach (int type in args) writer.Write(type); Text(name); return id;
         }
+        public void RequiredReturnModifier(int method, int modifier)
+        {
+            writer.Write(31); writer.Write(method); writer.Write(modifier);
+        }
         public int SpecializeMethod(int method, int[] types)
         {
             int id = Command(29);

@@ -2,10 +2,13 @@ using Tsnet.Mlir;
 
 namespace Tsnet.Compiler;
 
+using static CompilerFunctions;
+
 internal sealed partial class MlirFrontend
 {
     readonly Dictionary<string, MlirExternalBinding> clrBindings = [];
     readonly Dictionary<int, string> clrTargets = [];
+    readonly Dictionary<int, int> clrInitializers = [];
     IReadOnlyDictionary<string, MlirMethodExport> clrExports;
 
     void DeclareClrCalls(string assemblyName)
@@ -17,13 +20,47 @@ internal sealed partial class MlirFrontend
             string symbol = $"__clr_{reference}_{local}_" + string.Join("_", arguments.Select(t =>
                 MlirClrType.ImportIndex(t) is > 0 and int index ? "r" + index : t[(t.LastIndexOf('.') + 1)..]));
             clrTargets.Add(id, symbol);
-            if (clrBindings.ContainsKey(symbol)) continue;
             string target = local == 0 ? null : FunctionName(functions[local]);
             DotnetReference import = reference == 0 ? null : Source.DotnetReferences[reference - 1];
+            Declare(symbol, import, target, arguments);
+            if (import?.Initializers == null) continue;
+            Node call = get_node(id, Source);
+            int argument = call.children;
+            int fixedCount = import.Method.Parameters.Length - (import.Defaults?.Length ?? 0) - (import.RestElement == null ? 0 : 1);
+            for (int i = 0; i < fixedCount && argument != 0; i++) argument = get_node(argument, Source).next;
+            if (import.RestElement != null)
+                while (argument != 0 && get_node(argument, Source).kind != NodeKind.Object)
+                    argument = get_node(argument, Source).next;
+            if (argument == 0)
+            {
+                if (import.RequiredNames.Count != 0) throw Error(call, "Missing required CLR initializer");
+                continue;
+            }
+            Node literal = get_node(argument, Source);
+            if (literal.kind != NodeKind.Object || literal.next != 0)
+                throw Error(call, "CLR initialization requires a trailing object literal");
+            HashSet<string> assigned = [];
+            for (int child = literal.children; child != 0; child = get_node(child, Source).next)
+            {
+                Node entry = get_node(child, Source);
+                if (entry is not { kind: NodeKind.Property, name: not 0, left: not 0, right: 0, third: 0, fourth: 0, children: 0 })
+                    throw Error(entry, "CLR initializers require named assignments");
+                string name = Text(entry.name);
+                if (!assigned.Add(name) || !import.Initializers.TryGetValue(name, out DotnetReference setter))
+                    throw Error(entry, $"Invalid CLR initializer member '{name}'");
+                Declare($"__init_{child}", setter, null, []);
+            }
+            if (!import.RequiredNames.IsSubsetOf(assigned)) throw Error(call, "Missing required CLR initializer members");
+            clrInitializers.Add(id, argument);
+        }
+
+        void Declare(string symbol, DotnetReference import, string target, string[] arguments)
+        {
+            if (clrBindings.ContainsKey(symbol)) return;
             MlirMethodExport method = import?.Method ?? clrExports[target];
             if (arguments.Length != method.GenericParameters.Length) throw new CompilationException("Incorrect CLR type argument count");
             MlirClrCall call = new(method, arguments, target, import?.Member ?? ClrMember.Static,
-                import?.StaticAccessor == true ? null : import?.ClassType, import?.VolatileAssembly);
+                import?.StaticAccessor == true ? null : import?.ClassType, import?.VolatileAssembly, import?.InitOnlyAssembly);
             clrBindings.Add(symbol, new(import?.Assembly ?? "", method.Namespace, method.Type, method.Method) { ClrCall = call });
             string inputs = string.Join(", ", call.Inputs());
             string result = call.Result == "void" ? "" : " -> " + call.Result;
@@ -147,6 +184,7 @@ internal sealed partial class MlirFrontend
             object[] defaults = import?.Defaults;
             Value[] inputs = new Value[call.Definition.Parameters.Length + (call.HasReceiver ? 1 : 0)];
             int supplied = inputs.Length - (defaults?.Length ?? 0);
+            int initializer = owner.clrInitializers.GetValueOrDefault(callId);
             int id = node.children;
             int i = 0;
             Value assigned = default;
@@ -155,7 +193,7 @@ internal sealed partial class MlirFrontend
                 if (i == inputs.Length - 1 && import?.RestElement is string element)
                 {
                     List<Value> values = [];
-                    for (; id != 0; id = N(id).next)
+                    for (; id != 0 && id != initializer; id = N(id).next)
                     {
                         if (N(id).kind == NodeKind.Spread) throw Error(node, "Spreading into a CLR params array is unsupported");
                         values.Add(ClrArgument(Expression(id), element, node));
@@ -182,7 +220,7 @@ internal sealed partial class MlirFrontend
                 inputs[i++] = ClrArgument(value, type, node);
                 id = N(id).next;
             }
-            if (id != 0) throw Error(node, "Too many CLR arguments");
+            if (id != initializer) throw Error(node, "Too many CLR arguments");
             string result = call.Result;
             if (result == "void")
             {
@@ -191,6 +229,17 @@ internal sealed partial class MlirFrontend
                 return new("", "void");
             }
             Value returned = Call(symbol, result, inputs);
+            if (initializer != 0)
+            {
+                for (int child = N(initializer).children; child != 0; child = N(child).next)
+                {
+                    Node entry = N(child);
+                    DotnetReference setter = import.Initializers[owner.Text(entry.name)];
+                    Value receiver = Convert(returned, setter.ClassType, entry);
+                    Value value = ClrArgument(Expression(entry.left), setter.Method.Parameters[0].Type, entry);
+                    Effect($"__init_{child}", receiver, value);
+                }
+            }
             return result == "i32" ? ExplicitInteger(returned) : returned;
         }
 
