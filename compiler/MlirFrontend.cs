@@ -732,9 +732,9 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         return new CompilationException($"MLIR backend ({t.line},{t.column}): {message}");
     }
     internal static void Compile(string path, Compiler compiler, string dump, string pipeline = MlirSession.DefaultPipeline,
-        bool noDynamic = false, bool debug = false)
+        bool noDynamic = false, bool debug = false, Version assemblyVersion = null, string keyFile = null)
     {
-        using var session = new MlirSession();
+        using MlirSession session = new();
         var bindings = new Dictionary<string, MlirExternalBinding>
         {
             ["__tsnet_typed_promise_resolve"] = new("Tsnet.Runtime", "", "TypedPromiseRuntime", "ResolveNumber"),
@@ -1100,7 +1100,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             return (lowered, session.CompileAssembly(lowered, assemblyName, bindings, frontend.clrExports,
                 pipeline: candidatePipeline, allowUnregisteredDialects: compiler.DotnetGenerics.Count != 0 || compiler.DotnetClasses.Length != 0,
                 entryFunction: "__tsnet_body", useRuntimeEntry: !typed, noDynamic: typed, debug: debug, importedTypes: compiler.DotnetClasses,
-                constants: frontend.clrConstants));
+                constants: frontend.clrConstants, assemblyVersion: assemblyVersion, keyFile: keyFile));
 
             void CheckMethodVariants(MlirCapturePlan plan)
             {

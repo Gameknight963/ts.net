@@ -186,8 +186,11 @@
   <Target Name="TsnetCompile" BeforeTargets="CoreCompile" DependsOnTargets="TsnetResolveReferences" Condition="'$(DesignTimeBuild)' != 'true'">
     <Error Condition="!Exists('$(TsnetCompiler)')" Text="Build Tsnet.Compiler in Release or set TsnetCompiler to the path of tsnetc.dll." />
     <Error Condition="!Exists('$(TsnetRuntime)')" Text="Build Tsnet.Runtime in Release or set TsnetRuntime to the path of Tsnet.Runtime.dll." />
+    <Error Condition="'$(SignAssembly)' == 'true' and '$(AssemblyOriginatorKeyFile)' == ''" Text="SignAssembly requires AssemblyOriginatorKeyFile." />
     <PropertyGroup>
       <_TsnetFlags Condition="'$(TsnetNoDynamic)' == 'true'">--no-dynamic</_TsnetFlags>
+      <_TsnetFlags Condition="'$(AssemblyVersion)' != ''">$(_TsnetFlags) --assembly-version &quot;$(AssemblyVersion)&quot;</_TsnetFlags>
+      <_TsnetFlags Condition="'$(SignAssembly)' == 'true'">$(_TsnetFlags) --key-file &quot;$(AssemblyOriginatorKeyFile)&quot;</_TsnetFlags>
       <_TsnetFlags Condition="'$(TsnetAllowUnsafe)' == 'true'">$(_TsnetFlags) --allow-unsafe</_TsnetFlags>
       <_TsnetFlags Condition="'$(Configuration)' == 'Debug'">$(_TsnetFlags) --debug</_TsnetFlags>
       <_TsnetFlags Condition="'$(TsnetOptimize)' == 'false'">$(_TsnetFlags) --no-optimize</_TsnetFlags>

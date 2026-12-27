@@ -4,6 +4,7 @@ using System.Reflection.Metadata;
 using System.Reflection.Metadata.Ecma335;
 using System.Reflection.PortableExecutable;
 using System.Text;
+using System.Security.Cryptography;
 
 sealed class AssemblyPlan
 {
@@ -560,10 +561,51 @@ sealed class AssemblyPlan
         method.LocalSignature = MetadataTokens.GetRowNumber(locals);
         return bodies.AddMethodBody(il, maxStack: MaxStack(method), localVariablesSignature: locals, attributes: MethodBodyAttributes.InitLocals);
     }
-    public byte[] Build(bool debug = false)
+    // Strong names use the CLR public key header and a little-endian RSA signature.
+    static byte[] PublicKey(RSACryptoServiceProvider key, string path)
+    {
+        byte[] privateKey = File.ReadAllBytes(path);
+        try
+        {
+            key.ImportCspBlob(privateKey);
+            if (key.PublicOnly) throw new InvalidDataException("Strong-name signing requires a private key");
+        }
+        catch (CryptographicException error)
+        {
+            throw new InvalidDataException("Invalid strong-name key file: " + path, error);
+        }
+        finally { CryptographicOperations.ZeroMemory(privateKey); }
+
+        byte[] publicKey = key.ExportCspBlob(false);
+        // The CSP can label the same key for key exchange. Roslyn uses
+        // CALG_RSA_SIGN in both headers when computing the assembly token.
+        const uint rsaSign = 0x2400;
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(publicKey.AsSpan(4), rsaSign);
+        BlobBuilder header = new();
+        header.WriteUInt32(rsaSign);
+        header.WriteUInt32(0x8004); // CALG_SHA1
+        header.WriteInt32(publicKey.Length);
+        header.WriteBytes(publicKey);
+        return header.ToArray();
+    }
+
+    static byte[] Sign(RSA key, IEnumerable<Blob> content)
+    {
+        using IncrementalHash hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA1);
+        foreach (Blob blob in content) hash.AppendData(blob.GetBytes().AsSpan());
+        byte[] signature = key.SignHash(hash.GetHashAndReset(), HashAlgorithmName.SHA1, RSASignaturePadding.Pkcs1);
+        Array.Reverse(signature);
+        return signature;
+    }
+
+    public byte[] Build(bool debug = false, Version? assemblyVersion = null, string? keyFile = null)
     {
         metadata.AddModule(0, metadata.GetOrAddString(name + ".dll"), metadata.GetOrAddGuid(Guid.NewGuid()), default, default);
-        AssemblyDefinitionHandle definition = metadata.AddAssembly(metadata.GetOrAddString(name), new Version(1, 0, 0, 0), default, default, 0, AssemblyHashAlgorithm.None);
+        using RSACryptoServiceProvider? key = keyFile == null ? null : new() { PersistKeyInCsp = false };
+        BlobHandle publicKey = key == null ? default : metadata.GetOrAddBlob(PublicKey(key, keyFile!));
+        AssemblyDefinitionHandle definition = metadata.AddAssembly(metadata.GetOrAddString(name), assemblyVersion ?? new Version(1, 0, 0, 0),
+            default, publicKey, key == null ? 0 : AssemblyFlags.PublicKey,
+            key == null ? AssemblyHashAlgorithm.None : AssemblyHashAlgorithm.Sha1);
         var assemblies = new Dictionary<string, AssemblyReferenceHandle>();
         foreach (var reference in references)
         {
@@ -731,10 +773,13 @@ sealed class AssemblyPlan
             var blob = new BlobBuilder(); blob.WriteUInt16(1); blob.WriteSerializedString(source.Source); blob.WriteUInt16(0);
             metadata.AddCustomAttribute(Handle(source.Method),Handle(source.Constructor),metadata.GetOrAddBlob(blob));
         }
-        var pe = new ManagedPEBuilder(new PEHeaderBuilder(imageCharacteristics: Characteristics.ExecutableImage), new MetadataRootBuilder(metadata), il,
-            debugDirectoryBuilder: DebugDirectory(), entryPoint: (MethodDefinitionHandle)Handle(entry), flags: CorFlags.ILOnly);
-        var result = new BlobBuilder();
+        ManagedPEBuilder pe = new(new PEHeaderBuilder(imageCharacteristics: Characteristics.ExecutableImage), new MetadataRootBuilder(metadata), il,
+            debugDirectoryBuilder: DebugDirectory(), entryPoint: (MethodDefinitionHandle)Handle(entry),
+            strongNameSignatureSize: key == null ? 128 : key.KeySize / 8,
+            flags: key == null ? CorFlags.ILOnly : CorFlags.ILOnly | CorFlags.StrongNameSigned);
+        BlobBuilder result = new();
         pe.Serialize(result);
+        if (key != null) pe.Sign(result, content => Sign(key, content));
         return result.ToArray();
     }
     MemberReferenceHandle MarkerConstructor(AssemblyReferenceHandle runtime, string name, string space = "System.Runtime.CompilerServices")

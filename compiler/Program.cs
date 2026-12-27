@@ -48,7 +48,7 @@ internal static class NativeFrontend
 internal sealed class TypeScriptDiagnosticsException(string message) : Exception(message);
 internal static class Program
 {
-    const string Usage = "Usage: tsnetc [--reference [ALIAS=]LIB.dll] [--reference-list FILE] [--emit-reference-types FILE.d.ts] [--backend mlir|il] [--debug] [--allow-unsafe] [--no-dynamic] [--no-optimize] [--emit-mlir FILE] [--mlir-pipeline PASSES] [--project TSCONFIG] [--experimentalDecorators] INPUT.ts OUTPUT.dll\n       tsnetc [--reference [ALIAS=]LIB.dll] [--reference-list FILE] --emit-reference-types FILE.d.ts [LIBRARY.dll]\nReference aliases use dotnet:@ALIAS.Namespace in TypeScript imports.\n--allow-unsafe permits CLR pointer types and operations. --debug disables JIT optimization for managed debugging. --no-dynamic requires typed MLIR output and rejects dynamic runtime operations. --no-optimize disables MLIR optimization passes.";
+    const string Usage = "Usage: tsnetc [--reference [ALIAS=]LIB.dll] [--reference-list FILE] [--emit-reference-types FILE.d.ts] [--assembly-version VERSION] [--key-file KEY.snk] [--backend mlir|il] [--debug] [--allow-unsafe] [--no-dynamic] [--no-optimize] [--emit-mlir FILE] [--mlir-pipeline PASSES] [--project TSCONFIG] [--experimentalDecorators] INPUT.ts OUTPUT.dll\n       tsnetc [--reference [ALIAS=]LIB.dll] [--reference-list FILE] --emit-reference-types FILE.d.ts [LIBRARY.dll]\nReference aliases use dotnet:@ALIAS.Namespace in TypeScript imports.\n--allow-unsafe permits CLR pointer types and operations. --debug disables JIT optimization for managed debugging. --no-dynamic requires typed MLIR output and rejects dynamic runtime operations. --no-optimize disables MLIR optimization passes.";
     static int Main(string[] args)
     {
         try
@@ -59,6 +59,8 @@ internal static class Program
             string project = null;
             string referenceTypes = null;
             string referenceList = null;
+            string keyFile = null;
+            Version assemblyVersion = null;
             Dictionary<string, string> references = new(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
             void AddReference(string argument, string directory)
             {
@@ -106,6 +108,20 @@ internal static class Program
                         throw new CompilationException("--mlir-pipeline requires one pass pipeline");
                     mlirPipeline = args[i];
                 }
+                else if (args[i] == "--assembly-version")
+                {
+                    if (assemblyVersion != null || ++i == args.Length || !Version.TryParse(args[i], out Version version) ||
+                        version.Major >= ushort.MaxValue || version.Minor >= ushort.MaxValue ||
+                        version.Build >= ushort.MaxValue || version.Revision >= ushort.MaxValue)
+                        throw new CompilationException("--assembly-version requires two to four components between 0 and 65534");
+                    assemblyVersion = new(version.Major, version.Minor, Math.Max(0, version.Build), Math.Max(0, version.Revision));
+                }
+                else if (args[i] == "--key-file")
+                {
+                    if (keyFile != null || ++i == args.Length || args[i].Length == 0 || args[i].StartsWith('-'))
+                        throw new CompilationException("--key-file requires a private strong-name key file");
+                    keyFile = Path.GetFullPath(args[i]);
+                }
                 else if (args[i] == "--reference-list")
                 {
                     if (referenceList != null || ++i == args.Length || args[i].Length == 0 || args[i].StartsWith('-'))
@@ -134,6 +150,11 @@ internal static class Program
                 else positional.Add(args[i]);
             }
             args = positional.ToArray();
+            if ((assemblyVersion != null || keyFile != null) && (backend != "mlir" || args.Length != 2))
+                throw new CompilationException("Assembly versions and strong names require an MLIR assembly build");
+            if (keyFile != null && new[] { referenceTypes, mlirOutput, args[1] }
+                .Any(path => path != null && keyFile.Equals(Path.GetFullPath(path), StringComparison.OrdinalIgnoreCase)))
+                throw new CompilationException("--key-file must differ from output files");
             if (referenceList != null && new[] { referenceTypes, mlirOutput, args.ElementAtOrDefault(1) }
                 .Any(path => path != null && referenceList.Equals(Path.GetFullPath(path), StringComparison.OrdinalIgnoreCase)))
                 throw new CompilationException("--reference-list must differ from output files");
@@ -188,7 +209,7 @@ internal static class Program
             if (backend == "il" && (compiler.DotnetTypes.Count != 0 || compiler.DotnetClasses.Length != 0))
                 throw new CompilationException("CLR numeric types and @dotnet exports require the MLIR backend.");
             if (backend == "mlir") MlirFrontend.Compile(args[1], compiler, mlirOutput,
-                noOptimize ? "builtin.module()" : mlirPipeline ?? Tsnet.Mlir.MlirSession.DefaultPipeline, noDynamic, debug);
+                noOptimize ? "builtin.module()" : mlirPipeline ?? Tsnet.Mlir.MlirSession.DefaultPipeline, noDynamic, debug, assemblyVersion, keyFile);
             else CompilerFunctions.emit_assembly(args[1], compiler);
             return 0;
         }

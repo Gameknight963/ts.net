@@ -68,7 +68,7 @@ not count as CLR interop.
 | Async and cancellation | Open | Open | Task, Task<T>, ValueTask, awaiters, cancellation tokens, faults and scheduling |
 | Resource lifetime | Partial | Open | Explicit IDisposable.Dispose works. Cover IAsyncDisposable, using and cleanup on exceptional exits. |
 | Attributes and reflection | Partial | Partial | The compiler reads signatures and C# can inspect emitted names and generic parameters. Cover user attributes, type tokens and reflection APIs. |
-| Binary compatibility | Partial | Partial | [Project tests](scripts/test-esproj.ps1) replace C# and TypeScript libraries under unchanged callers. Cover version changes, strong names and incompatible signatures. |
+| Binary compatibility | Tested | Tested | [Project tests](scripts/test-esproj.ps1) replace C# and TypeScript libraries under unchanged callers. [Binary tests](scripts/test-dotnet-binary.ps1) set `--assembly-version` and `--key-file`, compare C# and TypeScript public-key tokens and exercise both version upgrades without recompiling callers. An incompatible signature fails at runtime and on recompilation. `.esproj` supports `AssemblyVersion`, `SignAssembly` and `AssemblyOriginatorKeyFile`. |
 
 ## Acceptance checks for each change
 

@@ -25,6 +25,17 @@ try {
     $debugHtml = & dotnet run --project $project -c Debug --no-restore
     if ($LASTEXITCODE -or $debugHtml -cne $html) { throw "Unexpected Debug output: $debugHtml" }
 
+    $key = [System.Security.Cryptography.RSACryptoServiceProvider]::new(2048)
+    $key.PersistKeyInCsp = $false
+    try { [IO.File]::WriteAllBytes("$directory/test key.snk", $key.ExportCspBlob($true)) }
+    finally { $key.Dispose() }
+    dotnet build $project -c Release --no-restore -v:q -p:AssemblyVersion=3.4.5.6 -p:SignAssembly=true "-p:AssemblyOriginatorKeyFile=test key.snk"
+    if ($LASTEXITCODE) { throw 'Signed .esproj build failed' }
+    $identity = [Reflection.AssemblyName]::GetAssemblyName((Resolve-Path "$output/Article.dll"))
+    if ($identity.Version.ToString() -ne '3.4.5.6' -or $identity.GetPublicKeyToken().Length -ne 8) {
+        throw "Incorrect signed assembly identity: $identity"
+    }
+
     Set-Content "$directory/article.tsx" 'const n: number = "bad";'
     $diagnostics = (& dotnet build $project -c Release --no-restore -v:q) -join "`n"
     if (!$LASTEXITCODE -or $diagnostics -notmatch '(?m)^article\.tsx\(1,7\): error TS2322:') {
