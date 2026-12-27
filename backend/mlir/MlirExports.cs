@@ -42,7 +42,7 @@ public sealed record MlirClrType(string Assembly, string Namespace, string Name,
 }
 
 public sealed record MlirClrCall(MlirMethodExport Definition, string[] Arguments, string? Local,
-    ClrMember Member = ClrMember.Static, string? Owner = null)
+    ClrMember Member = ClrMember.Static, string? Owner = null, string? VolatileAssembly = null)
 {
     public bool HasReceiver => Owner != null && Member != ClrMember.Constructor;
     public string Result => Member == ClrMember.Constructor ? Owner! : MlirClrType.StackType(Resolve(Definition.Result));
@@ -81,7 +81,8 @@ internal static partial class MlirAssemblyEmitter
             int owner = call.Owner == null ? plan.Ref(binding.Assembly, signature.Namespace, signature.Type) : ilType(ClrStorage(call.Owner));
             if (call.Member is ClrMember.FieldGet or ClrMember.FieldSet)
                 return plan.FieldReference(owner, signature.Method,
-                    ilType(ClrStorage(call.Member == ClrMember.FieldGet ? signature.Result : signature.Parameters[0].Type)));
+                    ilType(ClrStorage(call.Member == ClrMember.FieldGet ? signature.Result : signature.Parameters[0].Type)),
+                    call.VolatileAssembly == null ? 0 : plan.Ref(call.VolatileAssembly, "System.Runtime.CompilerServices", "IsVolatile"));
             method = plan.Method(6, owner, signature.Method, ilType(ClrStorage(signature.Result)),
                 signature.Parameters.Select(p => ilType(ClrStorage(p.Type))).ToArray(), flags: call.Owner == null ? 0 : 1);
             foreach (string parameter in signature.GenericParameters) plan.GenericParameter(method, parameter);

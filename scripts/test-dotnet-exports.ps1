@@ -90,6 +90,10 @@ try {
             $ErrorActionPreference = 'Stop'
         }
         if ($LASTEXITCODE -ne 1 -or $early -notmatch 'before initialization') { throw "Invalid cycle result in ${mode}: $early" }
+        dotnet $compiler @options -r "$output/Consumer.dll" --emit-mlir "$output/Volatile.mlir" "$source/volatile.ts" "$output/Volatile.dll"
+        if ($LASTEXITCODE) { throw "Volatile field compilation failed in $mode" }
+        $actual = & dotnet "$client/Consumer.dll" volatile "$output/Volatile.dll"
+        if ($LASTEXITCODE -or $actual -cne '41 43') { throw "Volatile field check failed in ${mode}: $actual" }
         dotnet $compiler @options -r "$output/Consumer.dll" --emit-mlir "$output/Instances.mlir" "$source/instances.ts" "$output/Instances.dll"
         if ($LASTEXITCODE) { throw "Instance compilation failed: $mode" }
         $managedInstances = (& dotnet "$client/Consumer.dll" "$output/Instances.dll") -join "`n"
@@ -114,7 +118,7 @@ try {
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/Framework.dll") -join "`n"
         if ($LASTEXITCODE -or $actual -cne "one/three`n0`ntrue`none`ntrue`nfalse") { throw "Unexpected framework calls in ${mode}: $actual" }
     }
-    foreach ($name in 'state', 'state-cycle', 'Overloads') {
+    foreach ($name in 'state', 'state-cycle', 'Overloads', 'Volatile') {
         if ((Get-FileHash "$root/default/$name.mlir").Hash -ne (Get-FileHash "$root/typed/$name.mlir").Hash) {
             throw "Default and --no-dynamic module initialization differ for $name"
         }
@@ -175,6 +179,7 @@ try {
         'import { MixedIndex } from "dotnet:Example"; new MixedIndex()[1];' = 'ambiguous CLR indexer result'
         'import { MixedIndex } from "dotnet:Example"; import type { int } from "dotnet"; new MixedIndex()[1 as int] = true;' = 'TS2322'
         'import { Batch } from "dotnet:Example"; Batch.First(1);' = 'TS2345'
+        'import { Signals } from "dotnet:Example"; Signals.Done = 1;' = 'TS2322'
         'import { Wide } from "dotnet:Example"; console.log(Wide.Zero);' = 'TS2305'
         'import { Settings } from "dotnet:Example"; Settings.Ambiguous(1);' = 'No unique CLR overload'
         'import { ReadOnlyTable } from "dotnet:Example"; new ReadOnlyTable()[0] = "bad";' = 'TS2542'

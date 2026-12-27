@@ -34,6 +34,14 @@ namespace Contracts
 
 namespace Example
 {
+    public sealed class Signals
+    {
+        public volatile int Value;
+        public static volatile bool Done;
+        public int Normal;
+        public int Snapshot() => Done ? Value + Normal : -1;
+    }
+
     public static class Initialization
     {
         public static int Calls;
@@ -238,6 +246,11 @@ internal static class Consumer
 {
     static void Main(string[] args)
     {
+        if (args.Length == 2 && args[0] == "volatile")
+        {
+            VolatileFields.Check(args[1]);
+            return;
+        }
         if (args.Length == 2)
         {
             System.Reflection.Assembly state = System.Reflection.Assembly.LoadFrom(args[0]);

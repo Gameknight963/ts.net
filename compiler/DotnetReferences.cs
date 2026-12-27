@@ -12,6 +12,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
     // actual MemberRef still belongs to its base class or interface.
     string DeclarationOwner { get; init; }
     internal string RestElement { get; init; }
+    internal string VolatileAssembly { get; init; }
     bool RequireRestArgument { get; init; }
     string[] OverloadParameters { get; init; }
 
@@ -609,11 +610,26 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                     string fieldName = reader.GetString(field.Name);
                     BlobReader blob = reader.GetBlobReader(field.Signature);
                     if (!Identifier(fieldName) || blob.ReadSignatureHeader().Kind != SignatureKind.Field) continue;
+                    string volatileAssembly = null;
+                    BlobReader modifier = blob;
+                    if (modifier.ReadSignatureTypeCode() == SignatureTypeCode.RequiredModifier)
+                    {
+                        EntityHandle markerHandle = modifier.ReadTypeHandle();
+                        if (markerHandle.Kind != HandleKind.TypeReference) continue;
+                        TypeReference marker = reader.GetTypeReference((TypeReferenceHandle)markerHandle);
+                        if (marker.ResolutionScope.Kind != HandleKind.AssemblyReference ||
+                            !reader.StringComparer.Equals(marker.Namespace, "System.Runtime.CompilerServices") ||
+                            !reader.StringComparer.Equals(marker.Name, "IsVolatile")) continue;
+                        volatileAssembly = reader.GetAssemblyReference((AssemblyReferenceHandle)marker.ResolutionScope).GetAssemblyName().FullName;
+                        blob = modifier;
+                    }
                     string fieldType = ReadType(ref blob, 0);
                     if (fieldType == null || blob.RemainingBytes != 0) continue;
-                    yield return new(identity, new(space, owner, fieldName, [], fieldType, []), ClrMember.FieldGet, classType, shared);
+                    yield return new DotnetReference(identity, new(space, owner, fieldName, [], fieldType, []), ClrMember.FieldGet, classType, shared)
+                        { VolatileAssembly = volatileAssembly };
                     if ((field.Attributes & FieldAttributes.InitOnly) == 0)
-                        yield return new(identity, new(space, owner, fieldName, [new("value", fieldType)], "void", []), ClrMember.FieldSet, classType, shared);
+                        yield return new DotnetReference(identity, new(space, owner, fieldName, [new("value", fieldType)], "void", []), ClrMember.FieldSet, classType, shared)
+                            { VolatileAssembly = volatileAssembly };
                 }
             }
             foreach (MethodDefinitionHandle id in type.GetMethods())

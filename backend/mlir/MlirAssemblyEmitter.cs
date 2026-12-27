@@ -241,6 +241,7 @@ internal static partial class MlirAssemblyEmitter
         public Dictionary<int, int> Labels = [];
         public int Method, NextLocal, NextLabel;
         public int CallOpcode = 0x28;
+        public bool VolatileField;
     }
 
     internal static byte[] Emit(MlirModuleSnapshot module, string assemblyName,
@@ -672,6 +673,7 @@ internal static partial class MlirAssemblyEmitter
             if (f.Source.Blocks.IsEmpty && bindings![f.Name] is { ClrCall: {} call } binding)
             {
                 f.Method = BindClrCall(plan, binding, call, byName, IlType);
+                f.VolatileField = call.VolatileAssembly != null;
                 f.CallOpcode = call.Member switch
                 {
                     ClrMember.Constructor => 0x73,
@@ -1920,6 +1922,7 @@ internal static partial class MlirAssemblyEmitter
                                 Ins(0x28, constructor);
                             } else {
                                 foreach (int operand in op.Operands) Load(operand);
+                                if (callee.VolatileField) Ins(0xfe13);
                                 Ins(callee.CallOpcode, callee.Method);
                             }
                             break;
@@ -2649,9 +2652,9 @@ internal static partial class MlirAssemblyEmitter
             writer.Write(2); writer.Write(id); writer.Write(flags); Text(name); writer.Write(parent);
             return id;
         }
-        public int FieldReference(int owner, string name, int type)
+        public int FieldReference(int owner, string name, int type, int requiredModifier)
         {
-            int id = Command(30); writer.Write(owner); writer.Write(type); Text(name); return id;
+            int id = Command(30); writer.Write(owner); writer.Write(type); writer.Write(requiredModifier); Text(name); return id;
         }
         public int Field(int owner, int type, string name, int flags = 0x13)
         {
