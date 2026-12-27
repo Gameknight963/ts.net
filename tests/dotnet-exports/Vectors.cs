@@ -28,6 +28,24 @@ public static class Vectors
     delegate MeterValue Step(MeterValue input, ref MeterValue output);
     delegate int ReadMeter(in MeterValue input);
 
+    static void CheckBoxes(Type api)
+    {
+        Type boxes = api.Assembly.GetType("Config.Boxes", true);
+        Func<int, Box<int>> wrap = boxes.GetMethod("wrap").CreateDelegate<Func<int, Box<int>>>();
+        Func<Box<double>, string> replace = boxes.GetMethod("replace").CreateDelegate<Func<Box<double>, string>>();
+        Func<Box<int>, Box<Box<int>>> nested = boxes.GetMethod("nested").CreateDelegate<Func<Box<int>, Box<Box<int>>>>();
+        Func<int, Pair<int, string>> pair = boxes.GetMethod("pair").CreateDelegate<Func<int, Pair<int, string>>>();
+        Action<Box<MeterValue>> change = boxes.GetMethod("change").CreateDelegate<Action<Box<MeterValue>>>();
+        Box<int> wrapped = wrap(8);
+        Box<double> fractional = new(0);
+        Box<MeterValue> meter = new(new(4));
+        change(meter);
+        if (wrapped.Value != 9 || wrapped.Field != 9 || nested(wrapped).Value != wrapped || wrapped.Value != 10 ||
+            replace(fractional) != "updated" || fractional.Value != 1.25 || meter.Field.Value != 5 || meter.Value.Value != 4 ||
+            pair(7) is not { First: 8, Second: "two" })
+            throw new Exception("Incorrect generic class or struct call");
+    }
+
     static void CheckStructs(Type api)
     {
         System.Reflection.MethodInfo method = api.GetMethod("step");
@@ -146,6 +164,7 @@ public static class Vectors
     {
         Type api = System.Reflection.Assembly.LoadFrom(path).GetType("Config.Meters", true);
         CheckStructs(api);
+        CheckBoxes(api);
         System.Reflection.MethodInfo forward = api.GetMethod("forward");
         Type[] parameters = forward.GetGenericArguments();
         if (parameters[0].GetGenericParameterConstraints().Length != 0 ||

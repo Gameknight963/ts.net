@@ -45,7 +45,7 @@ internal static partial class MlirAssemblyEmitter
     static readonly MlirExternalBinding CollectionViewBlockBinding = new("Tsnet.Runtime", "", "Js", "MlirCollectionViewBlock");
     enum Kind { Double, Boolean, Int32, Int64, UInt64, NativeInt, NativeUInt, Index, Array, Pointer, ManagedReference, ByteReadBuffer, ByteRecord, ByteView, Uint16View, TextDecoder, String, Value, Null, Number, OptionalBoolean, OptionalString,
         CollectionBlock, CollectionView, ClrRecord, ClrRecordList, RecordListResult, ClrRecordMap, ClrNumericRecordMap, ClrOrderedRecordMap, ClrList, ClrWeakMap,
-        ClrRecordSelf, ClrRecordSelfList, ClrRecordSelfOrderedMap, ClrDelegate, ClrNumberDelegate, ClrNumberDelegateList, Error, MethodParameter, ImportedClass, ImportedStruct, ImportedEnum,
+        ClrRecordSelf, ClrRecordSelfList, ClrRecordSelfOrderedMap, ClrDelegate, ClrNumberDelegate, ClrNumberDelegateList, Error, MethodParameter, TypeParameter, ImportedClass, ImportedStruct, ImportedEnum,
         UInt8, Int8, Int16, UInt16, Char, Single, UInt32,
         ClrNumberUnaryDelegate, ClrNumberPromise, ClrNumberResolver, ClrNumberExecutor, ClrNumberPromiseList, ClrStringArrayList,
         ClrNumberArrayPromise, ClrNumberArrayDelegate, Uint32Array, Uint16Array, Int32Array, NumericArray, BitArray, StringArray, NumberStringArray, NumericMap, NumericSet, RegExp, RegExpArray, RegExpMatch, StringOrRegExp, StringOrByteView, PrimitiveValue, Void }
@@ -59,6 +59,7 @@ internal static partial class MlirAssemblyEmitter
             Kind.Double => -3, Kind.Single => -25, Kind.UInt32 => -18, Kind.Boolean => -2, Kind.Int32 => -6,
             Kind.UInt8 => -20, Kind.UInt16 => -21, Kind.Int8 => -22, Kind.Int16 => -23, Kind.Char => -24,
             Kind.MethodParameter => AssemblyPlan.MethodParameter(Parameter),
+            Kind.TypeParameter => AssemblyPlan.TypeParameter(Parameter),
             Kind.Int64 or Kind.Index => -16, Kind.UInt64 => -26, Kind.NativeInt => -9, Kind.NativeUInt => -27,
             Kind.ByteReadBuffer => -13,
             Kind.Array => Element switch { Kind.Boolean => -14, Kind.String => -15, Kind.Value => -7, _ => -12 },
@@ -436,6 +437,12 @@ internal static partial class MlirAssemblyEmitter
             if (type.IsEnum != (kind == Kind.ImportedEnum) || type.IsStruct != (kind == Kind.ImportedStruct))
                 throw Unsupported("Incorrect CLR type signature");
             if (importedHandles.TryGetValue(index, out int handle)) return handle;
+            if (type.Definition != 0)
+            {
+                int definition = ImportedType(type.Definition, kind);
+                int[] arguments = type.TypeArguments!.Select(argument => IlType(ClrStorage(argument))).ToArray();
+                return importedHandles[index] = plan.GenericType(definition, arguments);
+            }
             return importedHandles[index] = plan.Ref(type.Assembly, type.Namespace, type.Name, type.IsEnum || type.IsStruct);
         }
         int IlType(Storage storage) => storage.Kind switch

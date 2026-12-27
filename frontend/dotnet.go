@@ -34,11 +34,11 @@ func withDotnetDeclarations(files []string) []string {
 }
 
 type dotnetCall struct {
-	arrayType, arrayMember int
-	node, method, local    int
-	arguments              []int
-	member, line           int
-	expressions            []int
+	arrayType, arrayMember     int
+	node, method, local, owner int
+	arguments                  []int
+	member, line               int
+	expressions                []int
 }
 
 // Namespace re-exports point back to the same overloads. The compiler sends
@@ -128,11 +128,50 @@ func (b *irBuilder) prepareDotnetImports(s *session) {
 	}
 }
 
+func (b *irBuilder) dotnetInstance(t *checker.Type, decl *ast.Node, definition int) int {
+	if decl.Kind != ast.KindClassDeclaration && decl.Kind != ast.KindInterfaceDeclaration || len(decl.TypeParameters()) == 0 {
+		return definition
+	}
+	if t.ObjectFlags()&checker.ObjectFlagsReference == 0 {
+		return 0
+	}
+	if id, found := b.dotnetInstances[t]; found {
+		if id == 0 {
+			panic("recursive CLR generic argument")
+		}
+		return id
+	}
+	if b.dotnetInstances == nil {
+		b.dotnetInstances = map[*checker.Type]int{}
+		b.dotnetTypeArguments = map[int][]int{}
+	}
+	b.dotnetInstances[t] = 0
+	args := b.c.GetTypeArguments(t)
+	if len(args) != len(decl.TypeParameters()) {
+		panic("incorrect CLR type argument count")
+	}
+	kinds := make([]int, len(args))
+	for i, arg := range args {
+		kinds[i] = numericAlias(arg.Alias().Symbol())
+		if kinds[i] == 0 {
+			kinds[i] = b.clrGenericArgument(arg)
+		}
+		if kinds[i] == 0 {
+			panic("unsupported CLR type argument")
+		}
+	}
+	id := dotnetArray + len(b.dotnetArrays)
+	b.dotnetArrays = append(b.dotnetArrays, dotnetArrayType{element: definition})
+	b.dotnetTypeArguments[id] = kinds
+	b.dotnetInstances[t] = id
+	return id
+}
+
 func (b *irBuilder) dotnetClassType(t *checker.Type) int {
 	if t != nil && t.Alias().Symbol() != nil {
 		for _, decl := range t.Alias().Symbol().Declarations {
 			if id := b.dotnetClasses[decl]; id != 0 {
-				return id
+				return b.dotnetInstance(t, decl, id)
 			}
 		}
 	}
@@ -142,7 +181,7 @@ func (b *irBuilder) dotnetClassType(t *checker.Type) int {
 				decl = decl.Parent
 			}
 			if id := b.dotnetClasses[decl]; id != 0 {
-				return id
+				return b.dotnetInstance(t, decl, id)
 			}
 		}
 	}
@@ -415,14 +454,23 @@ func (b *irBuilder) dotnetIndexer(n *ast.Node, write bool) int {
 func (b *irBuilder) lowerUpdateTarget(id int, target *ast.Node) int {
 	target = ast.SkipOuterExpressions(target, ast.OEKParentheses|ast.OEKAssertions)
 	if setter := b.dotnetIndexer(target, true); setter != 0 {
-		b.dotnetCalls = append(b.dotnetCalls, dotnetCall{node: id, method: setter})
+		b.dotnetCalls = append(b.dotnetCalls, dotnetCall{node: id, method: setter, owner: b.dotnetReceiverType(target.Expression())})
 	}
 	if len(b.dotnetClasses) != 0 && target.Kind == ast.KindPropertyAccessExpression {
 		if setter, _ := b.dotnetAccessor(target, ast.KindSetAccessor); setter != 0 {
-			b.dotnetCalls = append(b.dotnetCalls, dotnetCall{node: id, method: setter})
+			b.dotnetCalls = append(b.dotnetCalls, dotnetCall{node: id, method: setter, owner: b.dotnetReceiverType(target.Expression())})
 		}
 	}
 	return b.lower(target)
+}
+
+func (b *irBuilder) dotnetReceiverType(receiver *ast.Node) int {
+	if receiver != nil {
+		if id := b.dotnetClassType(b.c.GetTypeAtLocation(receiver)); id >= dotnetArray {
+			return id
+		}
+	}
+	return 0
 }
 
 func (b *irBuilder) emitDotnetCall(n *ast.Node, call dotnetCall, receiver *ast.Node, args []*ast.Node) int {
@@ -431,6 +479,11 @@ func (b *irBuilder) emitDotnetCall(n *ast.Node, call dotnetCall, receiver *ast.N
 		token = "="
 	}
 	call.node = b.node(6, n, token)
+	if n.Kind == ast.KindNewExpression {
+		call.owner = b.dotnetReceiverType(n)
+	} else {
+		call.owner = b.dotnetReceiverType(receiver)
+	}
 	b.dotnetCalls = append(b.dotnetCalls, call)
 	helper := b.node(66, n, "__dotnet")
 	b.nodes[helper-1].typ = b.typ(b.c.GetAnyType())

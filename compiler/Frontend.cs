@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using MlirClrType = Tsnet.Mlir.MlirClrType;
 
 namespace Tsnet.Compiler;
 
@@ -54,7 +55,7 @@ internal static partial class CompilerFunctions
             r = IrReader.create(NativeFrontend.Read(path.Decode(), experimentalDecorators, project, declarations, callerInfo));
         }
         finally { if (referenceTypes == null && declarations != null) File.Delete(declarations); }
-        if (r.integer() != 0x41524963) { print("tsnetc: unsupported frontend IR version"); exit(1); }
+        if (r.integer() != 0x41524964) { print("tsnetc: unsupported frontend IR version"); exit(1); }
         int count = r.id();
         for (int i = 0; i < count; i++) { r.text(c); }
         count = r.id(); c.next_type = (int)count; c.types = count == 0 ? 0 : 1;
@@ -228,11 +229,40 @@ internal static partial class CompilerFunctions
             previous = binding;
         }
         const int firstArray = 1 << 24;
+        // Array elements and constructed arguments precede their containing type.
         List<(string Type, int Depth)> arrays = [];
+        List<MlirClrType> instances = [];
+        Dictionary<(int Definition, string Arguments), int> instanceIds = [];
         count = r.id();
         for (int i = 0; i < count; i++)
         {
             int rank = r.id(), element = r.id();
+            if (rank == 0)
+            {
+                int definition = element - 65536;
+                int arity = r.id();
+                if (definition < 1 || definition > c.DotnetClasses.Length || arity is < 1 or > 17 ||
+                    c.DotnetClasses[definition - 1].Arity != arity)
+                    throw new CompilationException("Invalid CLR generic type");
+                int nesting = 1;
+                string[] arguments = new string[arity];
+                for (int j = 0; j < arity; j++)
+                {
+                    int argument = r.id();
+                    arguments[j] = ClrType(argument);
+                    if (argument >= firstArray) nesting = Math.Max(nesting, arrays[argument - firstArray].Depth + 1);
+                }
+                if (nesting > 127) throw new CompilationException("Excessively nested CLR type");
+                MlirClrType generic = c.DotnetClasses[definition - 1];
+                (int, string) key = (definition, string.Join("|", arguments));
+                if (!instanceIds.TryGetValue(key, out int id))
+                {
+                    instances.Add(generic with { Definition = definition, TypeArguments = arguments });
+                    instanceIds.Add(key, id = c.DotnetClasses.Length + instances.Count);
+                }
+                arrays.Add((generic.OwnerName(id), nesting));
+                continue;
+            }
             string type = ClrType(element);
             int depth = element >= firstArray ? arrays[element - firstArray].Depth + 1 : 1;
             if (rank is < 1 or > 32 || depth > 127 ||
@@ -242,6 +272,7 @@ internal static partial class CompilerFunctions
                 throw new CompilationException("Invalid CLR array type");
             arrays.Add((Tsnet.Mlir.MlirClrType.Rectangular(type, rank), depth));
         }
+        if (instances.Count != 0) c.DotnetClasses = [.. c.DotnetClasses, .. instances];
         count = r.id();
         for (int i = 0; i < count; i++)
         {
@@ -286,7 +317,15 @@ internal static partial class CompilerFunctions
         for (int i = 0; i < count; i++)
         {
             int node = r.id(), array = r.id(), method = array == 0 ? 0 : r.id();
-            int reference = r.id(), local = r.id(), arity = r.id();
+            int reference = r.id(), receiver = r.id(), local = r.id(), arity = r.id();
+            if (receiver != 0)
+            {
+                string type = ClrType(receiver);
+                int index = Math.Max(MlirClrType.ImportIndex(type), MlirClrType.StructIndex(type));
+                if (index == 0 || c.DotnetClasses[index - 1].Definition == 0)
+                    throw new CompilationException("Invalid constructed CLR receiver");
+                c.DotnetReceiverTypes.Add(node, index);
+            }
             if (array != 0)
             {
                 if (reference != 0 || local != 0 || arity != 0) throw new CompilationException("Invalid CLR array call");

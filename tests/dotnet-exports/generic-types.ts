@@ -1,0 +1,34 @@
+import type { int } from "dotnet";
+import { Box, Pair_2 as Pair, MeterValue } from "dotnet:Example";
+
+/** @dotnet Config.Boxes */
+export function wrap(value: int): Box<int> {
+    const box: Box<int> = new Box<int>(value);
+    box.Value++;
+    box.Field = box.Value;
+    return box;
+}
+
+/** @dotnet Config.Boxes */
+export function replace(value: Box<number>): string {
+    return value.Replace<string>(1.25, "updated");
+}
+
+/** @dotnet Config.Boxes */
+export function nested(input: Box<int>): Box<Box<int>> {
+    const result: Box<Box<int>> = new Box<Box<int>>(input);
+    result.Value.Value++;
+    return result;
+}
+
+/** @dotnet Config.Boxes */
+export function pair(value: int): Pair<int, string> {
+    const item: Pair<int, string> = new Pair<int, string>(value, "two");
+    item.First++;
+    return item;
+}
+
+/** @dotnet Config.Boxes */
+export function change(input: Box<MeterValue>): void {
+    input.Field.Increment();
+}

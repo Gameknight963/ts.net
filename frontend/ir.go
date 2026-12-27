@@ -45,6 +45,8 @@ type irLabel struct {
 type irBuilder struct {
 	dotnetTypes           map[int]dotnetBindingType
 	dotnetArrays          []dotnetArrayType
+	dotnetInstances       map[*checker.Type]int
+	dotnetTypeArguments   map[int][]int
 	dotnetArrayIDs        map[dotnetArrayType]int
 	dotnetExports         map[*ast.Node]string
 	dotnetOwners          map[int]int
@@ -2176,7 +2178,7 @@ func exportIR(s *session) (result []byte, err error) {
 	b.normalizeDynamicBindings()
 	var data bytes.Buffer
 	put := func(v int) { _ = binary.Write(&data, binary.LittleEndian, int32(v)) }
-	put(0x41524963)
+	put(0x41524964)
 	put(len(b.texts))
 	for _, text := range b.texts {
 		put(len(text))
@@ -2271,9 +2273,16 @@ func exportIR(s *session) (result []byte, err error) {
 		put(binding)
 	}
 	put(len(b.dotnetArrays))
-	for _, array := range b.dotnetArrays {
+	for i, array := range b.dotnetArrays {
 		put(array.rank)
 		put(array.element)
+		if array.rank == 0 {
+			args := b.dotnetTypeArguments[dotnetArray+i]
+			put(len(args))
+			for _, arg := range args {
+				put(arg)
+			}
+		}
 	}
 	put(len(b.dotnetTypes))
 	for symbol := 1; symbol <= len(b.symbols); symbol++ {
@@ -2301,6 +2310,7 @@ func exportIR(s *session) (result []byte, err error) {
 			put(call.arrayMember)
 		}
 		put(call.method)
+		put(call.owner)
 		put(call.local)
 		put(len(call.arguments))
 		for _, arg := range call.arguments {

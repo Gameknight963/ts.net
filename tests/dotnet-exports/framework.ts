@@ -3,10 +3,19 @@ import type { long, ulong, nint, Ref, int, uint } from "dotnet";
 import { TryParse } from "dotnet:System.Int32";
 import { TryParse as parseUnsigned } from "dotnet:System.UInt32";
 import { Increment, Exchange } from "dotnet:System.Threading.Interlocked";
+import { List } from "dotnet:System.Collections.Generic";
 import { IDisposable, String as Text, StringComparison } from "dotnet:System";
 import { IEnumerable, IEnumerator } from "dotnet:System.Collections";
 import { StringCollection, StringEnumerator } from "dotnet:System.Collections.Specialized";
 import { MemoryStream } from "dotnet:System.IO";
+
+/** @dotnet Config.Scalars */
+export function numbers(value: int): List<int> {
+    const items: List<int> = new List<int>();
+    items.Add(value);
+    items[0]++;
+    return items;
+}
 
 const names: StringCollection = new StringCollection();
 names.Add("one");

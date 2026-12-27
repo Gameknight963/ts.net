@@ -72,6 +72,20 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
         MlirClrType[] definitions = classes;
         Dictionary<int, HashSet<string>> requirements = [];
         DotnetReference[] members = files.SelectMany(path => Methods(path, ids, definitions, requirements)).ToArray();
+        HashSet<string> reserved = classes.Where(t => t.Arity == 0).Select(t => Qualify(t.Namespace, t.Name)).ToHashSet();
+        reserved.UnionWith(members.Select(member => member.Owner));
+        for (int i = 0; i < classes.Length; i++)
+        {
+            MlirClrType type = classes[i];
+            if (type.Arity == 0) continue;
+            string leaf = type.Name[..type.Name.LastIndexOf('`')];
+            if (!reserved.Add(Qualify(type.Namespace, leaf)))
+            {
+                leaf += "_" + type.Arity;
+                while (!reserved.Add(Qualify(type.Namespace, leaf))) leaf += "_";
+            }
+            classes[i] = type with { DeclarationName = leaf };
+        }
         NameConversions(members, definitions);
         DotnetReference[] methods = WithInitializers(members, definitions, requirements)
             .GroupBy(m => (m.Owner, m.Member, m.ExactSignature))
@@ -544,6 +558,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                 yield return "} }";
                 continue;
             }
+            string parameters = type.Arity == 0 ? "" : "<" + string.Join(", ", Enumerable.Range(0, type.Arity).Select(i => "TClass" + i)) + ">";
             string heritage = "";
             List<string> interfaces = [];
             List<string> bases = [];
@@ -600,15 +615,15 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
             }
             if (type.IsInterface)
             {
-                yield return $"export interface {leaf}{contracts} {{";
+                yield return $"export interface {leaf}{parameters}{contracts} {{";
                 yield return $"readonly __tsnetBrand{index}: never;";
                 foreach (DotnetReference member in members[owner]) yield return member.Declaration(types);
                 foreach (string indexer in NumericIndices(members[owner], types)) yield return indexer;
                 yield return "} }";
                 continue;
             }
-            if (interfaces.Count != 0) yield return $"export interface {leaf}{contracts} {{}}";
-            yield return $"export class {leaf}{heritage} {{";
+            if (interfaces.Count != 0) yield return $"export interface {leaf}{parameters}{contracts} {{}}";
+            yield return $"export class {leaf}{parameters}{heritage} {{";
             yield return $"private __tsnetBrand{index}: never;";
             if (type.IsStruct) yield return "readonly __tsnetValueType: never;";
             if (!members[owner].Any(m => m.Member == ClrMember.Constructor)) yield return "protected constructor();";
@@ -687,6 +702,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
 
     static (string Module, string Leaf) ImportName(MlirClrType type)
     {
+        if (type.DeclarationName != null) return (type.Namespace, type.DeclarationName);
         int split = type.Name.LastIndexOf('+');
         return split < 0 ? (type.Namespace, type.Name) : (Qualify(type.Namespace, type.Name[..split]), type.Name[(split + 1)..]);
     }
@@ -781,6 +797,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
             _ when MlirClrType.EnumIndex(type, out int e) => ClassName(types[e - 1]),
             _ when MlirClrType.StructIndex(type) is > 0 and int value => ClassName(types[value - 1]),
             _ when MlirClrType.ImportIndex(type) is > 0 and int index => ClassName(types[index - 1]),
+            _ when type.StartsWith("!clr.t", StringComparison.Ordinal) => "TClass" + type[6..],
             _ => "T" + type[6..]
         };
     }
@@ -795,7 +812,19 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
     {
         space = "";
         owner = reader.GetString(type.Name);
-        if (!Identifier(owner) || type.GetGenericParameters().Count != 0) return false;
+        int arity = type.GetGenericParameters().Count;
+        if (arity != 0)
+        {
+            int tick = owner.LastIndexOf('`');
+            if (arity > 17 || tick < 1 || !Identifier(owner[..tick]) || owner[(tick + 1)..] != arity.ToString() ||
+                (type.Attributes & TypeAttributes.VisibilityMask) != TypeAttributes.Public) return false;
+            foreach (GenericParameterHandle parameter in type.GetGenericParameters())
+            {
+                GenericParameter value = reader.GetGenericParameter(parameter);
+                if (value.GetConstraints().Count != 0 || (value.Attributes & GenericParameterAttributes.SpecialConstraintMask) != 0) return false;
+            }
+        }
+        else if (!Identifier(owner)) return false;
         TypeAttributes access = type.Attributes & TypeAttributes.VisibilityMask;
         if (access == TypeAttributes.Public)
         {
@@ -958,12 +987,14 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
             int typeId = ClassId(handle);
             string classType = typeId == 0 ? null : types[typeId - 1].OwnerName(typeId);
             bool isInterface = (type.Attributes & TypeAttributes.Interface) != 0;
+            bool genericOwner = type.GetGenericParameters().Count != 0;
+            if (genericOwner && classType == null) continue;
             if (classType != null && !types[typeId - 1].IsStruct)
             {
                 int index = typeId - 1;
-                int[] interfaces = type.GetInterfaceImplementations()
+                int[] interfaces = genericOwner ? [] : type.GetInterfaceImplementations()
                     .Select(i => ClassId(reader.GetInterfaceImplementation(i).Interface)).Where(id => id != 0).Distinct().ToArray();
-                types[index] = types[index] with { BaseType = ClassId(type.BaseType), IsInterface = isInterface,
+                types[index] = types[index] with { BaseType = genericOwner ? 0 : ClassId(type.BaseType), IsInterface = isInterface,
                     IsSealed = (type.Attributes & TypeAttributes.Sealed) != 0, Interfaces = interfaces };
             }
             // Literal fields have no storage. Read the Constant table even for
@@ -972,7 +1003,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
             {
                 FieldDefinition field = reader.GetFieldDefinition(fieldId);
                 const FieldAttributes mask = FieldAttributes.FieldAccessMask | FieldAttributes.Literal;
-                if ((field.Attributes & mask) != (FieldAttributes.Public | FieldAttributes.Literal) ||
+                if (genericOwner || (field.Attributes & mask) != (FieldAttributes.Public | FieldAttributes.Literal) ||
                     field.GetDefaultValue().IsNil) continue;
                 string name = reader.GetString(field.Name);
                 BlobReader signature = reader.GetBlobReader(field.Signature);
@@ -1003,6 +1034,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                     TrackRequired(typeId, field.Name, field.GetCustomAttributes());
                     if ((field.Attributes & (FieldAttributes.FieldAccessMask | FieldAttributes.Literal)) != FieldAttributes.Public) continue;
                     bool shared = (field.Attributes & FieldAttributes.Static) != 0;
+                    if (genericOwner && shared) continue;
                     string fieldName = reader.GetString(field.Name);
                     BlobReader blob = reader.GetBlobReader(field.Signature);
                     if (!Identifier(fieldName) || blob.ReadSignatureHeader().Kind != SignatureKind.Field) continue;
@@ -1028,7 +1060,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                 }
                 if ((method.Attributes & MethodAttributes.MemberAccessMask) != MethodAttributes.Public) continue;
                 bool instance = (method.Attributes & MethodAttributes.Static) == 0;
-                if (isInterface && !instance && accessors.ContainsKey(id)) continue;
+                if (!instance && (genericOwner || isInterface && accessors.ContainsKey(id))) continue;
                 if (instance && classType == null) continue;
                 string name = reader.GetString(method.Name);
                 ClrMember member = instance ? ClrMember.Method : ClrMember.Static;
@@ -1288,6 +1320,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
 
         string ReadType(ref BlobReader signature, int arity) => signature.ReadSignatureTypeCode() switch
         {
+            SignatureTypeCode.GenericTypeParameter => "!clr.t" + signature.ReadCompressedInteger(),
             SignatureTypeCode.Pointer => MlirClrType.Pointer(ReadType(ref signature, arity), types),
             SignatureTypeCode shape when shape is SignatureTypeCode.Array or SignatureTypeCode.SZArray =>
                 ReadArray(ref signature, shape, arity),

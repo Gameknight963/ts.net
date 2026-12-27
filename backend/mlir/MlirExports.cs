@@ -2,8 +2,10 @@ namespace Tsnet.Mlir;
 
 public enum ClrMember { Static, Constructor, Method, Getter, Setter, FieldGet, FieldSet, FieldAddress, ElementAddress }
 public sealed record MlirClrType(string Assembly, string Namespace, string Name, int BaseType = 0,
-    bool IsInterface = false, int[]? Interfaces = null, string? EnumUnderlying = null, bool IsSealed = false, bool IsStruct = false, bool IsUnmanaged = false)
+    bool IsInterface = false, int[]? Interfaces = null, string? EnumUnderlying = null, bool IsSealed = false, bool IsStruct = false, bool IsUnmanaged = false, int Definition = 0, string[]? TypeArguments = null, string? DeclarationName = null)
 {
+    public int Arity => Name.LastIndexOf('`') is >= 0 and int tick &&
+        int.TryParse(Name.AsSpan(tick + 1), out int count) ? count : 0;
     public bool IsEnum => EnumUnderlying != null;
     // Local classes use compiler-generated names. Imported classes carry the
     // index of their metadata identity in the same MLIR class type.
@@ -145,14 +147,14 @@ public sealed record MlirClrType(string Assembly, string Namespace, string Name,
 }
 
 public sealed record MlirClrCall(MlirMethodExport Definition, string[] Arguments, string? Local,
-    ClrMember Member = ClrMember.Static, string? Owner = null, string? VolatileAssembly = null, string? InitOnlyAssembly = null, int ReceiverParameter = -1, string? ReadOnlyReturnAssembly = null, bool ZeroInitialize = false, string? PointerReceiver = null)
+    ClrMember Member = ClrMember.Static, string? Owner = null, string? VolatileAssembly = null, string? InitOnlyAssembly = null, int ReceiverParameter = -1, string? ReadOnlyReturnAssembly = null, bool ZeroInitialize = false, string? PointerReceiver = null, string[]? TypeArguments = null)
 {
     public bool HasReceiver => Owner != null && Member != ClrMember.Constructor;
     public bool StructReceiver => HasReceiver && MlirClrType.StructIndex(Owner) > 0;
     public string Result => Member switch
     {
         ClrMember.Constructor => Owner!,
-        ClrMember.FieldAddress or ClrMember.ElementAddress => MlirClrType.Reference(Definition.Result),
+        ClrMember.FieldAddress or ClrMember.ElementAddress => MlirClrType.Reference(Resolve(Definition.Result)),
         _ => MlirClrType.StackType(Resolve(Definition.Result))
     };
     public IEnumerable<string> Inputs()
@@ -176,6 +178,7 @@ public sealed record MlirClrCall(MlirMethodExport Definition, string[] Arguments
     {
         if (MlirClrType.ReferenceElement(type) is string elementType)
             return MlirClrType.Reference(Resolve(MlirClrType.ArrayElementSignature(elementType)));
+        if (type.StartsWith("!clr.t", StringComparison.Ordinal)) return TypeArguments![int.Parse(type.AsSpan(6))];
         if (type.StartsWith("!clr.m", StringComparison.Ordinal)) return Arguments[int.Parse(type.AsSpan(6))];
         if (type.StartsWith("memref<?x", StringComparison.Ordinal) && type.Contains(MlirClrType.MethodPrefix, StringComparison.Ordinal))
         {
@@ -314,6 +317,8 @@ internal static partial class MlirAssemblyEmitter
         _ when MlirClrType.ImportIndex(type) is > 0 and int r =>
             new(Kind.ImportedClass, Parameter: r),
         "!tsnet.string" => new(Kind.String), "void" => new(Kind.Void),
+        _ when type.StartsWith("!clr.t", StringComparison.Ordinal) && int.TryParse(type.AsSpan(6), out int t) && t is >= 0 and <= 16 =>
+            new(Kind.TypeParameter, Parameter: t),
         _ when type.StartsWith("!clr.m", StringComparison.Ordinal) && int.TryParse(type.AsSpan(6), out int i) && i >= 0 =>
             new(Kind.MethodParameter, Parameter: i),
         _ => throw Unsupported($"Unsupported CLR type {type}")

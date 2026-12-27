@@ -48,6 +48,23 @@ namespace Example
         public int Value { get; } = value;
     }
 
+    public sealed class Box<T>(T value)
+    {
+        public T Value { get; set; } = value;
+        public T Field = value;
+        public U Replace<U>(T next, U result)
+        {
+            Value = next;
+            return result;
+        }
+    }
+
+    public struct Pair<T, U>(T first, U second)
+    {
+        public T First = first;
+        public U Second = second;
+    }
+
     public readonly struct Money(int cents)
     {
         public int Cents { get; } = cents;
@@ -348,6 +365,9 @@ internal static class Consumer
         if (args.Length == 2 && args[0] == "scalars")
         {
             Type api = System.Reflection.Assembly.LoadFrom(args[1]).GetType("Config.Scalars", true);
+            Func<int, System.Collections.Generic.List<int>> numbers =
+                api.GetMethod("numbers").CreateDelegate<Func<int, System.Collections.Generic.List<int>>>();
+            if (numbers(17) is not [18]) throw new Exception("Incorrect generic List<int> result");
             Func<decimal, decimal> add = api.GetMethod("plusOne").CreateDelegate<Func<decimal, decimal>>();
             Func<Half, Half> positive = api.GetMethod("positive").CreateDelegate<Func<Half, Half>>();
             if (add(9007199254740993.25m) != 9007199254740994.25m || positive((Half)(-2.5)) != (Half)2.5)

@@ -48,8 +48,10 @@ internal sealed partial class MlirFrontend
                     symbol += "_receiver" + parameter;
                 }
             }
+            int receiverType = Source.DotnetReceiverTypes.GetValueOrDefault(id);
+            if (receiverType != 0) symbol += "_type" + receiverType;
             clrTargets.Add(id, symbol);
-            Declare(symbol, import, target, arguments, parameter);
+            Declare(symbol, import, target, arguments, parameter, receiverType);
             if (import?.Initializers == null) continue;
             int argument = call.children;
             int fixedCount = import.Method.Parameters.Length - (import.Defaults?.Length ?? 0) - (import.RestElement == null ? 0 : 1);
@@ -80,7 +82,7 @@ internal sealed partial class MlirFrontend
             clrInitializers.Add(id, argument);
         }
 
-        void Declare(string symbol, DotnetReference import, string target, string[] arguments, int receiverParameter = -1)
+        void Declare(string symbol, DotnetReference import, string target, string[] arguments, int receiverParameter = -1, int receiverType = 0)
         {
             if (clrBindings.ContainsKey(symbol)) return;
             MlirMethodExport method = import?.Method ?? clrExports[target];
@@ -98,6 +100,15 @@ internal sealed partial class MlirFrontend
             if (arguments.Length != method.GenericParameters.Length) throw new CompilationException("Incorrect CLR type argument count");
             MlirClrCall call = new(method, arguments, target, import?.Member ?? ClrMember.Static,
                 import?.StaticAccessor == true ? null : import?.ClassType, import?.VolatileAssembly, import?.InitOnlyAssembly, receiverParameter, import?.ReadOnlyReturnAssembly, import?.ZeroInitialize == true);
+            if (receiverType != 0 && call.Owner != null)
+            {
+                MlirClrType instance = Source.DotnetClasses[receiverType - 1];
+                if (call.Owner == instance.OwnerName(instance.Definition))
+                    call = call with { Owner = instance.OwnerName(receiverType), TypeArguments = instance.TypeArguments };
+            }
+            if (call.TypeArguments == null && Math.Max(MlirClrType.StructIndex(call.Owner), MlirClrType.ImportIndex(call.Owner)) is > 0 and int index &&
+                Source.DotnetClasses[index - 1].Arity != 0)
+                throw new CompilationException($"Missing CLR type arguments for {method.Type}.{method.Method}");
             clrBindings.Add(symbol, new(import?.Assembly ?? "", method.Namespace, method.Type, method.Method) { ClrCall = call });
             DeclareClrSignature(symbol, call);
         }

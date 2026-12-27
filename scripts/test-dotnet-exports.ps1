@@ -253,6 +253,8 @@ import type { ManagedSample } from "dotnet:Example";
     if (!$LASTEXITCODE -or $diagnostic -notmatch 'unmanaged element') { throw "Unexpected struct pointer result: $diagnostic" }
 
     $invalid = @{
+        'import { Box } from "dotnet:Example"; new Box<string>(1);' = 'TS2345'
+        'import { Box } from "dotnet:Example"; import type { int } from "dotnet"; const x: Box<int> = new Box<number>(3.5);' = 'Unsupported conversion between imported CLR classes'
         'import type { Ref } from "dotnet"; import { Device, MeterValue } from "dotnet:Example"; const slot: Ref<MeterValue> = new Device().View; slot.value.Count = 1;' = 'readonly CLR result'
         'import { Device } from "dotnet:Example"; new Device().View.value.Count = 4;' = 'readonly CLR result'
         'import { Money } from "dotnet:Example"; Money.op_Addition(new Money(1), 2);' = 'TS2345'
