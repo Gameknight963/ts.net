@@ -58,7 +58,8 @@ type irBuilder struct {
 	dotnetProviders       map[int]string
 	dotnetClasses         map[*ast.Node]int
 	dotnetEnums           []dotnetEnum
-	dotnetInterfaces      []dotnetInterface
+	dotnetContracts       []dotnetContract
+	dotnetAssignments     []int
 	dotnetCalls           []dotnetCall
 	dotnetCallerInfo      bool
 	dotnetArgumentTypes   []int
@@ -917,6 +918,9 @@ func (b *irBuilder) lower(n *ast.Node) int {
 		row.constant = 1
 		row.left = b.lower(n.Expression())
 	case ast.KindClassDeclaration, ast.KindClassExpression:
+		if b.dotnetClasses[n] >= dotnetLocal {
+			return 0
+		}
 		return b.classValue(n)
 	case ast.KindArrowFunction, ast.KindFunctionExpression:
 		return b.functionValue(n)
@@ -934,6 +938,11 @@ func (b *irBuilder) lower(n *ast.Node) int {
 		row.constant = 1
 		row.typ = b.typ(b.c.GetAnyType())
 	case ast.KindThisKeyword:
+		if b.dotnetTypes[b.thisSymbol].kind >= dotnetLocal {
+			id := b.classReference(n, b.thisSymbol)
+			b.nodes[id-1].typ = b.symbols[b.thisSymbol-1].typ
+			return id
+		}
 		if !b.thisScope {
 			if b.file.ExternalModuleIndicator == nil {
 				id = b.node(66, n, "globalThis")
@@ -2043,7 +2052,8 @@ func exportIR(s *session) (result []byte, err error) {
 	defer release()
 	b.c = c
 	b.prepareDotnetExports(files)
-	b.prepareDotnetInterfaces()
+	b.prepareDotnetContracts()
+	b.checkDotnetAssignments(files)
 	b.dotnetGenerics = map[int][]int{}
 	b.dotnetBounds = map[int][][]int{}
 	unusedDeclarations, pureNamespaces := b.unusedModuleDeclarations(s.file, files)
@@ -2100,6 +2110,7 @@ func exportIR(s *session) (result []byte, err error) {
 			last = id
 		}
 	}
+	b.lowerDotnetBodies(last)
 	for _, file := range files {
 		b.file = file
 		for _, n := range file.Statements.Nodes {
@@ -2196,7 +2207,7 @@ func exportIR(s *session) (result []byte, err error) {
 	b.normalizeDynamicBindings()
 	var data bytes.Buffer
 	put := func(v int) { _ = binary.Write(&data, binary.LittleEndian, int32(v)) }
-	put(0x41524968)
+	put(0x4152496a)
 	put(len(b.texts))
 	for _, text := range b.texts {
 		put(len(text))
@@ -2292,7 +2303,7 @@ func exportIR(s *session) (result []byte, err error) {
 	}
 	putName := func(name string) { put(len(name)); data.WriteString(name) }
 	put(len(b.dotnetEnums))
-	put(len(b.dotnetInterfaces))
+	put(len(b.dotnetContracts))
 	for _, enum := range b.dotnetEnums {
 		putName(enum.owner)
 		putName(enum.name)
@@ -2303,9 +2314,10 @@ func exportIR(s *session) (result []byte, err error) {
 			put(int(member.value))
 		}
 	}
-	for _, contract := range b.dotnetInterfaces {
+	for _, contract := range b.dotnetContracts {
 		putName(contract.owner)
 		putName(contract.node.Name().Text())
+		put(boolInt(contract.node.Kind == ast.KindClassDeclaration))
 		put(len(contract.node.TypeParameters()))
 		for _, parameter := range contract.node.TypeParameters() {
 			putName(parameter.Name().Text())
@@ -2326,7 +2338,7 @@ func exportIR(s *session) (result []byte, err error) {
 			}
 		}
 	}
-	for _, contract := range b.dotnetInterfaces {
+	for _, contract := range b.dotnetContracts {
 		for _, bounds := range contract.bounds {
 			put(len(bounds))
 			for _, bound := range bounds {
@@ -2341,6 +2353,7 @@ func exportIR(s *session) (result []byte, err error) {
 		for _, member := range contract.members {
 			putName(member.name)
 			put(member.result)
+			put(member.symbol)
 			if member.writable {
 				put(2)
 			} else if member.property {
@@ -2362,6 +2375,10 @@ func exportIR(s *session) (result []byte, err error) {
 				}
 			}
 		}
+	}
+	put(len(b.dotnetAssignments) / 2)
+	for _, kind := range b.dotnetAssignments {
+		put(kind)
 	}
 	put(len(b.dotnetTypes))
 	for symbol := 1; symbol <= len(b.symbols); symbol++ {

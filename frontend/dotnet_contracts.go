@@ -1,0 +1,267 @@
+package main
+
+import (
+	"github.com/microsoft/typescript-go/internal/ast"
+	"github.com/microsoft/typescript-go/internal/checker"
+)
+
+type dotnetContract struct {
+	node    *ast.Node
+	owner   string
+	parents []int
+	bounds  [][]int
+	members []dotnetContractMember
+}
+
+type dotnetContractMember struct {
+	name               string
+	property, writable bool
+	body               *ast.Node
+	symbol             int
+	result             int
+	parameters         []dotnetParameter
+	generics           []string
+	bounds             [][]int
+}
+type dotnetParameter struct {
+	name string
+	kind int
+}
+
+func (b *irBuilder) contractType(n *ast.Node) int {
+	if n == nil {
+		panic("@dotnet interface members require explicit types")
+	}
+	if n.Kind == ast.KindVoidKeyword {
+		return dotnetVoid
+	}
+	if kind := b.numericAnnotation(n); kind != 0 {
+		return kind
+	}
+	kind := b.clrGenericArgument(b.c.GetTypeFromTypeNode(n))
+	if kind == 0 {
+		panic("unsupported @dotnet interface member type")
+	}
+	return kind
+}
+
+// A CLR interface is structurally visible to the checker so a TS class can
+// implement it. Verify the actual CLR conversion before unused bindings disappear.
+func (b *irBuilder) checkDotnetAssignments(files []*ast.SourceFile) {
+	if len(b.dotnetClasses) == 0 {
+		return
+	}
+	check := func(target, value *ast.Node) {
+		t := b.c.GetTypeAtLocation(target)
+		if t == nil || t.Symbol() == nil {
+			return
+		}
+		for _, decl := range t.Symbol().Declarations {
+			if decl.Kind != ast.KindInterfaceDeclaration || b.dotnetClasses[decl] == 0 {
+				continue
+			}
+			value = ast.SkipOuterExpressions(value, ast.OEKParentheses|ast.OEKAssertions)
+			source := b.c.GetTypeAtLocation(value)
+			if source.Flags()&checker.TypeFlagsObject != 0 {
+				b.dotnetAssignments = append(b.dotnetAssignments, b.dotnetClassType(t), b.dotnetClassType(source))
+			}
+			return
+		}
+	}
+	var visit func(*ast.Node) bool
+	visit = func(n *ast.Node) bool {
+		if n.Kind == ast.KindVariableDeclaration && n.Type() != nil && n.Initializer() != nil {
+			check(n.Name(), n.Initializer())
+		} else if n.Kind == ast.KindBinaryExpression && n.AsBinaryExpression().OperatorToken.Kind == ast.KindEqualsToken {
+			check(n.AsBinaryExpression().Left, n.AsBinaryExpression().Right)
+		}
+		return n.ForEachChild(visit)
+	}
+	for _, file := range files {
+		visit(file.AsNode())
+	}
+}
+
+// Register all declarations before reading signatures so contracts may refer
+// to one another in either source order.
+func (b *irBuilder) prepareDotnetContracts() {
+	if len(b.dotnetContracts) == 0 {
+		return
+	}
+	if b.dotnetClasses == nil {
+		b.dotnetClasses = map[*ast.Node]int{}
+		b.dotnetImports = map[*ast.Node]int{}
+	}
+	for i, contract := range b.dotnetContracts {
+		n := contract.node
+		if b.dotnetClasses[n] != 0 {
+			panic("duplicate @dotnet directive")
+		}
+		if !ast.HasModifier(n, ast.ModifierFlagsExport) || len(n.TypeParameters()) > 17 ||
+			len(b.c.GetSymbolAtLocation(n.Name()).Declarations) != 1 {
+			panic("@dotnet requires a single exported interface with up to 17 type parameters")
+		}
+		b.dotnetClasses[n] = dotnetLocal + len(b.dotnetEnums) + i
+	}
+	next := len(b.dotnetImports) + 1
+	for i := range b.dotnetContracts {
+		contract := &b.dotnetContracts[i]
+		for _, parameter := range contract.node.TypeParameters() {
+			if parameter.AsTypeParameterDeclaration().DefaultType != nil {
+				panic("@dotnet does not support generic defaults")
+			}
+			contract.bounds = append(contract.bounds, b.genericBounds(parameter))
+		}
+		class := contract.node.Kind == ast.KindClassDeclaration
+		var heritage *ast.NodeList
+		if class {
+			if len(contract.node.TypeParameters()) != 0 || ast.HasAmbientModifier(contract.node) || ast.HasModifier(contract.node, ast.ModifierFlagsAbstract) {
+				panic("@dotnet requires a concrete non-generic class")
+			}
+			heritage = contract.node.ClassLikeData().HeritageClauses
+		} else {
+			heritage = contract.node.AsInterfaceDeclaration().HeritageClauses
+		}
+		if heritage != nil {
+			for _, clause := range heritage.Nodes {
+				if class && clause.AsHeritageClause().Token == ast.KindExtendsKeyword {
+					panic("@dotnet class inheritance requires a CLR base constructor")
+				}
+				for _, parent := range clause.AsHeritageClause().Types.Nodes {
+					kind := b.dotnetClassType(b.c.GetTypeAtLocation(parent))
+					if kind == 0 {
+						panic("@dotnet interfaces can only extend CLR interfaces")
+					}
+					contract.parents = append(contract.parents, kind)
+				}
+			}
+		}
+		constructor := false
+		for _, n := range contract.node.Members() {
+			member := dotnetContractMember{}
+			if class {
+				if ast.HasModifier(n, ast.ModifierFlagsStatic|ast.ModifierFlagsPrivate|ast.ModifierFlagsProtected) ||
+					n.Kind != ast.KindConstructor && n.Kind != ast.KindPropertyDeclaration && n.Kind != ast.KindMethodDeclaration {
+					panic("@dotnet class requires public instance fields and methods")
+				}
+				if n.Kind == ast.KindPropertyDeclaration {
+					if n.Initializer() != nil || ast.HasModifier(n, ast.ModifierFlagsReadonly) {
+						panic("@dotnet fields require explicit constructor assignment")
+					}
+				} else {
+					if n.Body() == nil || generatorFunction(n) || ast.HasModifier(n, ast.ModifierFlagsAsync) || len(n.TypeParameters()) != 0 {
+						panic("@dotnet requires synchronous instance methods with bodies")
+					}
+					b.dotnetExports[n] = contract.owner
+					member.body = n
+				}
+			}
+			if n.Kind == ast.KindConstructor {
+				member.name = ".ctor"
+				member.result = dotnetVoid
+				constructor = true
+			} else {
+				if !class && n.Kind != ast.KindMethodSignature && n.Kind != ast.KindPropertySignature ||
+					n.Name().Kind != ast.KindIdentifier || n.QuestionToken() != nil {
+					panic("@dotnet interfaces require named, required properties or methods")
+				}
+				member.name = n.Name().Text()
+			}
+			b.dotnetImports[n] = next
+			next++
+			if n.Kind == ast.KindMethodSignature && len(n.TypeParameters()) > 0 {
+				b.dotnetExports[n] = contract.owner
+				for _, parameter := range n.TypeParameters() {
+					if parameter.AsTypeParameterDeclaration().DefaultType != nil {
+						panic("@dotnet does not support generic defaults")
+					}
+					member.generics = append(member.generics, parameter.Name().Text())
+					member.bounds = append(member.bounds, b.genericBounds(parameter))
+				}
+			}
+			if n.Kind != ast.KindConstructor {
+				member.result = b.contractType(n.Type())
+			}
+			if n.Kind == ast.KindPropertySignature || n.Kind == ast.KindPropertyDeclaration {
+				if member.result == dotnetVoid {
+					panic("void CLR property")
+				}
+				member.property = true
+				member.writable = !ast.HasModifier(n, ast.ModifierFlagsReadonly)
+				if member.writable {
+					next++ // setter immediately follows the getter
+				}
+			} else {
+				for _, p := range n.Parameters() {
+					param := p.AsParameterDeclaration()
+					if ast.IsParameterPropertyDeclaration(p, n) || param.Initializer != nil || p.Name().Kind != ast.KindIdentifier || p.Name().Text() == "this" || param.QuestionToken != nil || param.DotDotDotToken != nil {
+						panic("expected required CLR method parameters")
+					}
+					kind := b.contractType(p.Type())
+					if kind == dotnetVoid {
+						panic("void CLR method parameter")
+					}
+					member.parameters = append(member.parameters, dotnetParameter{p.Name().Text(), kind})
+				}
+			}
+			contract.members = append(contract.members, member)
+		}
+		if class && !constructor {
+			panic("@dotnet class requires an explicit constructor")
+		}
+	}
+}
+
+// The first input is the CLR receiver. It is argument zero in the body but
+// absent from the method's parameter list in metadata.
+func (b *irBuilder) lowerDotnetBodies(last int) {
+	for i := range b.dotnetContracts {
+		contract := &b.dotnetContracts[i]
+		if contract.node.Kind != ast.KindClassDeclaration {
+			continue
+		}
+		b.file = ast.GetSourceFileOfNode(contract.node)
+		receiverType := b.typ(b.c.GetDeclaredTypeOfSymbol(contract.node.Symbol()))
+		for j := range contract.members {
+			member := &contract.members[j]
+			n := member.body
+			if n == nil {
+				continue
+			}
+			result := b.typ(b.c.GetVoidType())
+			if n.Kind != ast.KindConstructor {
+				result = b.functionResultType(n)
+			}
+			id := b.node(19, n, member.name)
+			name := b.text(member.name)
+			b.symbols = append(b.symbols, irSymbol{name: name, typ: result, function: id})
+			symbol := len(b.symbols)
+			member.symbol = symbol
+			b.dotnetTypes[symbol] = dotnetBindingType{kind: member.result}
+			b.dotnetOwners[symbol] = b.text(contract.owner)
+			b.nodes[id-1].name = name
+			b.nodes[id-1].symbol = symbol
+			b.nodes[id-1].typ = result
+			if last == 0 {
+				b.functions = id
+			} else {
+				b.nodes[last-1].next = id
+			}
+			last = id
+
+			b.symbols = append(b.symbols, irSymbol{name: b.text("this"), typ: receiverType})
+			b.thisSymbol, b.thisScope = len(b.symbols), true
+			b.dotnetTypes[b.thisSymbol] = dotnetBindingType{kind: b.dotnetClasses[contract.node]}
+			receiver := b.node(13, n, "this")
+			b.nodes[receiver-1].name = b.text("this")
+			b.nodes[receiver-1].symbol = b.thisSymbol
+			b.nodes[receiver-1].typ = receiverType
+			b.nodes[id-1].children = receiver
+			parameters := b.list(n.Parameters())
+			b.nodes[receiver-1].next = parameters
+			body := b.lower(n.Body())
+			b.nodes[id-1].left = body
+			b.thisSymbol, b.thisScope = 0, false
+		}
+	}
+}

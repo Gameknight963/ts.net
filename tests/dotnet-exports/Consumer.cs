@@ -621,6 +621,18 @@ internal static class Consumer
                 throw new Exception("Incorrect literal field " + name);
         }
 
+        Total total = new(5);
+        IAdder adder = total;
+        if (adder.Add(3) != 8 || total.Twice(4) != 16 || total.Value != 16)
+            throw new Exception("Incorrect CLR instance dispatch");
+        adder.Offset = 2;
+        if (total.Offset != 2 || total.Add(1) != 19) throw new Exception("Incorrect interface property storage");
+        total.Offset = 0;
+        total.Value = 10;
+        if (Totals.change(adder, 2) != 12 || total.Value != 12 || Totals.create(7).Value != 7 ||
+            typeof(Total).BaseType != typeof(object) || typeof(Total).GetField("Value").FieldType != typeof(int) ||
+            typeof(Total).GetMethod("Add").GetParameters().Length != 1)
+            throw new Exception("Incorrect exported class");
         Example.ManagedCounter managedCounter = new();
         if (Counters.bump(managedCounter, 2) != 6 || managedCounter.Value != 6 || Counters.label(managedCounter) != 10 ||
             !ReferenceEquals(Counters.asNamed(managedCounter), managedCounter) ||

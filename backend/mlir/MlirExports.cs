@@ -14,7 +14,10 @@ public sealed record MlirClrType(string Assembly, string Namespace, string Name,
     public IReadOnlyDictionary<string, object>? EnumMembers { get; init; }
     public MlirMethodExport[]? InterfaceMethods { get; init; }
     public string[]? TypeParameters { get; init; }
-    public bool IsExportedType => Definition == 0 && (EnumMembers != null || InterfaceMethods != null);
+    public IReadOnlyDictionary<string, string>? DeclaredFields { get; init; }
+    public IReadOnlySet<string>? ImplementedProperties { get; init; }
+    public int AbstractMemberCount { get; init; }
+    public bool IsExportedType => Definition == 0 && (EnumMembers != null || InterfaceMethods != null || DeclaredFields != null);
     public bool IsEnum => EnumUnderlying != null;
     // Local classes use compiler-generated names. Imported classes carry the
     // index of their metadata identity in the same MLIR class type.
@@ -377,9 +380,11 @@ internal static partial class MlirAssemblyEmitter
             string inputs = string.Join(",", export.Parameters.Select(parameter => parameter.Type));
             if (!signatures.Add((export.Namespace, export.Type, export.Method, export.GenericParameters.Length, inputs)))
                 throw Unsupported($"Duplicate @dotnet export {name}");
+            IEnumerable<Storage> parameters = export.Parameters.Select(parameter => ClrStorage(MlirClrType.StackType(parameter.Type)));
+            if (export.InstanceType != 0) parameters = parameters.Prepend(new(Kind.ImportedClass, Parameter: export.InstanceType));
             if (!functions.TryGetValue(symbol, out Function? function) || function.Source.Blocks.IsEmpty ||
                 function.Source.Visibility != "public" || function.Output != ClrStorage(MlirClrType.StackType(export.Result)) ||
-                !function.Inputs.SequenceEqual(export.Parameters.Select(parameter => ClrStorage(MlirClrType.StackType(parameter.Type)))))
+                !function.Inputs.SequenceEqual(parameters))
                 throw Unsupported($"@dotnet export {name} requires a standalone method without hidden parameters");
         }
         if (constants != null)

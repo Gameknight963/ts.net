@@ -85,6 +85,22 @@ export function change(input: Box<MeterValue>): void {
     input.Field.Increment();
 }
 
+/** @dotnet Config.IntBox */
+export class IntBox implements IBox<int> {
+    Value: int;
+    constructor(initial: int) {
+        this.Value = initial;
+    }
+    Increase(): void { this.Value++; }
+}
+
+/** @dotnet Config.Boxes */
+export function makeView(initial: int): IBox<int> {
+    const box: IntBox = new IntBox(initial);
+    box.Increase();
+    return box;
+}
+
 /** @dotnet Config.Priority */
 export enum Priority { Low = -3, Normal = 0, High = 9 }
 

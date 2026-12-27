@@ -176,6 +176,11 @@ internal sealed partial class MlirFrontend
             bool constant = constantDeclarations.TryGetValue(symbol, out Node function);
             if (!constant && !functions.TryGetValue(symbol, out function))
                 throw new CompilationException("An @dotnet export was removed during compilation");
+            if (Source.DotnetMemberBodies.TryGetValue(symbol, out MlirMethodExport instance))
+            {
+                exports.Add(FunctionName(function), instance);
+                continue;
+            }
             string name = Text(function.name);
             string qualified = Text(owner);
             int separatorIndex = qualified.LastIndexOfAny([' ', '\t', '\r', '\n']);

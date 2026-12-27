@@ -23,6 +23,8 @@ public sealed record MlirMethodExport(string Namespace, string Type, string Meth
     string Result, string[] GenericParameters, bool Extension = false, int[][]? Bounds = null, bool ReadOnlyReturn = false)
 {
     public bool Accessor { get; init; }
+    public int InstanceType { get; init; }
+    public int ReceiverCount => InstanceType == 0 ? 0 : 1;
 }
 public sealed class MlirStringRepresentationException(string message) : Exception(message);
 
@@ -694,8 +696,8 @@ internal static partial class MlirAssemblyEmitter
                 int split = definition.Name.LastIndexOf('+');
                 string name = definition.Name[(split + 1)..];
                 int enclosing = split < 0 ? 0 : ExportOwner(space, definition.Name[..split]);
-                int parent = definition.IsEnum ? plan.Ref("System.Runtime", "System", "Enum") : 0;
-                int attributes = (definition.IsInterface ? 0xa0 : 0x100) | (enclosing == 0 ? 1 : 2);
+                int parent = definition.IsEnum ? plan.Ref("System.Runtime", "System", "Enum") : definition.IsInterface ? 0 : obj;
+                int attributes = (definition.IsInterface ? 0xa0 : definition.IsEnum ? 0x100 : 0) | (enclosing == 0 ? 1 : 2);
                 int type = plan.DefineType(name, parent, flags: attributes);
                 if (!owners.TryAdd((space, enclosing, name), type))
                     throw Unsupported($"Duplicate CLR type {definition.Name}");
@@ -710,14 +712,20 @@ internal static partial class MlirAssemblyEmitter
             for (int i = 0; i < importedTypes.Count; i++)
             {
                 MlirClrType contract = importedTypes[i];
-                if (contract.Definition != 0 || contract.InterfaceMethods == null) continue;
+                if (!contract.IsExportedType || contract.IsEnum) continue;
                 int type = importedHandles[i + 1];
                 for (int slot = 0; slot < contract.Arity; slot++)
                     plan.GenericParameter(type, contract.TypeParameters![slot],
                         contract.ParameterBounds![slot].Select(bound => IlType(ClrStorage(bound))).ToArray());
                 foreach (int parent in contract.Interfaces ?? [])
                     plan.ImplementInterface(type, ImportedType(parent, Kind.ImportedClass));
-                plan.InterfaceMethods(type, contract.InterfaceMethods, signature => IlType(ClrStorage(signature)));
+                if (contract.InterfaceMethods != null)
+                    plan.InterfaceMethods(type, contract.InterfaceMethods, signature => IlType(ClrStorage(signature)));
+                if (contract.DeclaredFields != null)
+                    foreach ((string name, string signature) in contract.DeclaredFields)
+                        if (contract.ImplementedProperties?.Contains(name) == true)
+                            plan.AutoProperty(type, name, IlType(ClrStorage(signature)));
+                        else plan.Field(type, IlType(ClrStorage(signature)), name, flags: 6);
             }
         }
         if (constants != null)
@@ -782,9 +790,12 @@ internal static partial class MlirAssemblyEmitter
                 if (f.Source.Visibility is not ("public" or "private")) throw Unsupported("Nested symbol visibility");
                 if (exports != null && exports.TryGetValue(f.Name, out MlirMethodExport? exported))
                 {
-                    int owner = ExportOwner(exported.Namespace, exported.Type);
+                    int owner = exported.InstanceType == 0 ? ExportOwner(exported.Namespace, exported.Type)
+                        : importedHandles[exported.InstanceType];
+                    int attributes = exported.InstanceType == 0 ? 0x96 : exported.Method == ".ctor" ? 0x1886 :
+                        importedTypes![exported.InstanceType - 1].Interfaces is { Length: > 0 } ? 0x1e6 : 0x86;
                     f.Method = plan.Method(5, owner, exported.Method, IlType(ClrStorage(exported.Result)),
-                        exported.Parameters.Select(p => IlType(ClrStorage(p.Type))).ToArray(), flags: 0x96);
+                        exported.Parameters.Select(p => IlType(ClrStorage(p.Type))).ToArray(), flags: attributes);
                     if (exported.Extension) plan.ExtensionMethod(f.Method);
                     for (int i = 0; i < exported.GenericParameters.Length; i++)
                         plan.GenericParameter(f.Method, exported.GenericParameters[i],
@@ -881,8 +892,15 @@ internal static partial class MlirAssemblyEmitter
         }
         foreach (Function f in functions.Where(f => !f.Source.Blocks.IsEmpty))
         {
-            if (initialize != 0 && exports!.ContainsKey(f.Name))
+            if (initialize != 0 && exports!.TryGetValue(f.Name, out MlirMethodExport? exported))
+            {
+                if (exported.Method == ".ctor")
+                {
+                    plan.Instruction(f.Method, 0xfe09, 0);
+                    plan.Instruction(f.Method, 0x28, plan.Method(6, obj, ".ctor", -1, [], flags: 1));
+                }
                 plan.Instruction(f.Method, 0x28, initialize);
+            }
             EmitFunction(f);
         }
         // The caller chooses which generated function to run. Entry has no hidden
@@ -3071,9 +3089,29 @@ internal static partial class MlirAssemblyEmitter
             }
             foreach ((string name, int result, int getter) in properties)
             {
-                writer.Write(38); writer.Write(owner); Text(name); writer.Write(result);
-                writer.Write(getter); writer.Write(setters.GetValueOrDefault(name));
+                Property(owner, name, result, getter, setters.GetValueOrDefault(name));
             }
+        }
+        void Property(int owner, string name, int type, int getter, int setter)
+        {
+            writer.Write(38); writer.Write(owner); Text(name); writer.Write(type);
+            writer.Write(getter); writer.Write(setter);
+        }
+        public void AutoProperty(int owner, string name, int type)
+        {
+            int field = Field(owner, type, $"<{name}>k__BackingField", flags: 1);
+            const int accessor = 0x9e6; // Public, final, virtual, newslot, hidebysig, specialname
+            int getter = Method(5, owner, "get_" + name, type, [], flags: accessor);
+            Instruction(getter, 0xfe09, 0);
+            Instruction(getter, 0x7b, field);
+            Instruction(getter, 0x2a);
+            int setter = Method(5, owner, "set_" + name, -1, [type], flags: accessor);
+            ParameterName(setter, 1, "value");
+            Instruction(setter, 0xfe09, 0);
+            Instruction(setter, 0xfe09, 1);
+            Instruction(setter, 0x7d, field);
+            Instruction(setter, 0x2a);
+            Property(owner, name, type, getter, setter);
         }
         public void EnumFields(int owner, int underlying, IReadOnlyDictionary<string, object> members)
         {

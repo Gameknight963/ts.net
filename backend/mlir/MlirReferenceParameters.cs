@@ -59,7 +59,7 @@ internal static partial class MlirAssemblyEmitter
                 for (int i = 0; i < function.Blocks[0].Arguments.Length; i++)
                 {
                     if (function.Blocks[0].Arguments[i].Id != id) continue;
-                    ParameterAttributes direction = method!.Parameters[i].Direction;
+                    ParameterAttributes direction = method!.Parameters[i - method.ReceiverCount].Direction;
                     if (direction == ParameterAttributes.Out) break;
                     if (direction == ParameterAttributes.In && !method.ReadOnlyReturn)
                         throw Unsupported("Cannot return a writable reference to an in parameter");
@@ -73,7 +73,7 @@ internal static partial class MlirAssemblyEmitter
             {
                 MlirExportParameter parameter = method.Parameters[i];
                 if (parameter.Direction == ParameterAttributes.None) continue;
-                int slot = function.Blocks[0].Arguments[i].Id;
+                int slot = function.Blocks[0].Arguments[i + method.ReceiverCount].Id;
                 CheckRegion(function.Blocks, parameter, slot, method.ReadOnlyReturn);
             }
         }
@@ -84,7 +84,8 @@ internal static partial class MlirAssemblyEmitter
         ParameterAttributes Direction(MlirOperation operation, int index)
         {
             string name = Callee(operation);
-            if (exports?.GetValueOrDefault(name) is MlirMethodExport local) return local.Parameters[index].Direction;
+            if (exports?.GetValueOrDefault(name) is MlirMethodExport local)
+                return index < local.ReceiverCount ? ParameterAttributes.None : local.Parameters[index - local.ReceiverCount].Direction;
             if (bindings?.GetValueOrDefault(name)?.ClrCall is not MlirClrCall call) return ParameterAttributes.None;
             if (call.HasReceiver) index -= call.ReceiverParameter >= 0 ? 2 : 1;
             return index < 0 ? ParameterAttributes.None : call.Definition.Parameters[index].Direction;

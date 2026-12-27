@@ -19,6 +19,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
     internal string InitOnlyAssembly { get; init; }
     internal string ReadOnlyReturnAssembly { get; init; }
     internal bool ReadOnlyField { get; init; }
+    internal bool AbstractMember { get; init; }
     internal bool ZeroInitialize { get; init; }
     bool SetsRequiredMembers { get; init; }
     internal Dictionary<string, DotnetReference> Initializers { get; init; }
@@ -726,7 +727,9 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
             if (type.IsInterface)
             {
                 yield return $"export interface {leaf}{parameters}{contracts} {{";
-                yield return $"readonly __tsnetBrand{index}: never;";
+                // A TypeScript class must be able to implement the interface.
+                // The CLR checker verifies identity at each actual conversion.
+                yield return $"readonly __tsnetBrand{index}?: never;";
                 foreach (DotnetReference member in members[owner]) yield return member.Declaration(types);
                 foreach (string indexer in NumericIndices(members[owner], types)) yield return indexer;
                 yield return "} }";
@@ -1206,6 +1209,8 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                     .Select(p => reader.GetGenericParameter(p).Attributes).ToArray();
                 types[index] = types[index] with { BaseType = types[index].IsStruct ? 0 : ParentId(type.BaseType), IsInterface = isInterface,
                     ParameterBounds = TypeBounds(type),
+                    AbstractMemberCount = isInterface ? type.GetMethods().Count(id =>
+                        (reader.GetMethodDefinition(id).Attributes & MethodAttributes.Abstract) != 0) : 0,
                     ParameterAttributes = attributes.Any(value => value != GenericParameterAttributes.None) ? attributes : null,
                     IsSealed = (type.Attributes & TypeAttributes.Sealed) != 0, Interfaces = interfaces };
             }
@@ -1350,6 +1355,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                     Enumerable.Range(0, arity).Select(i => "T" + i).ToArray(), extension, bounds?.Select(bound => bound.Bases).ToArray(), ReadOnlyReturn: readOnly != null), member,
                     member == ClrMember.Static ? null : classType, !instance && member != ClrMember.Static, Indexer: indexer)
                     {
+                        AbstractMember = isInterface && (method.Attributes & MethodAttributes.Abstract) != 0,
                         Bounds = bounds, RestElement = rest, InitOnlyAssembly = initOnly, ReadOnlyReturnAssembly = readOnly,
                         SetsRequiredMembers = member == ClrMember.Constructor && HasAttribute(method.GetCustomAttributes(),
                             "System.Diagnostics.CodeAnalysis", "SetsRequiredMembersAttribute")

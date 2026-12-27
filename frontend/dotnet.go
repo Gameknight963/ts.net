@@ -147,6 +147,10 @@ func (b *irBuilder) dotnetInstance(t *checker.Type, decl *ast.Node, definition i
 	}
 	b.dotnetInstances[t] = 0
 	args := b.c.GetTypeArguments(t)
+	// The checker can append a synthetic 'this' argument in an implements clause.
+	if arity := len(decl.TypeParameters()); len(args) == arity+1 {
+		args = args[:arity]
+	}
 	if len(args) != len(decl.TypeParameters()) {
 		panic("incorrect CLR type argument count")
 	}
@@ -317,6 +321,10 @@ func (b *irBuilder) lowerDotnetCall(n *ast.Node) int {
 			return 0
 		}
 		call.local = b.symbol(decl.Name())
+	} else if decl.Kind == ast.KindConstructor && b.dotnetClasses[decl.Parent] >= dotnetLocal {
+		if !b.directDotnetName(target, decl.Parent) {
+			panic("construct a CLR class using its declared name")
+		}
 	} else if decl.Kind == ast.KindMethodDeclaration || decl.Kind == ast.KindMethodSignature {
 		if target.Kind != ast.KindPropertyAccessExpression {
 			panic("imported .NET methods must be called directly")
@@ -388,6 +396,21 @@ func (b *irBuilder) lowerDotnetCall(n *ast.Node) int {
 	return b.emitDotnetCall(n, call, receiver, args)
 }
 
+func (b *irBuilder) directDotnetName(expression, declaration *ast.Node) bool {
+	root := expression
+	for root.Kind == ast.KindPropertyAccessExpression {
+		root = root.Expression()
+	}
+	if root.Kind != ast.KindIdentifier {
+		return false
+	}
+	target := b.c.GetSymbolAtLocation(expression)
+	if target != nil && target.Flags&ast.SymbolFlagsAlias != 0 {
+		target = b.c.GetAliasedSymbol(target)
+	}
+	return target != nil && len(target.Declarations) == 1 && target.Declarations[0] == declaration
+}
+
 func (b *irBuilder) dotnetAccessor(property *ast.Node, kind ast.Kind) (int, *ast.Node) {
 	name := property.Name()
 	if property.Kind == ast.KindElementAccessExpression {
@@ -402,7 +425,7 @@ func (b *irBuilder) dotnetAccessor(property *ast.Node, kind ast.Kind) (int, *ast
 		if method == 0 {
 			continue
 		}
-		if decl.Kind == ast.KindPropertySignature && b.dotnetClasses[decl.Parent] >= dotnetLocal {
+		if (decl.Kind == ast.KindPropertySignature || decl.Kind == ast.KindPropertyDeclaration) && b.dotnetClasses[decl.Parent] >= dotnetLocal {
 			if kind == ast.KindSetAccessor {
 				if ast.HasModifier(decl, ast.ModifierFlagsReadonly) {
 					panic("cannot write to a readonly CLR property")
@@ -415,15 +438,7 @@ func (b *irBuilder) dotnetAccessor(property *ast.Node, kind ast.Kind) (int, *ast
 		if decl.Kind == kind || literal && kind == ast.KindGetAccessor {
 			if literal || ast.HasModifier(decl, ast.ModifierFlagsStatic) {
 				if decl.Kind == ast.KindEnumMember && b.dotnetClasses[decl.Parent] >= dotnetLocal {
-					receiver := property.Expression()
-					for receiver.Kind == ast.KindPropertyAccessExpression {
-						receiver = receiver.Expression()
-					}
-					target := b.c.GetSymbolAtLocation(property.Expression())
-					if target != nil && target.Flags&ast.SymbolFlagsAlias != 0 {
-						target = b.c.GetAliasedSymbol(target)
-					}
-					if receiver.Kind != ast.KindIdentifier || target == nil || len(target.Declarations) != 1 || target.Declarations[0] != decl.Parent {
+					if !b.directDotnetName(property.Expression(), decl.Parent) {
 						panic("use the @dotnet enum name to read a member")
 					}
 					return method, nil
@@ -949,8 +964,8 @@ func (b *irBuilder) prepareDotnetExports(files []*ast.SourceFile) {
 						b.dotnetExports[n] = owner
 						continue
 					}
-					if n.Kind == ast.KindInterfaceDeclaration {
-						b.dotnetInterfaces = append(b.dotnetInterfaces, dotnetInterface{node: n, owner: owner})
+					if n.Kind == ast.KindInterfaceDeclaration || n.Kind == ast.KindClassDeclaration {
+						b.dotnetContracts = append(b.dotnetContracts, dotnetContract{node: n, owner: owner})
 						continue
 					}
 					if n.Kind == ast.KindEnumDeclaration {

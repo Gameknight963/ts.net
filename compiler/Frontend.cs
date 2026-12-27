@@ -81,7 +81,7 @@ internal static partial class CompilerFunctions
             r = IrReader.create(NativeFrontend.Read(path.Decode(), experimentalDecorators, project, declarations, callerInfo));
         }
         finally { if (referenceTypes == null && declarations != null) File.Delete(declarations); }
-        if (r.integer() != 0x41524968) { print("tsnetc: unsupported frontend IR version"); exit(1); }
+        if (r.integer() != 0x4152496a) { print("tsnetc: unsupported frontend IR version"); exit(1); }
         int count = r.id();
         for (int i = 0; i < count; i++) { r.text(c); }
         count = r.id(); c.next_type = (int)count; c.types = count == 0 ? 0 : 1;
@@ -258,8 +258,8 @@ internal static partial class CompilerFunctions
         // TypeScript declaration. Local IDs therefore start in their own range.
         const int firstLocal = 1 << 23, firstArray = 1 << 24;
         int importedCount = c.DotnetClasses.Length;
-        int enumCount = r.id(), interfaceCount = r.id();
-        int localCount = checked(enumCount + interfaceCount);
+        int enumCount = r.id(), contractCount = r.id();
+        int localCount = checked(enumCount + contractCount);
         if (localCount != 0)
         {
             List<MlirClrType> types = [.. c.DotnetClasses];
@@ -276,10 +276,11 @@ internal static partial class CompilerFunctions
                     throw new CompilationException($"Invalid CLR type name '{qualified}'");
                 if (i >= enumCount)
                 {
+                    bool isClass = r.id() != 0;
                     string[] parameters = new string[r.id()];
                     for (int j = 0; j < parameters.Length; j++) parameters[j] = r.Name();
                     if (parameters.Length > 0) owner += "`" + parameters.Length;
-                    types.Add(new(assemblyName, space, owner, IsInterface: true) { TypeParameters = parameters });
+                    types.Add(new(assemblyName, space, owner, IsInterface: !isClass) { TypeParameters = parameters });
                     continue;
                 }
                 bool unsigned = r.id() != 0;
@@ -342,20 +343,30 @@ internal static partial class CompilerFunctions
                 throw new CompilationException("Invalid CLR array type");
             arrays.Add((Tsnet.Mlir.MlirClrType.Rectangular(type, rank), depth));
         }
-        if (interfaceCount != 0)
+        if (contractCount != 0)
         {
             // Member signatures can refer to constructed types, but closing their
             // inheritance chains must wait until all parent declarations exist.
             MlirClrType[] signatures = instances.SignatureTypes();
             List<DotnetReference> members = [.. c.DotnetReferences];
-            for (int i = 0; i < interfaceCount; i++)
+            for (int i = 0; i < contractCount; i++)
             {
                 int index = importedCount + enumCount + i;
-                c.DotnetClasses[index] = ReadInterface(r, signatures, index, ClrType, members);
+                c.DotnetClasses[index] = ReadContract(r, signatures, index, ClrType, members, c.DotnetMemberBodies);
             }
             c.DotnetReferences = members.ToArray();
         }
         c.DotnetClasses = instances.All();
+        if (c.DotnetMemberBodies.Count != 0) CheckImplementedContracts(c);
+        count = r.id();
+        for (int i = 0; i < count; i++)
+        {
+            int target = MlirClrType.ImportIndex(ClrType(r.id()));
+            int value = r.id();
+            int source = value == 0 ? 0 : MlirClrType.ImportIndex(ClrType(value));
+            if (!MlirClrType.CanUpcast(c.DotnetClasses, source, target))
+                throw new CompilationException($"The assigned object does not implement CLR interface {c.DotnetClasses[target - 1].Name}");
+        }
         count = r.id();
         for (int i = 0; i < count; i++)
         {

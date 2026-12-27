@@ -1,0 +1,140 @@
+using Tsnet.Mlir;
+
+namespace Tsnet.Compiler;
+
+internal static partial class CompilerFunctions
+{
+    static void CheckImplementedContracts(Compiler compiler)
+    {
+        MlirClrType[] types = compiler.DotnetClasses;
+        DotnetTypeInstances instances = new(types);
+        DotnetReference[] members = compiler.DotnetReferences;
+        for (int index = 0; index < types.Length; index++)
+        {
+            MlirClrType type = types[index];
+            if (type.DeclaredFields == null || type.Interfaces.Length == 0) continue;
+            string owner = type.OwnerName(index + 1);
+            HashSet<string> properties = new(StringComparer.Ordinal);
+            foreach (int parent in type.Interfaces.SelectMany(id => MlirClrType.Hierarchy(types, id, true)).Distinct())
+            {
+                MlirClrType contract = types[parent - 1];
+                int id = contract.Definition != 0 ? contract.Definition : parent;
+                string signature = types[id - 1].OwnerName(id);
+                DotnetReference[] required = members.Where(member => member.ClassType == signature &&
+                    member.AbstractMember && member.Defaults == null).ToArray();
+                if (required.Length != types[id - 1].AbstractMemberCount)
+                    throw new CompilationException($"Cannot implement {contract.Name} because some abstract signatures are unavailable");
+                foreach (DotnetReference declaration in required)
+                {
+                    MlirMethodExport method = declaration.Method;
+                    MlirClrCall call = instances.Bind(new(method, [], null, declaration.Member, signature,
+                        TypeArguments: contract.TypeArguments));
+                    string result = call.Resolve(method.Result);
+                    if (declaration.Member is ClrMember.Getter or ClrMember.Setter)
+                    {
+                        string name = method.Method[4..];
+                        string storage = declaration.Member == ClrMember.Getter ? result : call.Resolve(method.Parameters[0].Type);
+                        if (!declaration.Indexer && type.DeclaredFields.GetValueOrDefault(name) == storage)
+                        {
+                            properties.Add(name);
+                            continue;
+                        }
+                    }
+                    else if (compiler.DotnetMemberBodies.Values.Any(body => body.InstanceType == index + 1 &&
+                        body.Method == method.Method && body.Result == result && body.GenericParameters.Length == method.GenericParameters.Length &&
+                        body.Parameters.Select(p => p.Type).SequenceEqual(method.Parameters.Select(p => call.Resolve(p.Type)))))
+                        continue;
+                    throw new CompilationException($"{type.Name} must implement the exact CLR signature of {contract.Name}.{method.Method}");
+                }
+            }
+            if (properties.Count == 0) continue;
+            types[index] = type with { ImplementedProperties = properties };
+            for (int i = 0; i < members.Length; i++)
+            {
+                DotnetReference field = members[i];
+                if (field.ClassType != owner) continue;
+                if (field.Member == ClrMember.Method && (field.Method.Method.StartsWith("get_", StringComparison.Ordinal) ||
+                    field.Method.Method.StartsWith("set_", StringComparison.Ordinal)) && properties.Contains(field.Method.Method[4..]))
+                    throw new CompilationException($"CLR property accessor conflicts with {type.Name}.{field.Method.Method}");
+                if (!properties.Contains(field.Method.Method)) continue;
+                bool getter = field.Member == ClrMember.FieldGet;
+                members[i] = field with
+                {
+                    Member = getter ? ClrMember.Getter : ClrMember.Setter,
+                    Method = field.Method with { Method = (getter ? "get_" : "set_") + field.Method.Method }
+                };
+            }
+        }
+    }
+
+    static MlirClrType ReadContract(IrReader reader, MlirClrType[] types, int index,
+        Func<int, string> resolve, List<DotnetReference> members, Dictionary<int, MlirMethodExport> bodies)
+    {
+        MlirClrType contract = types[index];
+        string owner = contract.OwnerName(index + 1);
+        string[][] typeBounds = new string[contract.Arity][];
+        for (int i = 0; i < typeBounds.Length; i++)
+            typeBounds[i] = ReadGenericBounds(reader, types, resolve).Select(MlirClrType.StorageName).ToArray();
+        int[] parents = new int[reader.id()];
+        for (int i = 0; i < parents.Length; i++)
+        {
+            int parent = MlirClrType.ImportIndex(resolve(reader.id()));
+            if (parent == 0 || !types[parent - 1].IsInterface)
+                throw new CompilationException($"CLR interface {contract.Name} must extend an interface");
+            parents[i] = parent;
+        }
+
+        HashSet<(string, int, string)> signatures = [];
+        List<MlirMethodExport> methods = [];
+        Dictionary<string, string> fields = [];
+        int count = reader.id();
+        for (int i = 0; i < count; i++)
+        {
+            string name = reader.Name();
+            if (!DotnetReference.Identifier(name) && (contract.IsInterface || name != ".ctor"))
+                throw new CompilationException($"Invalid CLR interface member {contract.Name}.{name}");
+            string type = resolve(reader.id());
+            int symbol = reader.id();
+            int property = reader.id();
+            if (!contract.IsInterface && property != 0)
+            {
+                fields.Add(name, type);
+                members.Add(new(contract.Assembly, new(contract.Namespace, contract.Name, name, [], type, []), ClrMember.FieldGet, owner));
+                members.Add(new(contract.Assembly, new(contract.Namespace, contract.Name, name, [new("value", type)], "void", []), ClrMember.FieldSet, owner));
+                continue;
+            }
+            if (property != 0)
+            {
+                Add("get_" + name, [], type, ClrMember.Getter);
+                if (property == 2) Add("set_" + name, [new("value", type)], "void", ClrMember.Setter);
+                continue;
+            }
+            string[] generics = new string[reader.id()];
+            int[][] bounds = new int[generics.Length][];
+            for (int j = 0; j < generics.Length; j++)
+            {
+                generics[j] = reader.Name();
+                bounds[j] = ReadGenericBounds(reader, types, resolve);
+            }
+            MlirExportParameter[] parameters = new MlirExportParameter[reader.id()];
+            for (int j = 0; j < parameters.Length; j++)
+                parameters[j] = new(reader.Name(), resolve(reader.id()));
+            Add(name, parameters, type, name == ".ctor" ? ClrMember.Constructor : ClrMember.Method, generics, bounds, symbol);
+        }
+        return contract with { Interfaces = parents.Distinct().ToArray(), InterfaceMethods = contract.IsInterface ? methods.ToArray() : null,
+            AbstractMemberCount = contract.IsInterface ? methods.Count : 0,
+            DeclaredFields = contract.IsInterface ? null : fields, ParameterBounds = typeBounds };
+
+        void Add(string name, MlirExportParameter[] parameters, string result, ClrMember kind, string[] generics = null, int[][] bounds = null, int symbol = 0)
+        {
+            string inputs = string.Join("|", parameters.Select(p => p.Type));
+            if (!signatures.Add((name, generics?.Length ?? 0, inputs)))
+                throw new CompilationException($"Duplicate CLR interface member {contract.Name}.{name}");
+            MlirMethodExport signature = new(contract.Namespace, contract.Name, name, parameters, result, generics ?? [], Bounds: bounds)
+                { Accessor = kind is ClrMember.Getter or ClrMember.Setter, InstanceType = symbol == 0 ? 0 : index + 1 };
+            if (symbol != 0) bodies.Add(symbol, signature);
+            methods.Add(signature);
+            members.Add(new(contract.Assembly, signature, kind, owner) { AbstractMember = contract.IsInterface });
+        }
+    }
+}

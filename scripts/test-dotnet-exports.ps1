@@ -88,7 +88,7 @@ try {
         dotnet $compiler @options --reference "$output/Lib.dll" -r "$output/Consumer.dll" --emit-mlir "$output/Imports.mlir" "$source/imports.ts" "$output/Imports.dll"
         if ($LASTEXITCODE) { throw "Import compilation failed: $mode" }
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/Imports.dll") -join "`n"
-        if ($LASTEXITCODE -or $actual -cne "$expected`n42`n27`n1.5`n-2147483648`nright`ntrue`ntext one`ninteger 42`ntext three`ninteger 8`n-5`n7`n16 -2 -1 true`n42 hello 65 -1 true 3.125`ntrue`n4 10 14`n14 test true`n27 28 ok`ntest true") {
+        if ($LASTEXITCODE -or $actual -cne "$expected`n42`n27`n1.5`n-2147483648`nright`ntrue`ntext one`ninteger 42`ntext three`ninteger 8`n-5`n7`n16 -2 -1 true`n42 hello 65 -1 true 3.125`ntrue`n4 10 14`n14 test true`n27 28 ok`ntest true`n8 8 16`n19 19 7") {
             throw "Incorrect imported calls in ${mode}: $actual"
         }
         dotnet $compiler @options -r "$output/Lib.dll" -r "$output/Consumer.dll" --emit-mlir "$output/WideUse.mlir" "$source/wide-imports.ts" "$output/WideUse.dll"
@@ -149,7 +149,7 @@ try {
         dotnet $compiler @options -r "$output/Consumer.dll" -r "$output/RefVectors.dll" --emit-mlir "$output/GenericUse.mlir" "$source/generic-imports.ts" "$output/GenericUse.dll"
         if ($LASTEXITCODE) { throw "Generic imports failed in $mode" }
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/GenericUse.dll") -join '|'
-        if ($LASTEXITCODE -or $actual -cne 'book! book! >book! book!|next 8 8|1 1 1 9|6 1 5|12 12 42 1 3 3|20 19 ok ok next!|ok 19 1|42 true|10 11|nested nested 25|alpha 17|25 77|paired left 5 5|6 5 updated 1.25 9 two|-3') {
+        if ($LASTEXITCODE -or $actual -cne 'book! book! >book! book!|next 8 8|1 1 1 9|6 1 5|12 12 42 1 3 3|20 19 ok ok next!|ok 19 1|42 true|10 11|nested nested 25|alpha 17|25 77|paired left 5 5|6 5 updated 1.25 9 two|-3|21') {
             throw "Incorrect generic calls in ${mode}: $actual"
         }
         dotnet $compiler @options -r "$output/Consumer.dll" --emit-mlir "$output/Callers.mlir" "$source/callers.ts" "$output/Callers.dll"
@@ -283,6 +283,10 @@ import type { ManagedSample } from "dotnet:Example";
     if (!$LASTEXITCODE -or $diagnostic -notmatch 'non-nullable value type') { throw "Invalid nullable type accepted: $diagnostic" }
 
     $invalid = @{
+        'import type { int } from "dotnet";
+        /** @dotnet */ export interface IntValues { Get(): int; }
+        /** @dotnet */ export class Bad implements IntValues { constructor(){} Get(): number {return 0;} }' = 'exact CLR signature'
+        'import { Similar } from "dotnet:Example"; import type { IValue } from "dotnet:Contracts"; const bad: IValue = new Similar(); console.log(bad.Value);' = 'does not implement CLR interface IValue'
         '/** @dotnet */ export interface Named { Name: string; }
         /** @dotnet */ export interface Entry { Name: string; }
         /** @dotnet */ export interface Lookup<T extends Named> { Item: T; }
@@ -323,9 +327,9 @@ import type { ManagedSample } from "dotnet:Example";
         'import { RefHolder, ValueBox } from "dotnet:Example"; const bad: RefHolder<ValueBox> = new RefHolder<ValueBox>(new ValueBox(1)); console.log(bad.Item.Value);' = 'requires a reference type'
         'import type { int } from "dotnet"; import { Box, Inventory } from "dotnet:Example"; Inventory.ValueOf<Box<int>, number>(new Box<int>(1));' = 'IBox<number>'
         'import { Box, Inventory } from "dotnet:Example"; Inventory.ValueOf<Box<string>, number>(new Box<string>("x"));' = 'TS2344'
-        'import type { Shape } from "dotnet:Contracts"; import { IBox, Box, Unit } from "dotnet:Example"; const mutable: IBox<Shape> = new Box<Unit>(new Unit()); mutable.Value = new Unit();' = 'Unsupported conversion between imported CLR classes'
-        'import type { Shape } from "dotnet:Contracts"; import { ISink, Sink, Unit } from "dotnet:Example"; const wrong: ISink<Shape> = new Sink<Unit>(); wrong.Accept(new Unit());' = 'Unsupported conversion between imported CLR classes'
-        'import type { int } from "dotnet"; import { Producer, IProducer } from "dotnet:Example"; const wrong: IProducer<number> = new Producer<int>(1); console.log(wrong.Produce());' = 'Unsupported conversion between imported CLR classes'
+        'import type { Shape } from "dotnet:Contracts"; import { IBox, Box, Unit } from "dotnet:Example"; const mutable: IBox<Shape> = new Box<Unit>(new Unit()); mutable.Value = new Unit();' = 'does not implement CLR interface IBox'
+        'import type { Shape } from "dotnet:Contracts"; import { ISink, Sink, Unit } from "dotnet:Example"; const wrong: ISink<Shape> = new Sink<Unit>(); wrong.Accept(new Unit());' = 'does not implement CLR interface ISink'
+        'import type { int } from "dotnet"; import { Producer, IProducer } from "dotnet:Example"; const wrong: IProducer<number> = new Producer<int>(1); console.log(wrong.Produce());' = 'does not implement CLR interface IProducer'
         'import { TwoReaders } from "dotnet:Example"; new TwoReaders().Load();' = 'Ambiguous CLR interface'
         'import type { int } from "dotnet"; import { Box, IBox } from "dotnet:Example"; const bad: IBox<string> = new Box<int>(1);' = 'TS2322'
         'import type { int } from "dotnet"; import { BookShelf, Shelf } from "dotnet:Example"; const mismatch: Shelf<int> = new BookShelf();' = 'TS2322'
@@ -438,7 +442,7 @@ import type { ManagedSample } from "dotnet:Example";
         'import { PartialIndex } from "dotnet:Example"; import type { int } from "dotnet"; new PartialIndex()[1 as int]++;' = 'Read-only CLR indexer'
         'import { Restricted } from "dotnet:Example.Library"; Restricted<string>("x");' = 'TS2344'
         'import { Library } from "dotnet:Example"; Library.Reference<number>(1);' = 'TS2344'
-        'import { Library, Similar } from "dotnet:Example"; Library.Measure(new Similar());' = 'TS2345'
+        'import { Library, Similar } from "dotnet:Example"; Library.Measure(new Similar());' = 'Measure.*requires.*IValue'
         'import { Library, OptionalOnly } from "dotnet:Example"; Library.Make<OptionalOnly>();' = 'public parameterless constructor'
         'import { Library, NamedItem } from "dotnet:Example"; Library.Make<NamedItem>();' = 'outstanding required members'
         'import { Library } from "dotnet:Example"; Library.Make<string>();' = 'public parameterless constructor'
@@ -454,7 +458,7 @@ import type { ManagedSample } from "dotnet:Example";
         'import { Counter } from "dotnet:Example"; Counter.Default = 4;' = 'TS2540'
         'import { Counter } from "dotnet:Example"; Counter.Limit = 4;' = 'TS2540'
         'import { Shape } from "dotnet:Contracts"; new Shape();' = 'TS2674'
-        'import { IValue } from "dotnet:Contracts"; const value: IValue = { Value: 3 };' = 'TS2741'
+        'import { IValue } from "dotnet:Contracts"; const value: IValue = { Value: 3 };' = 'does not implement CLR interface IValue'
         'import { Square, Unit } from "dotnet:Example"; const wrong: Unit = new Square(2);' = 'TS2741'
         'import { Counter } from "dotnet:Example"; new Counter().Changed = false;' = 'TS2540'
         'import { Counter } from "dotnet:Example"; const f = new Counter().Reset; f();' = 'must be called directly'

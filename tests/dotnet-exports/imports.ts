@@ -41,3 +41,8 @@ const store: MyLib.IStore<int> = new Example.ManagedStore<int>(27);
 console.log(MyLib.Counters.update(store), store.Value, MyLib.Counters.project(store));
 const counters: MyLib.INamedStore<MyLib.ICounter> = new Example.CounterStore(counter);
 console.log(MyLib.Counters.readName(counters), counters.Value === counter);
+const total: MyLib.Total = new MyLib.Total(3);
+const adder: MyLib.IAdder = total;
+console.log(adder.Add(5), total.Value, total.Twice(4));
+total.Value++;
+console.log(MyLib.Totals.change(adder, 2), total.Value, MyLib.Totals.create(7).Value);

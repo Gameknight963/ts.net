@@ -67,3 +67,5 @@ const item: Pair<int, string> = Boxes.pair(8);
 console.log(first.Value, nested.Value.Field, Boxes.replace(fractional), fractional.Value, item.First, item.Second);
 const priority: Box<Priority> = Boxes.priority(Priority.Low);
 console.log(priority.Value);
+const exportedBox: IBox<int> = Boxes.makeView(20);
+console.log(exportedBox.Value);

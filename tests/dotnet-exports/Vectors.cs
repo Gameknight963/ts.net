@@ -31,6 +31,12 @@ public static class Vectors
     static void CheckBoxes(Type api)
     {
         Type boxes = api.Assembly.GetType("Config.Boxes", true);
+        Func<int, IBox<int>> makeView = boxes.GetMethod("makeView").CreateDelegate<Func<int, IBox<int>>>();
+        IBox<int> exported = makeView(5);
+        if (exported.Value != 6 || exported.GetType().FullName != "Config.IntBox")
+            throw new Exception("Incorrect imported interface implementation");
+        exported.Value = 12;
+        if (exported.Value != 12) throw new Exception("Incorrect interface setter");
         Func<int, Box<int>> wrap = boxes.GetMethod("wrap").CreateDelegate<Func<int, Box<int>>>();
         Func<Box<double>, string> replace = boxes.GetMethod("replace").CreateDelegate<Func<Box<double>, string>>();
         Func<Box<int>, Box<Box<int>>> nested = boxes.GetMethod("nested").CreateDelegate<Func<Box<int>, Box<Box<int>>>>();
