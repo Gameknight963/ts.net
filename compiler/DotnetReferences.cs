@@ -31,8 +31,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
             .Select(group => group.Any(m => m.Defaults == null) ? group.Where(m => m.Defaults == null) : group)
             .Where(group => group.Count() == 1).Select(group => group.Single())
             .GroupBy(m => (m.Owner, m.Member, m.Signature))
-            .Where(group => group.Count() == 1 || group.All(m => m.RestElement == null) &&
-                group.Select(m => Numeric(m.Method.Result)
+            .Where(group => group.Count() == 1 || group.Select(m => Numeric(m.Method.Result)
                     ? "number" : m.Method.Result).Distinct().Count() == 1)
             .SelectMany(group => group)
             .OrderBy(m => MlirClrType.ImportIndex(m.ClassType))
@@ -150,7 +149,13 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
         static bool Converts(string from, string to) => from == to ||
             to == "f64" && Numeric(from) || to == "i32" && from is "byte" or "sbyte" or "short" or "ushort" ||
             to == "short" && from is "byte" or "sbyte" || to == "ushort" && from == "byte";
-        string Parameter(int candidate, int position) => methods[candidate].Method.Parameters[position].Type;
+        string Parameter(int candidate, int position)
+        {
+            DotnetReference method = methods[candidate];
+            if (method.RestElement != null && position >= method.Method.Parameters.Length - 1)
+                return method.RestElement;
+            return method.Method.Parameters[position].Type;
+        }
         int[] positions = Enumerable.Range(0, arguments.Count)
             .Where(p => candidates.Any(c => Parameter(c, p) != Parameter(candidates[0], p))).ToArray();
         int[] viable = candidates.Where(c => positions.All(p => Converts(arguments[p], Parameter(c, p)))).ToArray();

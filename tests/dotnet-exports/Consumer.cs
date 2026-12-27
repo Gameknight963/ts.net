@@ -72,6 +72,8 @@ namespace Example
         public string Which(double value) => "double";
         public static int Mixed(int a, double b) => 1;
         public static int Mixed(double a, int b) => 2;
+        public static string Series(string prefix, params int[] values) => prefix + "i" + values.Length;
+        public static string Series(string prefix, params double[] values) => prefix + "d" + values.Length;
     }
 
     public sealed class Batch(params string[] names)

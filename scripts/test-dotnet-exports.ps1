@@ -74,7 +74,7 @@ try {
         dotnet $compiler @options -r "$output/Lib.dll" -r "$output/Consumer.dll" --emit-mlir "$output/Overloads.mlir" "$source/overloads.ts" "$output/Overloads.dll"
         if ($LASTEXITCODE) { throw "Numeric overload compilation failed in $mode" }
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/Overloads.dll") -join "`n"
-        if ($LASTEXITCODE -or $actual -cne "$expected`n11 21 21 11`n21 41`n11 21`n1 2`n1 2`nint double`n1 0 0 1`n3 7`n19 6") {
+        if ($LASTEXITCODE -or $actual -cne "$expected`n11 21 21 11`n21 41`n11 21`n1 2`n1 2`nint double`n1 0 0 1`n3 7`n19 6`nai3 bd2 cd1") {
             throw "Unexpected numeric overloads in ${mode}: $actual"
         }
         foreach ($name in 'state', 'state-cycle') {
@@ -166,6 +166,7 @@ try {
         'import { Narrow } from "dotnet:Example"; Narrow.Ambiguous(1);' = 'No unique CLR overload'
         'import { NamedPolicy, Policy } from "dotnet:Example"; const p: Policy = new NamedPolicy();' = 'TS2741'
         'import { Batch } from "dotnet:Example"; Batch.Kind();' = 'TS2555'
+        'import { Numeric } from "dotnet:Example"; Numeric.Series("empty");' = 'TS2555'
         'import { Batch } from "dotnet:Example"; Batch.First(1);' = 'TS2345'
         'import { Wide } from "dotnet:Example"; console.log(Wide.Zero);' = 'TS2305'
         'import { Settings } from "dotnet:Example"; Settings.Ambiguous(1);' = 'No unique CLR overload'

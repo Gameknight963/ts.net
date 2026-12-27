@@ -21,3 +21,4 @@ console.log(first[key], first[floating]);
 const partial: PartialIndex = new PartialIndex();
 partial[floating] = 5;
 console.log(partial[key], ++partial[floating]);
+console.log(Numeric.Series("a", key, key, key), Numeric.Series("b", key, floating), Numeric.Series("c", 1));
