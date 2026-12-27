@@ -208,7 +208,7 @@ try {
         dotnet $compiler @options @frameworkReferences --emit-mlir "$output/Framework.mlir" "$source/framework.ts" "$output/Framework.dll"
         if ($LASTEXITCODE) { throw "Framework compilation failed: $mode" }
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/Framework.dll") -join "`n"
-        if ($LASTEXITCODE -or $actual -cne "false 27 true 0 0`n2 5 9 true`n0 b`ntrue 7 false 0`none/three`n0`ntrue`none`ntrue`ntrue`nfalse`ntrue 42 42`nfalse 0`ntrue 4294967295 0 0`n0 10`ntrue true`ntrue true`n-9007199254740993`n18446744073709551615`ntrue true`n3 true 1`nbad argument`ntrue false false true") { throw "Unexpected framework calls in ${mode}: $actual" }
+        if ($LASTEXITCODE -or $actual -cne "42 true true true`nfalse 27 true 0 0`n2 5 9 true`n0 b`ntrue 7 false 0`none/three`n0`ntrue`none`ntrue`ntrue`nfalse`ntrue 42 42`nfalse 0`ntrue 4294967295 0 0`n0 10`ntrue true`ntrue true`n-9007199254740993`n18446744073709551615`ntrue true`n3 true 1`nbad argument`ntrue false false true") { throw "Unexpected framework calls in ${mode}: $actual" }
         $managed = (& dotnet "$client/Consumer.dll" scalars "$output/Framework.dll") -join "`n"
         if ($LASTEXITCODE -or $managed -cne $actual) { throw "C# calls to framework exports failed in ${mode}: $managed" }
     }
@@ -289,12 +289,19 @@ import type { ManagedSample } from "dotnet:Example";
     }
     if (!$LASTEXITCODE -or $diagnostic -notmatch 'unmanaged element') { throw "Unexpected struct pointer result: $diagnostic" }
 
-    Set-Content "$root/invalid.ts" 'import { Nullable_1 as Nullable } from "dotnet:System"; import type { int } from "dotnet"; const bad: Nullable<Nullable<int>> = new Nullable<Nullable<int>>(); console.log(bad.HasValue);'
-    try {
-        $ErrorActionPreference = 'Continue'
-        $diagnostic = (& dotnet $compiler -r "$framework/System.Runtime.dll" "$root/invalid.ts" "$root/Invalid.dll" 2>&1) -join "`n"
-    } finally { $ErrorActionPreference = 'Stop' }
-    if (!$LASTEXITCODE -or $diagnostic -notmatch 'non-nullable value type') { throw "Invalid nullable type accepted: $diagnostic" }
+    $invalidFramework = @{
+        'import { Nullable_1 as Nullable } from "dotnet:System"; import type { int } from "dotnet"; const bad: Nullable<Nullable<int>> = new Nullable<Nullable<int>>(); console.log(bad.HasValue);' = 'non-nullable value type'
+        'import { Task, Task_1 } from "dotnet:System.Threading.Tasks"; const bad: Task_1<string> = Task.FromResult<number>(2);' = 'TS2322'
+        'import { IAsyncDisposable } from "dotnet:System"; class Empty implements IAsyncDisposable {}' = 'DisposeAsync'
+    }
+    foreach ($entry in $invalidFramework.GetEnumerator()) {
+        Set-Content "$root/invalid.ts" $entry.Key
+        try {
+            $ErrorActionPreference = 'Continue'
+            $diagnostic = (& dotnet $compiler -r "$framework/System.Runtime.dll" "$root/invalid.ts" "$root/Invalid.dll" 2>&1) -join "`n"
+        } finally { $ErrorActionPreference = 'Stop' }
+        if (!$LASTEXITCODE -or $diagnostic -notmatch $entry.Value) { throw "Unexpected result for $($entry.Key): $diagnostic" }
+    }
 
     $invalidExports = @{
         'new Position(1, "east").Name = "west";' = 'TS2540'
@@ -653,6 +660,7 @@ import { FixedParent } from "dotnet:Example";
         'console.log("x".Wrap());' = 'import the .NET extension method'
         'import type { Extras } from "dotnet:Example"; console.log("x".Wrap());' = 'import the .NET extension method'
         'import * as E from "dotnet:Example"; console.log("x".Wrap());' = 'ambiguous .NET extension method'
+        'import { Extras, Counter } from "dotnet:Example"; console.log(new Counter(1).Side());' = 'TS2769|TS2684'
         'import * as E from "dotnet:Example"; console.log(new E.Pair().Side());' = 'ambiguous .NET extension method'
         '/** @dotnet Sample.Extensions extension */ export function empty(): number { return 1; }' = 'requires a receiver'
         '/** @dotnet Sample.Outer+Inner extension */ export function nested(x: number): number { return x; }' = 'top-level class'

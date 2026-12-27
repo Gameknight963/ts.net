@@ -1,3 +1,4 @@
+import "./tasks";
 import { Abs } from "dotnet:System.Math";
 import { TrimStart } from "dotnet:System.MemoryExtensions";
 import { ArgumentException, Action_1 as Action, Func_2 as Func, Memory, Int64, UInt64, Console, Decimal, Half, Nullable_1 as Nullable } from "dotnet:System";

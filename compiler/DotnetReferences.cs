@@ -1064,6 +1064,14 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
         {
             int receiver = Receiver(ids[0]);
             string method = references[ids[0] - 1].ExposedName;
+            // An interface extension is not a member a class must implement.
+            // Keep the exact receiver constraint on TypeScript's explicit this
+            // parameter, including for classes declared in the user's program.
+            if (receiver > 0 && types[receiver - 1].IsInterface)
+            {
+                yield return Alias(null, "Object", signature, ids);
+                continue;
+            }
             if (receiver > 0 && inherited.Add((receiver, method)))
                 foreach ((int parent, string overload, List<int> providers) in byMethod[method])
                     if (parent != receiver && Inherits(receiver, parent))
