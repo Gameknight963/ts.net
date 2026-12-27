@@ -70,3 +70,45 @@ function Assert-InvalidForwarding([string[]]$assemblies, [string]$message) {
 Assert-InvalidForwarding @('Legacy', 'Original', 'Relay') 'Moving.Api'
 Assert-InvalidForwarding @('Legacy', 'Original', 'Relay', 'conflicts/Moved') 'Moving.Api'
 Assert-InvalidForwarding @('Legacy', 'Original', 'conflicts/Relay') 'Type forwarding cycle for Moving.Packet'
+
+# The two libraries intentionally publish identical type and method names.
+Build-ForwardingFixture Other Types
+$aliases = @('-r', "first=$output/Moved.dll", '-r', "second=$output/Other.dll", '-r', "old=$output/Legacy.dll",
+    '-r', "$output/Relay.dll", '-r', "$output/Original.dll")
+Set-Content "$output/aliases.txt" @('Original.dll', 'Relay.dll', 'old=Legacy.dll', 'second=Other.dll', 'first=Moved.dll')
+dotnet $compiler --reference-list "$output/aliases.txt" --emit-reference-types "$output/aliases.d.ts"
+if ($LASTEXITCODE) { throw 'Failed to generate aliased declarations' }
+tsc.cmd --noEmit --strict --target es2022 --module commonjs frontend/dotnet.d.ts "$output/aliases.d.ts" "$source/aliases.ts"
+if ($LASTEXITCODE) { throw 'Invalid alias declarations' }
+foreach ($mode in 'default', 'typed', 'debug') {
+    $options = @()
+    if ($mode -eq 'typed') { $options += '--no-dynamic' }
+    if ($mode -eq 'debug') { $options += '--debug', '--no-optimize' }
+    dotnet $compiler @options @aliases --emit-mlir "$output/alias-$mode.mlir" "$source/aliases.ts" "$output/Aliases.dll"
+    if ($LASTEXITCODE) { throw "Aliases failed to compile in $mode" }
+    $actual = & dotnet exec --runtimeconfig $runtime "$output/Aliases.dll"
+    if ($LASTEXITCODE -or $actual -cne '42 42 42') { throw "Aliased .NET calls failed in $mode" }
+    dotnet @cs "-r:$output/Aliases.dll" "-r:first=$output/Moved.dll" "-r:second=$output/Other.dll" "-out:$output/AliasCaller.dll" "$source/AliasCaller.cs"
+    if ($LASTEXITCODE) { throw 'C# alias consumer failed to compile' }
+    $actual = & dotnet exec --runtimeconfig $runtime "$output/AliasCaller.dll"
+    if ($LASTEXITCODE -or $actual -cne '42 42 42') { throw "Aliased TypeScript calls failed in $mode" }
+}
+if ((Get-FileHash "$output/alias-default.mlir").Hash -ne (Get-FileHash "$output/alias-typed.mlir").Hash) {
+    throw 'Typed and default output differ for aliases'
+}
+Assert-InvalidForwarding @('Moved', 'Other') 'Ambiguous CLR type Moving.Packet.*--reference'
+Assert-InvalidForwarding @('Moved', 'conflicts/Moved') 'Version=0.0.0.0.*Version=2.0.0.0'
+Set-Content "$output/Mixed.ts" @'
+import { Packet as First } from "dotnet:@first.Moving";
+import { Packet as Second } from "dotnet:@second.Moving";
+const value: Second = new First(1);
+'@
+try {
+    $ErrorActionPreference = 'Continue'
+    $diagnostic = (& dotnet $compiler @aliases "$output/Mixed.ts" "$output/Invalid.dll" 2>&1) -join "`n"
+} finally {
+    $ErrorActionPreference = 'Stop'
+}
+if (!$LASTEXITCODE -or $diagnostic -notmatch 'TS(2322|2741)') {
+    throw "Incorrect assignment across aliases -- $diagnostic"
+}

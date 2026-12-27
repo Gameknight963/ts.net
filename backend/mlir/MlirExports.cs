@@ -11,6 +11,8 @@ public sealed record MlirFieldExport(string Type, FieldAttributes Attributes)
 public sealed record MlirClrType(string Assembly, string Namespace, string Name, int BaseType = 0,
     bool IsInterface = false, int[]? Interfaces = null, string? EnumUnderlying = null, bool IsSealed = false, bool IsStruct = false, bool IsUnmanaged = false, int Definition = 0, string[]? TypeArguments = null, string? DeclarationName = null)
 {
+    public string? DeclarationNamespace { get; init; }
+    public string ImportNamespace => DeclarationNamespace ?? Namespace;
     public GenericParameterAttributes[]? ParameterAttributes { get; init; }
     public string[][]? ParameterBounds { get; init; }
     public (string Scalar, int Contract)[]? ScalarImplementations { get; init; }

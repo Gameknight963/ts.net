@@ -159,7 +159,12 @@
       <_TsnetList>$(IntermediateOutputPath)$(MSBuildProjectName).references.txt</_TsnetList>
       <_TsnetReferenceArgs>--reference-list &quot;$(_TsnetList)&quot;</_TsnetReferenceArgs>
     </PropertyGroup>
-    <WriteLinesToFile Condition="'$(_TsnetList)' != ''" File="$(_TsnetList)" Lines="@(_TsnetReference->'%(FullPath)')"
+    <ItemGroup>
+      <_TsnetReference>
+        <TsnetAlias Condition="'%(_TsnetReference.Aliases)' != '' and '%(_TsnetReference.Aliases)' != 'global'">%(_TsnetReference.Aliases)=</TsnetAlias>
+      </_TsnetReference>
+    </ItemGroup>
+    <WriteLinesToFile Condition="'$(_TsnetList)' != ''" File="$(_TsnetList)" Lines="@(_TsnetReference->'%(TsnetAlias)%(FullPath)')"
                       Overwrite="true" WriteOnlyWhenDifferent="true" />
     <ItemGroup>
       <FileWrites Include="$(_TsnetList)" Condition="'$(_TsnetList)' != ''" />

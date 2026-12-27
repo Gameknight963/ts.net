@@ -11,6 +11,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
     // A signature may need to appear on a derived declaration while the
     // actual MemberRef still belongs to its base class or interface.
     string DeclarationOwner { get; init; }
+    string DeclarationNamespace { get; init; }
     string[] DeclaringArguments { get; init; }
     internal string ConversionName { get; init; }
     string ExposedName => ConversionName ?? Method.Method;
@@ -51,15 +52,26 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
     bool RequireRestArgument { get; init; }
     string[] OverloadParameters { get; init; }
 
-    public static DotnetReference[] Read(IEnumerable<string> paths, out MlirClrType[] classes, DotnetForwarders forwarders = null)
+    public static DotnetReference[] Read(IReadOnlyDictionary<string, string> paths, out MlirClrType[] classes, DotnetForwarders forwarders = null)
     {
         forwarders ??= new();
-        // Index types before decoding signatures so references work in either
-        // assembly order. The import syntax cannot distinguish duplicate names.
-        string[] files = paths.ToArray();
+        // Aliases belong to TypeScript declarations only. Signature decoding
+        // and emitted references use the full CLR assembly identity.
+        Dictionary<string, (string Identity, string Path)> assemblies = new(StringComparer.OrdinalIgnoreCase);
+        Dictionary<string, string> aliases = [];
+        foreach ((string path, string alias) in paths)
+        {
+            AssemblyName assembly = AssemblyName.GetAssemblyName(path);
+            if (assemblies.TryGetValue(assembly.Name, out (string Identity, string Path) previous))
+                throw new CompilationException($"Conflicting .NET assemblies: {previous.Identity} ({previous.Path}) and {assembly.FullName} ({path})");
+            assemblies.Add(assembly.Name, (assembly.FullName, path));
+            if (alias != null) aliases.Add(assembly.FullName, "@" + alias);
+        }
+        string Project(string assembly, string space) => aliases.TryGetValue(assembly, out string prefix)
+            ? space.Length == 0 ? prefix : prefix + "." + space : space;
+        string[] files = paths.Keys.ToArray();
         Dictionary<MlirClrType, List<MlirClrType>> dependencies = [];
-        classes = files.SelectMany(path => Classes(path, dependencies, forwarders)).Distinct().GroupBy(t => (t.Namespace, t.Name))
-            .Where(g => g.Count() == 1).Select(g => g.Single()).ToArray();
+        classes = files.SelectMany(path => Classes(path, dependencies, forwarders)).ToArray();
         Dictionary<MlirClrType, int> ids = new();
         for (int i = 0; i < classes.Length; i++) ids.Add(classes[i] with { EnumUnderlying = null, IsStruct = false }, i + 1);
         // A struct qualifies only after every instance field has been proved
@@ -87,7 +99,26 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
         Dictionary<int, HashSet<string>> requirements = [];
         List<(string Scalar, int Contract)> implementations = [];
         DotnetReference[] members = files.SelectMany(path => Methods(path, ids, definitions, requirements, instances, implementations, forwarders)).ToArray();
-        HashSet<string> reserved = classes.Where(t => t.Arity == 0).Select(t => Qualify(t.Namespace, t.Name)).ToHashSet();
+        Dictionary<string, string> owners = [];
+        void Register(string name, string assembly)
+        {
+            if (!owners.TryAdd(name, assembly) && owners[name] != assembly)
+                throw new CompilationException($"Ambiguous CLR type {name} in {owners[name]} and {assembly}. Use --reference ALIAS=FILE to distinguish the assemblies.");
+        }
+        for (int i = 0; i < classes.Length; i++)
+        {
+            MlirClrType type = classes[i];
+            string space = Project(type.Assembly, type.Namespace);
+            Register(Qualify(space, type.Name), type.Assembly);
+            if (space != type.Namespace) classes[i] = type with { DeclarationNamespace = space };
+        }
+        for (int i = 0; i < members.Length; i++)
+        {
+            DotnetReference member = members[i];
+            string space = Project(member.Assembly, member.Method.Namespace);
+            if (space != member.Method.Namespace) members[i] = member with { DeclarationNamespace = space };
+        }
+        HashSet<string> reserved = classes.Where(t => t.Arity == 0).Select(t => Qualify(t.ImportNamespace, t.Name)).ToHashSet();
         reserved.UnionWith(members.Select(member => member.Owner));
         reserved.UnionWith(members.Where(m => m.Member == ClrMember.Static).Select(m => m.Owner + "." + m.ExposedName));
         foreach (int i in Enumerable.Range(0, definitions.Length).Where(i => definitions[i].Arity != 0)
@@ -95,10 +126,10 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
         {
             MlirClrType type = classes[i];
             string leaf = type.Name[..type.Name.LastIndexOf('`')];
-            if (!reserved.Add(Qualify(type.Namespace, leaf)))
+            if (!reserved.Add(Qualify(type.ImportNamespace, leaf)))
             {
                 leaf += "_" + type.Arity;
-                while (!reserved.Add(Qualify(type.Namespace, leaf))) leaf += "_";
+                while (!reserved.Add(Qualify(type.ImportNamespace, leaf))) leaf += "_";
             }
             classes[i] = type with { DeclarationName = leaf };
         }
@@ -161,7 +192,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
             return DeclaredBy(target) || source > 0 && DeclaredBy(source);
 
             bool DeclaredBy(int index) => types[index - 1].Assembly == method.Assembly &&
-                Qualify(types[index - 1].Namespace, types[index - 1].Name) == method.Owner;
+                Qualify(types[index - 1].ImportNamespace, types[index - 1].Name) == method.Owner;
         }
         ILookup<string, DotnetReference> operators = methods.Where(Eligible).ToLookup(m => m.Method.Result);
         if (operators.Count == 0) return;
@@ -221,7 +252,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                 member.Member is ClrMember.Getter or ClrMember.Setter ? member.Method.Method[4..] : member.Method.Method).ToHashSet();
             foreach (MlirClrType type in types)
             {
-                string fullName = Qualify(type.Namespace, type.Name);
+                string fullName = Qualify(type.ImportNamespace, type.Name);
                 if (fullName.StartsWith(owner + "+", StringComparison.Ordinal))
                     reserved.Add(fullName[(owner.Length + 1)..].Split('+')[0]);
             }
@@ -663,7 +694,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
             string id = types[i].OwnerName(i + 1);
             foreach (DotnetReference method in groups[id]) yield return method;
             if (types[i].BaseType == 0 && types[i].Interfaces is not { Length: > 0 }) continue;
-            string owner = Qualify(types[i].Namespace, types[i].Name);
+            string owner = Qualify(types[i].ImportNamespace, types[i].Name);
             HashSet<string> names = groups[id].Where(m => m.Member == ClrMember.Method).Select(m => m.Method.Method).ToHashSet();
             List<DotnetReference> contracts = [];
             HashSet<string> contractProperties = [];
@@ -771,7 +802,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
         ILookup<string, DotnetReference> members = references.Where(r => r.Member != ClrMember.Static).ToLookup(r => r.Owner);
         HashSet<int> extended = references.Where(r => r.Method.Extension)
             .Select(r => MlirClrType.ImportIndex(r.Method.Parameters[0].Type)).Where(id => id > 0).ToHashSet();
-        Dictionary<string, MlirClrType> classes = types.Where(t => t.Definition == 0).ToDictionary(t => Qualify(t.Namespace, t.Name));
+        Dictionary<string, MlirClrType> classes = types.Where(t => t.Definition == 0).ToDictionary(t => Qualify(t.ImportNamespace, t.Name));
         HashSet<string> owners = new(StringComparer.Ordinal);
         // Retain the original type indices for signatures and inherited members.
         IEnumerable<DotnetReference> published = references.Where(r => library == null || library.Includes(r.Assembly, r.Method.Namespace, r.Method.Type));
@@ -792,7 +823,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
         {
             MlirClrType type = types[index];
             if (type.Definition != 0 || library != null && !library.Includes(type.Assembly, type.Namespace, type.Name)) continue;
-            string owner = Qualify(type.Namespace, type.Name);
+            string owner = Qualify(type.ImportNamespace, type.Name);
             (string module, string leaf) = ImportName(type);
             yield return $"declare module \"dotnet:{module}\" {{";
             if (type.EnumUnderlying is "i64" or "ui64")
@@ -829,7 +860,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                 foreach (int id in inherited)
                 {
                     MlirClrType ancestor = types[id - 1];
-                    string name = Qualify(ancestor.Namespace, ancestor.Name);
+                    string name = Qualify(ancestor.ImportNamespace, ancestor.Name);
                     foreach (DotnetReference member in members[owner])
                     {
                         bool indexer = NumericIndex(member);
@@ -922,7 +953,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
             foreach (string indexSignature in NumericIndices(members[owner].Where(m => m.Method.Access == MethodAttributes.Public), types)) yield return indexSignature;
             foreach (string name in statics[owner].Select(s => s.ExposedName).Distinct())
             {
-                IEnumerable<string> overloads = bases.Select(id => Qualify(types[id - 1].Namespace, types[id - 1].Name))
+                IEnumerable<string> overloads = bases.Select(id => Qualify(types[id - 1].ImportNamespace, types[id - 1].Name))
                     .Prepend(owner).Where(b => statics[b].Any(m => m.ExposedName == name))
                     .Select(b => $"typeof import(\"dotnet:{b}\").{BindingName(name)}");
                 yield return $"static readonly {BindingName(name)}: {string.Join(" & ", overloads)};";
@@ -1008,7 +1039,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
         {
             MlirClrType type = types[i];
             if (type.Definition != 0 || type.BaseType == 0 || library != null && !library.Includes(type.Assembly, type.Namespace, type.Name)) continue;
-            foreach (string method in projected[Qualify(type.Namespace, type.Name)].Distinct())
+            foreach (string method in projected[Qualify(type.ImportNamespace, type.Name)].Distinct())
                 foreach ((int receiver, string signature, List<int> ids) in byMethod[method])
                 {
                     if (!types[receiver - 1].IsInterface || !Inherits(i + 1, receiver)) continue;
@@ -1038,7 +1069,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
     }
 
     static string Qualify(string space, string name) => space.Length == 0 ? name : space + "." + name;
-    string Owner => DeclarationOwner ?? Qualify(Method.Namespace, Method.Type);
+    string Owner => DeclarationOwner ?? Qualify(DeclarationNamespace ?? Method.Namespace, Method.Type);
 
     static string SpecialConstraint(GenericParameterAttributes flags) =>
         flags.HasFlag(GenericParameterAttributes.NotNullableValueTypeConstraint) ?
@@ -1098,7 +1129,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
     static (string Module, string Leaf) ImportName(MlirClrType type)
     {
         int split = type.Name.LastIndexOf('+');
-        string module = split < 0 ? type.Namespace : Qualify(type.Namespace, type.Name[..split]);
+        string module = split < 0 ? type.ImportNamespace : Qualify(type.ImportNamespace, type.Name[..split]);
         string leaf = type.DeclarationName ?? type.Name[(split + 1)..];
         return (module, BindingName(leaf));
     }

@@ -48,7 +48,7 @@ internal static class NativeFrontend
 internal sealed class TypeScriptDiagnosticsException(string message) : Exception(message);
 internal static class Program
 {
-    const string Usage = "Usage: tsnetc [--reference LIB.dll] [--reference-list FILE] [--emit-reference-types FILE.d.ts] [--backend mlir|il] [--debug] [--allow-unsafe] [--no-dynamic] [--no-optimize] [--emit-mlir FILE] [--mlir-pipeline PASSES] [--project TSCONFIG] [--experimentalDecorators] INPUT.ts OUTPUT.dll\n       tsnetc [--reference LIB.dll] [--reference-list FILE] --emit-reference-types FILE.d.ts [LIBRARY.dll]\n--allow-unsafe permits CLR pointer types and operations. --debug disables JIT optimization for managed debugging. --no-dynamic requires typed MLIR output and rejects dynamic runtime operations. --no-optimize disables MLIR optimization passes.";
+    const string Usage = "Usage: tsnetc [--reference [ALIAS=]LIB.dll] [--reference-list FILE] [--emit-reference-types FILE.d.ts] [--backend mlir|il] [--debug] [--allow-unsafe] [--no-dynamic] [--no-optimize] [--emit-mlir FILE] [--mlir-pipeline PASSES] [--project TSCONFIG] [--experimentalDecorators] INPUT.ts OUTPUT.dll\n       tsnetc [--reference [ALIAS=]LIB.dll] [--reference-list FILE] --emit-reference-types FILE.d.ts [LIBRARY.dll]\nReference aliases use dotnet:@ALIAS.Namespace in TypeScript imports.\n--allow-unsafe permits CLR pointer types and operations. --debug disables JIT optimization for managed debugging. --no-dynamic requires typed MLIR output and rejects dynamic runtime operations. --no-optimize disables MLIR optimization passes.";
     static int Main(string[] args)
     {
         try
@@ -59,10 +59,25 @@ internal static class Program
             string project = null;
             string referenceTypes = null;
             string referenceList = null;
-            List<string> references = [];
+            Dictionary<string, string> references = new(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+            void AddReference(string argument, string directory)
+            {
+                int separator = argument.IndexOf('=');
+                string alias = null;
+                if (separator > 0 && DotnetReference.Identifier(argument[..separator]) &&
+                    !File.Exists(Path.Combine(directory, argument)))
+                {
+                    alias = argument[..separator];
+                    argument = argument[(separator + 1)..];
+                    if (argument.Length == 0) throw new CompilationException($"Missing assembly path for alias {alias}");
+                }
+                string path = Path.GetFullPath(argument, directory);
+                if (!references.TryAdd(path, alias) && references[path] != alias)
+                    throw new CompilationException($"Conflicting reference aliases for {path}");
+            }
             string backend = "mlir", mlirOutput = null, mlirPipeline = null;
             bool noOptimize = false, noDynamic = false, debug = false, allowUnsafe = false;
-            var positional = new List<string>();
+            List<string> positional = [];
             for (int i = 0; i < args.Length; i++)
             {
                 if (args[i] == "--backend")
@@ -98,13 +113,13 @@ internal static class Program
                     referenceList = Path.GetFullPath(args[i]);
                     string directory = Path.GetDirectoryName(referenceList);
                     foreach (string path in File.ReadLines(referenceList))
-                        if (!string.IsNullOrWhiteSpace(path)) references.Add(Path.GetFullPath(path, directory));
+                        if (!string.IsNullOrWhiteSpace(path)) AddReference(path, directory);
                 }
                 else if (args[i] is "--reference" or "-r")
                 {
                     if (++i == args.Length || args[i].Length == 0 || args[i].StartsWith('-'))
                         throw new CompilationException("--reference requires an assembly path");
-                    references.Add(Path.GetFullPath(args[i]));
+                    AddReference(args[i], Environment.CurrentDirectory);
                 }
                 else if (args[i] == "--debug") debug = true;
                 else if (args[i] == "--no-optimize") noOptimize = true;
@@ -122,7 +137,7 @@ internal static class Program
             if (referenceList != null && new[] { referenceTypes, mlirOutput, args.ElementAtOrDefault(1) }
                 .Any(path => path != null && referenceList.Equals(Path.GetFullPath(path), StringComparison.OrdinalIgnoreCase)))
                 throw new CompilationException("--reference-list must differ from output files");
-            if (referenceTypes != null && args.Concat(references).Append(mlirOutput).Append(project)
+            if (referenceTypes != null && args.Concat(references.Keys).Append(mlirOutput).Append(project)
                 .Any(path => path != null && referenceTypes.Equals(Path.GetFullPath(path), StringComparison.OrdinalIgnoreCase)))
                 throw new CompilationException("--emit-reference-types must differ from other inputs and outputs");
             if (referenceTypes != null && (args.Length == 0 ||
@@ -136,9 +151,9 @@ internal static class Program
                 {
                     string path = Path.GetFullPath(args[0]);
                     library = new(System.Reflection.AssemblyName.GetAssemblyName(path).FullName);
-                    references.Add(path);
+                    references.TryAdd(path, null);
                 }
-                DotnetReference[] imports = DotnetReference.Read(references.Distinct(), out Tsnet.Mlir.MlirClrType[] classes, library);
+                DotnetReference[] imports = DotnetReference.Read(references, out Tsnet.Mlir.MlirClrType[] classes, library);
                 DotnetReference.WriteDeclarations(referenceTypes, imports, classes, library);
                 return 0;
             }
@@ -156,10 +171,10 @@ internal static class Program
             var compiler = Compiler.create(args[0]);
             if (references.Count != 0 && backend != "mlir")
                 throw new CompilationException("--reference requires the MLIR backend");
-            if (references.Any(path => path.Equals(Path.GetFullPath(args[1]), StringComparison.OrdinalIgnoreCase) ||
+            if (references.Keys.Any(path => path.Equals(Path.GetFullPath(args[1]), StringComparison.OrdinalIgnoreCase) ||
                 mlirOutput != null && path.Equals(Path.GetFullPath(mlirOutput), StringComparison.OrdinalIgnoreCase)))
                 throw new CompilationException("Output must differ from referenced assemblies");
-            compiler.DotnetReferences = DotnetReference.Read(references.Distinct(), out compiler.DotnetClasses);
+            compiler.DotnetReferences = DotnetReference.Read(references, out compiler.DotnetClasses);
             if (referenceTypes != null) DotnetReference.WriteDeclarations(referenceTypes, compiler.DotnetReferences, compiler.DotnetClasses);
             CompilerFunctions.import_frontend(args[0], compiler, experimentalDecorators, project, referenceTypes, Path.GetFileNameWithoutExtension(args[1]));
             if (!allowUnsafe)

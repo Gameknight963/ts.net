@@ -47,12 +47,14 @@ try {
     Set-Content "$dependency/Values.cs" 'namespace Values; public static class Data { public sealed class Result { public int Value => 42; } }'
     Set-Content "$library/Api.csproj" ($sdk + '<ItemGroup><ProjectReference Include="../Dependency/Values.csproj" /></ItemGroup></Project>')
     Set-Content "$library/Api.cs" 'namespace Example; public static class Api { public static Values.Data.Result Get() => new(); }'
-    Set-Content "$directory/article.tsx" 'import { Api } from "dotnet:Example"; console.log(Api.Get().Value);'
     $template = (Get-Content $project -Raw).Replace('</PropertyGroup>', '<TsnetReferenceTypes>obj/Release/interop types.d.ts</TsnetReferenceTypes></PropertyGroup>')
     $config = Get-Content "$directory/tsconfig.json" -Raw
     Set-Content "$directory/tsconfig.json" ($config.Replace('"article.tsx"', '"article.tsx", "obj/Release/interop types.d.ts", "../../frontend/dotnet.d.ts"'))
     foreach ($reference in '<ProjectReference Include="Managed Library/Api.csproj" />',
+        '<Reference Include="Api" Aliases="service"><HintPath>Managed Library/bin/Release/net10.0/Api.dll</HintPath></Reference>',
         '<Reference Include="Api"><HintPath>Managed Library/bin/Release/net10.0/Api.dll</HintPath></Reference>') {
+        $module = if ($reference.Contains('Aliases=')) { 'dotnet:@service.Example' } else { 'dotnet:Example' }
+        Set-Content "$directory/article.tsx" "import { Api } from `"$module`"; console.log(Api.Get().Value);"
         Set-Content $project ($template.Replace('</Project>', "<ItemGroup>$reference</ItemGroup></Project>"))
         dotnet build $project -c Release -p:TsnetNoDynamic=true -p:UseSharedCompilation=false -v:q
         if ($LASTEXITCODE) { throw "Failed to build with $reference" }
