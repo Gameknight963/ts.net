@@ -1,4 +1,4 @@
-import { Int64, UInt64, Console, Decimal, Half } from "dotnet:System";
+import { Int64, UInt64, Console, Decimal, Half, Nullable_1 as Nullable } from "dotnet:System";
 import type { long, ulong, nint, Ref, int, uint } from "dotnet";
 import { TryParse } from "dotnet:System.Int32";
 import { TryParse as parseUnsigned } from "dotnet:System.UInt32";
@@ -17,6 +17,20 @@ export function numbers(value: int): List<int> {
     return items;
 }
 
+/** @dotnet Config.Scalars */
+export function maybe(value: int, present: boolean): Nullable<int> {
+    if (present) return new Nullable<int>(value);
+    return new Nullable<int>();
+}
+
+/** @dotnet Config.Scalars */
+export function fallback(value: Nullable<int>): int {
+    return value.GetValueOrDefault(27);
+}
+
+const absent: Nullable<int> = maybe(4, false);
+const zero: Nullable<int> = maybe(0, true);
+console.log(absent.HasValue, fallback(absent), zero.HasValue, zero.Value, fallback(zero));
 const list: IList<int> = numbers(4);
 const collection: ICollection<int> = list;
 collection.Add(9);

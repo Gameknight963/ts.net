@@ -76,6 +76,20 @@ namespace Example
         public int Value { get; set; } = value;
     }
 
+    public sealed class Empty<T> { }
+    public sealed class Factory<T> where T : new()
+    {
+        public T Make() => new T();
+    }
+    public sealed class RefHolder<T>(T item) where T : class
+    {
+        public T Item { get; } = item;
+    }
+    public sealed class ValueHolder<T>(T item) where T : struct
+    {
+        public T Item { get; } = item;
+    }
+
     public interface IProducer<out T> { T Produce(); }
     public interface ISink<in T> { void Accept(T value); }
     public sealed class Producer<T>(T item) : IProducer<T>
@@ -455,6 +469,10 @@ internal static class Consumer
             Func<int, System.Collections.Generic.List<int>> numbers =
                 api.GetMethod("numbers").CreateDelegate<Func<int, System.Collections.Generic.List<int>>>();
             if (numbers(17) is not [18]) throw new Exception("Incorrect generic List<int> result");
+            Func<int, bool, int?> maybe = api.GetMethod("maybe").CreateDelegate<Func<int, bool, int?>>();
+            Func<int?, int> fallback = api.GetMethod("fallback").CreateDelegate<Func<int?, int>>();
+            if (maybe(0, true) != 0 || maybe(2, false) != null || fallback(null) != 27 || fallback(11) != 11)
+                throw new Exception("Incorrect CLR nullable value");
             Func<decimal, decimal> add = api.GetMethod("plusOne").CreateDelegate<Func<decimal, decimal>>();
             Func<Half, Half> positive = api.GetMethod("positive").CreateDelegate<Func<Half, Half>>();
             if (add(9007199254740993.25m) != 9007199254740994.25m || positive((Half)(-2.5)) != (Half)2.5)

@@ -265,6 +265,7 @@ internal static partial class CompilerFunctions
             arrays.Add((Tsnet.Mlir.MlirClrType.Rectangular(type, rank), depth));
         }
         c.DotnetClasses = instances.All();
+        foreach ((string signature, int _) in arrays) DotnetReference.CheckTypeBounds(c, signature);
         count = r.id();
         for (int i = 0; i < count; i++)
         {

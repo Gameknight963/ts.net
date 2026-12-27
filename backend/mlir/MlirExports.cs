@@ -6,7 +6,7 @@ public enum ClrMember { Static, Constructor, Method, Getter, Setter, FieldGet, F
 public sealed record MlirClrType(string Assembly, string Namespace, string Name, int BaseType = 0,
     bool IsInterface = false, int[]? Interfaces = null, string? EnumUnderlying = null, bool IsSealed = false, bool IsStruct = false, bool IsUnmanaged = false, int Definition = 0, string[]? TypeArguments = null, string? DeclarationName = null)
 {
-    public GenericParameterAttributes[]? Variance { get; init; }
+    public GenericParameterAttributes[]? ParameterAttributes { get; init; }
     public int Arity => Name.LastIndexOf('`') is >= 0 and int tick &&
         int.TryParse(Name.AsSpan(tick + 1), out int count) ? count : 0;
     public bool IsEnum => EnumUnderlying != null;
@@ -143,7 +143,7 @@ public sealed record MlirClrType(string Assembly, string Namespace, string Name,
             {
                 if (id == to) return true;
                 MlirClrType candidate = types[id - 1];
-                if (destination.Variance == null || destination.Definition == 0 ||
+                if (destination.ParameterAttributes == null || destination.Definition == 0 ||
                     destination.Definition != candidate.Definition) continue;
                 active ??= [];
                 if (!active.Add((id, to))) continue;
@@ -156,12 +156,12 @@ public sealed record MlirClrType(string Assembly, string Namespace, string Name,
 
         bool Matches(MlirClrType candidate, MlirClrType destination)
         {
-            for (int i = 0; i < destination.Variance!.Length; i++)
+            for (int i = 0; i < destination.ParameterAttributes!.Length; i++)
             {
                 string from = candidate.TypeArguments![i];
                 string to = destination.TypeArguments![i];
                 if (from == to) continue;
-                GenericParameterAttributes direction = destination.Variance[i];
+                GenericParameterAttributes direction = destination.ParameterAttributes[i] & GenericParameterAttributes.VarianceMask;
                 if (direction == GenericParameterAttributes.None) return false;
                 if (direction == GenericParameterAttributes.Contravariant) (from, to) = (to, from);
                 // Different arguments require a reference conversion. Primitive

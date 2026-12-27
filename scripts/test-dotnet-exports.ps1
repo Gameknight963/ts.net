@@ -132,7 +132,7 @@ try {
         dotnet $compiler @options -r "$output/Consumer.dll" -r "$output/RefVectors.dll" --emit-mlir "$output/GenericUse.mlir" "$source/generic-imports.ts" "$output/GenericUse.dll"
         if ($LASTEXITCODE) { throw "Generic imports failed in $mode" }
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/GenericUse.dll") -join '|'
-        if ($LASTEXITCODE -or $actual -cne 'book! book! >book! book!|next 8 8|1 1 1 9|6 1 5|12 12 42 1 3 3|20 19 ok ok next!|10 11|nested nested 25|alpha 17|25 77|paired left 5 5|6 5 updated 1.25 9 two') {
+        if ($LASTEXITCODE -or $actual -cne 'book! book! >book! book!|next 8 8|1 1 1 9|6 1 5|12 12 42 1 3 3|20 19 ok ok next!|42 true|10 11|nested nested 25|alpha 17|25 77|paired left 5 5|6 5 updated 1.25 9 two') {
             throw "Incorrect generic calls in ${mode}: $actual"
         }
         dotnet $compiler @options -r "$output/Consumer.dll" --emit-mlir "$output/Callers.mlir" "$source/callers.ts" "$output/Callers.dll"
@@ -177,7 +177,7 @@ try {
         dotnet $compiler @options @frameworkReferences --emit-mlir "$output/Framework.mlir" "$source/framework.ts" "$output/Framework.dll"
         if ($LASTEXITCODE) { throw "Framework compilation failed: $mode" }
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/Framework.dll") -join "`n"
-        if ($LASTEXITCODE -or $actual -cne "2 5 9 true`ntrue 7 false 0`none/three`n0`ntrue`none`ntrue`ntrue`nfalse`ntrue 42 42`nfalse 0`ntrue 4294967295 0 0`n0 10`ntrue true`ntrue true`n-9007199254740993`n18446744073709551615`ntrue true`n3 true 1") { throw "Unexpected framework calls in ${mode}: $actual" }
+        if ($LASTEXITCODE -or $actual -cne "false 27 true 0 0`n2 5 9 true`ntrue 7 false 0`none/three`n0`ntrue`none`ntrue`ntrue`nfalse`ntrue 42 42`nfalse 0`ntrue 4294967295 0 0`n0 10`ntrue true`ntrue true`n-9007199254740993`n18446744073709551615`ntrue true`n3 true 1") { throw "Unexpected framework calls in ${mode}: $actual" }
         $managed = (& dotnet "$client/Consumer.dll" scalars "$output/Framework.dll") -join "`n"
         if ($LASTEXITCODE -or $managed -cne $actual) { throw "C# calls to framework exports failed in ${mode}: $managed" }
     }
@@ -258,7 +258,17 @@ import type { ManagedSample } from "dotnet:Example";
     }
     if (!$LASTEXITCODE -or $diagnostic -notmatch 'unmanaged element') { throw "Unexpected struct pointer result: $diagnostic" }
 
+    Set-Content "$root/invalid.ts" 'import { Nullable_1 as Nullable } from "dotnet:System"; import type { int } from "dotnet"; const bad: Nullable<Nullable<int>> = new Nullable<Nullable<int>>(); console.log(bad.HasValue);'
+    try {
+        $ErrorActionPreference = 'Continue'
+        $diagnostic = (& dotnet $compiler -r "$framework/System.Runtime.dll" "$root/invalid.ts" "$root/Invalid.dll" 2>&1) -join "`n"
+    } finally { $ErrorActionPreference = 'Stop' }
+    if (!$LASTEXITCODE -or $diagnostic -notmatch 'non-nullable value type') { throw "Invalid nullable type accepted: $diagnostic" }
+
     $invalid = @{
+        'import { Factory, Box } from "dotnet:Example"; const bad: Factory<Box<string>> = new Factory<Box<string>>(); bad.Make();' = 'public parameterless constructor'
+        'import { ValueHolder } from "dotnet:Example"; new ValueHolder<string>("x");' = 'TS2344'
+        'import { RefHolder, ValueBox } from "dotnet:Example"; const bad: RefHolder<ValueBox> = new RefHolder<ValueBox>(new ValueBox(1)); console.log(bad.Item.Value);' = 'requires a reference type'
         'import type { int } from "dotnet"; import { Box, Inventory } from "dotnet:Example"; Inventory.ValueOf<Box<int>, number>(new Box<int>(1));' = 'IBox<number>'
         'import { Box, Inventory } from "dotnet:Example"; Inventory.ValueOf<Box<string>, number>(new Box<string>("x"));' = 'TS2344'
         'import type { Shape } from "dotnet:Contracts"; import { IBox, Box, Unit } from "dotnet:Example"; const mutable: IBox<Shape> = new Box<Unit>(new Unit()); mutable.Value = new Unit();' = 'Unsupported conversion between imported CLR classes'
