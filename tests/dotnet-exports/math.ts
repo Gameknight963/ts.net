@@ -1,5 +1,8 @@
 import type { int, double } from "dotnet";
 
+/** @dotnet MyLib.Numbers */
+export function select(value: int): int { return value + 10; }
+
 /** @dotnet MyLib.Generic */
 export function identity<T>(value: T): T { return value; }
 

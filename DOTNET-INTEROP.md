@@ -45,14 +45,14 @@ not count as CLR interop.
 
 | Capability | Import | Export | Coverage and remaining work |
 |---|---|---|---|
-| Static methods | Partial | Partial | Direct calls and public synchronous `@dotnet` functions work for supported signatures. Declarations preserve usable parameter names. Cover visibility, exported overloads and parameter attributes. |
+| Static methods | Partial | Partial | Direct calls and public synchronous `@dotnet` functions work for supported signatures. C# calls both `MyLib.Numbers.select` overloads from separate TypeScript modules. Duplicate signatures differing only in return type fail. Cover visibility and parameter attributes. |
 | Explicit void returns | Tested | Tested | [change](tests/dotnet-exports/instances.ts) calls a CLR void method and returns to [C#](tests/dotnet-exports/Consumer.cs). Covers fallthrough, early return and side effects in a return expression. |
 | Constructors and instance methods | Partial | Open | Construction, chaining and direct calls work. Cover inherited members, constructor chaining and access rules. |
 | Instance properties and fields | Partial | Open | Get, set, readonly checks, compound writes and increments work. Cover init-only, required, volatile and ref-return members. |
 | Static properties and fields | Partial | Open | Named and wildcard namespace imports support static accessors, mutable fields, readonly reads and compound updates. Cover static interface members and generic types. |
 | Literal constants | Partial | Open | Inline public Int32 and smaller integers, supported enums, Double, Boolean and non-null String constants from metadata. Cover null and other numeric types. |
 | Indexers | Partial | Open | Use brackets for numeric Item indexers, including assignments and increments. Use accessor methods for string keys, named indexers and multiple arguments. Cover ambiguous numeric overloads. |
-| Overload resolution | Partial | Open | TypeScript selects distinguishable signatures. Int32 and Double both check as number, so ambiguous pairs are omitted. |
+| Overload resolution | Partial | Tested | Exports distinguish generic arity and exact CLR parameters. TypeScript selects distinguishable signatures. Int32 and Double both check as number, so ambiguous pairs are omitted. |
 | Parameter conventions | Partial | Partial | Imported calls support trailing defaults without custom attributes and expanded params arrays of Int32, Double, Boolean and String. Cover null defaults, caller information, named arguments, spread and exported defaults. |
 | Delegates and events | Open | Open | Method groups, callbacks, captured receivers, delegate identity, subscription and removal |
 | Operators and conversions | Open | Open | User-defined operators, checked arithmetic and explicit and implicit conversions |

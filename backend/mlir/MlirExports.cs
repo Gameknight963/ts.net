@@ -110,10 +110,13 @@ internal static partial class MlirAssemblyEmitter
     static void ValidateExports(IReadOnlyDictionary<string, MlirMethodExport> exports, Dictionary<string, Function> functions)
     {
         HashSet<(string, string, string)> names = [];
+        HashSet<(string, string, string, int, string)> signatures = [];
         foreach ((string symbol, MlirMethodExport export) in exports)
         {
             string name = $"{export.Type}.{export.Method}";
-            if (!names.Add((export.Namespace, export.Type, export.Method)))
+            names.Add((export.Namespace, export.Type, export.Method));
+            string inputs = string.Join(",", export.Parameters.Select(parameter => parameter.Type));
+            if (!signatures.Add((export.Namespace, export.Type, export.Method, export.GenericParameters.Length, inputs)))
                 throw Unsupported($"Duplicate @dotnet export {name}");
             if (!functions.TryGetValue(symbol, out Function? function) || function.Source.Blocks.IsEmpty ||
                 function.Source.Visibility != "public" || function.Output != ClrStorage(MlirClrType.StackType(export.Result)) ||

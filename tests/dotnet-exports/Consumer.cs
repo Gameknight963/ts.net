@@ -245,6 +245,9 @@ internal static class Consumer
             return;
         }
         object token = new();
+        Func<int, int> integer = MyLib.Numbers.select;
+        Func<double, double> floating = MyLib.Numbers.select;
+        if (integer(1) != 11 || floating(1) != 21) throw new Exception("Incorrect numeric export overload");
         if (MyLib.Generic.identity(42) != 42 || MyLib.Generic.identity(token) != token ||
             MyLib.Generic.relay(token) != token || MyLib.Generic.echo("test") != "test" || MyLib.Generic.invert(true) ||
             MyLib.Generic.second(3, "text") != "text" || MyLib.Generic.pick(false, 1, 2) != 2 ||

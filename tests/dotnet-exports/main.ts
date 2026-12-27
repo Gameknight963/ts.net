@@ -1,6 +1,9 @@
 import type { int as Int32 } from "dotnet";
 import { add, identity, mixed, multiply, quotient, remainder, second } from "./math";
 
+/** @dotnet MyLib.Numbers */
+export function select(value: number): number { return value + 20; }
+
 /** @dotnet */
 export function twice(a: Int32): Int32 { return add(a, a); }
 

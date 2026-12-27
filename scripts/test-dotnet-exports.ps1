@@ -197,6 +197,11 @@ try {
         '/** @dotnet Program+B */ export function f(): number { return 1; }' = 'Invalid CLR name'
         "/** @dotnet Lib.A+B */ export function f(): number { return 1; }`n/** @dotnet Lib.A */ export function B(): number { return 2; }" = 'conflicts with an @dotnet method'
     }
+    Set-Content "$root/duplicate.ts" @'
+/** @dotnet Shared.Math */
+export function same(value: number): number { return value; }
+'@
+    $invalid["import './duplicate';`n/** @dotnet Shared.Math */`nexport function same(input: number): string { return 'duplicate'; }"] = 'Duplicate @dotnet export'
     foreach ($entry in $invalid.GetEnumerator()) {
         Set-Content "$root/invalid.ts" "const state: number = 42;`n$($entry.Key)"
         try {
