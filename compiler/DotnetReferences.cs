@@ -1118,6 +1118,24 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
             return MlirClrType.Hierarchy(types, source, types[target - 1].IsInterface)
                 .Any(id => id == target || types[id - 1].Definition == target);
         }
+        static (int Min, int Max) ArgumentCounts(DotnetReference method, int receiver)
+        {
+            int count = method.VisibleParameters.Count() - receiver;
+            if (method.RestElement == null) return (count, count);
+            return (method.RequireRestArgument ? count : count - 1, int.MaxValue);
+        }
+        bool HidesExtension(int receiver, DotnetReference extension, DotnetReference other)
+        {
+            int owner = MlirClrType.ImportIndex(other.ClassType);
+            if (!Inherits(receiver, owner) && !Inherits(owner, receiver)) return false;
+            // Interface merging adds overloads directly on the receiver. A
+            // related class could hide its inherited overloads by doing this.
+            if (receiver != owner || types[receiver - 1].IsInterface || other.DeclarationOwner != null ||
+                other.Member != ClrMember.Method || other.Method.Access != MethodAttributes.Public) return true;
+            (int min, int max) = ArgumentCounts(extension, 1);
+            (int first, int last) = ArgumentCounts(other, 0);
+            return min <= last && first <= max;
+        }
         for (int i = 0; i < references.Length; i++)
         {
             DotnetReference method = references[i];
@@ -1128,9 +1146,7 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
             string name;
             if (index > 0)
             {
-                if (members[method.Method.Method].Any(other =>
-                    Inherits(index, MlirClrType.ImportIndex(other.ClassType)) ||
-                    Inherits(MlirClrType.ImportIndex(other.ClassType), index))) continue;
+                if (members[method.Method.Method].Any(other => HidesExtension(index, method, other))) continue;
                 (module, name) = ImportName(types[index - 1]);
                 name += TypeParameters(types[index - 1], types);
             }
