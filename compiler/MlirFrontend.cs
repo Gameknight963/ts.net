@@ -2595,8 +2595,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             foreach (int scope in frameSlots) Line($"%e{scope} = \"tsnet.local\"() : () -> memref<1x!tsnet.value>");
             if (function is {} fn)
             {
-                if (owner.delegateClasses.TryGetValue(fn.symbol, out int closureType))
-                    delegateClosure = Call($"__closure_new_{fn.symbol}", MlirClrType.StorageName(closureType));
+                LoadDelegateParents(fn.symbol);
+                EnterDelegateScope(FunctionId);
                 InitializeLocalArrowCaptures(fn);
                 if (owner.captures.Enabled)
                 {
@@ -2768,7 +2768,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         void Ready(Node node)
         {
             if (function is Node fn && owner.captures.DelegateMethods.TryGetValue(fn.symbol, out int creator) &&
-                owner.captures.DelegateFields.GetValueOrDefault(node.symbol) == creator) return;
+                owner.captures.DelegateFields.TryGetValue(node.symbol, out int scope) &&
+                (scope == creator || owner.captures.DelegateParents.GetValueOrDefault(creator)?.Contains(scope) == true)) return;
             if (ClosureMethod?.State.ContainsKey(node.symbol) == true || HasLocalArrowCellParameter(node.symbol) ||
                 HasLocalArrayReferenceParameter(node.symbol)) return;
             if (Captured(node.symbol) || owner.StaticBindingType(node.symbol) != null ||
@@ -4751,6 +4752,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 {
                     var previous = (environment, environmentSlot);
                     EnterScope(id);
+                    EnterDelegateScope(id);
                     try {
                         for (int child = n.children; child != 0 && !terminated;) {
                             if (TryPackedSegment(child, out int following)) child = following;

@@ -7,9 +7,11 @@ using static CompilerFunctions;
 
 internal sealed partial class MlirCapturePlan
 {
-    // Both maps point to the function that creates the shared object.
+    // Values are node IDs. Parameters and top-level locals share a function
+    // activation. Nested blocks get new storage each time execution enters them.
     internal readonly Dictionary<int, int> DelegateFields = [];
     internal readonly Dictionary<int, int> DelegateMethods = [];
+    internal readonly Dictionary<int, HashSet<int>> DelegateParents = [];
 
     void PlanDelegateCaptures(Compiler c, Dictionary<int, int> declarationOwners, Func<int, int> function)
     {
@@ -37,8 +39,8 @@ internal sealed partial class MlirCapturePlan
             targets.Add(reader);
         }
 
-        // One object per activation cannot represent a loop-local binding.
-        // For locals require a completed initializer before every construction.
+        // Require a completed initializer before every construction.
+        Dictionary<int, HashSet<int>> scopes = [];
         foreach ((int id, MlirLexicalBinding binding) in Declarations)
         {
             int symbol = binding.Storage.symbol;
@@ -51,15 +53,28 @@ internal sealed partial class MlirCapturePlan
             int owner = NodeAt(outer).symbol;
             if (c.DotnetOwners.GetValueOrDefault(owner, -1) == 0 || SeparateBodyVars.Contains(outer)) continue;
             int body = NodeAt(outer).left;
-            if (!binding.IsParameter && (Parents.at(id) != body || binding.Source.left == 0 ||
-                NodeAt(binding.Source.left).kind == NodeKind.Undefined)) continue;
+            int scope = outer;
+            if (!binding.IsParameter)
+            {
+                if (binding.Source.left == 0 || NodeAt(binding.Source.left).kind == NodeKind.Undefined) continue;
+                if (Parents.at(id) != body)
+                {
+                    scope = binding.Scope;
+                    if (scope == 0 || scope != Parents.at(id) || NodeAt(scope).kind != NodeKind.Block) continue;
+                    body = scope;
+                }
+            }
             if (!targets.All(target => function(creations[target]) == outer)) continue;
             if (!binding.IsParameter && !targets.All(target => AfterDeclaration(creations[target])))
                 throw new CompilationException("Initialize the captured local before constructing a CLR delegate");
             if (type == null || !Storable(type)) continue;
-            DelegateFields.Add(symbol, owner);
-            foreach (int target in targets) DelegateMethods[NodeAt(target).symbol] = owner;
-            Captured.Remove(symbol);
+            DelegateFields.Add(symbol, scope);
+            foreach (int target in targets)
+            {
+                if (!scopes.TryGetValue(target, out HashSet<int> used))
+                    scopes.Add(target, used = []);
+                used.Add(scope);
+            }
 
             bool AfterDeclaration(int creation)
             {
@@ -70,6 +85,28 @@ internal sealed partial class MlirCapturePlan
                 return false;
             }
         }
+
+        // A delegate only retains the innermost scope it uses. When it also
+        // uses outer variables, share their storage by reference.
+        foreach ((int target, HashSet<int> used) in scopes)
+        {
+            int inner = 0;
+            for (int parent = Parents.at(creations[target]); parent != 0; parent = Parents.at(parent))
+            {
+                if (!used.Remove(parent)) continue;
+                if (inner == 0) inner = parent;
+                else
+                {
+                    if (!DelegateParents.TryGetValue(inner, out HashSet<int> links))
+                        DelegateParents.Add(inner, links = []);
+                    links.Add(parent);
+                }
+            }
+            if (used.Count != 0 || inner == 0)
+                throw new CompilationException("Delegate capture outside its lexical scope");
+            DelegateMethods.Add(NodeAt(target).symbol, inner);
+        }
+        Captured.ExceptWith(DelegateFields.Keys);
 
         bool Storable(string type)
         {
@@ -88,12 +125,10 @@ internal sealed partial class MlirFrontend
     {
         if (captures.DelegateFields.Count == 0) return;
         List<MlirClrType> types = [.. Source.DotnetClasses];
-        foreach (IGrouping<int, KeyValuePair<int, int>> group in captures.DelegateFields.GroupBy(pair => pair.Value))
+        foreach (int scope in captures.DelegateFields.Values.Distinct())
         {
-            string name = $"<Closure_{group.Key}>";
-            Dictionary<string, MlirFieldExport> fields = [];
-            MlirClrType closure = new(assemblyName, "", name, IsSealed: true)
-                { IsClosure = true, DeclaredFields = fields };
+            string name = $"<Closure_{scope}>";
+            MlirClrType closure = new(assemblyName, "", name, IsSealed: true) { IsClosure = true };
             int index = types.FindIndex(t => t.IsClosure && t.Name == name) + 1;
             if (index == 0)
             {
@@ -101,8 +136,26 @@ internal sealed partial class MlirFrontend
                 index = types.Count;
             }
             else types[index - 1] = closure;
-            delegateClasses.Add(group.Key, index);
+            delegateClasses.Add(scope, index);
+        }
+        foreach (IGrouping<int, KeyValuePair<int, int>> group in captures.DelegateFields.GroupBy(pair => pair.Value))
+        {
+            int index = delegateClasses[group.Key];
+            string name = types[index - 1].Name;
+            Dictionary<string, MlirFieldExport> fields = new();
+            types[index - 1] = types[index - 1] with { DeclaredFields = fields };
             string owner = MlirClrType.StorageName(index);
+            if (captures.DelegateParents.TryGetValue(group.Key, out HashSet<int> parents))
+            {
+                foreach (int parent in parents)
+                {
+                    string field = $"parent_{parent}";
+                    string type = MlirClrType.StorageName(delegateClasses[parent]);
+                    fields.Add(field, new(type, FieldAttributes.Assembly));
+                    Bind($"__closure_parent_{group.Key}_{parent}", field, ClrMember.FieldGet, [], type);
+                    Bind($"__closure_link_{group.Key}_{parent}", field, ClrMember.FieldSet, [new("value", type)], "void");
+                }
+            }
             Bind($"__closure_new_{group.Key}", ".ctor", ClrMember.Constructor, [], "void");
             foreach ((int symbol, int _) in group)
             {
@@ -126,19 +179,41 @@ internal sealed partial class MlirFrontend
 
     sealed partial class Body
     {
-        Value delegateClosure;
+        readonly Dictionary<int, Value> delegateClosures = [];
+
+        void EnterDelegateScope(int scope)
+        {
+            if (!owner.delegateClasses.TryGetValue(scope, out int closureType)) return;
+            Value closure = Call($"__closure_new_{scope}", MlirClrType.StorageName(closureType));
+            delegateClosures[scope] = closure;
+            if (owner.captures.DelegateParents.TryGetValue(scope, out HashSet<int> parents))
+                foreach (int parent in parents)
+                    Effect($"__closure_link_{scope}_{parent}", closure, delegateClosures[parent]);
+        }
+
+        void LoadDelegateParents(int method)
+        {
+            if (!owner.captures.DelegateMethods.TryGetValue(method, out int scope) ||
+                !owner.captures.DelegateParents.TryGetValue(scope, out HashSet<int> parents)) return;
+            foreach (int parent in parents)
+                delegateClosures[parent] = Call($"__closure_parent_{scope}_{parent}",
+                    MlirClrType.StorageName(owner.delegateClasses[parent]), delegateClosures[scope]);
+        }
+
+        Value DelegateStorage(int symbol) => delegateClosures[owner.captures.DelegateFields[symbol]];
 
         IEnumerable<string> DelegateReceiver(Node method)
         {
             if (!owner.captures.DelegateMethods.TryGetValue(method.symbol, out int outer)) yield break;
-            delegateClosure = new("%closure", MlirClrType.StorageName(owner.delegateClasses[outer]));
-            yield return $"%closure: {delegateClosure.Type}";
+            Value receiver = new("%closure", MlirClrType.StorageName(owner.delegateClasses[outer]));
+            delegateClosures.Add(outer, receiver);
+            yield return $"%closure: {receiver.Type}";
         }
 
         Value ReadDelegateField(int symbol)
         {
             string type = C.DotnetTypes[symbol];
-            Value item = Call($"__closure_get_{symbol}", type, delegateClosure);
+            Value item = Call($"__closure_get_{symbol}", type, DelegateStorage(symbol));
             return type == "i32" ? ExplicitInteger(item, C.DotnetExactSignatures.GetValueOrDefault(symbol)) : item;
         }
 
@@ -147,7 +222,7 @@ internal sealed partial class MlirFrontend
             int symbol = binding.symbol;
             string type = C.DotnetExactSignatures.GetValueOrDefault(symbol, C.DotnetTypes[symbol]);
             Value item = ClrArgument(value, type, binding);
-            Effect($"__closure_set_{symbol}", delegateClosure, item);
+            Effect($"__closure_set_{symbol}", DelegateStorage(symbol), item);
             return item.Type == "i32" ? ExplicitInteger(item, type) : item;
         }
     }

@@ -761,7 +761,11 @@ internal sealed partial class MlirFrontend
             if (call.BoundDelegate != null)
             {
                 if (!call.HasReceiver) return Call(symbol, call.Result);
-                if (import == null) return Call(symbol, call.Result, delegateClosure);
+                if (import == null)
+                {
+                    int method = C.DotnetCalls[callId].Local;
+                    return Call(symbol, call.Result, delegateClosures[owner.captures.DelegateMethods[method]]);
+                }
                 Value receiver = ClrArgument(Expression(node.children), call.Owner, node);
                 return Call(symbol, call.Result, receiver);
             }

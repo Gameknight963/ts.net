@@ -1,4 +1,4 @@
-import { IDisposable } from "dotnet:System";
+import { Func, IDisposable } from "dotnet:System";
 import { IEnumerable, List, Dictionary } from "dotnet:System.Collections.Generic";
 import type { int } from "dotnet";
 
@@ -49,6 +49,60 @@ export function releaseAll(items: IEnumerable<IDisposable>): int {
     let count: int = 0;
     for (using item of items) count++;
     return count;
+}
+
+/** @dotnet Jobs.Sequences */
+export function callbacks(items: IEnumerable<int>): List<Func<int>> {
+    const result: List<Func<int>> = new List<Func<int>>();
+    for (let item of items) {
+        result.Add(new Func<int>((): int => ++item));
+        result.Add(new Func<int>((): int => item));
+    }
+    return result;
+}
+
+/** @dotnet Jobs.Sequences */
+export function shared(items: IEnumerable<int>): List<Func<int>> {
+    const result: List<Func<int>> = new List<Func<int>>();
+    let outer: int = 0;
+    for (const item of items) {
+        outer += item;
+        result.Add(new Func<int>((): int => outer));
+    }
+    return result;
+}
+
+/** @dotnet Jobs.Sequences */
+export function mixed(items: IEnumerable<int>): List<Func<int>> {
+    const result: List<Func<int>> = new List<Func<int>>();
+    let total: int = 0;
+    for (let item of items) {
+        result.Add(new Func<int>((): int => {
+            total += item;
+            item++;
+            return total;
+        }));
+    }
+    return result;
+}
+
+/** @dotnet Jobs.Sequences */
+export function nested(rows: IEnumerable<int>, columns: IEnumerable<int>): List<Func<int>> {
+    const result: List<Func<int>> = new List<Func<int>>();
+    let total: int = 0;
+    for (let row of rows) {
+        for (let column of columns) {
+            result.Add(new Func<int>((): int => {
+                total += column;
+                return total;
+            }));
+            result.Add(new Func<int>((): int => {
+                row += column;
+                return row;
+            }));
+        }
+    }
+    return result;
 }
 
 const values: List<int> = new List<int>();
