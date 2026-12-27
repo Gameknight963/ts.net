@@ -1240,77 +1240,84 @@ func (b *irBuilder) genericBounds(parameter *ast.Node) []int {
 	return bounds
 }
 
+func dotnetDirectives(n *ast.Node) []string {
+	if n.Flags&ast.NodeFlagsHasJSDoc == 0 {
+		return nil
+	}
+	file := ast.GetSourceFileOfNode(n)
+	var directives []string
+	for _, doc := range n.JSDoc(file) {
+		tags := doc.AsJSDoc().Tags
+		if tags == nil {
+			continue
+		}
+		for _, tag := range tags.Nodes {
+			if tag.Kind == ast.KindJSDocUnknownTag && tag.TagName().Text() == "dotnet" {
+				directives = append(directives, strings.TrimSpace(file.Text()[tag.TagName().End():tag.End()]))
+			}
+		}
+	}
+	return directives
+}
+
 func (b *irBuilder) prepareDotnetExports(files []*ast.SourceFile) {
 	b.dotnetExports = map[*ast.Node]string{}
 	b.dotnetTypes = map[int]dotnetBindingType{}
 	b.dotnetOwners = map[int]int{}
 	for _, file := range files {
 		for _, n := range file.Statements.Nodes {
-			if n.Flags&ast.NodeFlagsHasJSDoc == 0 {
-				continue
-			}
-			for _, doc := range n.JSDoc(file) {
-				tags := doc.AsJSDoc().Tags
-				if tags == nil {
-					continue
-				}
-				for _, tag := range tags.Nodes {
-					if tag.Kind != ast.KindJSDocUnknownTag || tag.TagName().Text() != "dotnet" {
-						continue
-					}
-					owner := strings.TrimSpace(file.Text()[tag.TagName().End():tag.End()])
-					if n.Kind == ast.KindVariableStatement {
-						if _, found := b.dotnetExports[n]; found {
-							panic("duplicate @dotnet directive")
-						}
-						list := n.AsVariableStatement().DeclarationList
-						if !ast.HasModifier(n, ast.ModifierFlagsExport) || ast.HasAmbientModifier(n) ||
-							ast.GetCombinedNodeFlags(list)&ast.NodeFlagsConst == 0 {
-							panic("@dotnet requires an exported const with an initializer")
-						}
-						for _, variable := range list.AsVariableDeclarationList().Declarations.Nodes {
-							if variable.Name().Kind != ast.KindIdentifier || variable.Initializer() == nil {
-								panic("@dotnet requires named constants with initializers")
-							}
-						}
-						b.dotnetExports[n] = owner
-						continue
-					}
-					if n.Kind == ast.KindInterfaceDeclaration || n.Kind == ast.KindClassDeclaration || n.Kind == ast.KindTypeAliasDeclaration {
-						b.dotnetContracts = append(b.dotnetContracts, dotnetContract{node: n, owner: owner})
-						continue
-					}
-					if n.Kind == ast.KindEnumDeclaration {
-						b.exportEnum(n, owner)
-						continue
-					}
-					if n.Kind != ast.KindFunctionDeclaration || n.Name() == nil || n.Body() == nil ||
-						!ast.HasModifier(n, ast.ModifierFlagsExport) ||
-						generatorFunction(n) || ast.HasModifier(n, ast.ModifierFlagsAsync) {
-						panic("@dotnet requires an exported, named synchronous function")
-					}
-					for _, p := range n.TypeParameters() {
-						t := p.AsTypeParameterDeclaration()
-						if t.DefaultType != nil {
-							panic("@dotnet does not support generic defaults")
-						}
-					}
+			for _, owner := range dotnetDirectives(n) {
+				if n.Kind == ast.KindVariableStatement {
 					if _, found := b.dotnetExports[n]; found {
 						panic("duplicate @dotnet directive")
 					}
-					optional := false
-					for _, p := range n.Parameters() {
-						param := p.AsParameterDeclaration()
-						if p.Name().Kind != ast.KindIdentifier || param.QuestionToken != nil || param.DotDotDotToken != nil {
-							panic("@dotnet requires simple, required parameters or trailing defaults")
+					list := n.AsVariableStatement().DeclarationList
+					if !ast.HasModifier(n, ast.ModifierFlagsExport) || ast.HasAmbientModifier(n) ||
+						ast.GetCombinedNodeFlags(list)&ast.NodeFlagsConst == 0 {
+						panic("@dotnet requires an exported const with an initializer")
+					}
+					for _, variable := range list.AsVariableDeclarationList().Declarations.Nodes {
+						if variable.Name().Kind != ast.KindIdentifier || variable.Initializer() == nil {
+							panic("@dotnet requires named constants with initializers")
 						}
-						if optional && p.Initializer() == nil {
-							panic("@dotnet defaults must be trailing")
-						}
-						optional = p.Initializer() != nil
 					}
 					b.dotnetExports[n] = owner
+					continue
 				}
+				if n.Kind == ast.KindInterfaceDeclaration || n.Kind == ast.KindClassDeclaration || n.Kind == ast.KindTypeAliasDeclaration {
+					b.dotnetContracts = append(b.dotnetContracts, dotnetContract{node: n, owner: owner})
+					continue
+				}
+				if n.Kind == ast.KindEnumDeclaration {
+					b.exportEnum(n, owner)
+					continue
+				}
+				if n.Kind != ast.KindFunctionDeclaration || n.Name() == nil || n.Body() == nil ||
+					!ast.HasModifier(n, ast.ModifierFlagsExport) ||
+					generatorFunction(n) || ast.HasModifier(n, ast.ModifierFlagsAsync) {
+					panic("@dotnet requires an exported, named synchronous function")
+				}
+				for _, p := range n.TypeParameters() {
+					t := p.AsTypeParameterDeclaration()
+					if t.DefaultType != nil {
+						panic("@dotnet does not support generic defaults")
+					}
+				}
+				if _, found := b.dotnetExports[n]; found {
+					panic("duplicate @dotnet directive")
+				}
+				optional := false
+				for _, p := range n.Parameters() {
+					param := p.AsParameterDeclaration()
+					if p.Name().Kind != ast.KindIdentifier || param.QuestionToken != nil || param.DotDotDotToken != nil {
+						panic("@dotnet requires simple, required parameters or trailing defaults")
+					}
+					if optional && p.Initializer() == nil {
+						panic("@dotnet defaults must be trailing")
+					}
+					optional = p.Initializer() != nil
+				}
+				b.dotnetExports[n] = owner
 			}
 		}
 	}

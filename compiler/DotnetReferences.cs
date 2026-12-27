@@ -1342,6 +1342,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                 GenericParameterAttributes[] attributes = type.GetGenericParameters()
                     .Select(p => reader.GetGenericParameter(p).Attributes).ToArray();
                 types[index] = types[index] with { BaseType = types[index].IsStruct ? 0 : ParentId(type.BaseType), IsInterface = isInterface,
+                    IsDelegate = !type.BaseType.IsNil && MarkerAssembly(reader, identity, type.BaseType, "System", "MulticastDelegate") != null,
                     ParameterBounds = TypeBounds(type),
                     AbstractMemberCount = (type.Attributes & TypeAttributes.Abstract) != 0 ? type.GetMethods().Count(id =>
                         (reader.GetMethodDefinition(id).Attributes & MethodAttributes.Abstract) != 0) : 0,
@@ -1368,13 +1369,14 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                         classType == null || isInterface ? ClrMember.Static : ClrMember.FieldGet, isInterface ? null : classType, true, literal);
             }
             if (typeId > 0 && types[typeId - 1].IsEnum) continue;
-            bool isDelegate = !type.BaseType.IsNil && MarkerAssembly(reader, identity, type.BaseType, "System", "MulticastDelegate") != null;
-            HashSet<MethodDefinitionHandle> eventMethods = [];
+            bool isDelegate = typeId > 0 && types[typeId - 1].IsDelegate;
+            Dictionary<MethodDefinitionHandle, string> eventMethods = [];
             foreach (EventDefinitionHandle eventId in type.GetEvents())
             {
-                EventAccessors access = reader.GetEventDefinition(eventId).GetAccessors();
-                if (!access.Adder.IsNil) eventMethods.Add(access.Adder);
-                if (!access.Remover.IsNil) eventMethods.Add(access.Remover);
+                EventDefinition definition = reader.GetEventDefinition(eventId);
+                EventAccessors access = definition.GetAccessors();
+                if (!access.Adder.IsNil) eventMethods[access.Adder] = reader.GetString(definition.Name);
+                if (!access.Remover.IsNil) eventMethods[access.Remover] = reader.GetString(definition.Name);
             }
             Dictionary<MethodDefinitionHandle, ClrMember> accessors = [];
             if (classType != null)
@@ -1438,7 +1440,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                 if (instance && name == ".ctor") member = ClrMember.Constructor;
                 else if (accessors.TryGetValue(id, out ClrMember accessor) && name.StartsWith(accessor == ClrMember.Getter ? "get_" : "set_", StringComparison.Ordinal))
                     member = accessor;
-                else if ((method.Attributes & MethodAttributes.SpecialName) != 0 && !eventMethods.Contains(id) &&
+                else if ((method.Attributes & MethodAttributes.SpecialName) != 0 && !eventMethods.ContainsKey(id) &&
                     (instance || !name.StartsWith("op_", StringComparison.Ordinal)) ||
                     !instance && (method.Attributes & MethodAttributes.Abstract) != 0) continue;
                 if (member != ClrMember.Constructor && !Identifier(name) || !ReadBounds(method, out GenericBound[] bounds)) continue;
@@ -1508,7 +1510,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                     HasAttribute(method.GetCustomAttributes(), "System.Runtime.CompilerServices", "ExtensionAttribute");
                 DotnetReference full = new(identity, new(space, owner, name, parameters.ToArray(), result,
                     Enumerable.Range(0, arity).Select(i => "T" + i).ToArray(), extension, bounds?.Select(bound => bound.Bases).ToArray(), ReadOnlyReturn: readOnly != null)
-                        { Access = family ? MethodAttributes.Family : MethodAttributes.Public }, member,
+                        { Access = family ? MethodAttributes.Family : MethodAttributes.Public, EventName = eventMethods.GetValueOrDefault(id) }, member,
                     member == ClrMember.Static ? null : classType, !instance && member != ClrMember.Static, Indexer: indexer)
                     {
                         DelegateInvoke = isDelegate,

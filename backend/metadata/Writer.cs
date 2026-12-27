@@ -18,6 +18,7 @@ sealed class AssemblyPlan
         public List<FieldRow> Fields = [];
         public List<(string Name, int[] Bounds)> GenericParameters = [];
         public List<(string Name, int Type, int Getter, int Setter)> Properties = [];
+        public List<(string Name, int Type, int Add, int Remove)> Events = [];
         public List<MethodRow> Methods = [];
     }
     sealed record FieldRow(int Id, int Attributes, int Type, string Name);
@@ -196,6 +197,9 @@ sealed class AssemblyPlan
                 case 39: setsRequiredMembers.Add(id); break;
                 case 40: methodRows[id].ParamArray = true; break;
                 case 36: valueTypes.Add(id); break;
+                case 41:
+                    typeRows[id].Events.Add((Text(reader), reader.ReadInt32(), reader.ReadInt32(), reader.ReadInt32()));
+                    break;
                 case 38:
                     typeRows[id].Properties.Add((Text(reader), reader.ReadInt32(), reader.ReadInt32(), reader.ReadInt32()));
                     break;
@@ -625,6 +629,16 @@ sealed class AssemblyPlan
             if (type.GenericParameters.Count != 0) genericOwners.Add((typeHandle, type.GenericParameters));
             if (type.EnclosingType != 0) metadata.AddNestedType(typeHandle, (TypeDefinitionHandle)Handle(type.EnclosingType));
             foreach (int implemented in type.Interfaces) metadata.AddInterfaceImplementation((TypeDefinitionHandle)Handle(type.Id), Handle(implemented));
+            if (type.Events.Count != 0)
+            {
+                metadata.AddEventMap(typeHandle, MetadataTokens.EventDefinitionHandle(metadata.GetRowCount(TableIndex.Event) + 1));
+                foreach ((string name, int handler, int add, int remove) in type.Events)
+                {
+                    EventDefinitionHandle eventHandle = metadata.AddEvent(EventAttributes.None, metadata.GetOrAddString(name), Handle(handler));
+                    metadata.AddMethodSemantics(eventHandle, MethodSemanticsAttributes.Adder, (MethodDefinitionHandle)Handle(add));
+                    metadata.AddMethodSemantics(eventHandle, MethodSemanticsAttributes.Remover, (MethodDefinitionHandle)Handle(remove));
+                }
+            }
             if (type.Properties.Count != 0)
             {
                 metadata.AddPropertyMap(typeHandle, MetadataTokens.PropertyDefinitionHandle(metadata.GetRowCount(TableIndex.Property) + 1));

@@ -24,6 +24,7 @@ public sealed record MlirMethodExport(string Namespace, string Type, string Meth
 {
     public System.Reflection.MethodAttributes Access { get; init; } = System.Reflection.MethodAttributes.Public;
     public bool Accessor { get; init; }
+    public string? EventName { get; init; }
     public int DeclaringType { get; init; }
     public bool StaticMember { get; init; }
     public bool Override { get; init; }
@@ -815,9 +816,11 @@ internal static partial class MlirAssemblyEmitter
                     int attributes = (int)exported.Access | (exported.InstanceType == 0 ? 0x90 : exported.Method == ".ctor" ? 0x1880 :
                         exported.Access is System.Reflection.MethodAttributes.Private or System.Reflection.MethodAttributes.Assembly ? 0x80 :
                         exported.Override ? 0xc0 : 0x1c0);
-                    if (exported.Accessor) attributes |= (int)System.Reflection.MethodAttributes.SpecialName;
+                    if (exported.Accessor || exported.EventName != null) attributes |= (int)System.Reflection.MethodAttributes.SpecialName;
                     f.Method = plan.Method(5, owner, exported.Method, IlType(ClrStorage(exported.Result)),
                         exported.Parameters.Select(p => IlType(ClrStorage(p.Type))).ToArray(), flags: attributes);
+                    if (exported.EventName != null)
+                        plan.EventAccessor(owner, exported, f.Method, IlType(ClrStorage(exported.Parameters[0].Type)));
                     if (exported.Accessor)
                     {
                         (int Owner, string Name) key = (owner, exported.Method[4..]);
@@ -3148,7 +3151,8 @@ internal static partial class MlirAssemblyEmitter
             {
                 int result = type(method.Result);
                 int id = Method(5, owner, method.Method, result, method.Parameters.Select(p => type(p.Type)).ToArray(),
-                    flags: (int)(method.Accessor ? flags | System.Reflection.MethodAttributes.SpecialName : flags));
+                    flags: (int)(method.Accessor || method.EventName != null ? flags | System.Reflection.MethodAttributes.SpecialName : flags));
+                if (method.EventName != null) EventAccessor(owner, method, id, type(method.Parameters[0].Type));
                 if (isDelegate) MethodImplementation(id, System.Reflection.MethodImplAttributes.Runtime);
                 for (int i = 0; i < method.GenericParameters.Length; i++)
                     GenericParameter(id, method.GenericParameters[i],
@@ -3164,6 +3168,20 @@ internal static partial class MlirAssemblyEmitter
                 Property(owner, name, result, getter, setters.GetValueOrDefault(name));
             }
         }
+        readonly Dictionary<(int Owner, string Event), int> eventAccessors = [];
+        public void EventAccessor(int owner, MlirMethodExport method, int id, int handler)
+        {
+            (int, string) key = (owner, method.EventName!);
+            if (!eventAccessors.Remove(key, out int first))
+            {
+                eventAccessors.Add(key, id);
+                return;
+            }
+            bool add = method.Method.StartsWith("add_", StringComparison.Ordinal);
+            writer.Write(41); writer.Write(owner); Text(method.EventName!); writer.Write(handler);
+            writer.Write(add ? id : first); writer.Write(add ? first : id);
+        }
+
         public void Property(int owner, string name, int type, int getter, int setter)
         {
             writer.Write(38); writer.Write(owner); Text(name); writer.Write(type);

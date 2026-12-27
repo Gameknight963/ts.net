@@ -2406,6 +2406,8 @@ func exportIR(s *session) (result []byte, err error) {
 					put(3)
 				case member.body != nil && member.body.Kind == ast.KindSetAccessor:
 					put(4)
+				case member.event:
+					put(5)
 				default:
 					put(0)
 				}

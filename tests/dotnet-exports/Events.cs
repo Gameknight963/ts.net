@@ -103,6 +103,26 @@ public sealed class Signal
         Receiver destination = new Twice();
         capture(destination)(8);
         if (destination.Total != 16) throw new Exception("Incorrect captured CLR object");
+        Type relay = api.Assembly.GetType("Config.Relay", true);
+        object bridge = Activator.CreateInstance(relay, signal);
+        System.Reflection.EventInfo sent = relay.GetEvent("Sent");
+        System.Reflection.EventInfo changed = relay.GetEvent("Changed");
+        int delivered = 0;
+        Handler listener = (int n) => delivered += n;
+        sent.AddEventHandler(null, listener);
+        changed.AddEventHandler(bridge, listener);
+        changed.AddEventHandler(bridge, listener);
+        Broadcast.Fire(1);
+        signal.Fire(2);
+        changed.RemoveEventHandler(bridge, listener);
+        sent.RemoveEventHandler(null, listener);
+        Broadcast.Fire(100);
+        signal.Fire(3);
+        changed.RemoveEventHandler(bridge, listener);
+        signal.Fire(100);
+        if (delivered != 8 || sent.EventHandlerType != typeof(Handler) || !sent.AddMethod.IsStatic ||
+            changed.AddMethod.IsStatic || !changed.RemoveMethod.IsSpecialName)
+            throw new Exception("Incorrect static or instance event forwarding");
         Handler handler = signal.Capture();
         Handler result = wire(signal, handler);
         signal.Fire(10);

@@ -72,7 +72,7 @@ internal static partial class CompilerFunctions
                 if (match != null && match.Method.DeclaringType == 0 && !match.Overridable)
                     throw new CompilationException($"Cannot override nonvirtual or sealed CLR member {match.Method.Type}.{method.Method}");
                 if (match == null || match.HasSpecialConstraints || match.Method.Access != method.Access ||
-                    (match.Member is ClrMember.Getter or ClrMember.Setter) != method.Accessor ||
+                    (match.Member is ClrMember.Getter or ClrMember.Setter) != method.Accessor || match.Method.EventName != method.EventName ||
                     match.Method.Result != method.Result || !Enumerable.Range(0, method.GenericParameters.Length).All(slot =>
                         method.Bounds[slot].ToHashSet().SetEquals(match.Method.Bounds[slot])))
                     throw new CompilationException($"Override {type.Name}.{method.Method} must match the inherited CLR signature");
@@ -145,7 +145,7 @@ internal static partial class CompilerFunctions
                     }
                     if (compiler.DotnetMemberBodies.Values.Any(body => body.InstanceType == index + 1 &&
                         body.Access == MethodAttributes.Public && body.Accessor == (declaration.Member is ClrMember.Getter or ClrMember.Setter) &&
-                        body.Method == method.Method && body.Result == result && body.GenericParameters.Length == method.GenericParameters.Length &&
+                        body.EventName == method.EventName && body.Method == method.Method && body.Result == result && body.GenericParameters.Length == method.GenericParameters.Length &&
                         Enumerable.Range(0, slots.Length).All(i => body.Bounds[i].ToHashSet().SetEquals(
                             method.Bounds[i].Select(bound => MlirClrType.ImportIndex(call.Resolve(MlirClrType.StorageName(bound)))))) &&
                         body.Parameters.Select(p => p.Type).SequenceEqual(method.Parameters.Select(p => call.Resolve(p.Type)))))
@@ -306,7 +306,29 @@ internal static partial class CompilerFunctions
                 propertyTypes[name] = (storage, isStatic);
                 Add((getter ? "get_" : "set_") + name, parameters, type, getter ? ClrMember.Getter : ClrMember.Setter, symbol: symbol);
             }
+            else if (property == 5)
+            {
+                string eventName = name.StartsWith("add_", StringComparison.Ordinal) ? name[4..] :
+                    name.StartsWith("remove_", StringComparison.Ordinal) ? name[7..] : "";
+                int handler = parameters.Length == 1 ? MlirClrType.ImportIndex(parameters[0].Type) : 0;
+                if (!DotnetReference.Identifier(eventName) || generics.Length != 0 || type != "void" ||
+                    handler == 0 ||
+                    !types[handler - 1].IsDelegate)
+                    throw new CompilationException($"Expected add_Name or remove_Name with one delegate parameter and void return for {contract.Name}.{name}");
+                Add(name, parameters, type, isStatic ? ClrMember.Static : ClrMember.Method, symbol: symbol, eventName: eventName);
+            }
             else Add(name, parameters, type, name == ".ctor" ? ClrMember.Constructor : isStatic ? ClrMember.Static : ClrMember.Method, generics, bounds, symbol);
+        }
+        foreach (IGrouping<string, MlirMethodExport> group in methods.Where(m => m.EventName != null).GroupBy(m => m.EventName))
+        {
+            string name = group.Key;
+            if (group.Count() != 2 || group.Select(m => m.Method).Distinct().Count() != 2 ||
+                group.Select(m => (m.StaticMember, m.Access, m.Parameters[0].Type)).Distinct().Count() != 1)
+                throw new CompilationException($"CLR event {contract.Name}.{name} requires matching add_ and remove_ methods");
+            if (fields.ContainsKey(name) || staticFields.ContainsKey(name) || methods.Any(m =>
+                m.Method == name || m.Method == "get_" + name || m.Method == "set_" + name ||
+                m.EventName == null && (m.Method == "add_" + name || m.Method == "remove_" + name)))
+                throw new CompilationException($"CLR event {contract.Name}.{name} conflicts with another member");
         }
         foreach (string field in staticFields.Keys)
         {
@@ -323,13 +345,13 @@ internal static partial class CompilerFunctions
             DeclaredFields = contract.IsInterface || contract.IsDelegate ? null : fields, ParameterBounds = typeBounds,
             StaticFields = staticFields };
 
-        void Add(string name, MlirExportParameter[] parameters, string result, ClrMember kind, string[] generics = null, int[][] bounds = null, int symbol = 0)
+        void Add(string name, MlirExportParameter[] parameters, string result, ClrMember kind, string[] generics = null, int[][] bounds = null, int symbol = 0, string eventName = null)
         {
             string inputs = string.Join("|", parameters.Select(p => p.Type));
             if (!signatures.Add((name, generics?.Length ?? 0, inputs)))
                 throw new CompilationException($"Duplicate CLR {category} member {contract.Name}.{name}");
             MlirMethodExport signature = new(contract.Namespace, contract.Name, name, parameters, result, generics ?? [], Bounds: bounds)
-                { Access = access, Accessor = kind is ClrMember.Getter or ClrMember.Setter, DeclaringType = symbol == 0 ? 0 : index + 1, StaticMember = isStatic };
+                { Access = access, EventName = eventName, Accessor = kind is ClrMember.Getter or ClrMember.Setter, DeclaringType = symbol == 0 ? 0 : index + 1, StaticMember = isStatic };
             if (symbol != 0) bodies.Add(symbol, signature);
             methods.Add(signature);
             members.Add(new(contract.Assembly, signature, kind, owner, StaticAccessor: isStatic)

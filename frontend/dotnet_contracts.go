@@ -20,6 +20,7 @@ type dotnetContractMember struct {
 	name               string
 	property, writable bool
 	static             bool
+	event              bool
 	access             int
 	body               *ast.Node
 	forward            *ast.Node
@@ -176,6 +177,14 @@ func (b *irBuilder) prepareDotnetContracts() {
 		}
 		for _, n := range members {
 			member := dotnetContractMember{access: dotnetAccess(n)}
+			for _, directive := range dotnetDirectives(n) {
+				if directive == "event" {
+					if n.Kind != ast.KindMethodDeclaration && n.Kind != ast.KindMethodSignature {
+						panic("@dotnet event requires add_ and remove_ methods")
+					}
+					member.event = true
+				}
+			}
 			if class {
 				member.static = ast.HasModifier(n, ast.ModifierFlagsStatic)
 				if member.static && len(contract.node.TypeParameters()) != 0 {

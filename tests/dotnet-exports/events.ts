@@ -34,6 +34,19 @@ export function read(callback: Handler): int {
     return report.Read() + report.Read(callback) + child.BaseValue() + Report.Default();
 }
 
+/** @dotnet Config.Relay */
+export class Relay {
+    constructor(public readonly signal: Signal) {}
+    /** @dotnet event */
+    add_Changed(handler: Handler): void { this.signal.add_Changed(handler); }
+    /** @dotnet event */
+    remove_Changed(handler: Handler): void { this.signal.remove_Changed(handler); }
+    /** @dotnet event */
+    static add_Sent(handler: Handler): void { Broadcast.add_Changed(handler); }
+    /** @dotnet event */
+    static remove_Sent(handler: Handler): void { Broadcast.remove_Changed(handler); }
+}
+
 /** @dotnet Config.Accumulator */
 export class Accumulator {
     public Total: int = 0;

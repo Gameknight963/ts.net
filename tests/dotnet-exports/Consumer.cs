@@ -768,6 +768,14 @@ internal static class Consumer
             received != 16 || typeof(Notify).BaseType != typeof(MulticastDelegate) ||
             typeof(Transform<,>).GetMethod("Invoke").GetParameters()[0].Name != "value")
             throw new Exception("Incorrect delegate signature, identity or multicast behavior");
+        SingleChannel channel = new((int value) => "fallback");
+        IChannel<int> source = channel;
+        source.Changed += transform;
+        if (channel.Fire(42) != "input=42") throw new Exception("Incorrect interface subscription");
+        channel.Changed -= transform;
+        if (channel.Fire(42) != "fallback" || typeof(SingleChannel).GetEvent("Other") != null ||
+            typeof(IChannel<int>).GetEvent("Changed").EventHandlerType != typeof(Transform<int, string>))
+            throw new Exception("Incorrect removal or event metadata");
         Example.ManagedCounter managedCounter = new();
         if (Counters.bump(managedCounter, 2) != 6 || managedCounter.Value != 6 || Counters.label(managedCounter) != 10 ||
             !ReferenceEquals(Counters.asNamed(managedCounter), managedCounter) ||

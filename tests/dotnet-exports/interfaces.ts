@@ -17,6 +17,31 @@ export function send(callback: Notify, input: int): Notify {
     return callback;
 }
 
+/** @dotnet MyLib.IChannel */
+export interface Channel<T> {
+    /** @dotnet event */
+    add_Changed(handler: Transform<T, string>): void;
+    /** @dotnet event */
+    remove_Changed(handler: Transform<T, string>): void;
+}
+
+/** @dotnet MyLib.SingleChannel */
+export class SingleChannel implements Channel<int> {
+    private current: Transform<int, string>;
+    constructor(private readonly fallback: Transform<int, string>) {
+        this.current = fallback;
+    }
+    /** @dotnet event */
+    remove_Changed(handler: Transform<int, string>): void {
+        if (this.current === handler) this.current = this.fallback;
+    }
+    /** @dotnet event */
+    add_Changed(handler: Transform<int, string>): void { this.current = handler; }
+    Fire(value: int): string { return this.current(value); }
+    add_Other(handler: Notify): void { handler(3); }
+    remove_Other(handler: Notify): void { handler(4); }
+}
+
 /** @dotnet MyLib.ICounter */
 export interface Counter extends Named {
     Value: int;
