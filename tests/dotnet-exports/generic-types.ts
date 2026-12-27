@@ -1,6 +1,6 @@
 import type { int } from "dotnet";
 import { Container, type Shape } from "dotnet:Contracts";
-import { NamedItem, Item, BaseBox, Parent, Source, Intermediate, BookShelf, Box, IBox, IProducer, ISink, Drawing, Projection, Unit, Pair_2 as Pair, MeterValue } from "dotnet:Example";
+import { Values, Series, NamedItem, Item, BaseBox, Parent, Source, Intermediate, BookShelf, Box, IBox, IProducer, ISink, Drawing, Projection, Unit, Pair_2 as Pair, MeterValue } from "dotnet:Example";
 
 /** @dotnet Config.Boxes */
 export function widen(source: IProducer<Unit>): IProducer<Shape> {
@@ -204,4 +204,28 @@ export function initialized(): string {
     const first: Inherited = new Inherited({ Name: Item.Caption() });
     const second: NamedChild = new NamedChild("next");
     return first.Name + second.Original;
+}
+
+/** @dotnet Config.ListBase */
+export class ListBase extends Values {}
+
+/** @dotnet Config.ListChild */
+export class ListChild extends ListBase {}
+
+/** @dotnet Config.ExplicitList */
+export class ExplicitList extends ListChild {
+    constructor(first: int) { super("pair", first, 2, { Tag: 8 }); }
+}
+
+/** @dotnet Config.Sequence */
+export class Sequence extends Series {}
+
+/** @dotnet Config.Boxes */
+export function list(first: int): ListChild {
+    return new ListChild("data", first, 7, { Tag: 9 });
+}
+
+/** @dotnet Config.Boxes */
+export function series(first: int, second: number): string {
+    return new Sequence(first).Kind + new Sequence(second).Kind;
 }

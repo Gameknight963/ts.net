@@ -329,7 +329,8 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
         foreach (int id in compiler.DotnetCalls.Keys.Reverse().ToArray())
         {
             (int reference, int local, string[] arguments) = compiler.DotnetCalls[id];
-            if (reference == 0) continue;
+            // An implicit base call already targets the exact inherited signature.
+            if (reference == 0 || compiler.DotnetForwardedBaseCalls.Contains(id)) continue;
             DotnetReference method = methods[reference - 1];
             Node node = Get(id);
             bool update = method.Indexer && node.kind is NodeKind.Assign or NodeKind.Update;
@@ -362,7 +363,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                 List<string> actual = [];
                 for (; child != 0; child = Get(child).next)
                 {
-                    if (method.Initializers != null && Get(child) is { kind: NodeKind.Object, next: 0 }) break;
+                    if (method.Member == ClrMember.Constructor && Get(child) is { kind: NodeKind.Object, next: 0 }) break;
                     actual.Add(Argument(child));
                 }
                 selected = SelectNumeric(methods, candidates, actual);
@@ -493,6 +494,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
         }
         int[] positions = Enumerable.Range(0, arguments.Count)
             .Where(p => candidates.Any(c => Parameter(c, p) != Parameter(candidates[0], p))).ToArray();
+        if (positions.Length == 0 && candidates.Length > 1) return -1;
         int[] viable = candidates.Where(c => positions.All(p => Converts(arguments[p], Parameter(c, p)))).ToArray();
         // Prefer the most specific applicable signature. A win on one
         // parameter cannot cancel a loss on another.

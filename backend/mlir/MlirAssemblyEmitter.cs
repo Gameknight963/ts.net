@@ -18,7 +18,7 @@ public sealed record MlirExternalBinding(string Assembly, string Namespace, stri
 }
 public sealed record MlirConstantExport(string Namespace, string Type, string Name, string Signature, object Value);
 public sealed record MlirExportParameter(string Name, string Type, object? Default = null,
-    System.Reflection.ParameterAttributes Direction = System.Reflection.ParameterAttributes.None);
+    System.Reflection.ParameterAttributes Direction = System.Reflection.ParameterAttributes.None, bool ParamArray = false);
 public sealed record MlirMethodExport(string Namespace, string Type, string Method, MlirExportParameter[] Parameters,
     string Result, string[] GenericParameters, bool Extension = false, int[][]? Bounds = null, bool ReadOnlyReturn = false)
 {
@@ -820,6 +820,7 @@ internal static partial class MlirAssemblyEmitter
                     }
                     if (exported.Extension) plan.ExtensionMethod(f.Method);
                     if (exported.SetsRequiredMembers) plan.SetsRequiredMembers(f.Method);
+                    if (exported.Parameters is [.., { ParamArray: true }]) plan.ParamArray(f.Method);
                     for (int i = 0; i < exported.GenericParameters.Length; i++)
                         plan.GenericParameter(f.Method, exported.GenericParameters[i],
                             exported.Bounds?[i].Select(id => ImportedType(id, Kind.ImportedClass)).ToArray() ?? []);
@@ -3243,6 +3244,10 @@ internal static partial class MlirAssemblyEmitter
         {
             int id = Command(code); writer.Write(owner); writer.Write(code == 6 ? (flags & 1) | (generic ? 2 : 0) : flags); writer.Write(result);
             writer.Write(args.Length); foreach (int type in args) writer.Write(type); Text(name); return id;
+        }
+        public void ParamArray(int method)
+        {
+            writer.Write(40); writer.Write(method);
         }
         public void SetsRequiredMembers(int method)
         {

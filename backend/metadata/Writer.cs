@@ -29,6 +29,7 @@ sealed class AssemblyPlan
         public int Id = id, Owner = owner, Attributes = attributes, Result = result;
         public int[] Parameters = parameters;
         public int RequiredReturnModifier;
+        public bool ParamArray;
         public SortedDictionary<int, int>? ParameterFlags;
         public Dictionary<int, string>? ParameterNames;
         public Dictionary<int, object>? ParameterDefaults;
@@ -183,6 +184,7 @@ sealed class AssemblyPlan
                 case 31: methodRows[id].RequiredReturnModifier = reader.ReadInt32(); break;
                 case 32: extensions.Add(id); break;
                 case 39: setsRequiredMembers.Add(id); break;
+                case 40: methodRows[id].ParamArray = true; break;
                 case 36: valueTypes.Add(id); break;
                 case 38:
                     typeRows[id].Properties.Add((Text(reader), reader.ReadInt32(), reader.ReadInt32(), reader.ReadInt32()));
@@ -596,7 +598,7 @@ sealed class AssemblyPlan
         }
         var il = new BlobBuilder();
         var bodies = new MethodBodyStreamEncoder(il);
-        MemberReferenceHandle readOnly = default;
+        MemberReferenceHandle readOnly = default, paramArray = default;
         fieldIndex = methodIndex = 1;
         List<(EntityHandle Owner, List<(string Name, int[] Bounds)> Parameters)> genericOwners = [];
         foreach (var type in types)
@@ -647,6 +649,11 @@ sealed class AssemblyPlan
                         {
                             if (readOnly.IsNil) readOnly = MarkerConstructor(assemblies["System.Runtime"], "IsReadOnlyAttribute");
                             metadata.AddCustomAttribute(parameter, readOnly, metadata.GetOrAddBlob(new byte[] { 1, 0, 0, 0 }));
+                        }
+                        if (method.ParamArray && annotation.Key == method.Parameters.Length)
+                        {
+                            if (paramArray.IsNil) paramArray = MarkerConstructor(assemblies["System.Runtime"], "ParamArrayAttribute", "System");
+                            metadata.AddCustomAttribute(parameter, paramArray, metadata.GetOrAddBlob(new byte[] { 1, 0, 0, 0 }));
                         }
                         if (method.ParameterDefaults?.TryGetValue(annotation.Key, out object? constant) == true)
                             metadata.AddConstant(parameter, constant);

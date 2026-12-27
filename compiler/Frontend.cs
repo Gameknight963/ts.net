@@ -476,6 +476,8 @@ internal static partial class CompilerFunctions
         foreach ((int node, string type) in argumentTypes)
             if (type is "i64" or "ui64" or "nint" or "nuint" && get_node(node, c).kind == NodeKind.Assert)
                 c.WideAssertions.Add(node, Tsnet.Mlir.MlirClrType.StackType(type));
+        foreach ((int _, int call, bool forward) in constructors.Values)
+            if (forward) c.DotnetForwardedBaseCalls.Add(call);
         if (c.DotnetCalls.Count != 0) DotnetReference.ResolveOverloads(c, argumentTypes);
         if (constructors.Count != 0) BindBaseConstructors(c, constructors);
         if (!r.AtEnd) { print("tsnetc: trailing frontend IR data"); exit(1); }

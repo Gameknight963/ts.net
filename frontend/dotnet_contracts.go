@@ -24,6 +24,7 @@ type dotnetContractMember struct {
 	body               *ast.Node
 	forward            *ast.Node
 	baseCall           int
+	paramArray         bool
 	symbol             int
 	result             int
 	parameters         []dotnetParameter
@@ -282,16 +283,21 @@ func (b *irBuilder) prepareDotnetContracts() {
 						if p.Type().Kind == ast.KindTypeLiteral && i == len(decl.Parameters())-1 && b.dotnetClasses[decl.Parent] < dotnetLocal {
 							break
 						}
-						if p.AsParameterDeclaration().DotDotDotToken != nil {
-							panic("call the imported base constructor explicitly")
-						}
 						typ := b.c.GetTypeOfSymbol(signature.Parameters()[i])
-						kind := numericAlias(typ.Alias().Symbol())
+						element := typ
+						if p.AsParameterDeclaration().DotDotDotToken != nil {
+							ctor.paramArray = true
+							element = b.dotnetParamsElement(typ)
+						}
+						kind := numericAlias(element.Alias().Symbol())
 						if kind == 0 {
-							kind = b.clrGenericArgument(typ)
+							kind = b.clrGenericArgument(element)
 						}
 						if kind == 0 {
 							panic("unsupported forwarded CLR constructor parameter")
+						}
+						if ctor.paramArray {
+							kind = b.arrayTypeID(1, kind)
 						}
 						ctor.parameters = append(ctor.parameters, dotnetParameter{p.Name().Text(), kind, typ})
 					}
@@ -305,6 +311,31 @@ func (b *irBuilder) prepareDotnetContracts() {
 			}
 		}
 	}
+}
+
+// An imported params array may be projected as a tuple with a required
+// first element, a trailing object initializer, or both.
+func (b *irBuilder) dotnetParamsElement(typ *checker.Type) *checker.Type {
+	if typ.Flags()&checker.TypeFlagsUnion != 0 {
+		first := b.dotnetParamsElement(typ.Types()[0])
+		for _, part := range typ.Types()[1:] {
+			if b.dotnetParamsElement(part) != first {
+				panic("inconsistent CLR params element types")
+			}
+		}
+		return first
+	}
+	if checker.IsTupleType(typ) {
+		for i, flags := range typ.TargetTupleType().ElementFlags() {
+			if flags&checker.ElementFlagsRest != 0 {
+				return b.c.GetTypeArguments(typ)[i]
+			}
+		}
+	}
+	if item := b.c.GetElementTypeOfArrayType(typ); item != nil {
+		return item
+	}
+	panic("expected a CLR params array")
 }
 
 func (b *irBuilder) baseDefinition(contract *dotnetContract) int {

@@ -2378,6 +2378,7 @@ func exportIR(s *session) (result []byte, err error) {
 			if member.name == ".ctor" && contract.base != 0 {
 				put(member.baseCall)
 				put(boolInt(member.forward != nil))
+				put(boolInt(member.paramArray))
 			}
 			put(boolInt(member.static))
 			put(member.access)

@@ -193,7 +193,6 @@ internal static partial class CompilerFunctions
             Bind(parent);
             DotnetReference target = compiler.DotnetReferences[parent];
             if (target.Member != ClrMember.Constructor) throw new CompilationException("Invalid CLR base constructor");
-            if (derived.Forward) compiler.DotnetForwardedBaseCalls.Add(derived.Call);
             bool setsRequired = target.SetsRequiredMembers || !derived.Forward && target.RequiredNames is { Count: > 0 };
             compiler.DotnetReferences[index] = compiler.DotnetReferences[index] with
             {
@@ -247,8 +246,12 @@ internal static partial class CompilerFunctions
                 throw new CompilationException($"Invalid CLR {category} member {contract.Name}.{name}");
             string type = resolve(reader.id());
             int symbol = reader.id();
+            bool paramArray = false;
             if (name == ".ctor" && baseType != 0)
+            {
                 constructors.Add(members.Count, (symbol, reader.id(), reader.id() != 0));
+                paramArray = reader.id() != 0;
+            }
             isStatic = reader.id() != 0;
             access = (MethodAttributes)reader.id();
             if (name == "<Initialize>" ? access != MethodAttributes.Assembly || !isStatic :
@@ -284,7 +287,7 @@ internal static partial class CompilerFunctions
             }
             MlirExportParameter[] parameters = new MlirExportParameter[reader.id()];
             for (int j = 0; j < parameters.Length; j++)
-                parameters[j] = new(reader.Name(), resolve(reader.id()));
+                parameters[j] = new(reader.Name(), resolve(reader.id()), ParamArray: paramArray && j == parameters.Length - 1);
             if (property is 3 or 4)
             {
                 bool getter = property == 3;
@@ -318,7 +321,11 @@ internal static partial class CompilerFunctions
             if (symbol != 0) bodies.Add(symbol, signature);
             methods.Add(signature);
             members.Add(new(contract.Assembly, signature, kind, owner, StaticAccessor: isStatic)
-                { AbstractMember = contract.IsInterface, LocalBody = isStatic ? symbol : 0 });
+                {
+                    AbstractMember = contract.IsInterface,
+                    LocalBody = isStatic ? symbol : 0,
+                    RestElement = parameters is [.., { ParamArray: true } last] ? MlirClrType.ArrayElementSignature(last.Type[9..^1]) : null
+                });
         }
     }
 }

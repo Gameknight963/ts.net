@@ -3,7 +3,7 @@ import type { Container, Shape } from "dotnet:Contracts";
 import { BookShelf, Shelf, Folder, IFolder, IReader_1 as IReader, TwoReaders, Box, IBox, Inventory, Stock, Pair_2 as Pair } from "dotnet:Example";
 import { IProducer, ISink, Producer, Sink, Shapes, Unit, ValueBox } from "dotnet:Example";
 import { Projection, Empty, Factory, RefHolder, ValueHolder } from "dotnet:Example";
-import { Boxes, Child, Priority, Forwarded, Fixed, Counted, Result, Inherited, NamedChild } from "dotnet:Config";
+import { Boxes, Child, Priority, Forwarded, Fixed, Counted, Result, Inherited, NamedChild, ListChild, Sequence, ExplicitList } from "dotnet:Config";
 
 const shelf: BookShelf = new BookShelf();
 const parent: Container<Box<string>> = shelf;
@@ -81,3 +81,8 @@ const counted: Container<int> = new Counted(9);
 const fixed: Fixed = new Fixed(12, "data");
 console.log(counted.Get(), Boxes.counted(6).Get(0), fixed.Read(), fixed.Right, new Result(17).Read());
 console.log(Boxes.initialized(), new Inherited({ Name: "auto" }).Name, new NamedChild("child").Original);
+const list: ListChild = Boxes.list(5);
+console.log(list.Items[0], list.Items[1], list.Tag, new ListChild("empty").Items.length, new ListChild("one", 1).Items[0]);
+const explicitList: ExplicitList = new ExplicitList(6);
+console.log(explicitList.Label, explicitList.Items[0], explicitList.Items[1], explicitList.Tag);
+console.log(Boxes.series(initial, 1.25), new Sequence(initial).Kind, new Sequence(1.25).Kind);

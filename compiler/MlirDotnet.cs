@@ -708,7 +708,7 @@ internal sealed partial class MlirFrontend
                     if (id != 0) id = N(id).next;
                     continue;
                 }
-                if (i == inputs.Length - 1 && import?.RestElement is string element)
+                if (i == inputs.Length - 1 && import?.RestElement is string element && !C.DotnetForwardedBaseCalls.Contains(callId))
                 {
                     inputs[i] = ClrParams(ref id, initializer, type, call.Resolve(element));
                     break;

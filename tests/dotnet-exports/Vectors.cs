@@ -36,6 +36,20 @@ public class FixedParent() : Parent(0)
     public sealed override int Value() => Count;
 }
 
+public class Values(string label, params int[] items)
+{
+    public readonly int[] Items = items;
+    public readonly string Label = label;
+    public int Tag { get; init; }
+}
+
+public class Series
+{
+    public readonly string Kind;
+    public Series(params int[] items) => Kind = "int";
+    public Series(params double[] items) => Kind = "double";
+}
+
 public class Choices<T>
 {
     public virtual T Choose(T item) => item;
@@ -80,6 +94,17 @@ public static class Vectors
         Contracts.Container<int> counter = counted(9);
         if (counter.Get() != 10 || counter.Get(0) != 10 || counter.GetType().BaseType.BaseType != typeof(Contracts.Container<int>))
             throw new Exception("Incorrect generic base dispatch");
+        int[] items = [5, 7];
+        foreach (string name in new[] { "ListBase", "ListChild" })
+        {
+            Type list = api.Assembly.GetType("Config." + name, true);
+            System.Reflection.ConstructorInfo constructor = list.GetConstructor([typeof(string), typeof(int[])]);
+            if (constructor == null || !constructor.GetParameters()[1].IsDefined(typeof(ParamArrayAttribute), false))
+                throw new Exception("Missing params metadata on " + name);
+            Values values = (Values)constructor.Invoke(["test", items]);
+            if (!ReferenceEquals(values.Items, items) || values.Label != "test")
+                throw new Exception("Forwarded params must preserve array identity");
+        }
         Type marker = typeof(System.Diagnostics.CodeAnalysis.SetsRequiredMembersAttribute);
         foreach (string name in new[] { "Unnamed", "Inherited", "Named", "NamedChild" })
         {
