@@ -260,7 +260,7 @@ internal static partial class MlirAssemblyEmitter
         public Dictionary<int, int> Labels = [];
         public int Method, NextLocal, NextLabel;
         public int CallOpcode = 0x28;
-        public bool VolatileField;
+        public bool VolatileField, PackArrayIndices;
     }
 
     internal static byte[] Emit(MlirModuleSnapshot module, string assemblyName,
@@ -702,6 +702,23 @@ internal static partial class MlirAssemblyEmitter
         foreach (Function f in functions)
             if (f.Source.Blocks.IsEmpty && bindings![f.Name] is { ClrCall: {} call } binding)
             {
+                // FullOpts can omit the covariance check on rectangular Set when
+                // the element is itself an array. Array.SetValue checks the actual element type.
+                if (call.Member == ClrMember.Method && call.Definition.Method == "Set" &&
+                    MlirClrType.RectangularRank(call.Owner) is > 1 and int rank && f.Inputs[0].Element == Kind.Array)
+                {
+                    int array = plan.Ref("System.Runtime", "System", "Array");
+                    int helper = plan.Ref("Tsnet.Runtime", "", "ClrArrayStore");
+                    f.PackArrayIndices = rank > 3;
+                    int[] parameters = rank switch
+                    {
+                        2 => [array, -6, -6, -5],
+                        3 => [array, -6, -6, -6, -5],
+                        _ => [array, plan.ArrayType(-6), -5]
+                    };
+                    f.Method = plan.Method(6, helper, "Set", -1, parameters, flags: 0);
+                    continue;
+                }
                 f.Method = BindClrCall(plan, binding, call, byName, IlType);
                 f.VolatileField = call.VolatileAssembly != null;
                 f.CallOpcode = call.Member switch
@@ -1968,6 +1985,19 @@ internal static partial class MlirAssemblyEmitter
                             } else if (classStorage.TryDefaultConstruction(callee, op, definitions, bindings, out int constructor, out int[] constructorArgs)) {
                                 foreach (int operand in constructorArgs) Load(operand);
                                 Ins(0x28, constructor);
+                            } else if (callee.PackArrayIndices) {
+                                Load(op.Operands[0]);
+                                Ins(0x20, op.Operands.Length - 2);
+                                Ins(0x8d, plan.Ref("System.Runtime", "System", "Int32"));
+                                for (int i = 1; i < op.Operands.Length - 1; i++)
+                                {
+                                    Ins(0x25);
+                                    Ins(0x20, i - 1);
+                                    Load(op.Operands[i]);
+                                    Ins(0x9e);
+                                }
+                                Load(op.Operands[^1]);
+                                Ins(0x28, callee.Method);
                             } else {
                                 foreach (int operand in op.Operands) Load(operand);
                                 if (callee.VolatileField) Ins(0xfe13);

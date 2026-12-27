@@ -62,6 +62,16 @@ export function putCell(rows: RectangularArray<Vector<DerivedMeter>, 2>, next: V
     wide.Set(0, 0, next);
 }
 
+/** @dotnet Config.Meters */
+export function put3D(rows: RectangularArray<Vector<Meter>, 3>, next: Vector<Meter>): void {
+    rows.Set(0, 1, 0, next);
+}
+
+/** @dotnet Config.Meters */
+export function put4D(rows: RectangularArray<Vector<Meter>, 4>, next: Vector<Meter>): void {
+    rows.Set(1, 0, 0, 0, next);
+}
+
 const derived: Vector<DerivedMeter> = Vectors.Meters();
 const wide: Vector<Meter> = derived;
 forward("test", derived[0]).Value = 12;

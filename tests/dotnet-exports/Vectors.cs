@@ -103,6 +103,21 @@ public static class Vectors
         try { putCell(cells, [new Meter()]); throw new Exception("Invalid cell replacement succeeded"); }
         catch (ArrayTypeMismatchException) { }
         if (cells[0, 0] != items) throw new Exception("Cell identity lost");
+        putCell(cells, null);
+        if (cells[0, 0] != null) throw new Exception("Null store failed");
+        try { putCell(new DerivedMeter[0, 1][], [new Meter()]); throw new Exception("Invalid index accepted"); }
+        catch (IndexOutOfRangeException) { }
+        Action<Meter[,,][], Meter[]> put3D = api.GetMethod("put3D").CreateDelegate<Action<Meter[,,][], Meter[]>>();
+        Action<Meter[,,,][], Meter[]> put4D = api.GetMethod("put4D").CreateDelegate<Action<Meter[,,,][], Meter[]>>();
+        DerivedMeter[,,][] cube = new DerivedMeter[1, 2, 1][];
+        DerivedMeter[,,,][] block = new DerivedMeter[2, 1, 1, 1][];
+        put3D(cube, items);
+        put4D(block, items);
+        try { put3D(cube, [new Meter()]); throw new Exception("Invalid 3D store"); }
+        catch (ArrayTypeMismatchException) { }
+        try { put4D(block, [new Meter()]); throw new Exception("Invalid 4D store"); }
+        catch (ArrayTypeMismatchException) { }
+        if (cube[0, 1, 0] != items || block[1, 0, 0, 0] != items) throw new Exception("Incorrect array coordinates");
         DerivedMeter first = items[0];
         DerivedMeter next = new();
         if (!ReferenceEquals(widen(items), items) || replace(items, next) != first || items[0] != next)

@@ -100,6 +100,14 @@ try {
         if ($LASTEXITCODE) { throw "Reference vector compilation failed in $mode" }
         $actual = & dotnet "$client/Consumer.dll" vectors "$output/RefVectors.dll"
         if ($LASTEXITCODE -or $actual -cne '12 12 42 1 3 3') { throw "Reference vector check failed in ${mode}: $actual" }
+        if ($mode -eq 'typed') {
+            $previousTiering = $env:DOTNET_TieredCompilation
+            try {
+                $env:DOTNET_TieredCompilation = '0'
+                $optimized = & dotnet "$client/Consumer.dll" vectors "$output/RefVectors.dll"
+                if ($LASTEXITCODE -or $optimized -cne $actual) { throw "Optimized array checks failed: $optimized" }
+            } finally { $env:DOTNET_TieredCompilation = $previousTiering }
+        }
         dotnet $compiler @options -r "$output/Consumer.dll" --emit-mlir "$output/Callers.mlir" "$source/callers.ts" "$output/Callers.dll"
         if ($LASTEXITCODE) { throw "Caller information compilation failed in $mode" }
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/Callers.dll") -join ';'
