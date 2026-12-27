@@ -15,6 +15,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
     internal string VolatileAssembly { get; init; }
     internal string InitOnlyAssembly { get; init; }
     internal string ReadOnlyReturnAssembly { get; init; }
+    internal bool ReadOnlyField { get; init; }
     internal bool ZeroInitialize { get; init; }
     bool SetsRequiredMembers { get; init; }
     internal Dictionary<string, DotnetReference> Initializers { get; init; }
@@ -875,7 +876,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                     string fieldType = ReadType(ref blob, 0);
                     if (fieldType == null || blob.RemainingBytes != 0) continue;
                     yield return new DotnetReference(identity, new(space, owner, fieldName, [], fieldType, []), ClrMember.FieldGet, classType, shared)
-                        { VolatileAssembly = volatileAssembly };
+                        { VolatileAssembly = volatileAssembly, ReadOnlyField = (field.Attributes & FieldAttributes.InitOnly) != 0 };
                     if ((field.Attributes & FieldAttributes.InitOnly) == 0)
                         yield return new DotnetReference(identity, new(space, owner, fieldName, [new("value", fieldType)], "void", []), ClrMember.FieldSet, classType, shared)
                             { VolatileAssembly = volatileAssembly };

@@ -182,6 +182,20 @@ namespace Example
         public string this[int key] => key == 0 ? "zero" : "other";
     }
 
+    public struct Reading
+    {
+        public MeterValue Meter;
+    }
+
+    public sealed class Device
+    {
+        public Reading Current;
+        public static MeterValue Shared;
+        public readonly MeterValue Original = new(11);
+        public static int Calls;
+        public static int Observe() => ++Calls;
+    }
+
     public struct Dimensions
     {
         public Dimensions() => Height = 11;
@@ -194,6 +208,7 @@ namespace Example
         public MeterValue(int value) => Value = value;
         public int Count;
         public int Increment() => ++Value;
+        public void Increase(int amount) => Value += amount;
         public readonly int Total() => Count + Value;
         public static MeterValue[] Pair(MeterValue first, MeterValue second) => [first, second];
         public int Value { get; set; }

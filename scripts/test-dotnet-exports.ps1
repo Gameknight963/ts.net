@@ -238,6 +238,8 @@ import type { Ptr } from "dotnet";
     if (!$LASTEXITCODE -or $diagnostic -notmatch 'unmanaged element') { throw "Unexpected managed pointer result: $diagnostic" }
 
     $invalid = @{
+        'import { Device } from "dotnet:Example"; const device: Device = new Device(); device.Original.Count = 3;' = 'readonly CLR field'
+        "import { Reading } from 'dotnet:Example'; import type { In } from 'dotnet';`n/** @dotnet */ export function bad(input: In<Reading>): void { input.value.Meter.Value++; }" = 'readonly CLR input'
         "import type { In } from 'dotnet'; import { MeterValue } from 'dotnet:Example';`n/** @dotnet */ export function bad(x: In<MeterValue>): void { x.value.Count = 2; }" = 'readonly CLR input'
         'import { MeterValue, Library } from "dotnet:Example"; Library.Reference<MeterValue>(new MeterValue(3));' = 'requires a reference type'
         'import type { Vector, long } from "dotnet"; import { WideNumbers } from "dotnet:Example"; const wrong: Vector<long> = WideNumbers.Addresses();' = 'TS2322'

@@ -1,5 +1,5 @@
 import type { Ref, In, Vector, int } from "dotnet";
-import { Dimensions, MeterValue, Library } from "dotnet:Example";
+import { Device, Reading, Dimensions, MeterValue, Library } from "dotnet:Example";
 
 /** @dotnet Config.Meters */
 export function step(input: MeterValue, output: Ref<MeterValue>): MeterValue {
@@ -14,6 +14,23 @@ export function step(input: MeterValue, output: Ref<MeterValue>): MeterValue {
 /** @dotnet Config.Meters */
 export function readOnly(input: In<MeterValue>): int {
     return input.value.Increment();
+}
+
+/** @dotnet Config.Meters */
+export function nested(items: Vector<Reading>, device: Device): int {
+    let i: int = 0;
+    items[i++].Meter.Increment();
+    items[0].Meter.Count += 10;
+    device.Current.Meter.Value = 5;
+    device.Current.Meter.Increment();
+    Device.Shared.Count++;
+    device.Original.Increment();
+    return i;
+}
+
+/** @dotnet Config.Meters */
+export function outOfRange(items: Vector<MeterValue>): void {
+    items[1].Increase(Device.Observe());
 }
 
 /** @dotnet Config.Meters */

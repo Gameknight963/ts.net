@@ -1,6 +1,6 @@
 namespace Tsnet.Mlir;
 
-public enum ClrMember { Static, Constructor, Method, Getter, Setter, FieldGet, FieldSet }
+public enum ClrMember { Static, Constructor, Method, Getter, Setter, FieldGet, FieldSet, FieldAddress, ElementAddress }
 public sealed record MlirClrType(string Assembly, string Namespace, string Name, int BaseType = 0,
     bool IsInterface = false, int[]? Interfaces = null, string? EnumUnderlying = null, bool IsSealed = false, bool IsStruct = false)
 {
@@ -139,7 +139,12 @@ public sealed record MlirClrCall(MlirMethodExport Definition, string[] Arguments
 {
     public bool HasReceiver => Owner != null && Member != ClrMember.Constructor;
     public bool StructReceiver => HasReceiver && MlirClrType.StructIndex(Owner) > 0;
-    public string Result => Member == ClrMember.Constructor ? Owner! : MlirClrType.StackType(Resolve(Definition.Result));
+    public string Result => Member switch
+    {
+        ClrMember.Constructor => Owner!,
+        ClrMember.FieldAddress or ClrMember.ElementAddress => MlirClrType.Reference(Definition.Result),
+        _ => MlirClrType.StackType(Resolve(Definition.Result))
+    };
     public IEnumerable<string> Inputs()
     {
         bool receiver = ReceiverParameter >= 0;
@@ -229,9 +234,9 @@ internal static partial class MlirAssemblyEmitter
             int owner = call.Owner == null ? plan.Ref(binding.Assembly, signature.Namespace, signature.Type) : ilType(ClrStorage(call.Owner));
             if (MlirClrType.RectangularRank(call.Owner) > 0 && signature.Method == "GetLength")
                 owner = plan.Ref("System.Runtime", "System", "Array");
-            if (call.Member is ClrMember.FieldGet or ClrMember.FieldSet)
+            if (call.Member is ClrMember.FieldGet or ClrMember.FieldSet or ClrMember.FieldAddress)
                 return plan.FieldReference(owner, signature.Method,
-                    ilType(ClrStorage(call.Member == ClrMember.FieldGet ? signature.Result : signature.Parameters[0].Type)),
+                    ilType(ClrStorage(call.Member == ClrMember.FieldSet ? signature.Parameters[0].Type : signature.Result)),
                     call.VolatileAssembly == null ? 0 : plan.Ref(call.VolatileAssembly, "System.Runtime.CompilerServices", "IsVolatile"));
             method = plan.Method(6, owner, signature.Method, ilType(ClrStorage(signature.Result)),
                 signature.Parameters.Select(p => ilType(ClrStorage(p.Type))).ToArray(), flags: call.Owner == null ? 0 : 1);

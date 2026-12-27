@@ -99,10 +99,34 @@ internal sealed partial class MlirFrontend
             MlirClrCall call = new(method, arguments, target, import?.Member ?? ClrMember.Static,
                 import?.StaticAccessor == true ? null : import?.ClassType, import?.VolatileAssembly, import?.InitOnlyAssembly, receiverParameter, import?.ReadOnlyReturnAssembly, import?.ZeroInitialize == true);
             clrBindings.Add(symbol, new(import?.Assembly ?? "", method.Namespace, method.Type, method.Method) { ClrCall = call });
-            string inputs = string.Join(", ", call.Inputs());
-            string result = call.Result == "void" ? "" : " -> " + call.Result;
-            module.AppendLine($"  func.func private @{symbol}({inputs}){result}");
+            DeclareClrSignature(symbol, call);
         }
+    }
+
+    void DeclareClrSignature(string symbol, MlirClrCall call)
+    {
+        string inputs = string.Join(", ", call.Inputs());
+        string result = call.Result == "void" ? "" : " -> " + call.Result;
+        module.AppendLine($"  func.func private @{symbol}({inputs}){result}");
+    }
+
+    readonly Dictionary<string, string> elementAddresses = [];
+    string ElementAddress(string vector)
+    {
+        if (elementAddresses.TryGetValue(vector, out string symbol)) return symbol;
+        symbol = $"__clr_element_address_{elementAddresses.Count}";
+        elementAddresses.Add(vector, symbol);
+        MlirMethodExport signature = new("", "Array", "Address", [new("items", vector), new("index", "i32")], vector[9..^1], []);
+        clrBindings.Add(symbol, new("", "", "Array", "Address") { ClrCall = new(signature, [], null, ClrMember.ElementAddress) });
+        return symbol;
+    }
+
+    string FieldAddress(string getter)
+    {
+        string symbol = getter + "_address";
+        MlirExternalBinding binding = clrBindings[getter];
+        clrBindings.TryAdd(symbol, binding with { ClrCall = binding.ClrCall with { Member = ClrMember.FieldAddress, VolatileAssembly = null } });
+        return symbol;
     }
 
     IReadOnlyDictionary<string, MlirMethodExport> DotnetExports(string assemblyName)
@@ -386,9 +410,32 @@ internal sealed partial class MlirFrontend
                     return Expect(ManagedReference(binding), type, node);
                 if (write) throw Error(node, "Cannot assign to a member of a readonly CLR input");
             }
-            else if (write || node.kind == NodeKind.Index ||
-                owner.clrTargets.TryGetValue(id, out string source) && owner.clrBindings[source].ClrCall.Member == ClrMember.FieldGet)
-                throw Error(node, "Expected an addressable CLR struct receiver");
+            else if (node.kind == NodeKind.Index)
+            {
+                Reference reference = PropertyReference(node);
+                Value array = reference.Receiver;
+                if (!IsClrVector(array.Type) || !reference.Numeric || MlirClrType.StructIndex(array.Type[9..^1]) == 0)
+                    throw Error(node, "Expected a CLR vector of structs");
+                Value index = ToInt32(NumericValue(reference.Key, node));
+                return Call(owner.ElementAddress(array.Type), type, array, index);
+            }
+            else if (owner.clrTargets.TryGetValue(id, out string source) &&
+                owner.clrBindings[source].ClrCall is { Member: ClrMember.FieldGet } field)
+            {
+                DotnetReference member = C.DotnetReferences[C.DotnetCalls[id].Reference - 1];
+                if (member.ReadOnlyField)
+                {
+                    if (write) throw Error(node, "Cannot assign to a member of a readonly CLR field");
+                    return ReceiverCopy(Expression(id));
+                }
+                string address = owner.FieldAddress(source);
+                if (!field.HasReceiver) return Call(address, type);
+                Value receiver = field.StructReceiver
+                    ? StructReceiver(node.children, MlirClrType.Reference(field.Owner), write)
+                    : ClrArgument(Expression(node.children), field.Owner, node);
+                return Call(address, type, receiver);
+            }
+            else if (write) throw Error(node, "Expected an addressable CLR struct receiver");
             return Expect(ReceiverCopy(Expression(id)), type, node);
         }
 

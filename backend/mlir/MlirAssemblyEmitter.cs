@@ -773,6 +773,15 @@ internal static partial class MlirAssemblyEmitter
                     f.Method = plan.Method(6, helper, "Set", -1, parameters, flags: 0);
                     continue;
                 }
+                if (call.Member == ClrMember.ElementAddress)
+                {
+                    if (f.Inputs is not [{ Kind: Kind.Array, Rank: 1, Element: Kind.ImportedStruct } array, { Kind: Kind.Int32 }] ||
+                        f.Output.Kind != Kind.ManagedReference || array.Item() != f.Output.Item())
+                        throw Unsupported("Invalid CLR array element address");
+                    f.Method = IlType(array.Item());
+                    f.CallOpcode = 0x8f; // ldelema
+                    continue;
+                }
                 if (call.ZeroInitialize)
                 {
                     if (call.Member != ClrMember.Constructor || f.Inputs.Length != 0 || f.Output.Kind != Kind.ImportedStruct)
@@ -789,6 +798,7 @@ internal static partial class MlirAssemblyEmitter
                 f.CallOpcode = call.Member switch
                 {
                     ClrMember.Constructor => 0x73,
+                    ClrMember.FieldAddress => call.HasReceiver ? 0x7c : 0x7f,
                     ClrMember.FieldGet => call.HasReceiver ? 0x7b : 0x7e,
                     ClrMember.FieldSet => call.HasReceiver ? 0x7d : 0x80,
                     ClrMember.Method when MlirClrType.RectangularRank(call.Owner) > 0 && call.Definition.Method != "GetLength" => 0x28,

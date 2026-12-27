@@ -35,6 +35,25 @@ public static class Vectors
         Func<int> defaults = api.GetMethod("defaults").CreateDelegate<Func<int>>();
         if (defaults() != 18 || !IlInstructions.Read(defaults.Method.GetMethodBody().GetILAsByteArray()).Any(i => i.Code == OpCodes.Initobj))
             throw new Exception("Expected explicit and implicit struct constructors");
+        Func<Reading[], Device, int> nested = api.GetMethod("nested").CreateDelegate<Func<Reading[], Device, int>>();
+        Reading[] items = [new() { Meter = new(7) }];
+        Device device = new();
+        Device.Shared = new(0);
+        if (nested(items, device) != 1 || items[0].Meter.Value != 8 || items[0].Meter.Count != 10 ||
+            device.Current.Meter.Value != 6 || Device.Shared.Count != 1 || device.Original.Value != 11)
+            throw new Exception("Incorrect mutation of a struct element or field");
+        OpCode[] addresses = IlInstructions.Read(nested.Method.GetMethodBody().GetILAsByteArray()).Select(i => i.Code).ToArray();
+        if (!addresses.Contains(OpCodes.Ldelema) || !addresses.Contains(OpCodes.Ldflda) || !addresses.Contains(OpCodes.Ldsflda))
+            throw new Exception("Expected direct managed addresses");
+        Action<MeterValue[]> outOfRange = api.GetMethod("outOfRange").CreateDelegate<Action<MeterValue[]>>();
+        Device.Calls = 0;
+        try
+        {
+            outOfRange([new(1)]);
+            throw new Exception("Expected a bounds check on the struct receiver");
+        }
+        catch (IndexOutOfRangeException) when (Device.Calls == 0) { }
+
         MeterValue input = new(20);
         MeterValue output = new(10);
         if (step(input, ref output).Value != 20 || output.Count != 21 || output.Value != 8 ||
