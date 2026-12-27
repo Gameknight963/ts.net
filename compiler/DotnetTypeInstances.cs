@@ -135,6 +135,8 @@ internal sealed class DotnetTypeInstances
             }
             closed.Add(id, instance with
             {
+                ParameterBounds = definition.ParameterBounds?.Select(bounds => bounds.Select(bound =>
+                    Resolve(bound, instance.TypeArguments, [], resolved)).ToArray()).ToArray(),
                 BaseType = Parent(definition.BaseType),
                 Interfaces = definition.Interfaces?.Select(Parent).Distinct().ToArray()
             });

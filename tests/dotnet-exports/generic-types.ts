@@ -1,6 +1,6 @@
 import type { int } from "dotnet";
 import type { Container, Shape } from "dotnet:Contracts";
-import { BookShelf, Box, IBox, IProducer, ISink, Unit, Pair_2 as Pair, MeterValue } from "dotnet:Example";
+import { BookShelf, Box, IBox, IProducer, ISink, Drawing, Projection, Unit, Pair_2 as Pair, MeterValue } from "dotnet:Example";
 
 /** @dotnet Config.Boxes */
 export function widen(source: IProducer<Unit>): IProducer<Shape> {
@@ -33,6 +33,18 @@ export function read<T extends IBox<U>, U>(box: T): U {
 /** @dotnet Config.Boxes */
 export function first<T extends Container<Box<string>>>(shelf: T): string {
     return shelf.Get().Value;
+}
+
+/** @dotnet Config.Boxes */
+export function project<T extends IBox<int>>(item: T): int {
+    const projection: Projection<T, int> = new Projection<T, int>();
+    return projection.Get(item);
+}
+
+/** @dotnet Config.Boxes */
+export function draw<T extends Shape>(shape: T): int {
+    const drawing: Drawing<T> = new Drawing<T>();
+    return drawing.Size(shape);
 }
 
 /** @dotnet Config.Boxes */

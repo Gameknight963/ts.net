@@ -38,6 +38,12 @@ public static class Vectors
         Action<Box<MeterValue>> change = boxes.GetMethod("change").CreateDelegate<Action<Box<MeterValue>>>();
         Func<BookShelf, Contracts.Container<Box<string>>> asBase = boxes.GetMethod("asBase")
             .CreateDelegate<Func<BookShelf, Contracts.Container<Box<string>>>>();
+        Func<ValueBox, int> project = boxes.GetMethod("project").MakeGenericMethod(typeof(ValueBox))
+            .CreateDelegate<Func<ValueBox, int>>();
+        Func<Square, int> draw = boxes.GetMethod("draw").MakeGenericMethod(typeof(Square))
+            .CreateDelegate<Func<Square, int>>();
+        if (project(new(8)) != 8 || draw(new(4)) != 16)
+            throw new Exception("Lost type constraints of a constructed local");
         Func<Box<int>, IBox<int>> asView = boxes.GetMethod("asView").CreateDelegate<Func<Box<int>, IBox<int>>>();
         Func<IProducer<Unit>, IProducer<Contracts.Shape>> widen = boxes.GetMethod("widen")
             .CreateDelegate<Func<IProducer<Unit>, IProducer<Contracts.Shape>>>();

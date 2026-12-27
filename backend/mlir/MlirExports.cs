@@ -7,6 +7,8 @@ public sealed record MlirClrType(string Assembly, string Namespace, string Name,
     bool IsInterface = false, int[]? Interfaces = null, string? EnumUnderlying = null, bool IsSealed = false, bool IsStruct = false, bool IsUnmanaged = false, int Definition = 0, string[]? TypeArguments = null, string? DeclarationName = null)
 {
     public GenericParameterAttributes[]? ParameterAttributes { get; init; }
+    public string[][]? ParameterBounds { get; init; }
+    public (string Scalar, int Contract)[]? ScalarImplementations { get; init; }
     public int Arity => Name.LastIndexOf('`') is >= 0 and int tick &&
         int.TryParse(Name.AsSpan(tick + 1), out int count) ? count : 0;
     public bool IsEnum => EnumUnderlying != null;

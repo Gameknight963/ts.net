@@ -151,6 +151,7 @@ func (b *irBuilder) dotnetInstance(t *checker.Type, decl *ast.Node, definition i
 		panic("incorrect CLR type argument count")
 	}
 	kinds := make([]int, len(args))
+	owner := 0
 	for i, arg := range args {
 		kinds[i] = numericAlias(arg.Alias().Symbol())
 		if kinds[i] == 0 {
@@ -159,9 +160,18 @@ func (b *irBuilder) dotnetInstance(t *checker.Type, decl *ast.Node, definition i
 		if kinds[i] == 0 {
 			panic("unsupported CLR type argument")
 		}
+		// !!0 has a different set of constraints in each exported function.
+		if kinds[i] >= dotnetGeneric && kinds[i] < dotnetClass {
+			for _, parameter := range arg.Symbol().Declarations {
+				if _, ok := b.dotnetExports[parameter.Parent]; ok {
+					owner = b.symbol(parameter.Parent.Name())
+					break
+				}
+			}
+		}
 	}
 	id := dotnetArray + len(b.dotnetArrays)
-	b.dotnetArrays = append(b.dotnetArrays, dotnetArrayType{element: definition})
+	b.dotnetArrays = append(b.dotnetArrays, dotnetArrayType{element: definition, owner: owner})
 	b.dotnetTypeArguments[id] = kinds
 	b.dotnetInstances[t] = id
 	return id
@@ -599,11 +609,11 @@ const (
 	dotnetArray   = 1 << 24
 )
 
-type dotnetArrayType struct{ rank, element int }
+type dotnetArrayType struct{ rank, element, owner int }
 
 // Resolve the element first so every array entry only refers to earlier types.
 func (b *irBuilder) arrayTypeID(rank, element int) int {
-	array := dotnetArrayType{rank, element}
+	array := dotnetArrayType{rank: rank, element: element}
 	if id := b.dotnetArrayIDs[array]; id != 0 {
 		return id
 	}

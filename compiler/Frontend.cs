@@ -55,7 +55,7 @@ internal static partial class CompilerFunctions
             r = IrReader.create(NativeFrontend.Read(path.Decode(), experimentalDecorators, project, declarations, callerInfo));
         }
         finally { if (referenceTypes == null && declarations != null) File.Delete(declarations); }
-        if (r.integer() != 0x41524964) { print("tsnetc: unsupported frontend IR version"); exit(1); }
+        if (r.integer() != 0x41524965) { print("tsnetc: unsupported frontend IR version"); exit(1); }
         int count = r.id();
         for (int i = 0; i < count; i++) { r.text(c); }
         count = r.id(); c.next_type = (int)count; c.types = count == 0 ? 0 : 1;
@@ -232,6 +232,7 @@ internal static partial class CompilerFunctions
         // Array elements and constructed arguments precede their containing type.
         List<(string Type, int Depth)> arrays = [];
         DotnetTypeInstances instances = new(c.DotnetClasses);
+        List<(string Signature, int Caller)> constructions = [];
         count = r.id();
         for (int i = 0; i < count; i++)
         {
@@ -239,6 +240,7 @@ internal static partial class CompilerFunctions
             if (rank == 0)
             {
                 int definition = element - 65536;
+                int caller = r.id();
                 int arity = r.id();
                 if (definition < 1 || definition > c.DotnetClasses.Length || arity is < 1 or > 17 ||
                     c.DotnetClasses[definition - 1].Arity != arity)
@@ -252,7 +254,9 @@ internal static partial class CompilerFunctions
                     if (argument >= firstArray) nesting = Math.Max(nesting, arrays[argument - firstArray].Depth + 1);
                 }
                 if (nesting > 127) throw new CompilationException("Excessively nested CLR type");
-                arrays.Add((instances.Construct(definition, arguments), nesting));
+                string instance = instances.Construct(definition, arguments);
+                arrays.Add((instance, nesting));
+                constructions.Add((instance, caller));
                 continue;
             }
             string type = ClrType(element);
@@ -265,7 +269,6 @@ internal static partial class CompilerFunctions
             arrays.Add((Tsnet.Mlir.MlirClrType.Rectangular(type, rank), depth));
         }
         c.DotnetClasses = instances.All();
-        foreach ((string signature, int _) in arrays) DotnetReference.CheckTypeBounds(c, signature);
         count = r.id();
         for (int i = 0; i < count; i++)
         {
@@ -307,6 +310,8 @@ internal static partial class CompilerFunctions
             if (type != c.DotnetTypes[symbol]) c.DotnetExactSignatures.Add(symbol, type);
             if (owner != 0) c.DotnetOwners.Add(symbol, owner);
         }
+        foreach ((string signature, int caller) in constructions)
+            DotnetReference.CheckTypeBounds(c, signature, caller);
         Dictionary<(int Array, int Member), int> arrayMethods = [];
         List<DotnetReference> additional = [];
         count = r.id();

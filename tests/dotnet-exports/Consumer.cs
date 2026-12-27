@@ -76,6 +76,16 @@ namespace Example
         public int Value { get; set; } = value;
     }
 
+    public sealed class Projection<T, U> where T : IBox<U>
+    {
+        public U Get(T box) => box.Value;
+    }
+
+    public sealed class Drawing<T> where T : Contracts.Shape
+    {
+        public int Size(T shape) => shape.Area();
+    }
+
     public sealed class Empty<T> { }
     public sealed class Factory<T> where T : new()
     {

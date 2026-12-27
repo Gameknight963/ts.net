@@ -2,7 +2,7 @@ import type { int, Ref, Vector } from "dotnet";
 import type { Container, Shape } from "dotnet:Contracts";
 import { BookShelf, Shelf, Folder, IFolder, IReader_1 as IReader, TwoReaders, Box, IBox, Inventory, Stock, Pair_2 as Pair } from "dotnet:Example";
 import { IProducer, ISink, Producer, Sink, Shapes, Unit, ValueBox } from "dotnet:Example";
-import { Empty, Factory, RefHolder, ValueHolder } from "dotnet:Example";
+import { Projection, Empty, Factory, RefHolder, ValueHolder } from "dotnet:Example";
 import { Boxes } from "dotnet:Config";
 
 const shelf: BookShelf = new BookShelf();
@@ -29,6 +29,8 @@ console.log(source.Produce().Area(), target.Last.Area(), units.Produce().Area(),
 const copy: ValueBox = new ValueBox(19);
 const word: Box<string> = new Box<string>("ok");
 console.log(Boxes.increment<ValueBox>(copy), copy.Value, Boxes.read<Box<string>, string>(word), Inventory.ValueOf<Box<string>, string>(word), Boxes.first<BookShelf>(shelf));
+const projection: Projection<Box<string>, string> = new Projection<Box<string>, string>();
+console.log(projection.Get(word), Boxes.project<ValueBox>(copy), Boxes.draw<Unit>(unit));
 const factory: Factory<Empty<string>> = new Factory<Empty<string>>();
 const empty: Empty<string> = factory.Make();
 const holder: RefHolder<Empty<string>> = new RefHolder<Empty<string>>(empty);
