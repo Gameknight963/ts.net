@@ -1,7 +1,7 @@
 import { ConfigureAwait } from "dotnet:System.Threading.Tasks.TaskAsyncEnumerableExtensions";
 import { Task, Task_1 as ResultTask, ValueTask, ValueTask_1 as ResultValueTask } from "dotnet:System.Threading.Tasks";
 import { CancellationToken } from "dotnet:System.Threading";
-import { Action, IAsyncDisposable } from "dotnet:System";
+import { Action, Exception, IAsyncDisposable } from "dotnet:System";
 import type { int } from "dotnet";
 
 /** @dotnet Jobs.Api */
@@ -32,6 +32,46 @@ export function read(value: ResultTask<int>): int {
 /** @dotnet Jobs.Api */
 export function onReady(value: ResultTask<int>, continuation: Action): void {
     value.GetAwaiter().OnCompleted(continuation);
+}
+
+/** @dotnet Jobs.Api */
+export async function addAsync(task: ResultTask<int>, count: int): Promise<int> {
+    if (count < 0) return -1;
+    const increment: int = count + 2;
+    const value: int = await task;
+    return value + increment;
+}
+
+/** @dotnet Jobs.Api */
+export async function afterAsync(task: Task, count: int): Promise<int> {
+    await task;
+    return count;
+}
+
+/** @dotnet Jobs.Api */
+export async function consumeAsync(task: ResultTask<int>): Promise<void> {
+    await task;
+}
+
+/** @dotnet Jobs.Api */
+export async function readAsync(task: ResultValueTask<int>): Promise<int> {
+    return await task;
+}
+
+/** @dotnet Jobs.Api */
+export async function disposeAsync(value: IAsyncDisposable): Promise<void> {
+    await value.DisposeAsync();
+}
+
+/** @dotnet Jobs.Api */
+export async function throwAsync(error: Exception): Promise<int> {
+    throw error;
+}
+
+/** @dotnet Jobs.Api */
+export async function chainAsync(task: ResultTask<int>): Promise<int> {
+    const value: int = await addAsync(task, 2);
+    return value + 1;
 }
 
 /** @dotnet Jobs.AsyncOwner */

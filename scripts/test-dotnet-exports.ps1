@@ -371,6 +371,15 @@ attribute("called");
     if ($LASTEXITCODE -or $result -cne 'decorated|called') { throw "Ordinary decorators or calls were erased: $result" }
 
     $invalidFramework = @{
+        'import type { Ref, int } from "dotnet";
+/** @dotnet */
+export async function bad(value: Ref<int>): Promise<int> { return value.value; }' = 'reference or pointer parameters'
+        'import { Task } from "dotnet:System.Threading.Tasks";
+/** @dotnet */
+export async function bad(value: Task): Promise<void> { value.then((): void => {}); }' = 'Use await on a CLR task'
+        'import type { int } from "dotnet";
+/** @dotnet */
+export async function bad(): Promise<int> { return await Promise.resolve(42); }' = 'expected a CLR Task or ValueTask'
         'import { attribute, target } from "dotnet"; import { ObsoleteAttribute } from "dotnet:System"; export interface I { Value: string } attribute(target.member<I>("Missing"), ObsoleteAttribute());' = 'TS2345'
         'import { attribute, target } from "dotnet"; import { ObsoleteAttribute } from "dotnet:System"; export interface I { f(id: number): string; f(id: string): string } attribute(target.member<I>("f"), ObsoleteAttribute());' = 'ambiguous CLR interface member'
         'import { attribute, target } from "dotnet"; import { ObsoleteAttribute } from "dotnet:System"; export interface I { Value: string } export interface J extends I {} attribute(target.member<J>("Value"), ObsoleteAttribute());' = 'directly declared CLR interface member'

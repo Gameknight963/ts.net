@@ -71,6 +71,7 @@ type irBuilder struct {
 	dotnetBodyClass        *ast.Node
 	dotnetSuperCall        *ast.Node
 	dotnetAssignments      []int
+	dotnetAsync            map[*ast.Node]taskExport
 	dotnetCalls            []dotnetCall
 	dotnetCallerInfo       bool
 	dotnetArgumentTypes    []int
@@ -1881,6 +1882,11 @@ func (b *irBuilder) lower(n *ast.Node) int {
 		row.left = b.lower(n.Expression())
 		row.typ = b.typ(b.c.GetTypeAtLocation(n))
 	case ast.KindReturnStatement:
+		if len(b.dotnetAsync) != 0 {
+			if managed, ok := b.dotnetAsync[awaitOwner(n)]; ok {
+				return managed.returnStatement(b, n)
+			}
+		}
 		id = b.node(14, n, "return")
 		row = b.nodes[id-1]
 		row.left = b.asyncReturnExpression(n.Expression())
@@ -2191,7 +2197,7 @@ func exportIR(s *session) (result []byte, err error) {
 			b.nodes[id-1].typ = typ
 			b.symbols[symbol-1].typ = typ
 			b.symbols[symbol-1].function = id
-			if !b.markSuspendingFunction(id, n) {
+			if _, managed := b.dotnetAsync[n]; !managed && !b.markSuspendingFunction(id, n) {
 				b.markFunctionPrototype(id, n)
 			}
 			functions[n] = id
@@ -2296,7 +2302,7 @@ func exportIR(s *session) (result []byte, err error) {
 	b.normalizeDynamicBindings()
 	var data bytes.Buffer
 	put := func(v int) { _ = binary.Write(&data, binary.LittleEndian, int32(v)) }
-	put(0x4152496f)
+	put(0x41524970)
 	put(len(b.texts))
 	for _, text := range b.texts {
 		put(len(text))
@@ -2580,6 +2586,9 @@ func exportIR(s *session) (result []byte, err error) {
 		put(call.owner)
 		put(call.local)
 		put(len(call.arguments))
+		if call.arrayType == 0 && call.method == 0 && call.local == 0 {
+			putName(call.taskOperation)
+		}
 		for _, arg := range call.arguments {
 			put(arg)
 		}

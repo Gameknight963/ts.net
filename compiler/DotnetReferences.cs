@@ -1080,6 +1080,16 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
             yield return $"export class {leaf}{parameters}{heritage} {{";
             yield return $"private __tsnetBrand{index}: never;";
             if (disposal != null) yield return disposal;
+            // A declaration-only then signature lets the TypeScript checker
+            // infer the type produced by await. CLR awaits use GetAwaiter.
+            if (type.Namespace == "System.Threading.Tasks" && FrameworkAssembly(type.Assembly) &&
+                type.Name is "Task" or "ValueTask" or "ValueTask`1")
+            {
+                string awaited = type.Name == "Task" ? "this extends { readonly Result: infer T } ? T : void" :
+                    type.Name == "ValueTask" ? "void" : "TClass0";
+                yield return "/** @tsnetAwait */";
+                yield return $"readonly then: (onfulfilled: (value: {awaited}) => unknown) => void;";
+            }
             if (type.IsStruct) yield return "readonly __tsnetValueType: never;";
             DotnetReference invoke = members[owner].FirstOrDefault(m => m.DelegateInvoke && m.Defaults == null);
             if (invoke != null) yield return invoke.Declaration(types, delegateConstructor: true);

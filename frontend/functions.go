@@ -301,7 +301,12 @@ func (b *irBuilder) functionParts(n *ast.Node, function int) (int, int) {
 		if async {
 			b.awaitReturnOwner = n
 		}
-		body = b.lower(n.Body())
+		if managed, ok := b.dotnetAsync[n]; ok {
+			body = managed.lower(b, n)
+			async = false
+		} else {
+			body = b.lower(n.Body())
+		}
 		b.awaitReturnOwner = previousAwait
 		if generator {
 			body = b.generatorBody(n.Body(), body)

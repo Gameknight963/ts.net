@@ -90,7 +90,7 @@ internal static partial class CompilerFunctions
             r = IrReader.create(NativeFrontend.Read(path.Decode(), experimentalDecorators, project, declarations, callerInfo, c));
         }
         finally { if (referenceTypes == null && declarations != null) File.Delete(declarations); }
-        if (r.integer() != 0x4152496f) { print("tsnetc: unsupported frontend IR version"); exit(1); }
+        if (r.integer() != 0x41524970) { print("tsnetc: unsupported frontend IR version"); exit(1); }
         int count = r.id();
         for (int i = 0; i < count; i++) { r.text(c); }
         count = r.id(); c.next_type = (int)count; c.types = count == 0 ? 0 : 1;
@@ -490,6 +490,8 @@ internal static partial class CompilerFunctions
         Dictionary<int, int[]> delegateOverloads = [];
         Dictionary<(int Array, int Member), int> arrayMethods = [];
         List<DotnetReference> additional = [];
+        Dictionary<(string Operation, int Arity), int> taskMethods = [];
+        DotnetTypeInstances taskTypes = null;
         count = r.id();
         for (int i = 0; i < count; i++)
         {
@@ -536,6 +538,17 @@ internal static partial class CompilerFunctions
                     arrayMethods.Add((array, method), reference);
                 }
             }
+            else if (reference == 0 && local == 0)
+            {
+                string operation = r.Name();
+                if (!taskMethods.TryGetValue((operation, arity), out reference))
+                {
+                    taskTypes ??= new(c.DotnetClasses);
+                    additional.Add(DotnetReference.TaskOperation(operation, arity, c.DotnetClasses, taskTypes));
+                    reference = c.DotnetReferences.Length + additional.Count;
+                    taskMethods.Add((operation, arity), reference);
+                }
+            }
             else if (reference > c.DotnetReferences.Length || (reference == 0) != (local != 0) ||
                 local != 0 && !(delegateType != 0 ? c.DotnetTypes.ContainsKey(local) : c.DotnetGenerics.ContainsKey(local)))
                 throw new CompilationException("Invalid CLR call");
@@ -558,6 +571,7 @@ internal static partial class CompilerFunctions
                 c.DotnetCallers.Add(node, (member, line, Enumerable.Range(0, arguments).Select(_ => r.id()).ToArray()));
             }
         }
+        if (taskTypes != null) c.DotnetClasses = taskTypes.All();
         if (additional.Count != 0) c.DotnetReferences = [.. c.DotnetReferences, .. additional];
         Dictionary<int, string> argumentTypes = [];
         count = r.id();

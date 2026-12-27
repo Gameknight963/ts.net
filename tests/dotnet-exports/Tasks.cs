@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using System.Reflection;
 using System.Reflection.Emit;
 using System.Runtime.CompilerServices;
@@ -15,9 +16,76 @@ public static class TaskTests
         public ValueTask DisposeAsync() => new(Completion.Task);
     }
 
+    private sealed class Pump : SynchronizationContext
+    {
+        public SendOrPostCallback Callback;
+        public object State;
+        public override void Post(SendOrPostCallback callback, object state)
+        {
+            Callback = callback;
+            State = state;
+        }
+    }
+
+    static async Task CheckAsyncExports(Type api)
+    {
+        Func<Task<int>, int, Task<int>> add = api.GetMethod("addAsync").CreateDelegate<Func<Task<int>, int, Task<int>>>();
+        Func<Task<int>, Task<int>> chain = api.GetMethod("chainAsync").CreateDelegate<Func<Task<int>, Task<int>>>();
+        Func<Task, int, Task<int>> after = api.GetMethod("afterAsync").CreateDelegate<Func<Task, int, Task<int>>>();
+        Func<Task<int>, Task> consume = api.GetMethod("consumeAsync").CreateDelegate<Func<Task<int>, Task>>();
+        Func<ValueTask<int>, Task<int>> read = api.GetMethod("readAsync").CreateDelegate<Func<ValueTask<int>, Task<int>>>();
+        Func<IAsyncDisposable, Task> dispose = api.GetMethod("disposeAsync").CreateDelegate<Func<IAsyncDisposable, Task>>();
+        Func<Exception, Task<int>> fail = api.GetMethod("throwAsync").CreateDelegate<Func<Exception, Task<int>>>();
+        Type helper = Assembly.LoadFrom(Path.Combine(Path.GetDirectoryName(api.Assembly.Location), "Tsnet.Runtime.dll")).GetType("ManagedAwait", true);
+        RequireCall(add.Method, helper, "Then");
+        RequireCall(read.Method, typeof(ValueTask<int>), "AsTask");
+        RequireCall(read.Method, helper, "Wait");
+
+        TaskCompletionSource<int> pending = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task<int> sum = add(pending.Task, 20);
+        if (sum.IsCompleted || await add(pending.Task, -2).WaitAsync(TimeSpan.FromSeconds(5)) != -1)
+            throw new Exception("Incorrect async prefix");
+        pending.SetResult(20);
+        if (await sum.WaitAsync(TimeSpan.FromSeconds(5)) != 42 || await read(new(23)) != 23)
+            throw new Exception("Incorrect async continuation or capture");
+        if (await chain(Task.FromResult(37)) != 42) throw new Exception("Awaiting another export");
+        await consume(Task.FromResult(4));
+
+        Pump pump = new();
+        SynchronizationContext previous = SynchronizationContext.Current;
+        Task<int> scheduled;
+        SynchronizationContext.SetSynchronizationContext(pump);
+        try { scheduled = after(Task.CompletedTask, 19); }
+        finally { SynchronizationContext.SetSynchronizationContext(previous); }
+        if (scheduled.IsCompleted || pump.Callback == null) throw new Exception("Completed await did not suspend");
+        pump.Callback(pump.State);
+        if (await scheduled.WaitAsync(TimeSpan.FromSeconds(5)) != 19) throw new Exception("Incorrect scheduled result");
+
+        Deferred resource = new();
+        Task cleanup = dispose(resource);
+        if (cleanup.IsCompleted) throw new Exception("Premature ValueTask completion");
+        resource.Completion.SetResult();
+        await cleanup.WaitAsync(TimeSpan.FromSeconds(5));
+
+        Failure error = new("original");
+        foreach (Task<int> faulted in new Task<int>[] { fail(error), add(Task.FromException<int>(error), 2) })
+        {
+            try { await faulted; throw new Exception("Lost task exception"); }
+            catch (Failure caught) when (ReferenceEquals(caught, error)) { }
+        }
+        using CancellationTokenSource source = new();
+        source.Cancel();
+        foreach (Task<int> canceled in new Task<int>[] { fail(new OperationCanceledException(source.Token)), add(Task.FromCanceled<int>(source.Token), 0) })
+        {
+            try { await canceled; throw new Exception("Lost cancellation"); }
+            catch (OperationCanceledException caught) when (canceled.IsCanceled && caught.CancellationToken == source.Token) { }
+        }
+    }
+
     public static async Task Check(Assembly library)
     {
         Type api = library.GetType("Jobs.Api", true);
+        await CheckAsyncExports(api);
         Func<int, CancellationToken, Task> delay = api.GetMethod("delay").CreateDelegate<Func<int, CancellationToken, Task>>();
         Func<int, Task<int>> task = api.GetMethod("task").CreateDelegate<Func<int, Task<int>>>();
         Func<ValueTask<int>, Task<int>> convert = api.GetMethod("convert").CreateDelegate<Func<ValueTask<int>, Task<int>>>();

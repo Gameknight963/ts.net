@@ -34,6 +34,7 @@ func withDotnetDeclarations(files []string) []string {
 }
 
 type dotnetCall struct {
+	taskOperation              string
 	arrayType, arrayMember     int
 	node, method, local, owner int
 	direct                     bool
@@ -559,6 +560,10 @@ func (b *irBuilder) lowerDotnetCall(n *ast.Node) int {
 	decl := signature.Declaration()
 	if b.dotnetFactories[decl] != "" || dotnetHelper(decl, "attribute") {
 		panic("CLR attributes require a decorator or top-level attribute directive")
+	}
+	if decl.Kind == ast.KindFunctionType && decl.Parent.Kind == ast.KindPropertyDeclaration &&
+		b.dotnetClasses[decl.Parent.Parent] != 0 && len(dotnetTags(decl.Parent, "tsnetAwait")) != 0 {
+		panic("Use await on a CLR task instead of calling its TypeScript then signature")
 	}
 	if n.Kind == ast.KindCallExpression && decl.Kind == ast.KindFunctionType && b.dotnetImports[decl] != 0 {
 		return b.emitDotnetCall(n, dotnetCall{method: b.dotnetImports[decl]}, n.Expression(), n.AsCallExpression().Arguments.Nodes)
@@ -1239,6 +1244,10 @@ func (b *irBuilder) recordDotnetBinding(n *ast.Node, symbol int, exported bool) 
 	if symbol == 0 {
 		return
 	}
+	if exported && n.Kind == ast.KindFunctionDeclaration && ast.HasModifier(n, ast.ModifierFlagsAsync) {
+		b.registerTaskExport(n, symbol)
+		return
+	}
 	typ := n.Type()
 	if typ != nil && len(b.dotnetClasses) != 0 && (n.Kind == ast.KindFunctionDeclaration ||
 		n.Kind == ast.KindParameter && n.Parent.Kind == ast.KindFunctionDeclaration) {
@@ -1449,8 +1458,8 @@ func (b *irBuilder) prepareDotnetExports(files []*ast.SourceFile) {
 				}
 				if n.Kind != ast.KindFunctionDeclaration || n.Name() == nil || n.Body() == nil ||
 					!ast.HasModifier(n, ast.ModifierFlagsExport) ||
-					generatorFunction(n) || ast.HasModifier(n, ast.ModifierFlagsAsync) {
-					panic("@dotnet requires an exported, named synchronous function")
+					generatorFunction(n) {
+					panic("@dotnet requires an exported, named synchronous function or async function returning Promise")
 				}
 				for _, p := range n.TypeParameters() {
 					t := p.AsTypeParameterDeclaration()
