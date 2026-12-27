@@ -6,6 +6,19 @@ namespace Example;
 
 public enum HighBit : uint { Set = 0x80000000 }
 
+public interface IAccumulator
+{
+    int Total { get; set; }
+    void Add(int amount);
+}
+
+public struct Accumulator : IAccumulator
+{
+    public int Sum;
+    int IAccumulator.Total { get => Sum; set => Sum = value; }
+    void IAccumulator.Add(int amount) => Sum += amount;
+}
+
 public interface IReader
 {
     int Count(string label);
@@ -236,6 +249,13 @@ public static class Vectors
 
     static void CheckStructs(Type api)
     {
+        System.Reflection.MethodInfo accumulate = api.GetMethod("accumulate");
+        Func<Accumulator, int, int> updateSum = accumulate.CreateDelegate<Func<Accumulator, int, int>>();
+        OpCode[] interfaceCalls = IlInstructions.Read(accumulate.GetMethodBody().GetILAsByteArray())
+            .Select(instruction => instruction.Code).ToArray();
+        if (updateSum(new() { Sum = 3 }, 4) != 9 || interfaceCalls.Count(code => code == OpCodes.Constrained) != 3 ||
+            interfaceCalls.Contains(OpCodes.Box))
+            throw new Exception("Struct interface calls lost the receiver");
         System.Reflection.MethodInfo method = api.GetMethod("step");
         Func<Money, Money, Money> sum = api.GetMethod("combine").CreateDelegate<Func<Money, Money, Money>>();
         Func<Money, Money, Money> checkedSum = api.GetMethod("checkedSum").CreateDelegate<Func<Money, Money, Money>>();

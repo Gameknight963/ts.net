@@ -59,7 +59,9 @@ internal sealed partial class MlirFrontend
                 if (dereference)
                     inputType = MlirClrType.ReferenceElement(inputType) is string element ? MlirClrType.ArrayElementSignature(element) : null;
                 if (MlirClrType.IsGenericSlot(receiverSignature)) inputType = receiverSignature;
-                if (MlirClrType.IsGenericSlot(inputType))
+                if (MlirClrType.StructIndex(receiverSignature) > 0 && Source.DotnetClasses[ownerIndex - 1].IsInterface)
+                    parameter = receiverSignature;
+                else if (MlirClrType.IsGenericSlot(inputType))
                 {
                     MlirClrType owner = Source.DotnetClasses[ownerIndex - 1];
                     if (owner.IsInterface)
@@ -598,9 +600,9 @@ internal sealed partial class MlirFrontend
             List<Value> inputs = [];
             foreach (string type in read.SignatureInputs())
             {
-                if (inputs.Count == 0 && read.StructReceiver)
+                if (inputs.Count == 0 && read.AddressableStruct)
                     inputs.Add(StructReceiver(child, type, true));
-                else if (inputs.Count == 0 && read.ReceiverParameter != null)
+                else if (inputs.Count == 0 && read.NeedsReceiverSnapshot)
                 {
                     inputs.Add(ReceiverSlot(child, type, out Value snapshot));
                     inputs.Add(snapshot);
@@ -806,9 +808,9 @@ internal sealed partial class MlirFrontend
                     continue;
                 }
                 if (id == 0 || N(id).kind == NodeKind.Spread) throw Error(node, "CLR calls require positional arguments");
-                Value value = i == 0 && call.StructReceiver
+                Value value = i == 0 && call.AddressableStruct
                     ? StructReceiver(id, type, call.Member is ClrMember.FieldSet or ClrMember.Setter)
-                    : i == 0 && call.ReceiverParameter != null ? ReceiverSlot(id, type, out snapshot) : ContextualExpression(id, type);
+                    : i == 0 && call.NeedsReceiverSnapshot ? ReceiverSlot(id, type, out snapshot) : ContextualExpression(id, type);
                 if (i == 0 && call.StructReceiver && MlirClrType.PointerElement(value.Type) != null)
                 {
                     symbol = owner.PointerReceiver(symbol, value.Type);
@@ -825,7 +827,7 @@ internal sealed partial class MlirFrontend
                 id = N(id).next;
             }
             if (id != initializer) throw Error(node, "Too many CLR arguments");
-            if (call.ReceiverParameter != null) inputs = [inputs[0], snapshot, .. inputs.AsSpan(1)];
+            if (call.NeedsReceiverSnapshot) inputs = [inputs[0], snapshot, .. inputs.AsSpan(1)];
             string result = call.Result;
             if (result == "void")
             {

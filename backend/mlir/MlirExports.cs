@@ -228,6 +228,8 @@ public sealed record MlirClrCall(MlirMethodExport Definition, string[] Arguments
     public bool VirtualTarget { get; init; }
     public bool HasReceiver => Owner != null && Member != ClrMember.Constructor;
     public bool StructReceiver => HasReceiver && MlirClrType.StructIndex(Owner) > 0;
+    public bool NeedsReceiverSnapshot => MlirClrType.IsGenericSlot(ReceiverParameter);
+    public bool AddressableStruct => StructReceiver || MlirClrType.StructIndex(ReceiverParameter) > 0;
     public string Result => BoundDelegate ?? (Member switch
     {
         ClrMember.Constructor => Owner!,
@@ -236,7 +238,7 @@ public sealed record MlirClrCall(MlirMethodExport Definition, string[] Arguments
     });
     public IEnumerable<string> Inputs()
     {
-        bool receiver = ReceiverParameter != null;
+        bool receiver = NeedsReceiverSnapshot;
         foreach (string input in SignatureInputs())
         {
             yield return MlirClrType.StackType(input);

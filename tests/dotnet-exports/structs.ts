@@ -1,6 +1,13 @@
 import type { Ref, In, Vector, int } from "dotnet";
 import { op_ExplicitToSystem_Int32 } from "dotnet:Example.Money";
-import { Invoice, Receipt, Money, Device, Reading, Dimensions, MeterValue, Library } from "dotnet:Example";
+import { Accumulator, Invoice, Receipt, Money, Device, Reading, Dimensions, MeterValue, Library } from "dotnet:Example";
+
+/** @dotnet Config.Meters */
+export function accumulate(value: Accumulator, amount: int): int {
+    value.Add(amount);
+    value.Total += 2;
+    return value.Sum;
+}
 
 /** @dotnet Config.Meters */
 export function combine(a: Money, b: Money): Money {

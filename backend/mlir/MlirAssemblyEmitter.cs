@@ -2368,13 +2368,17 @@ internal static partial class MlirAssemblyEmitter
                                 else if (genericSlot.Kind == Kind.TypeParameter && method is { DeclaringType: > 0 } &&
                                     importedTypes?[method.DeclaringType - 1].ParameterBounds is {} classBounds && parameter < classBounds.Length)
                                     bounds = classBounds[parameter].Select(MlirClrType.ImportIndex);
-                                if (f.Values[receiver].Type.Kind != Kind.ManagedReference || callee.CallOpcode != 0x6f ||
+                                else if (genericSlot.Kind == Kind.ImportedStruct)
+                                    bounds = [parameter];
+                                if (f.Values[receiver].Type.Kind != Kind.ManagedReference || f.Values[receiver].Type.Item() != genericSlot ||
+                                    callee.CallOpcode != 0x6f ||
                                     bounds == null || importedTypes == null || callee.ReceiverInterface <= 0 ||
                                     !importedTypes[callee.ReceiverInterface - 1].IsInterface ||
                                     !bounds.Any(id => MlirClrType.CanUpcast(importedTypes, id, callee.ReceiverInterface)))
                                     throw Unsupported("Invalid constrained interface receiver");
                                 int generic = IlType(genericSlot);
-                                if (op.Operands.Length == 2) Load(receiver);
+                                int firstArgument = genericSlot.Kind == Kind.ImportedStruct ? 1 : 2;
+                                if (firstArgument == 1 || op.Operands.Length == firstArgument) Load(receiver);
                                 else
                                 {
                                     // Arguments may reassign the receiver. Classes keep the original
@@ -2391,7 +2395,7 @@ internal static partial class MlirAssemblyEmitter
                                     Load(receiver);
                                     Ins(-1, ready);
                                 }
-                                for (int i = 2; i < op.Operands.Length; i++) Load(op.Operands[i]);
+                                for (int i = firstArgument; i < op.Operands.Length; i++) Load(op.Operands[i]);
                                 Ins(0xfe16, generic);
                                 Ins(0x6f, callee.Method);
                             } else if (callee.PackArrayIndices) {
