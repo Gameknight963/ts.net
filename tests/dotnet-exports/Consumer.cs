@@ -34,6 +34,12 @@ namespace Contracts
 
 namespace Example
 {
+    public static class Initialization
+    {
+        public static int Calls;
+        public static double tick() => System.Threading.Interlocked.Increment(ref Calls);
+    }
+
     public sealed class Narrow
     {
         public byte Value { get; set; }
@@ -193,6 +199,28 @@ internal static class Consumer
 {
     static void Main(string[] args)
     {
+        if (args.Length == 2)
+        {
+            System.Reflection.Assembly state = System.Reflection.Assembly.LoadFrom(args[0]);
+            Func<double> read = state.GetType("State.View", true).GetMethod("read").CreateDelegate<Func<double>>();
+            Func<double, double> add = state.GetType("State.Counter", true).GetMethod("add").CreateDelegate<Func<double, double>>();
+            if (Example.Initialization.Calls != 0) throw new Exception("Reflection ran module code");
+            System.Threading.Tasks.Parallel.For(0, 16, (int index) =>
+            {
+                if (read() != 43) throw new Exception("Observed partial module state");
+            });
+            if (add(5) != 48 || read() != 48 || Example.Initialization.Calls != 2)
+                throw new Exception("Expected shared state initialized once");
+            System.Reflection.Assembly cycle = System.Reflection.Assembly.LoadFrom(args[1]);
+            Func<double> early = cycle.GetType("Cycle.View", true).GetMethod("read").CreateDelegate<Func<double>>();
+            for (int i = 0; i < 2; i++)
+            {
+                try { early(); throw new Exception("Expected an early module read to fail"); }
+                catch (TypeInitializationException error) when (error.InnerException?.Message.Contains("before initialization") == true) { }
+            }
+            if (Example.Initialization.Calls != 3) throw new Exception("Failed initializer was retried");
+            return;
+        }
         if (args.Length == 1)
         {
             Type operations = System.Reflection.Assembly.LoadFrom(args[0]).GetType("Example.Operations", true);

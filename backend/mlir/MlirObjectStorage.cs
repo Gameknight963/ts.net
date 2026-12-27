@@ -30,7 +30,7 @@ internal static partial class MlirAssemblyEmitter
             }
             int index = layouts.Count;
             int cache = plan.Field(program, -5, "__object_layout" + index);
-            int method = getter = plan.Method(5, program, "__object_layout" + index, -5, [], 0x91);
+            int method = getter = plan.Method(5, program, "__object_layout" + index, -5, [], 0x93);
             void I(int opcode, int operand = 0) => plan.Instruction(method, opcode, operand);
             I(0x7e, cache); I(0x25); I(0x3a, 0); I(0x26);
             I(0x20, count);

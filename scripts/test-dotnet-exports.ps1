@@ -57,8 +57,8 @@ try {
     if ($LASTEXITCODE) { throw 'Invalid declarations in the .NET reference pack' }
     foreach ($mode in 'default', 'typed', 'debug') {
         Copy-Item "$root/$mode/Lib.dll" $client -Force
-        dotnet "$client/Consumer.dll"
-        if ($LASTEXITCODE) { throw "C# call failed: $mode" }
+        $managed = (& dotnet "$client/Consumer.dll") -join "`n"
+        if ($LASTEXITCODE -or $managed -cne "$expected`nPASS C# calls to TypeScript") { throw "C# call failed in ${mode}: $managed" }
 
         $output = "$root/$mode"
         Copy-Item "$client/Consumer.dll" $output -Force
@@ -68,12 +68,25 @@ try {
         dotnet $compiler @options --reference "$output/Lib.dll" -r "$output/Consumer.dll" --emit-mlir "$output/Imports.mlir" "$source/imports.ts" "$output/Imports.dll"
         if ($LASTEXITCODE) { throw "Import compilation failed: $mode" }
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/Imports.dll") -join "`n"
-        if ($LASTEXITCODE -or $actual -cne "42`n27`n1.5`n-2147483648`nright`ntrue`ntext one`ninteger 42`ntext three`ninteger 8`n-5`n7") {
+        if ($LASTEXITCODE -or $actual -cne "$expected`n42`n27`n1.5`n-2147483648`nright`ntrue`ntext one`ninteger 42`ntext three`ninteger 8`n-5`n7") {
             throw "Incorrect imported calls in ${mode}: $actual"
         }
+        foreach ($name in 'state', 'state-cycle') {
+            dotnet $compiler @options -r "$output/Consumer.dll" --emit-mlir "$output/$name.mlir" "$source/$name.ts" "$output/$name.dll"
+            if ($LASTEXITCODE) { throw "Module compilation failed for $name in $mode" }
+        }
+        dotnet "$client/Consumer.dll" "$output/state.dll" "$output/state-cycle.dll"
+        if ($LASTEXITCODE) { throw "Module initialization failed in $mode" }
+        try {
+            $ErrorActionPreference = 'Continue'
+            $early = (& dotnet exec --runtimeconfig $runtime "$output/state-cycle.dll" 2>&1) -join "`n"
+        } finally {
+            $ErrorActionPreference = 'Stop'
+        }
+        if ($LASTEXITCODE -ne 1 -or $early -notmatch 'before initialization') { throw "Invalid cycle result in ${mode}: $early" }
         dotnet $compiler @options -r "$output/Consumer.dll" --emit-mlir "$output/Instances.mlir" "$source/instances.ts" "$output/Instances.dll"
         if ($LASTEXITCODE) { throw "Instance compilation failed: $mode" }
-        dotnet "$client/Consumer.dll" "$output/Instances.dll"
+        $managedInstances = (& dotnet "$client/Consumer.dll" "$output/Instances.dll") -join "`n"
         if ($LASTEXITCODE) { throw "C# call to void export failed: $mode" }
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/Instances.dll") -join "`n"
         $expectedInstances = @('9','true','20','3','8','3','false','0','14','14','10','15','16','23','23','3',
@@ -81,7 +94,7 @@ try {
             '4','1','1','5','10','6','14','12','zero','true','3','-1','2',
             'a/b/c','123','4','true','2.5','one','many','string','number',
             '255','0','255','0','-1','-128','255','255','0','32767','0','-32768','255') -join "`n"
-        if ($LASTEXITCODE -or $actual -cne $expectedInstances) {
+        if ($LASTEXITCODE -or $actual -cne $expectedInstances -or $managedInstances -cne $expectedInstances) {
             throw "Incorrect instance calls in ${mode}: $actual"
         }
         dotnet $compiler @options -r "$output/Consumer.dll" --emit-mlir "$output/Inheritance.mlir" "$source/inheritance.ts" "$output/Inheritance.dll"
@@ -94,6 +107,11 @@ try {
         if ($LASTEXITCODE) { throw "Framework compilation failed: $mode" }
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/Framework.dll") -join "`n"
         if ($LASTEXITCODE -or $actual -cne "one/three`n0`ntrue`none`ntrue`nfalse") { throw "Unexpected framework calls in ${mode}: $actual" }
+    }
+    foreach ($name in 'state', 'state-cycle') {
+        if ((Get-FileHash "$root/default/$name.mlir").Hash -ne (Get-FileHash "$root/typed/$name.mlir").Hash) {
+            throw "Default and --no-dynamic module initialization differ for $name"
+        }
     }
     if ((Get-FileHash "$root/default/Framework.mlir").Hash -ne (Get-FileHash "$root/typed/Framework.mlir").Hash) {
         throw 'Default and --no-dynamic framework output differ'
@@ -174,7 +192,6 @@ try {
         'import { Counter } from "dotnet:Example"; new Counter().Changed = false;' = 'TS2540'
         'import { Counter } from "dotnet:Example"; const f = new Counter().Reset; f();' = 'must be called directly'
         '/** @dotnet */ export function optional(a?: number): number { return a ?? 1; }' = 'required parameters'
-        '/** @dotnet */ export function read(): number { return state; }' = 'module initialization'
         '/** @dotnet Lib.A++B */ export function f(): number { return 1; }' = 'Invalid CLR name'
         '/** @dotnet Lib+A.B */ export function f(): number { return 1; }' = 'Invalid CLR name'
         '/** @dotnet Program+B */ export function f(): number { return 1; }' = 'Invalid CLR name'

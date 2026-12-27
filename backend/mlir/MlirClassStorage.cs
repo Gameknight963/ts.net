@@ -131,7 +131,7 @@ internal static partial class MlirAssemblyEmitter
             int constructor = plan.Method(5, type, ".ctor", -1, [], 0x1886);
             void I(int method, int code, int operand = 0) => plan.Instruction(method, code, operand);
             I(constructor, 0xfe09, 0); I(constructor, 0x28, baseConstructor); I(constructor, 0x2a);
-            int factory = plan.Method(5, program, "__class_allocate" + index, -5, [-7], 0x91);
+            int factory = plan.Method(5, program, "__class_allocate" + index, -5, [-7], 0x93);
             I(factory, 0x73, constructor); I(factory, 0x2a);
             int cache = plan.Field(program, delegateType, "__class_allocator" + index);
             factories.Add(cache, factory);

@@ -664,7 +664,7 @@ internal static partial class MlirAssemblyEmitter
                 }
                 else
                     f.Method = plan.Method(5, program, f.Name, IlType(f.Output), f.Inputs.Select(IlType).ToArray(),
-                        f.Source.Visibility == "private" ? (numericCallbackAdapters.Contains(f.Name) ? 0x93 : 0x91) : 0x96);
+                        f.Source.Visibility == "private" ? (exports != null || numericCallbackAdapters.Contains(f.Name) ? 0x93 : 0x91) : 0x96);
             }
         }
         // Local MethodSpecs require their target MethodDef to have an ID first.
@@ -680,7 +680,24 @@ internal static partial class MlirAssemblyEmitter
                     _ => call.HasReceiver ? 0x6f : 0x28
                 };
             }
-        foreach (var f in functions.Where(f => !f.Source.Blocks.IsEmpty)) EmitFunction(f);
+        // A single precise type initializer shares the module across all
+        // export containers. The CLR handles reentry, waiting and failure.
+        int initialize = 0;
+        if (exports is { Count: > 0 } && entryFunction != null)
+        {
+            int state = plan.DefineType("<ModuleState>", obj, flags: 0x180);
+            int constructor = plan.Method(5, state, ".cctor", -1, [], flags: 0x1891);
+            plan.Instruction(constructor, 0x28, byName[entryFunction].Method);
+            plan.Instruction(constructor, 0x2a);
+            initialize = plan.Method(5, state, "EnsureInitialized", -1, [], flags: 0x93);
+            plan.Instruction(initialize, 0x2a);
+        }
+        foreach (Function f in functions.Where(f => !f.Source.Blocks.IsEmpty))
+        {
+            if (initialize != 0 && exports!.ContainsKey(f.Name))
+                plan.Instruction(f.Method, 0x28, initialize);
+            EmitFunction(f);
+        }
         // The caller chooses which generated function to run. Entry has no hidden
         // fixture initialization or benchmark behavior.
         string entryName = "__tsnet_entry";
@@ -694,7 +711,7 @@ internal static partial class MlirAssemblyEmitter
         {
             if (!byName.TryGetValue(entryFunction, out var body) || body.Inputs.Length != 0 || body.Output.Kind != Kind.Void || body.Source.Blocks.IsEmpty)
                 throw Unsupported("Entry function must be a defined void function without parameters");
-            bool typedThrowEntry = noDynamic && (throwsTypedError || makeThrownError != 0 || checkStaticInitialized != 0 ||
+            bool typedThrowEntry = noDynamic && (initialize != 0 || throwsTypedError || makeThrownError != 0 || checkStaticInitialized != 0 ||
                 functions.Any(function => function.Source.Blocks.IsEmpty && bindings != null &&
                     bindings.TryGetValue(function.Name, out var binding) &&
                     binding is { Assembly: "Tsnet.Runtime", Namespace: "" } &&
@@ -704,6 +721,7 @@ internal static partial class MlirAssemblyEmitter
                                     "MlirNewUint8Array" or "MlirNewUint16Array" or "MlirNewInt32Array" or "MlirSetByteWindow" } or
                                { Type: "TypedRegExp", Method: "Create" } or
                                { Type: "TypedRegExpMatch", Method: "Capture" or "CaptureLength" or "Index" or "Length" or "Input" }));
+            int runBody = initialize != 0 ? initialize : body.Method;
             if (useRuntimeEntry || typedPromiseEntry || typedThrowEntry)
             {
                 int action = plan.Ref("System.Runtime", "System", "Action");
@@ -711,13 +729,13 @@ internal static partial class MlirAssemblyEmitter
                 int js = plan.Ref("Tsnet.Runtime", "", typedPromiseEntry ? "TypedPromiseRuntime" : "Js");
                 int run = plan.Method(6, js, typedThrowEntry && !typedPromiseEntry ? "RunTyped" : "Run", -6, [action]);
                 plan.Instruction(entry, 0x14);
-                plan.Instruction(entry, 0xfe06, body.Method);
+                plan.Instruction(entry, 0xfe06, runBody);
                 plan.Instruction(entry, 0x73, constructor);
                 plan.Instruction(entry, 0x28, run);
                 plan.Instruction(entry, 0x2a);
                 return plan.Build(entry, debug);
             }
-            plan.Instruction(entry, 0x28, body.Method);
+            plan.Instruction(entry, 0x28, runBody);
         }
         plan.Instruction(entry, 0x20, 0); plan.Instruction(entry, 0x2a);
         return plan.Build(entry, debug);
@@ -2635,7 +2653,7 @@ internal static partial class MlirAssemblyEmitter
         {
             int id = Command(30); writer.Write(owner); writer.Write(type); Text(name); return id;
         }
-        public int Field(int owner, int type, string name, int flags = 0x11)
+        public int Field(int owner, int type, string name, int flags = 0x13)
         {
             int id = Command(4); writer.Write(owner); writer.Write(flags); writer.Write(type); Text(name); return id;
         }

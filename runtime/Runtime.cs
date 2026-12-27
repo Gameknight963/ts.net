@@ -76,6 +76,7 @@ public static partial class Js
     public static int RunTyped(Action entry)
     {
         try { entry(); return 0; }
+        catch (TypeInitializationException error) { Console.Error.WriteLine(error.InnerException ?? error); return 1; }
         catch (JsThrownException error) { Console.Error.WriteLine(error); return 1; }
         catch (TypedError error) { Console.Error.WriteLine(error); return 1; }
     }
