@@ -9,6 +9,7 @@ declare module "dotnet" {
         readonly short: unique symbol;
         readonly ushort: unique symbol;
         readonly char: unique symbol;
+        readonly float: unique symbol;
     }
     type Numeric<K extends keyof Keys> = number & { readonly [P in Keys[K]]?: true };
     export type int = Numeric<"int">;
@@ -19,12 +20,13 @@ declare module "dotnet" {
     export type ushort = Numeric<"ushort">;
     /** One UTF-16 code unit. */
     export type char = Numeric<"char">;
+    export type float = Numeric<"float">;
 
     const vectorKind: unique symbol;
     type ElementKind<T> =
         Keys["byte"] extends keyof T ? "byte" : Keys["sbyte"] extends keyof T ? "sbyte" :
         Keys["short"] extends keyof T ? "short" : Keys["ushort"] extends keyof T ? "ushort" :
-        Keys["char"] extends keyof T ? "char" :
+        Keys["char"] extends keyof T ? "char" : Keys["float"] extends keyof T ? "float" :
         Keys["int"] extends keyof T ? "int" : Keys["double"] extends keyof T ? "double" :
         T extends number ? {} extends Record<T, unknown> ? "double" : ["enum", T] : T;
     export interface Vector<T, K extends ElementKind<T> = ElementKind<T>> {

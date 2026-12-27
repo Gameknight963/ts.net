@@ -184,6 +184,7 @@ sealed class AssemblyPlan
                         TypeCode.Byte => reader.ReadByte(),
                         TypeCode.SByte => reader.ReadSByte(),
                         TypeCode.Double => reader.ReadDouble(),
+                        TypeCode.Single => reader.ReadSingle(),
                         TypeCode.Boolean => reader.ReadBoolean(),
                         TypeCode.String => Text(reader),
                         _ => throw new InvalidDataException("Unsupported parameter constant")
@@ -244,6 +245,7 @@ sealed class AssemblyPlan
             case -22: encoder.SByte(); break;
             case -23: encoder.Int16(); break;
             case -24: encoder.Char(); break;
+            case -25: encoder.Single(); break;
             case <= FirstTypeParameter and >= FirstTypeParameter - 16:
                 encoder.GenericTypeParameter(FirstTypeParameter - type); break;
             default: encoder.Type(Handle(type), isValueType: externalValueTypes.Contains(type)); break;
@@ -302,6 +304,7 @@ sealed class AssemblyPlan
                 case 0x16:
                 case 0x20:
                 case 0x21:
+                case 0x22:
                 case 0x23:
                 case 0x72:
                 case 0x7e:
@@ -332,7 +335,7 @@ sealed class AssemblyPlan
                 case 0xfe03:
                 case 0xfe04:
                 case 0xfe05: pop = 2; push = 1; break;
-                case 0x90: case 0x91: case 0x92: case 0x93: case 0x94: case 0x99: case 0x9a: case 0xa3: pop = 2; push = 1; break;
+                case 0x90: case 0x91: case 0x92: case 0x93: case 0x94: case 0x98: case 0x99: case 0x9a: case 0xa3: pop = 2; push = 1; break;
                 case 0x4a: // ldind.i4
                 case 0x4f: // ldind.r8
                 case 0x50: // ldind.ref
@@ -341,6 +344,7 @@ sealed class AssemblyPlan
                 case 0x69:
                 case 0x6a:
                 case 0xb7: // conv.ovf.i4
+                case 0x6b:
                 case 0x6c:
                 case 0x6e: // conv.u8
                 case 0x74:
@@ -355,7 +359,7 @@ sealed class AssemblyPlan
                 case 0x54: // stind.i4
                 case 0x7d: pop = 2; break;
                 case 0x57: pop = 2; break;
-                case 0x9c: case 0x9d: case 0x9e: case 0xa1: case 0xa2: case 0xa4: pop = 3; break;
+                case 0x9c: case 0x9d: case 0x9e: case 0xa0: case 0xa1: case 0xa2: case 0xa4: pop = 3; break;
                 case 0x28:
                 case 0x6f:
                 case 0x73:
@@ -411,6 +415,7 @@ sealed class AssemblyPlan
                 case -1: il.MarkLabel(Label(operand)); break;
                 case 0x20: il.LoadConstantI4(operand); break;
                 case 0x21: il.LoadConstantI8(instruction.Integer); break;
+                case 0x22: il.LoadConstantR4(BitConverter.Int32BitsToSingle(operand)); break;
                 case 0x23: il.LoadConstantR8(instruction.Number); break;
                 case 0x72: il.LoadString(metadata.GetOrAddUserString(instruction.Text!)); break;
                 case 0xfe09: il.LoadArgument(operand); break;

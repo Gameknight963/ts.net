@@ -157,10 +157,11 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
     MethodSignature Signature => SignatureOf(VisibleParameters);
     MethodSignature ExactSignature => new(Method.Method, Method.GenericParameters.Length,
         string.Join(",", VisibleParameters.Select(p => p.Type)));
-    static readonly string[] NumericTypes = ["byte", "sbyte", "short", "ushort", "char", "i32", "f64"];
+    static readonly string[] NumericTypes = ["byte", "sbyte", "short", "ushort", "char", "i32", "float", "f64"];
     static bool Numeric(string type) => NumericTypes.Contains(type);
     static bool Converts(string from, string to) => from == to ||
-        to == "f64" && Numeric(from) || to == "i32" && from is "byte" or "sbyte" or "short" or "ushort" or "char" ||
+        to == "f64" && Numeric(from) || to == "float" && from != "f64" && Numeric(from) ||
+        to == "i32" && from is "byte" or "sbyte" or "short" or "ushort" or "char" ||
         to == "short" && from is "byte" or "sbyte" || to == "ushort" && from is "byte" or "char";
 
     internal static void ResolveOverloads(Compiler compiler, Dictionary<int, string> argumentTypes)
@@ -311,7 +312,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
         string.Join(",", parameters.Select((p, index) =>
             RestElement != null && index == Method.Parameters.Length - 1
                 ? "params:" + (Numeric(RestElement) ? "f64" : RestElement)
-                : MlirClrType.StackType(p.Type) == "i32" ? "f64" : p.Type)));
+                : MlirClrType.StackType(p.Type) is "i32" or "f64" ? "f64" : p.Type)));
 
     // TypeScript replaces the whole overload set when a subclass declares
     // one method with the same name. Retain the other base signatures.
@@ -669,7 +670,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
         {
             "!tsnet.null" => "null",
             "i32" => "import(\"dotnet\").int",
-            "byte" or "sbyte" or "short" or "ushort" or "char" => $"import(\"dotnet\").{type}",
+            "byte" or "sbyte" or "short" or "ushort" or "char" or "float" => $"import(\"dotnet\").{type}",
             "f64" => "number", "i1" => "boolean", "!tsnet.string" => "string", "void" => "void",
             _ when MlirClrType.RectangularRank(type) is > 1 and int rank =>
                 $"import(\"dotnet\").RectangularArray<{TypeName(type[(7 + 2 * rank)..^1], types)}, {rank}>",
@@ -1041,6 +1042,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                 ("i32", ConstantTypeCode.Int16) => (int)data.ReadInt16(),
                 ("i32", ConstantTypeCode.Char) => (int)data.ReadUInt16(),
                 ("i32", ConstantTypeCode.UInt16) => (int)data.ReadUInt16(),
+                ("f64", ConstantTypeCode.Single) => (double)data.ReadSingle(),
                 ("f64", ConstantTypeCode.Double) => data.ReadDouble(),
                 ("i1", ConstantTypeCode.Boolean) => data.ReadBoolean(),
                 ("!tsnet.string", ConstantTypeCode.String) => data.ReadUTF16(data.Length),
@@ -1092,7 +1094,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                     ReadArray(ref signature, nested, arity, depth + 1),
                 SignatureTypeCode.GenericMethodParameter when signature.ReadCompressedInteger() is int index && index < arity => "!clr.m" + index,
                 SignatureTypeCode code when IntegerType(code) is string integer => integer,
-                SignatureTypeCode.Double => "f64",
+                SignatureTypeCode.Single => "float", SignatureTypeCode.Double => "f64",
                 SignatureTypeCode.Boolean => "i1",
                 SignatureTypeCode.String => "!tsnet.string",
                 SignatureTypeCode.TypeHandle when ClassType(signature.ReadTypeHandle()) is string type &&
@@ -1111,7 +1113,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
         {
             SignatureTypeCode shape when shape is SignatureTypeCode.Array or SignatureTypeCode.SZArray =>
                 ReadArray(ref signature, shape, arity),
-            SignatureTypeCode.Double => "f64", SignatureTypeCode.Boolean => "i1",
+            SignatureTypeCode.Single => "float", SignatureTypeCode.Double => "f64", SignatureTypeCode.Boolean => "i1",
             SignatureTypeCode.String => "!tsnet.string", SignatureTypeCode.Void => "void",
             SignatureTypeCode.TypeHandle => ClassType(signature.ReadTypeHandle()),
             SignatureTypeCode.GenericMethodParameter when signature.ReadCompressedInteger() is int index && index < arity => "!clr.m" + index,

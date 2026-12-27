@@ -1,8 +1,17 @@
-import type { int, Vector, RectangularArray, byte, sbyte, short, ushort, char } from "dotnet";
+import type { int, Vector, RectangularArray, byte, sbyte, short, ushort, char, float } from "dotnet";
 import { identity, first, replaceSecond } from "dotnet:MyLib.Generic";
 import { Batch, Vectors, Meter, Library, Item, Access, DerivedMeter } from "dotnet:Example";
 import { Vectors as Exported } from "dotnet:Config";
 
+const singles: Vector<float> = Vectors.Singles();
+const singleValue: float = 16777217;
+console.log(singleValue, Exported.roundSingle(singles, singleValue), singles[0], first(singles), Vectors.Scale());
+let rounded: float = 0;
+console.log(rounded = 16777217, rounded += 1, ++rounded, rounded++);
+console.log(Vectors.Precision(singleValue), Vectors.Precision(1.5), Vectors.Sum(1, 0.25), Vectors.Scale(16777217));
+singles[0] = -0;
+console.log(1 / singles[0]);
+console.log(Vectors.Fraction = 16777217, Vectors.Fraction += 1, Vectors.Fraction);
 const units: Vector<char> = Vectors.Units();
 const previous: char = Exported.codeUnit(units);
 console.log(previous, units[0], Vectors.Code(), Vectors.Kind(previous), Vectors.Kind(1 as ushort), first(units));

@@ -156,10 +156,11 @@ internal sealed partial class MlirFrontend
                 if (literal.kind != NodeKind.Number) throw Error(parameter, "CLR defaults require scalar literals");
                 double n = number(get_token(literal.token, Source).text, Source);
                 if (negative) n = -n;
-                if (type != "f64" && !double.IsInteger(n)) throw Error(parameter, "CLR integer default must be integral");
+                if (type is not ("f64" or "float") && !double.IsInteger(n)) throw Error(parameter, "CLR integer default must be integral");
                 value = type switch
                 {
                     "f64" => (object)n,
+                    "float" => (float)n,
                     "i32" when n is >= int.MinValue and <= int.MaxValue => (int)n,
                     "short" when n is >= short.MinValue and <= short.MaxValue => (short)n,
                     "char" when n is >= char.MinValue and <= char.MaxValue => (char)n,
@@ -192,6 +193,7 @@ internal sealed partial class MlirFrontend
             Value index = ToInt32(NumericValue(reference.Key, node));
             Value value = LoadFixedArrayItem(array, index, array.Type[9..^1]);
             string signature = MlirClrType.ArrayElementSignature(value.Type);
+            if (value.Type == "f32") return ExtendSingle(value);
             if (signature != value.Type)
             {
                 string stack = MlirClrType.StackType(signature);
@@ -215,7 +217,7 @@ internal sealed partial class MlirFrontend
         void StoreVectorElement(Value array, Value offset, Value item)
         {
             string element = array.Type[9..^1];
-            Value stored = item.Type == element ? item :
+            Value stored = item.Type == element ? item : element == "f32" ? ToSingle(item) :
                 Instruction($"builtin.unrealized_conversion_cast {item.Name} : {item.Type} to {element}", element);
             Line($"memref.store {stored.Name}, {array.Name}[{offset.Name}] : {array.Type}");
         }
@@ -224,6 +226,7 @@ internal sealed partial class MlirFrontend
         {
             byte or sbyte or short or ushort or char => ExplicitInteger(Integer(System.Convert.ToInt32(literal))),
             int number => ExplicitInteger(Integer(number)),
+            float number => Constant(number),
             double number => Constant(number),
             bool flag => Boolean(flag),
             string text => Text(string.Concat(System.Text.Encoding.UTF8.GetBytes(text).Select(b => "\\" + b.ToString("X2")))),
@@ -248,9 +251,13 @@ internal sealed partial class MlirFrontend
             return integer;
         }
 
+        Value ToSingle(Value number) => Instruction($"arith.truncf {number.Name} : f64 to f32", "f32");
+        Value ExtendSingle(Value single) => Instruction($"arith.extf {single.Name} : f32 to f64", "f64");
+
         Value ClrArgument(Value value, string type, Node node) => MlirClrType.StackType(type) switch
         {
             "i32" => NarrowInteger(value.Type == "i32" ? value : ToInt32(NumericValue(Convert(value, "f64", node), node)), type),
+            "f64" when type == "float" => ExtendSingle(ToSingle(NumericValue(Convert(value, "f64", node), node))),
             "f64" => NumericValue(Convert(value, "f64", node), node),
             "i1" => Truthy(value, node),
             "!tsnet.string" => StringValue(value, node),
@@ -294,9 +301,10 @@ internal sealed partial class MlirFrontend
 
             Value StoreMember(Value value)
             {
-                Value input = ClrArgument(value, write.Resolve(write.Definition.Parameters[^1].Type), node);
+                string target = write.Resolve(write.Definition.Parameters[^1].Type);
+                Value input = ClrArgument(value, target, node);
                 Effect(setter, [.. inputs, input]);
-                return input.Type == "i32" ? ExplicitInteger(input) : value;
+                return input.Type == "i32" ? ExplicitInteger(input) : target == "float" ? input : value;
             }
         }
 
@@ -444,8 +452,8 @@ internal sealed partial class MlirFrontend
                 if (id == 0 || N(id).kind == NodeKind.Spread) throw Error(node, "CLR calls require positional arguments");
                 Value value = i == 0 && call.ReceiverParameter >= 0 ? ReceiverSlot(id, type) : Expression(id);
                 if (i == 0 && call.ReceiverParameter >= 0) snapshot = Read(N(id));
-                assigned = value;
                 inputs[i++] = ClrArgument(value, type, node);
+                assigned = type == "float" ? inputs[i - 1] : value;
                 id = N(id).next;
             }
             if (id != initializer) throw Error(node, "Too many CLR arguments");

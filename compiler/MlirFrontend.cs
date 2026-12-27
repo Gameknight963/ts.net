@@ -2831,6 +2831,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 return value;
             }
             string type = owner.StorageType(binding);
+            if (C.DotnetExactSignatures.GetValueOrDefault(symbol) == "float")
+                value = ClrArgument(value, "float", binding);
             if (C.DotnetTypes.GetValueOrDefault(symbol) == "i32")
             {
                 if (value.Type != "i32") value = NumericValue(Convert(value, "f64", binding), binding);
@@ -2931,6 +2933,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 return;
             }
             Value value = Convert(returned ?? MissingReturn(fn), owner.StorageType(fn), fn);
+            if (C.DotnetExactSignatures.GetValueOrDefault(fn.symbol) == "float") value = ClrArgument(value, "float", fn);
             if (value.Type == "i32") value = NarrowInteger(value, C.DotnetExactSignatures.GetValueOrDefault(fn.symbol));
             if (owner.captures.DirectStringMapFunctions.Contains(fn.symbol) && (value.Defined != null || value.Missing))
                 throw RejectTyped(fn, "The mapped string may be undefined");
@@ -3998,12 +4001,13 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     Ready(target);
                     if (Binding(target.symbol).constant && !parameterSymbols.Contains(target.symbol)) throw Error(n, "Cannot write a constant binding");
                     string op = owner.Op(n);
+                    bool roundSingle = C.DotnetExactSignatures.GetValueOrDefault(target.symbol) == "float";
                     if (n.kind == NodeKind.Assign && op == "=")
                     {
                         var value = owner.captures.MutableNullableStringLocals.Contains(target.symbol) &&
                             N(n.right).kind == NodeKind.Null ? PrimitiveArgument(n.right) : Expression(n.right);
                         var stored = Store(target.symbol, value);
-                        if (stored.ExplicitInt) return stored;
+                        if (stored.ExplicitInt || roundSingle) return stored;
                         return value.Addition != null && stored.Type == "!tsnet.string" ? stored : value;
                     }
                     var previous = Read(target);
@@ -4011,7 +4015,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     if (op is "&&=" or "||=" or "??=")
                         return LogicalAssignment(op, previous, () => {
                             var value = Expression(n.right); var stored = Store(target.symbol, value);
-                            return value.Addition != null || stored.ExplicitInt ? stored : value;
+                            return value.Addition != null || stored.ExplicitInt || roundSingle ? stored : value;
                         }, n);
                     if (n.kind == NodeKind.Update && previous.Type == "!tsnet.value")
                     {
@@ -4023,7 +4027,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     if (n.kind == NodeKind.Update && previous.Type == "f64") previous = NumericValue(previous, n);
                     Value next = UpdatedValue(n, op, previous);
                     Value storedNext = Store(target.symbol, next);
-                    if (storedNext.ExplicitInt) next = storedNext;
+                    if (storedNext.ExplicitInt || roundSingle) next = storedNext;
                     if (next.Addition != null && storedNext.Type == "!tsnet.string") next = storedNext;
                     return n.kind == NodeKind.Update && !n.constant ? previous : next;
                 }

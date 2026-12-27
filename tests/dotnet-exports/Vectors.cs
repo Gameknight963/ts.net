@@ -32,6 +32,12 @@ public static class Vectors
     public static byte[] Bytes() => [255];
     public static sbyte[] Signed() => [-128];
     public static short[] Shorts() => [32767];
+    public static float Fraction { get; set; }
+    public static float[] Singles() => [0f];
+    public static string Precision(double value) => "double";
+    public static string Precision(float value) => "float";
+    public static float Sum(params float[] values) => values.Sum();
+    public static float Scale(float value = 0.25f) => value * 2;
     public static char[] Units() => ['\uffff'];
     public static string Kind(ushort value) => "ushort";
     public static string Kind(char value) => "char";
@@ -166,6 +172,11 @@ public static class Vectors
         byte[] bytes = Bytes();
         sbyte[] signed = Signed();
         short[] shorts = Shorts();
+        float[] singles = Singles();
+        float delta = Config.Vectors.roundSingle(singles, 16777216);
+        if (delta != 0 || singles[0] != 16777216 || Config.Vectors.roundSingle(singles) != 2 ||
+            singles[0] != 1.125f || typeof(Config.Vectors).GetMethod("roundSingle").ReturnType != typeof(float))
+            throw new Exception("Single precision or signature mismatch");
         char[] units = Units();
         char previous = Config.Vectors.codeUnit(units);
         if (previous != '\uffff' || units[0] != '\ud800' ||

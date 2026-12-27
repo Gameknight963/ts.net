@@ -1,4 +1,12 @@
-import type { Vector, RectangularArray, int, byte, sbyte, short, ushort, char } from "dotnet";
+import type { Vector, RectangularArray, int, byte, sbyte, short, ushort, char, float } from "dotnet";
+
+/** @dotnet Config.Vectors */
+export function roundSingle(values: Vector<float>, value: float = 0.125): float {
+    let rounded: float = value + 1;
+    values[0] = rounded;
+    rounded += 1;
+    return rounded - value;
+}
 
 /** @dotnet Config.Vectors */
 export function codeUnit(units: Vector<char>, replacement: char = 55296): char {

@@ -114,6 +114,7 @@ Object type(mlir::Type t) {
     if (auto result = mlir::dyn_cast<tsnet::RecordListResultType>(t)) return clrRecordType(result.getFields(), "record_list_result");
     if (auto map = mlir::dyn_cast<tsnet::ClrWeakMapType>(t)) return Object{{"kind", "clr_weak_map"}, {"element", type(map.getElementType())}};
     if (auto list = mlir::dyn_cast<tsnet::ClrListType>(t)) return Object{{"kind", "clr_list"}, {"element", type(list.getElementType())}};
+    if (t.isF32()) return Object{{"kind", "f32"}};
     if (t.isF64()) return Object{{"kind", "f64"}};
     if (t.isIndex()) return Object{{"kind", "index"}};
     if (auto integer = mlir::dyn_cast<mlir::IntegerType>(t))
@@ -150,7 +151,7 @@ Object attribute(mlir::Attribute a) {
                 {"hex", llvm::utohexstr(bits.getZExtValue())}, {"type", type(integer.getType())}};
     }
     if (auto number = mlir::dyn_cast<mlir::FloatAttr>(a)) {
-        if (number.getType().isF64())
+        if (number.getType().isF64() || number.getType().isF32())
             return Object{{"kind", "float"}, {"hex", llvm::utohexstr(number.getValue().bitcastToAPInt().getZExtValue())},
                 {"type", type(number.getType())}};
     }
