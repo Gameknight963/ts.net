@@ -56,7 +56,7 @@ not count as CLR interop.
 | Parameter conventions | Partial | Partial | Imported calls support trailing defaults without custom attributes and expanded params arrays of Int32, Double, Boolean and String. Cover null defaults, caller information, named arguments, spread and exported defaults. |
 | Delegates and events | Open | Open | Method groups, callbacks, captured receivers, delegate identity, subscription and removal |
 | Operators and conversions | Open | Open | User-defined operators, checked arithmetic and explicit and implicit conversions |
-| Extension methods | Open | Open | Bind receiver syntax, resolve scope and emit extension metadata. |
+| Extension methods | Open | Tested | [TypeScript exports](tests/dotnet-exports/main.ts) with `@dotnet MyLib.Numbers extension` use their first parameter as the receiver. [C#](tests/dotnet-exports/Consumer.cs) checks static and receiver calls, generic identity and assembly, class and method attributes. Import receiver syntax and scope remain open. |
 | Managed references | Open | Open | ref, in, out, readonly returns, aliasing and lifetime rules |
 | Unsafe and native APIs | Open | Open | Pointers, function pointers, calling conventions, native imports and marshaling |
 

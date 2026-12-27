@@ -11,7 +11,8 @@ public sealed record MlirExternalBinding(string Assembly, string Namespace, stri
     public static readonly MlirExternalBinding Int32Remainder = new("", "", "Int32", "rem");
 }
 public sealed record MlirExportParameter(string Name, string Type);
-public sealed record MlirMethodExport(string Namespace, string Type, string Method, MlirExportParameter[] Parameters, string Result, string[] GenericParameters);
+public sealed record MlirMethodExport(string Namespace, string Type, string Method, MlirExportParameter[] Parameters,
+    string Result, string[] GenericParameters, bool Extension = false);
 public sealed class MlirStringRepresentationException(string message) : Exception(message);
 
 // A deliberately limited IL lowering, not an optimizer. Only verified snapshots
@@ -652,6 +653,7 @@ internal static partial class MlirAssemblyEmitter
                     int owner = ExportOwner(exported);
                     f.Method = plan.Method(5, owner, exported.Method, IlType(ClrStorage(exported.Result)),
                         exported.Parameters.Select(p => IlType(ClrStorage(p.Type))).ToArray(), flags: 0x96);
+                    if (exported.Extension) plan.ExtensionMethod(f.Method);
                     foreach (string parameter in exported.GenericParameters) plan.GenericParameter(f.Method, parameter);
                     for (int i = 0; i < exported.Parameters.Length; i++)
                         plan.ParameterName(f.Method, i + 1, exported.Parameters[i].Name);
@@ -2664,6 +2666,10 @@ internal static partial class MlirAssemblyEmitter
         {
             int id = Command(code); writer.Write(owner); writer.Write(code == 6 ? (flags & 1) | (generic ? 2 : 0) : flags); writer.Write(result);
             writer.Write(args.Length); foreach (int type in args) writer.Write(type); Text(name); return id;
+        }
+        public void ExtensionMethod(int method)
+        {
+            writer.Write(32); writer.Write(method);
         }
         public void RequiredReturnModifier(int method, int modifier)
         {

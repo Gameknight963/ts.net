@@ -4,6 +4,12 @@ import { add, identity, mixed, multiply, quotient, remainder, second } from "./m
 /** @dotnet MyLib.Numbers */
 export function select(value: number): number { return value + 20; }
 
+/** @dotnet MyLib.Numbers extension */
+export function plus(value: Int32, amount: Int32): Int32 { return value + amount; }
+
+/** @dotnet MyLib.Numbers extension */
+export function keep<T>(value: T): T { return value; }
+
 /** @dotnet */
 export function twice(a: Int32): Int32 { return add(a, a); }
 

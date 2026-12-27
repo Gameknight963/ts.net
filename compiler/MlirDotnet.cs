@@ -78,6 +78,9 @@ internal sealed partial class MlirFrontend
                 throw new CompilationException("An @dotnet export was removed during compilation");
             string name = Text(function.name);
             string qualified = Text(owner);
+            int separatorIndex = qualified.LastIndexOfAny([' ', '\t', '\r', '\n']);
+            bool extension = separatorIndex > 0 && qualified[(separatorIndex + 1)..] == "extension";
+            if (extension) qualified = qualified[..separatorIndex].TrimEnd();
             bool useFileName = qualified.Length == 0;
             if (useFileName)
             {
@@ -94,9 +97,11 @@ internal sealed partial class MlirFrontend
                 throw Error(function, $"Invalid CLR name '{qualified}.{name}'. Specify @dotnet Namespace.Class");
             MlirExportParameter[] inputs = SourceParameters(function).Select(parameter =>
                 new MlirExportParameter(Text(parameter.name), SignatureType(parameter.symbol))).ToArray();
+            if (extension && (inputs.Length == 0 || type.Contains('+')))
+                throw Error(function, "A CLR extension requires a receiver parameter and a top-level class");
             exports.Add(FunctionName(function), new MlirMethodExport(
                 space, type, name, inputs, SignatureType(symbol),
-                Source.DotnetGenerics.GetValueOrDefault(symbol, []).Select(Text).ToArray()));
+                Source.DotnetGenerics.GetValueOrDefault(symbol, []).Select(Text).ToArray(), extension));
         }
         return exports;
 

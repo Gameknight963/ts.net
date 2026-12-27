@@ -1,4 +1,5 @@
 using System;
+using MyLib;
 using Numbers = Lib.Math;
 
 public sealed class GlobalContainer
@@ -297,6 +298,16 @@ internal static class Consumer
             return;
         }
         object token = new();
+        if (3.plus(4) != 7 || token.keep() != token || MyLib.Numbers.plus(1, 2) != 3)
+            throw new Exception("Incorrect extension method result");
+        Type marker = typeof(System.Runtime.CompilerServices.ExtensionAttribute);
+        Type container = typeof(MyLib.Numbers);
+        if (container.Assembly.GetCustomAttributes(marker, false).Length != 1 ||
+            container.GetCustomAttributes(marker, false).Length != 1 ||
+            !container.GetMethod("plus").IsDefined(marker, false) ||
+            !container.GetMethod("keep").IsDefined(marker, false) ||
+            container.GetMethod("select", [typeof(int)]).IsDefined(marker, false))
+            throw new Exception("Incorrect extension attributes");
         Func<int, int> integer = MyLib.Numbers.select;
         Func<double, double> floating = MyLib.Numbers.select;
         if (integer(1) != 11 || floating(1) != 21) throw new Exception("Incorrect numeric export overload");

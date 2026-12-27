@@ -175,6 +175,8 @@ try {
     }
 
     $invalid = @{
+        '/** @dotnet Sample.Extensions extension */ export function empty(): number { return 1; }' = 'requires a receiver'
+        '/** @dotnet Sample.Outer+Inner extension */ export function nested(x: number): number { return x; }' = 'top-level class'
         'import { Item } from "dotnet:Example"; new Item(2);' = 'TS2559'
         'import { Item } from "dotnet:Example"; new Item(2, {Name:"x"});' = 'TS2741'
         'import { Item } from "dotnet:Example"; new Item(2, {Rank:1});' = 'TS2741'

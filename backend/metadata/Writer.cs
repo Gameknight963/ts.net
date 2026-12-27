@@ -51,6 +51,7 @@ sealed class AssemblyPlan
     readonly List<(int Id, int Owner, int Type, int RequiredModifier, string Name)> fieldReferences = [];
     readonly Dictionary<int, TypeRow> typeRows = [];
     readonly Dictionary<int, MethodRow> methodRows = [];
+    readonly List<int> extensions = [];
     readonly Dictionary<int, EntityHandle> handles = [];
     readonly MetadataBuilder metadata = new();
     TypeReferenceHandle nullableType;
@@ -164,6 +165,7 @@ sealed class AssemblyPlan
                 case 29: specifications.Add((id, reader.ReadInt32(), Parameters(reader))); break;
                 case 30: fieldReferences.Add((id, reader.ReadInt32(), reader.ReadInt32(), reader.ReadInt32(), Text(reader))); break;
                 case 31: methodRows[id].RequiredReturnModifier = reader.ReadInt32(); break;
+                case 32: extensions.Add(id); break;
                 default: throw new InvalidDataException("Unknown IL plan command");
             }
         }
@@ -517,6 +519,7 @@ sealed class AssemblyPlan
             }
         }
         if (debug) AddDebuggableAttribute(definition, assemblies["System.Runtime"]);
+        if (extensions.Count > 0) AddExtensionAttributes(definition, assemblies["System.Runtime"]);
         foreach(var source in functionSources)
         {
             var blob = new BlobBuilder(); blob.WriteUInt16(1); blob.WriteSerializedString(source.Source); blob.WriteUInt16(0);
@@ -528,6 +531,25 @@ sealed class AssemblyPlan
         pe.Serialize(result);
         return result.ToArray();
     }
+    void AddExtensionAttributes(AssemblyDefinitionHandle definition, AssemblyReferenceHandle runtime)
+    {
+        TypeReferenceHandle attribute = metadata.AddTypeReference(runtime,
+            metadata.GetOrAddString("System.Runtime.CompilerServices"), metadata.GetOrAddString("ExtensionAttribute"));
+        BlobBuilder signature = new();
+        new BlobEncoder(signature).MethodSignature(isInstanceMethod: true).Parameters(0, result => result.Void(), _ => { });
+        MemberReferenceHandle constructor = metadata.AddMemberReference(attribute,
+            metadata.GetOrAddString(".ctor"), metadata.GetOrAddBlob(signature));
+        BlobHandle value = metadata.GetOrAddBlob(new byte[] { 1, 0, 0, 0 });
+        metadata.AddCustomAttribute(definition, constructor, value);
+        HashSet<int> owners = [];
+        foreach (int method in extensions)
+        {
+            int owner = methodRows[method].Owner;
+            if (owners.Add(owner)) metadata.AddCustomAttribute(Handle(owner), constructor, value);
+            metadata.AddCustomAttribute(Handle(method), constructor, value);
+        }
+    }
+
     void AddDebuggableAttribute(AssemblyDefinitionHandle definition, AssemblyReferenceHandle runtime)
     {
         TypeReferenceHandle attribute = metadata.AddTypeReference(runtime,
