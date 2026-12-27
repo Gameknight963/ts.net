@@ -4,6 +4,17 @@ using Numbers = Lib.Math;
 
 namespace Example
 {
+    public sealed class Entries : IEntries
+    {
+        public string Last = "";
+        [System.Runtime.CompilerServices.IndexerName("Entry")]
+        public string this[string name] => name + "!";
+        [System.Runtime.CompilerServices.IndexerName("Entry")]
+        public string this[int index] => "entry" + index;
+        [System.Runtime.CompilerServices.IndexerName("Entry")]
+        public string this[int a, int b] { set => Last = value + (a + b); }
+    }
+
     public struct ReadingTicket : MyLib.IReading, ITicket
     {
         public int Value { get; set; }
@@ -780,6 +791,20 @@ internal static class Consumer
         if (channel.Fire(42) != "fallback" || typeof(SingleChannel).GetEvent("Other") != null ||
             typeof(IChannel<int>).GetEvent("Changed").EventHandlerType != typeof(Transform<int, string>))
             throw new Exception("Incorrect removal or event metadata");
+        Grid grid = new();
+        IGrid<int> view = grid;
+        view[1, 2] = 10;
+        if (grid[1, 2]++ != 10 || grid.Value != 8 || view[2, 3] != 13)
+            throw new Exception("Incorrect two-key indexer");
+        Offset offset = new(5);
+        offset[1] += 3;
+        if (offset.Value != 8 || offset[2] != 10) throw new Exception("Incorrect indexer update");
+        Example.Entries entries = new();
+        IEntries keys = entries;
+        keys[2, 3] = "written";
+        if (entries.Last != "written5" || keys[4] != "entry4" || keys["a"] != "a!" ||
+            typeof(IEntries).GetDefaultMembers().Length != 3)
+            throw new Exception("Incorrect indexer overloads");
         Example.ManagedCounter managedCounter = new();
         if (Counters.bump(managedCounter, 2) != 6 || managedCounter.Value != 6 || Counters.label(managedCounter) != 10 ||
             !ReferenceEquals(Counters.asNamed(managedCounter), managedCounter) ||

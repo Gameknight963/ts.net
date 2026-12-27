@@ -42,6 +42,42 @@ export class SingleChannel implements Channel<int> {
     remove_Other(handler: Notify): void { handler(4); }
 }
 
+/** @dotnet MyLib.IGrid */
+export interface IGrid<T> {
+    /** @dotnet indexer */
+    get_Item(x: int, y: int): T;
+    /** @dotnet indexer */
+    set_Item(x: int, y: int, value: T): void;
+}
+
+/** @dotnet MyLib.Grid */
+export class Grid implements IGrid<int> {
+    public Value: int = 0;
+    /** @dotnet indexer */
+    set_Item(x: int, y: int, value: int): void { this.Value = value - x - y; }
+    /** @dotnet indexer */
+    get_Item(x: int, y: int): int { return this.Value + x + y; }
+}
+
+/** @dotnet MyLib.Offset */
+export class Offset {
+    constructor(public Value: int) {}
+    /** @dotnet indexer */
+    get_Item(index: int): int { return this.Value + index; }
+    /** @dotnet indexer */
+    set_Item(index: int, n: int): void { this.Value = n - index; }
+}
+
+/** @dotnet MyLib.IEntries */
+export interface Entries {
+    /** @dotnet indexer */
+    get_Entry(name: string): string;
+    /** @dotnet indexer */
+    get_Entry(index: int): string;
+    /** @dotnet indexer */
+    set_Entry(a: int, b: int, value: string): void;
+}
+
 /** @dotnet MyLib.ICounter */
 export interface Counter extends Named {
     Value: int;

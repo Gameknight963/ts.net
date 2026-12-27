@@ -72,7 +72,8 @@ internal static partial class CompilerFunctions
                 if (match != null && match.Method.DeclaringType == 0 && !match.Overridable)
                     throw new CompilationException($"Cannot override nonvirtual or sealed CLR member {match.Method.Type}.{method.Method}");
                 if (match == null || match.HasSpecialConstraints || match.Method.Access != method.Access ||
-                    (match.Member is ClrMember.Getter or ClrMember.Setter) != method.Accessor || match.Method.EventName != method.EventName ||
+                    (match.Indexer || match.Member is ClrMember.Getter or ClrMember.Setter) != method.Accessor ||
+                    match.Indexer != method.Indexer || match.Method.EventName != method.EventName ||
                     match.Method.Result != method.Result || !Enumerable.Range(0, method.GenericParameters.Length).All(slot =>
                         method.Bounds[slot].ToHashSet().SetEquals(match.Method.Bounds[slot])))
                     throw new CompilationException($"Override {type.Name}.{method.Method} must match the inherited CLR signature");
@@ -144,7 +145,8 @@ internal static partial class CompilerFunctions
                         }
                     }
                     if (compiler.DotnetMemberBodies.Values.Any(body => body.InstanceType == index + 1 &&
-                        body.Access == MethodAttributes.Public && body.Accessor == (declaration.Member is ClrMember.Getter or ClrMember.Setter) &&
+                        body.Access == MethodAttributes.Public && body.Indexer == declaration.Indexer &&
+                        body.Accessor == (declaration.Indexer || declaration.Member is ClrMember.Getter or ClrMember.Setter) &&
                         body.EventName == method.EventName && body.Method == method.Method && body.Result == result && body.GenericParameters.Length == method.GenericParameters.Length &&
                         Enumerable.Range(0, slots.Length).All(i => body.Bounds[i].ToHashSet().SetEquals(
                             method.Bounds[i].Select(bound => MlirClrType.ImportIndex(call.Resolve(MlirClrType.StorageName(bound)))))) &&
@@ -235,6 +237,8 @@ internal static partial class CompilerFunctions
         List<MlirMethodExport> methods = [];
         Dictionary<string, MlirFieldExport> fields = [];
         Dictionary<string, (string Type, bool Static)> propertyTypes = [];
+        string indexerName = null;
+        Dictionary<string, (string Type, MethodAttributes Access, bool Read)> indexers = [];
         bool isStatic = false;
         MethodAttributes access = MethodAttributes.Public;
         Dictionary<string, MlirFieldExport> staticFields = [];
@@ -306,6 +310,24 @@ internal static partial class CompilerFunctions
                 propertyTypes[name] = (storage, isStatic);
                 Add((getter ? "get_" : "set_") + name, parameters, type, getter ? ClrMember.Getter : ClrMember.Setter, symbol: symbol);
             }
+            else if (property == 6)
+            {
+                bool read = name.StartsWith("get_", StringComparison.Ordinal);
+                if (!read && !name.StartsWith("set_", StringComparison.Ordinal) || isStatic ||
+                    generics.Length != 0 || !DotnetReference.Identifier(name[4..]) ||
+                    (read ? parameters.Length < 1 || type == "void" : parameters.Length < 2 || type != "void"))
+                    throw new CompilationException($"Expected instance get_Name or set_Name with index parameters for {contract.Name}.{name}");
+                indexerName ??= name[4..];
+                if (name[4..] != indexerName)
+                    throw new CompilationException($"All indexers on {contract.Name} must use the same name");
+                string item = read ? type : parameters[^1].Type;
+                string keys = string.Join("|", parameters.Take(parameters.Length - (read ? 0 : 1)).Select(p => p.Type));
+                if (indexers.TryGetValue(keys, out (string Type, MethodAttributes Access, bool Read) previous) &&
+                    (previous.Type != item || previous.Access != access || previous.Read == read))
+                    throw new CompilationException($"Mismatched indexer accessors for {contract.Name}.{indexerName}");
+                indexers[keys] = (item, access, read);
+                Add(name, parameters, type, ClrMember.Method, symbol: symbol, indexer: true);
+            }
             else if (property == 5)
             {
                 string eventName = name.StartsWith("add_", StringComparison.Ordinal) ? name[4..] :
@@ -319,6 +341,9 @@ internal static partial class CompilerFunctions
             }
             else Add(name, parameters, type, name == ".ctor" ? ClrMember.Constructor : isStatic ? ClrMember.Static : ClrMember.Method, generics, bounds, symbol);
         }
+        if (indexerName != null && (fields.ContainsKey(indexerName) || staticFields.ContainsKey(indexerName) ||
+            methods.Any(m => !m.Indexer && (m.Method == indexerName || m.Method == "get_" + indexerName || m.Method == "set_" + indexerName))))
+            throw new CompilationException($"CLR indexer {contract.Name}.{indexerName} conflicts with another member");
         foreach (IGrouping<string, MlirMethodExport> group in methods.Where(m => m.EventName != null).GroupBy(m => m.EventName))
         {
             string name = group.Key;
@@ -345,16 +370,16 @@ internal static partial class CompilerFunctions
             DeclaredFields = contract.IsInterface || contract.IsDelegate ? null : fields, ParameterBounds = typeBounds,
             StaticFields = staticFields };
 
-        void Add(string name, MlirExportParameter[] parameters, string result, ClrMember kind, string[] generics = null, int[][] bounds = null, int symbol = 0, string eventName = null)
+        void Add(string name, MlirExportParameter[] parameters, string result, ClrMember kind, string[] generics = null, int[][] bounds = null, int symbol = 0, string eventName = null, bool indexer = false)
         {
             string inputs = string.Join("|", parameters.Select(p => p.Type));
             if (!signatures.Add((name, generics?.Length ?? 0, inputs)))
                 throw new CompilationException($"Duplicate CLR {category} member {contract.Name}.{name}");
             MlirMethodExport signature = new(contract.Namespace, contract.Name, name, parameters, result, generics ?? [], Bounds: bounds)
-                { Access = access, EventName = eventName, Accessor = kind is ClrMember.Getter or ClrMember.Setter, DeclaringType = symbol == 0 ? 0 : index + 1, StaticMember = isStatic };
+                { Access = access, EventName = eventName, Accessor = indexer || kind is ClrMember.Getter or ClrMember.Setter, DeclaringType = symbol == 0 ? 0 : index + 1, StaticMember = isStatic };
             if (symbol != 0) bodies.Add(symbol, signature);
             methods.Add(signature);
-            members.Add(new(contract.Assembly, signature, kind, owner, StaticAccessor: isStatic)
+            members.Add(new(contract.Assembly, signature, kind, owner, StaticAccessor: isStatic, Indexer: indexer)
                 {
                     AbstractMember = contract.IsInterface,
                     DelegateInvoke = contract.IsDelegate,

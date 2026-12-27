@@ -2408,6 +2408,8 @@ func exportIR(s *session) (result []byte, err error) {
 					put(4)
 				case member.event:
 					put(5)
+				case member.indexer:
+					put(6)
 				default:
 					put(0)
 				}

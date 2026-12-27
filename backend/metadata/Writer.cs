@@ -642,13 +642,24 @@ sealed class AssemblyPlan
             if (type.Properties.Count != 0)
             {
                 metadata.AddPropertyMap(typeHandle, MetadataTokens.PropertyDefinitionHandle(metadata.GetRowCount(TableIndex.Property) + 1));
+                string? defaultMember = null;
                 foreach ((string name, int propertyType, int getter, int setter) in type.Properties)
                 {
                     BlobBuilder signature = new();
                     MethodRow accessor = methodRows[getter != 0 ? getter : setter];
                     bool instance = (accessor.Attributes & (int)MethodAttributes.Static) == 0;
-                    new BlobEncoder(signature).PropertySignature(instance).Parameters(0,
-                        result => EncodeType(result.Type(), propertyType), _ => { });
+                    int count = accessor.Parameters.Length - (getter == 0 ? 1 : 0);
+                    if (count > 0)
+                    {
+                        if (defaultMember == null) AddDefaultMember(typeHandle, assemblies["System.Runtime"], name);
+                        defaultMember = name;
+                    }
+                    new BlobEncoder(signature).PropertySignature(instance).Parameters(count,
+                        result => EncodeType(result.Type(), propertyType), keys =>
+                        {
+                            for (int i = 0; i < count; i++)
+                                EncodeType(keys.AddParameter().Type(), accessor.Parameters[i]);
+                        });
                     PropertyDefinitionHandle property = metadata.AddProperty(PropertyAttributes.None,
                         metadata.GetOrAddString(name), metadata.GetOrAddBlob(signature));
                     if (getter != 0)
@@ -733,6 +744,22 @@ sealed class AssemblyPlan
         BlobBuilder signature = new();
         new BlobEncoder(signature).MethodSignature(isInstanceMethod: true).Parameters(0, result => result.Void(), _ => { });
         return metadata.AddMemberReference(attribute, metadata.GetOrAddString(".ctor"), metadata.GetOrAddBlob(signature));
+    }
+
+    void AddDefaultMember(TypeDefinitionHandle type, AssemblyReferenceHandle runtime, string name)
+    {
+        TypeReferenceHandle attribute = metadata.AddTypeReference(runtime,
+            metadata.GetOrAddString("System.Reflection"), metadata.GetOrAddString("DefaultMemberAttribute"));
+        BlobBuilder signature = new();
+        new BlobEncoder(signature).MethodSignature(isInstanceMethod: true).Parameters(1,
+            result => result.Void(), parameters => parameters.AddParameter().Type().String());
+        MemberReferenceHandle constructor = metadata.AddMemberReference(attribute, metadata.GetOrAddString(".ctor"),
+            metadata.GetOrAddBlob(signature));
+        BlobBuilder value = new();
+        value.WriteUInt16(1);
+        value.WriteSerializedString(name);
+        value.WriteUInt16(0);
+        metadata.AddCustomAttribute(type, constructor, metadata.GetOrAddBlob(value));
     }
 
     void AddExtensionAttributes(AssemblyDefinitionHandle definition, AssemblyReferenceHandle runtime)

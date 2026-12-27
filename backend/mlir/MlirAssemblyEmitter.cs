@@ -24,6 +24,7 @@ public sealed record MlirMethodExport(string Namespace, string Type, string Meth
 {
     public System.Reflection.MethodAttributes Access { get; init; } = System.Reflection.MethodAttributes.Public;
     public bool Accessor { get; init; }
+    public bool Indexer => Accessor && Parameters.Length > (Result == "void" ? 1 : 0);
     public string? EventName { get; init; }
     public int DeclaringType { get; init; }
     public bool StaticMember { get; init; }
@@ -758,7 +759,6 @@ internal static partial class MlirAssemblyEmitter
         }
         var staticFlags = new Dictionary<string, int>(StringComparer.Ordinal);
         var staticValues = new Dictionary<string, (Storage Type, int Field)>(StringComparer.Ordinal);
-        Dictionary<(int Owner, string Name), (int Type, int Getter, int Setter)> accessors = [];
         int checkInitialized = 0;
         int checkStaticInitialized = 0;
         var classStorage = new ClassStorageEmitter(plan, program, jsRuntime, text);
@@ -822,14 +822,7 @@ internal static partial class MlirAssemblyEmitter
                     if (exported.EventName != null)
                         plan.EventAccessor(owner, exported, f.Method, IlType(ClrStorage(exported.Parameters[0].Type)));
                     if (exported.Accessor)
-                    {
-                        (int Owner, string Name) key = (owner, exported.Method[4..]);
-                        (int Type, int Getter, int Setter) pair = accessors.GetValueOrDefault(key);
-                        if (exported.Result == "void")
-                            accessors[key] = (IlType(ClrStorage(exported.Parameters[0].Type)), pair.Getter, f.Method);
-                        else
-                            accessors[key] = (IlType(ClrStorage(exported.Result)), f.Method, pair.Setter);
-                    }
+                        plan.PropertyAccessor(owner, exported, f.Method, signature => IlType(ClrStorage(signature)));
                     if (exported.Extension) plan.ExtensionMethod(f.Method);
                     if (exported.SetsRequiredMembers) plan.SetsRequiredMembers(f.Method);
                     if (exported.Parameters is [.., { ParamArray: true }]) plan.ParamArray(f.Method);
@@ -861,8 +854,7 @@ internal static partial class MlirAssemblyEmitter
                         f.Source.Visibility == "private" ? (exports != null || numericCallbackAdapters.Contains(f.Name) ? 0x93 : 0x91) : 0x96);
             }
         }
-        foreach (((int owner, string name), (int type, int getter, int setter)) in accessors)
-            plan.Property(owner, name, type, getter, setter);
+        plan.FinishProperties();
 
         // Local MethodSpecs require their target MethodDef to have an ID first.
         foreach (Function f in functions)
@@ -3145,8 +3137,6 @@ internal static partial class MlirAssemblyEmitter
             System.Reflection.MethodAttributes flags = System.Reflection.MethodAttributes.Public |
                 (isDelegate ? 0 : System.Reflection.MethodAttributes.Abstract) | System.Reflection.MethodAttributes.Virtual |
                 System.Reflection.MethodAttributes.NewSlot | System.Reflection.MethodAttributes.HideBySig;
-            Dictionary<string, int> setters = [];
-            List<(string Name, int Type, int Getter)> properties = [];
             foreach (MlirMethodExport method in methods)
             {
                 int result = type(method.Result);
@@ -3159,13 +3149,7 @@ internal static partial class MlirAssemblyEmitter
                         method.Bounds![i].Select(bound => type(MlirClrType.StorageName(bound))).ToArray());
                 for (int i = 0; i < method.Parameters.Length; i++)
                     ParameterName(id, i + 1, method.Parameters[i].Name);
-                if (!method.Accessor) continue;
-                if (method.Result == "void") setters.Add(method.Method[4..], id);
-                else properties.Add((method.Method[4..], result, id));
-            }
-            foreach ((string name, int result, int getter) in properties)
-            {
-                Property(owner, name, result, getter, setters.GetValueOrDefault(name));
+                if (method.Accessor) PropertyAccessor(owner, method, id, type);
             }
         }
         readonly Dictionary<(int Owner, string Event), int> eventAccessors = [];
@@ -3180,6 +3164,24 @@ internal static partial class MlirAssemblyEmitter
             bool add = method.Method.StartsWith("add_", StringComparison.Ordinal);
             writer.Write(41); writer.Write(owner); Text(method.EventName!); writer.Write(handler);
             writer.Write(add ? id : first); writer.Write(add ? first : id);
+        }
+
+        readonly Dictionary<(int Owner, string Name, string Keys), (int Type, int Getter, int Setter)> properties = [];
+        public void PropertyAccessor(int owner, MlirMethodExport method, int id, Func<string, int> type)
+        {
+            bool setter = method.Result == "void";
+            int count = method.Parameters.Length - (setter ? 1 : 0);
+            string keys = string.Join("|", method.Parameters.Take(count).Select(p => p.Type));
+            (int, string, string) key = (owner, method.Method[4..], keys);
+            (int Type, int Getter, int Setter) pair = properties.GetValueOrDefault(key);
+            properties[key] = setter ? (type(method.Parameters[^1].Type), pair.Getter, id)
+                : (type(method.Result), id, pair.Setter);
+        }
+
+        public void FinishProperties()
+        {
+            foreach (((int owner, string name, string _), (int type, int getter, int setter)) in properties)
+                Property(owner, name, type, getter, setter);
         }
 
         public void Property(int owner, string name, int type, int getter, int setter)
