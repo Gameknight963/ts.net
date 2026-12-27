@@ -73,6 +73,14 @@ public sealed record MlirClrType(string Assembly, string Namespace, string Name,
         type != null && type.StartsWith(Prefix, StringComparison.Ordinal) && type.EndsWith("\">", StringComparison.Ordinal) &&
         int.TryParse(type.AsSpan(Prefix.Length, type.Length - Prefix.Length - 2), out int index) && index > 0 ? index : 0;
 
+    public static bool CanUpcastParameter(IReadOnlyList<MlirClrType>? types, int[][]? bounds, int parameter, int target)
+    {
+        if (types == null || bounds == null || (uint)parameter >= bounds.Length || target <= 0) return false;
+        int[] constraints = bounds[parameter];
+        return constraints.Any(id => !types[id - 1].IsInterface) &&
+            constraints.Any(id => CanUpcast(types, id, target));
+    }
+
     public static bool CanUpcast(IReadOnlyList<MlirClrType>? types, int source, int target)
     {
         if (types == null || target <= 0 || target > types.Count) return false;
@@ -118,7 +126,9 @@ public sealed record MlirClrCall(MlirMethodExport Definition, string[] Arguments
 
 internal static partial class MlirAssemblyEmitter
 {
-    static bool ValidStorageConversion(Storage from, Storage to, IReadOnlyList<MlirClrType>? types) =>
+    static bool ValidStorageConversion(Storage from, Storage to, IReadOnlyList<MlirClrType>? types, int[][]? bounds) =>
+        from.Kind == Kind.MethodParameter && to.Kind == Kind.ImportedClass &&
+            MlirClrType.CanUpcastParameter(types, bounds, from.Parameter, to.Parameter) ||
         from.Kind == Kind.Int32 && to.Kind is Kind.UInt8 or Kind.Int8 or Kind.Int16 or Kind.UInt16 or Kind.ImportedEnum ||
         to.Kind == Kind.Int32 && from.Kind is Kind.UInt8 or Kind.Int8 or Kind.Int16 or Kind.UInt16 or Kind.ImportedEnum ||
         from.Kind == Kind.MethodParameter && from == to ||

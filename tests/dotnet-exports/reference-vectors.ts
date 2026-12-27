@@ -1,5 +1,5 @@
 import type { Vector, RectangularArray } from "dotnet";
-import type { IValue } from "dotnet:Contracts";
+import type { IValue, IMeasurement, Shape } from "dotnet:Contracts";
 import { Library, Access, Small, Signed, DerivedMeter, Meter, Vectors, VectorReader } from "dotnet:Example";
 
 /** @dotnet Config.Meters */
@@ -7,6 +7,22 @@ export function constrained<T extends Meter>(input: T): T { return Library.AsMet
 
 /** @dotnet Config.Meters */
 export function forward<U, T extends Meter & IValue>(ignored: U, input: T): T { return constrained<T>(input); }
+
+/** @dotnet Config.Meters */
+export function update<T extends Meter>(input: T): Meter {
+    input.Count += 3;
+    input.Value++;
+    return input;
+}
+
+/** @dotnet Config.Meters */
+export function readInterface<T extends Meter>(input: T): number {
+    const measure: IMeasurement = input;
+    return measure.Read();
+}
+
+/** @dotnet Config.Meters */
+export function area<T extends Shape>(input: T): number { return input.Area(); }
 
 /** @dotnet Config.Meters */
 export function swapAccess(items: Vector<Access>, next: Access): Access {

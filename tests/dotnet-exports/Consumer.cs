@@ -169,6 +169,7 @@ namespace Example
 
     public class Meter : Contracts.IMeasurement
     {
+        public int Count;
         public int Value { get; set; }
         int Contracts.IMeasurement.Read() => Value + 1;
         public int Read() => -1;

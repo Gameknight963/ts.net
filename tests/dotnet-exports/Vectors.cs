@@ -71,6 +71,14 @@ public static class Vectors
             throw new Exception("CLR accepted an unrelated type");
         }
         catch (ArgumentException) { }
+        Func<DerivedMeter, Meter> update = api.GetMethod("update").MakeGenericMethod(typeof(DerivedMeter))
+            .CreateDelegate<Func<DerivedMeter, Meter>>();
+        Func<DerivedMeter, double> readInterface = api.GetMethod("readInterface").MakeGenericMethod(typeof(DerivedMeter))
+            .CreateDelegate<Func<DerivedMeter, double>>();
+        Func<Square, double> area = api.GetMethod("area").MakeGenericMethod(typeof(Square)).CreateDelegate<Func<Square, double>>();
+        if (update(input) != input || input.Count != 3 || input.Value != 1 || readInterface(input) != 2 ||
+            area(new Square(3)) != 9)
+            throw new Exception("Generic member access lost the receiver or dispatched incorrectly");
         Func<Access[], Access, Access> swap = api.GetMethod("swapAccess").CreateDelegate<Func<Access[], Access, Access>>();
         Access[] permissions = Permissions();
         if (swap(permissions, Access.All) != Access.Read || permissions[0] != Access.All)

@@ -290,7 +290,7 @@ internal static partial class MlirAssemblyEmitter
                 if (!function.Source.Blocks.IsEmpty)
                     function.Source = new ClrStorageLowering(function, byName, bindings).Lower(noDynamic);
         if (noDynamic)
-            functions = ValidateTypedCode(functions, byName, bindings, useRuntimeEntry, classLayouts, classListBases, importedTypes);
+            functions = ValidateTypedCode(functions, byName, bindings, useRuntimeEntry, classLayouts, classListBases, importedTypes, exports);
         var stopFlow = noDynamic && optimizeStops ? FindStopFlow(functions, entryFunction, bindings) : null;
         using var plan = new Plan(assemblyName);
         int obj = plan.Ref("System.Runtime", "System", "Object");
@@ -1515,9 +1515,13 @@ internal static partial class MlirAssemblyEmitter
                         }
                         case "builtin.unrealized_conversion_cast":
                             Arity(1, 1);
-                            if (!ValidStorageConversion(f.Values[op.Operands[0]].Type, Result(), importedTypes))
+                            Storage sourceType = f.Values[op.Operands[0]].Type;
+                            if (!ValidStorageConversion(sourceType, Result(), importedTypes, exports?.GetValueOrDefault(f.Name)?.Bounds))
                                 throw Unsupported("Unsupported storage conversion");
                             Load(op.Operands[0]);
+                            // With a class bound, box !!T leaves the original reference on the stack.
+                            if (sourceType.Kind == Kind.MethodParameter && Result().Kind == Kind.ImportedClass)
+                                Ins(0x8c, IlType(sourceType));
                             break;
                         case "poc.string": case "tsnet.string_constant":
                         {
