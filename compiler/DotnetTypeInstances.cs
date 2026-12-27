@@ -32,6 +32,44 @@ internal sealed class DotnetTypeInstances
         return types[definition - 1].OwnerName(id);
     }
 
+    // Keep the original signature for the CLR member reference. MLIR needs
+    // the types at this particular call, including arguments inside arrays.
+    public MlirClrCall Bind(MlirClrCall call)
+    {
+        if (call.TypeArguments == null && call.Arguments.Length == 0) return call;
+        Dictionary<string, string> resolved = [];
+        Resolve(call.Definition.Result);
+        foreach (MlirExportParameter parameter in call.Definition.Parameters) Resolve(parameter.Type);
+        return call with { ResolvedTypes = resolved };
+
+        string Resolve(string type)
+        {
+            if (resolved.TryGetValue(type, out string previous)) return previous;
+            string result = type;
+            if (type.StartsWith("!clr.t", StringComparison.Ordinal) || type.StartsWith("!clr.m", StringComparison.Ordinal))
+            {
+                string[] arguments = type[5] == 't' ? call.TypeArguments : call.Arguments;
+                if (arguments == null || !int.TryParse(type.AsSpan(6), out int position) ||
+                    position < 0 || position >= arguments.Length)
+                    throw new CompilationException("Invalid CLR generic parameter");
+                result = arguments[position];
+            }
+            else if (MlirClrType.ReferenceElement(type) is string element)
+                result = MlirClrType.Reference(Resolve(MlirClrType.ArrayElementSignature(element)));
+            else if (type.StartsWith("memref<?x", StringComparison.Ordinal))
+            {
+                int rank = Math.Max(1, MlirClrType.RectangularRank(type));
+                string item = MlirClrType.ArrayElementSignature(type[(7 + 2 * rank)..^1]);
+                result = MlirClrType.Rectangular(Resolve(item), rank);
+            }
+            else if (Math.Max(MlirClrType.ImportIndex(type), MlirClrType.StructIndex(type)) is > 0 and int id &&
+                types[id - 1] is { Definition: > 0 } instance)
+                result = Construct(instance.Definition, instance.TypeArguments.Select(Resolve).ToArray());
+            resolved.Add(type, result);
+            return result;
+        }
+    }
+
     public MlirClrType[] All()
     {
         if (added.Count == 0) return types;

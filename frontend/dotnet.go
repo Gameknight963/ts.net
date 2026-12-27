@@ -517,10 +517,15 @@ func (b *irBuilder) inferClrArgument(formal *ast.Node, actual *checker.Type, par
 				return 0
 			}
 			args := b.c.GetTypeArguments(actual)
-			if len(args) == 0 {
-				return 0
+			for i, argument := range formal.TypeArguments() {
+				if i >= len(args) {
+					break
+				}
+				if kind := b.inferClrArgument(argument, args[i], parameter); kind != 0 {
+					return kind
+				}
 			}
-			formal, actual = formal.TypeArguments()[0], args[0]
+			return 0
 		default:
 			return 0
 		}

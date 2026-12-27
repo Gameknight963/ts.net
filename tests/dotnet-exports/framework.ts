@@ -3,7 +3,7 @@ import type { long, ulong, nint, Ref, int, uint } from "dotnet";
 import { TryParse } from "dotnet:System.Int32";
 import { TryParse as parseUnsigned } from "dotnet:System.UInt32";
 import { Increment, Exchange } from "dotnet:System.Threading.Interlocked";
-import { List } from "dotnet:System.Collections.Generic";
+import { Dictionary, List } from "dotnet:System.Collections.Generic";
 import { IDisposable, String as Text, StringComparison } from "dotnet:System";
 import { IEnumerable, IEnumerator } from "dotnet:System.Collections";
 import { StringCollection, StringEnumerator } from "dotnet:System.Collections.Specialized";
@@ -16,6 +16,11 @@ export function numbers(value: int): List<int> {
     items[0]++;
     return items;
 }
+
+const lookup: Dictionary<string, int> = new Dictionary<string, int>();
+lookup.Add("key", numbers(6).ToArray()[0]);
+const result: Ref<int> = { value: -1 };
+console.log(lookup.TryGetValue("key", result), result.value, lookup.TryGetValue("none", result), result.value);
 
 const names: StringCollection = new StringCollection();
 names.Add("one");

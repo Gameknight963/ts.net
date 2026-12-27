@@ -194,7 +194,7 @@ internal static partial class MlirAssemblyEmitter
     {
         Kind.Boolean or Kind.String or Kind.Double or Kind.Single or Kind.Int32 or Kind.UInt32 or Kind.Int64 or Kind.UInt64 or Kind.NativeInt or Kind.NativeUInt or Kind.Char or
         Kind.Int8 or Kind.UInt8 or Kind.Int16 or Kind.UInt16 or Kind.ImportedClass or Kind.ImportedStruct or Kind.ImportedEnum or
-        Kind.MethodParameter or Kind.ByteReadBuffer or Kind.Uint16Array or Kind.Int32Array =>
+        Kind.TypeParameter or Kind.MethodParameter or Kind.ByteReadBuffer or Kind.Uint16Array or Kind.Int32Array =>
             new(Kind.ManagedReference, Element: element.Kind, Parameter: element.Parameter),
         Kind.Array when element.Length == -1 => new(Kind.ManagedReference, Element: Kind.Array, Nested: new(element)),
         _ => throw Unsupported("Unsupported managed reference element")
@@ -493,7 +493,7 @@ internal static partial class MlirAssemblyEmitter
             Kind.Array when storage.Rank > 1 => plan.RectangularArray(IlType(storage.Item()), storage.Rank),
             Kind.Array when storage.Element is Kind.UInt8 or Kind.Int8 or Kind.UInt16 or Kind.Char or Kind.UInt32 or Kind.Single or Kind.Int16 or Kind.Int32 or Kind.Int64 or Kind.UInt64 or Kind.NativeInt or Kind.NativeUInt => plan.ArrayType(IlType(storage.Item())),
             Kind.Array when storage.Element == Kind.Array => plan.ArrayType(IlType(storage.Item())),
-            Kind.Array when storage.Element is Kind.ImportedClass or Kind.ImportedStruct or Kind.ImportedEnum or Kind.MethodParameter => plan.ArrayType(IlType(storage.Item())),
+            Kind.Array when storage.Element is Kind.ImportedClass or Kind.ImportedStruct or Kind.ImportedEnum or Kind.MethodParameter or Kind.TypeParameter => plan.ArrayType(IlType(storage.Item())),
             Kind.Array when storage.Element == Kind.PrimitiveValue => plan.ArrayType(IlType(new(Kind.PrimitiveValue))),
             Kind.Array when storage.Element == Kind.ByteReadBuffer => plan.ArrayType(-13),
             Kind.Array when storage.Element == Kind.StringOrByteView => plan.ArrayType(IlType(new(storage.Element))),

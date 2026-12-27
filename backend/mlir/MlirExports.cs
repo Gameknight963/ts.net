@@ -174,20 +174,8 @@ public sealed record MlirClrCall(MlirMethodExport Definition, string[] Arguments
             ReceiverParameter < 0 ? Owner! : MlirClrType.ParameterSlot(ReceiverParameter);
         foreach (MlirExportParameter p in Definition.Parameters) yield return Resolve(p.Type);
     }
-    public string Resolve(string type)
-    {
-        if (MlirClrType.ReferenceElement(type) is string elementType)
-            return MlirClrType.Reference(Resolve(MlirClrType.ArrayElementSignature(elementType)));
-        if (type.StartsWith("!clr.t", StringComparison.Ordinal)) return TypeArguments![int.Parse(type.AsSpan(6))];
-        if (type.StartsWith("!clr.m", StringComparison.Ordinal)) return Arguments[int.Parse(type.AsSpan(6))];
-        if (type.StartsWith("memref<?x", StringComparison.Ordinal) && type.Contains(MlirClrType.MethodPrefix, StringComparison.Ordinal))
-        {
-            int rank = Math.Max(1, MlirClrType.RectangularRank(type));
-            string element = MlirClrType.ArrayElementSignature(type[(7 + 2 * rank)..^1]);
-            return MlirClrType.Rectangular(Resolve(element), rank);
-        }
-        return type;
-    }
+    public IReadOnlyDictionary<string, string>? ResolvedTypes { get; init; }
+    public string Resolve(string type) => ResolvedTypes?.GetValueOrDefault(type) ?? type;
 }
 
 internal static partial class MlirAssemblyEmitter
@@ -268,7 +256,7 @@ internal static partial class MlirAssemblyEmitter
     {
         if (rank is >= 2 and <= 32 && element is { Kind: Kind.Array, Length: -1 })
             return new(Kind.Array, Element: Kind.Array, Nested: new(element), Rank: rank);
-        if (rank is < 2 or > 32 || element.Kind is not (Kind.UInt8 or Kind.Int8 or Kind.UInt16 or Kind.Char or Kind.UInt32 or Kind.Int64 or Kind.UInt64 or Kind.NativeInt or Kind.NativeUInt or Kind.Int16 or Kind.Int32 or Kind.Boolean or Kind.Double or Kind.Single or Kind.String or Kind.ImportedClass or Kind.ImportedStruct or Kind.ImportedEnum or Kind.MethodParameter))
+        if (rank is < 2 or > 32 || element.Kind is not (Kind.UInt8 or Kind.Int8 or Kind.UInt16 or Kind.Char or Kind.UInt32 or Kind.Int64 or Kind.UInt64 or Kind.NativeInt or Kind.NativeUInt or Kind.Int16 or Kind.Int32 or Kind.Boolean or Kind.Double or Kind.Single or Kind.String or Kind.ImportedClass or Kind.ImportedStruct or Kind.ImportedEnum or Kind.MethodParameter or Kind.TypeParameter))
             throw Unsupported("Unsupported CLR rectangular array");
         return new(Kind.Array, Element: element.Kind, Parameter: element.Parameter, Rank: rank);
     }
@@ -303,8 +291,9 @@ internal static partial class MlirAssemblyEmitter
         _ when type.StartsWith("memref<?xmemref<?x", StringComparison.Ordinal) =>
             new(Kind.Array, Element: Kind.Array, Nested: new(ClrStorage(type[9..^1]))),
         _ when type.StartsWith("memref<?x", StringComparison.Ordinal) &&
-            MlirClrType.ArrayElementSignature(type[9..^1]) is string method && method.StartsWith("!clr.m", StringComparison.Ordinal) =>
-            new(Kind.Array, Element: Kind.MethodParameter, Parameter: ClrStorage(method).Parameter),
+            MlirClrType.ArrayElementSignature(type[9..^1]) is string parameter &&
+            (parameter.StartsWith("!clr.m", StringComparison.Ordinal) || parameter.StartsWith("!clr.t", StringComparison.Ordinal)) =>
+            new(Kind.Array, Element: ClrStorage(parameter).Kind, Parameter: ClrStorage(parameter).Parameter),
         _ when type.StartsWith("memref<?x", StringComparison.Ordinal) &&
             MlirClrType.EnumIndex(MlirClrType.ArrayElementSignature(type[9..^1]), out int enumIndex) =>
             new(Kind.Array, Element: Kind.ImportedEnum, Parameter: enumIndex),

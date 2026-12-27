@@ -6,6 +6,8 @@ public sealed class Pair : ILeft, IRight { }
 
 public static class Extras
 {
+    public static Box<T> Package<T>(this ILeft value, T item) => new(item);
+    public static Pair<T, int> Package<T>(this Pair value, T item) => new(item, 3);
     public static string Side(this ILeft value) => "left";
     public static int Increase(this Counter counter, int amount = 1) => counter.Value += amount;
     public static T Choose<T>(this Counter counter, T left, T right) => counter.Value > 0 ? left : right;

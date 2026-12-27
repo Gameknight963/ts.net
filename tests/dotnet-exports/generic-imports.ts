@@ -13,6 +13,11 @@ Inventory.Replace(address);
 console.log(items[0].Value, address.value.Value);
 
 const first: Box<int> = Boxes.wrap(4);
+const pair: Pair<int, string> = first.Wrap<string>("paired");
+const reversed: Vector<Pair<string, int>> = first.Reverse("left");
+const value: Ref<int> = { value: 0 };
+first.Read(value);
+console.log(first.Unwrap(pair), reversed[0].First, reversed[0].Second, value.value);
 const nested: Box<Box<int>> = Boxes.nested(first);
 const fractional: Box<number> = new Box<number>(0);
 const item: Pair<int, string> = Boxes.pair(8);

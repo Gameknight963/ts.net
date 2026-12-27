@@ -694,11 +694,31 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
             if (!aliases.TryGetValue(key, out List<int> ids)) aliases.Add(key, ids = []);
             ids.Add(i + 1);
         }
+        // Declaring an overload on a subtype hides the entire inherited set
+        // in TypeScript. Merge base signatures first so the subtype wins.
+        int Receiver(int id)
+        {
+            int index = MlirClrType.ImportIndex(references[id - 1].Method.Parameters[0].Type);
+            return index > 0 && types[index - 1].Definition > 0 ? types[index - 1].Definition : index;
+        }
+        ILookup<string, (int Receiver, string Signature, List<int> Ids)> byMethod = aliases
+            .Select(pair => (Receiver: Receiver(pair.Value[0]), pair.Key.Signature, Ids: pair.Value))
+            .Where(item => item.Receiver > 0).ToLookup(item => references[item.Ids[0] - 1].ExposedName);
+        HashSet<(int, string)> inherited = [];
         foreach (((string module, string name, string signature), List<int> ids) in aliases)
         {
             string start = module == null ? "" : $"declare module \"dotnet:{module}\" {{ export ";
             string end = module == null ? "" : " }";
-            yield return $"{start}interface {name} {{\n/** @tsnetExtension {string.Join(" ", ids)} */\n{signature}\n}}{end}";
+            int receiver = Receiver(ids[0]);
+            string method = references[ids[0] - 1].ExposedName;
+            if (receiver > 0 && inherited.Add((receiver, method)))
+                foreach ((int parent, string overload, List<int> providers) in byMethod[method])
+                    if (parent != receiver && MlirClrType.CanUpcast(types, receiver, parent))
+                        yield return Alias(overload, providers);
+            yield return Alias(signature, ids);
+
+            string Alias(string declaration, List<int> providers) =>
+                $"{start}interface {name} {{\n/** @tsnetExtension {string.Join(" ", providers)} */\n{declaration}\n}}{end}";
         }
     }
 
@@ -1314,9 +1334,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
             for (int i = 0; i < count; i++)
             {
                 string element = ReadType(ref signature, arity, depth + 1);
-                if (element is null or "void" || MlirClrType.PointerElement(element) != null ||
-                    element.Contains("!clr.", StringComparison.Ordinal) && !MlirClrType.EnumIndex(element, out _) ||
-                    element.Contains("method:", StringComparison.Ordinal)) return null;
+                if (element is null or "void" || MlirClrType.PointerElement(element) != null) return null;
                 arguments[i] = element;
             }
             return instances.Construct(definition, arguments);
@@ -1327,6 +1345,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
             if (signature.RemainingBytes == 0 || depth > 127) return null;
             string element = signature.ReadSignatureTypeCode() switch
             {
+                SignatureTypeCode.GenericTypeParameter => "!clr.t" + signature.ReadCompressedInteger(),
                 SignatureTypeCode.GenericTypeInstance => ReadInstance(ref signature, arity, depth + 1),
                 SignatureTypeCode nested when nested is SignatureTypeCode.Array or SignatureTypeCode.SZArray =>
                     ReadArray(ref signature, nested, arity, depth + 1),

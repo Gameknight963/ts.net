@@ -132,7 +132,7 @@ try {
         dotnet $compiler @options -r "$output/Consumer.dll" -r "$output/RefVectors.dll" --emit-mlir "$output/GenericUse.mlir" "$source/generic-imports.ts" "$output/GenericUse.dll"
         if ($LASTEXITCODE) { throw "Generic imports failed in $mode" }
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/GenericUse.dll") -join '|'
-        if ($LASTEXITCODE -or $actual -cne '10 11|24 77|6 1 5|12 12 42 1 3 3|6 5 updated 1.25 9 two') {
+        if ($LASTEXITCODE -or $actual -cne '10 11|24 77|6 1 5|12 12 42 1 3 3|paired left 5 5|6 5 updated 1.25 9 two') {
             throw "Incorrect generic calls in ${mode}: $actual"
         }
         dotnet $compiler @options -r "$output/Consumer.dll" --emit-mlir "$output/Callers.mlir" "$source/callers.ts" "$output/Callers.dll"
@@ -145,7 +145,7 @@ try {
         dotnet $compiler @options -r "$output/Consumer.dll" --emit-mlir "$output/Extensions.mlir" "$source/extensions.ts" "$output/Extensions.dll"
         if ($LASTEXITCODE) { throw "Extension compilation failed in $mode" }
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/Extensions.dll") -join '|'
-        if ($LASTEXITCODE -or $actual -cne '4 8 10|ok [test] 6|10 yes|left right') { throw "Extension check failed in ${mode}: $actual" }
+        if ($LASTEXITCODE -or $actual -cne '4 8 10|ok [test] 6|10 yes|left right|3 base') { throw "Extension check failed in ${mode}: $actual" }
         dotnet $compiler @options -r "$output/Consumer.dll" --emit-mlir "$output/Initializers.mlir" "$source/initializers.ts" "$output/Initializers.dll"
         if ($LASTEXITCODE) { throw "Initializer compilation failed in $mode" }
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/Initializers.dll") -join '|'
@@ -177,7 +177,7 @@ try {
         dotnet $compiler @options @frameworkReferences --emit-mlir "$output/Framework.mlir" "$source/framework.ts" "$output/Framework.dll"
         if ($LASTEXITCODE) { throw "Framework compilation failed: $mode" }
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/Framework.dll") -join "`n"
-        if ($LASTEXITCODE -or $actual -cne "one/three`n0`ntrue`none`ntrue`nfalse`ntrue 42 42`nfalse 0`ntrue 4294967295 0 0`n0 10`ntrue true`ntrue true`n-9007199254740993`n18446744073709551615`ntrue true`n3 true 1") { throw "Unexpected framework calls in ${mode}: $actual" }
+        if ($LASTEXITCODE -or $actual -cne "true 7 false 0`none/three`n0`ntrue`none`ntrue`nfalse`ntrue 42 42`nfalse 0`ntrue 4294967295 0 0`n0 10`ntrue true`ntrue true`n-9007199254740993`n18446744073709551615`ntrue true`n3 true 1") { throw "Unexpected framework calls in ${mode}: $actual" }
         $managed = (& dotnet "$client/Consumer.dll" scalars "$output/Framework.dll") -join "`n"
         if ($LASTEXITCODE -or $managed -cne $actual) { throw "C# calls to framework exports failed in ${mode}: $managed" }
     }
@@ -259,6 +259,7 @@ import type { ManagedSample } from "dotnet:Example";
     if (!$LASTEXITCODE -or $diagnostic -notmatch 'unmanaged element') { throw "Unexpected struct pointer result: $diagnostic" }
 
     $invalid = @{
+        'import type { Ref, int } from "dotnet"; import { Box } from "dotnet:Example"; const target: Ref<string> = { value: "" }; new Box<int>(1).Read(target);' = 'TS2345'
         'import type { Ref } from "dotnet"; import { Box, Inventory } from "dotnet:Example"; const slot: Ref<Box<number>> = { value: new Box<number>(1) }; Inventory.Replace(slot);' = 'exact element type'
         'import { Box } from "dotnet:Example"; new Box<string>(1);' = 'TS2345'
         'import { Box } from "dotnet:Example"; import type { int } from "dotnet"; const x: Box<int> = new Box<number>(3.5);' = 'Unsupported conversion between imported CLR classes'

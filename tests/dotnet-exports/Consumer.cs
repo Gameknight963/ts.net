@@ -76,6 +76,10 @@ namespace Example
     {
         public T Value { get; set; } = value;
         public T Field = value;
+        public Pair<T, U> Wrap<U>(U other) => new(Value, other);
+        public U Unwrap<U>(Pair<T, U> pair) => pair.Second;
+        public Pair<U, T>[] Reverse<U>(U other) => [new(other, Field)];
+        public void Read(out T item) => item = Value;
         public U Replace<U>(T next, U result)
         {
             Value = next;

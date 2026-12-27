@@ -16,6 +16,7 @@ internal sealed partial class MlirFrontend
     void DeclareClrCalls(string assemblyName)
     {
         clrExports = DotnetExports(assemblyName);
+        DotnetTypeInstances instances = new(Source.DotnetClasses);
         Dictionary<string, int> argumentIds = new(StringComparer.Ordinal);
         int ArgumentId(string type)
         {
@@ -82,21 +83,12 @@ internal sealed partial class MlirFrontend
             clrInitializers.Add(id, argument);
         }
 
+        Source.DotnetClasses = instances.All();
+
         void Declare(string symbol, DotnetReference import, string target, string[] arguments, int receiverParameter = -1, int receiverType = 0)
         {
             if (clrBindings.ContainsKey(symbol)) return;
             MlirMethodExport method = import?.Method ?? clrExports[target];
-            if (import?.Defaults is object[] defaults)
-            {
-                for (int i = 0; i < defaults.Length; i++)
-                {
-                    if (defaults[i] is not (DBNull or DotnetReference.CallerInfo { Fallback: DBNull })) continue;
-                    string type = method.Parameters[method.Parameters.Length - defaults.Length + i].Type;
-                    string name = NullSymbol(type);
-                    if (clrBindings.TryAdd(name, new("Tsnet.Runtime", "", "Js", "MlirNull")))
-                        module.AppendLine($"  func.func private @{name}() -> {type}");
-                }
-            }
             if (arguments.Length != method.GenericParameters.Length) throw new CompilationException("Incorrect CLR type argument count");
             MlirClrCall call = new(method, arguments, target, import?.Member ?? ClrMember.Static,
                 import?.StaticAccessor == true ? null : import?.ClassType, import?.VolatileAssembly, import?.InitOnlyAssembly, receiverParameter, import?.ReadOnlyReturnAssembly, import?.ZeroInitialize == true);
@@ -109,6 +101,18 @@ internal sealed partial class MlirFrontend
             if (call.TypeArguments == null && Math.Max(MlirClrType.StructIndex(call.Owner), MlirClrType.ImportIndex(call.Owner)) is > 0 and int index &&
                 Source.DotnetClasses[index - 1].Arity != 0)
                 throw new CompilationException($"Missing CLR type arguments for {method.Type}.{method.Method}");
+            call = instances.Bind(call);
+            if (import?.Defaults is object[] defaults)
+            {
+                for (int i = 0; i < defaults.Length; i++)
+                {
+                    if (defaults[i] is not (DBNull or DotnetReference.CallerInfo { Fallback: DBNull })) continue;
+                    string type = call.Resolve(method.Parameters[method.Parameters.Length - defaults.Length + i].Type);
+                    string name = NullSymbol(type);
+                    if (clrBindings.TryAdd(name, new("Tsnet.Runtime", "", "Js", "MlirNull")))
+                        module.AppendLine($"  func.func private @{name}() -> {type}");
+                }
+            }
             clrBindings.Add(symbol, new(import?.Assembly ?? "", method.Namespace, method.Type, method.Method) { ClrCall = call });
             DeclareClrSignature(symbol, call);
         }
