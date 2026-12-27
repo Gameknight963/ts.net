@@ -4910,8 +4910,19 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     break;
                 case NodeKind.Throw:
                 {
-                    var thrown = Expression(n.left);
-                    if (!IsErrorStorage(thrown.Type)) thrown = Convert(thrown, "!tsnet.value", n);
+                    if (clrCatchSymbol != 0 && N(n.left) is { kind: NodeKind.Name } name && name.symbol == clrCatchSymbol)
+                    {
+                        Operation("\"tsnet.throw\"() : () -> ()");
+                        terminated = true;
+                        break;
+                    }
+                    Value thrown = Expression(n.left);
+                    if (MlirClrType.ImportIndex(thrown.Type) is > 0 and int index)
+                    {
+                        if (!MlirClrType.IsException(C.DotnetClasses, index))
+                            throw Error(n, $"Cannot throw {C.DotnetClasses[index - 1].Name}: expected a CLR System.Exception");
+                    }
+                    else if (!IsErrorStorage(thrown.Type)) thrown = Convert(thrown, "!tsnet.value", n);
                     Operation($"\"tsnet.throw\"({thrown.Name}) : ({thrown.Type}) -> ()"); terminated = true; break;
                 }
                 case NodeKind.Try:

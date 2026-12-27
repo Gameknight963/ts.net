@@ -1792,11 +1792,24 @@ func (b *irBuilder) lower(n *ast.Node) int {
 			clause := statement.CatchClause.AsCatchClause()
 			wrapper := b.node(12, statement.CatchClause, "{")
 			b.nodes[wrapper-1].name = b.text("scope")
-			body := b.lower(clause.Block)
+			kind, statements := b.dotnetCatch(clause)
+			var body int
+			if kind != 0 {
+				b.dotnetTypes[b.symbol(clause.VariableDeclaration.Name())] = dotnetBindingType{kind: kind}
+				body = b.node(12, clause.Block, "{")
+				b.nodes[body-1].name = b.text("scope")
+				children := b.blockStatements(statements)
+				b.nodes[body-1].children = children
+			} else {
+				body = b.lower(clause.Block)
+			}
 			if usesCatchBinding(clause) {
 				binding := b.lower(clause.VariableDeclaration)
 				value := b.node(52, clause.VariableDeclaration, "caught")
 				b.nodes[value-1].typ = b.typ(b.c.GetAnyType())
+				if kind != 0 {
+					b.nodes[value-1].symbol = b.nodes[binding-1].symbol
+				}
 				b.nodes[binding-1].left = value
 				b.nodes[binding-1].name = b.text("let")
 				b.catchBinding(binding)
@@ -1806,6 +1819,12 @@ func (b *irBuilder) lower(n *ast.Node) int {
 				b.nodes[wrapper-1].children = body
 			}
 			row.right = wrapper
+			if kind != 0 && row.third != 0 {
+				// A CLR try/catch/finally has two nested protected regions.
+				inner := b.node(51, n, "try")
+				b.nodes[inner-1].left, b.nodes[inner-1].right = row.left, wrapper
+				row.left, row.right = inner, 0
+			}
 		}
 	case ast.KindYieldExpression:
 		if b.generatorOwner == nil || awaitOwner(n) != b.generatorOwner {

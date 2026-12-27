@@ -105,6 +105,16 @@ mlir::LogicalResult YieldOp::verify() {
         return emitOpError("requires direct tsnet.try parent and i32/value completion operands");
     return mlir::success();
 }
+static bool isImportedClass(mlir::Type type) {
+    ClrClassType imported = mlir::dyn_cast<ClrClassType>(type);
+    if (!imported) return false;
+    // Only the managed emitter has the metadata to check ancestry.
+    llvm::StringRef name = imported.getClassName().getValue();
+    int index = 0;
+    return name.consume_front("import:") && !name.empty() && name.front() >= '1' && name.front() <= '9' &&
+        !name.getAsInteger(10, index) && index > 0;
+}
+
 static mlir::LogicalResult verifyTypedProtected(mlir::Operation *op) {
     if (!op->getAttrs().empty()) return op->emitOpError("does not support attributes");
     auto results = op->getResultTypes();
@@ -113,8 +123,11 @@ static mlir::LogicalResult verifyTypedProtected(mlir::Operation *op) {
         return op->emitOpError("requires optional completion results (i1, payload, presence)");
     for (auto &region : op->getRegions()) {
         bool finalizer = mlir::isa<TryFinallyOp>(op) && &region == &op->getRegion(1);
-        if (region.empty() || region.front().getNumArguments())
-            return op->emitOpError("requires nonempty protected regions with zero entry arguments");
+        if (region.empty()) return op->emitOpError("requires nonempty protected regions");
+        if (region.front().getNumArguments() &&
+            (!mlir::isa<TryCatchOp>(op) || &region != &op->getRegion(1) || op->getNumOperands() ||
+             region.front().getNumArguments() != 1 || !isImportedClass(region.front().getArgument(0).getType())))
+            return op->emitOpError("only a catch handler can take a CLR exception argument");
         for (auto &block : region) {
             if (block.empty() || !block.back().hasTrait<mlir::OpTrait::IsTerminator>())
                 return op->emitOpError("protected blocks require terminators");
@@ -159,13 +172,22 @@ mlir::LogicalResult LeaveProtectedOp::verify() {
 mlir::LogicalResult ThrowOp::verify() {
     auto *op = getOperation();
     if (op->getAttrs().empty()) {
-        if (op->getNumOperands() == 1 && mlir::isa<ValueType, ErrorType>(op->getOperand(0).getType()))
-            return mlir::success();
+        if (op->getNumOperands() == 0) {
+            mlir::Operation *parent = op->getParentOp();
+            if (mlir::isa_and_nonnull<TryCatchOp>(parent) && op->getParentRegion() == &parent->getRegion(1) &&
+                parent->getRegion(1).front().getNumArguments() == 1)
+                return mlir::success();
+            return emitOpError("rethrow requires a typed CLR catch handler");
+        }
+        if (op->getNumOperands() == 1) {
+            mlir::Type type = op->getOperand(0).getType();
+            if (mlir::isa<ValueType, ErrorType>(type) || isImportedClass(type)) return mlir::success();
+        }
         if (op->getNumOperands() == 2 && mlir::isa<StringType>(op->getOperand(0).getType()) &&
             op->getOperand(1).getType().isSignlessInteger(1))
             return mlir::success();
     }
-    return emitOpError("requires a value, an Error, or an Error message and presence flag, without attributes");
+    return emitOpError("requires a value, an Error, an imported CLR exception or a message with a presence flag");
 }
 mlir::LogicalResult MakeFunctionOp::verify() {
     auto *op = getOperation();

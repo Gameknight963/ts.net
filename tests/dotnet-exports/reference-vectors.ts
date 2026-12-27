@@ -1,4 +1,5 @@
 import "./structs";
+import "./exceptions";
 import "./events";
 import "./generic-types";
 import type { Vector, RectangularArray, Ref, In } from "dotnet";

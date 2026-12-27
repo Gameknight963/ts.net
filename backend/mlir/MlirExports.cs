@@ -20,6 +20,9 @@ public sealed record MlirClrType(string Assembly, string Namespace, string Name,
         int.TryParse(Name.AsSpan(tick + 1), out int count) ? count : 0;
     public IReadOnlyDictionary<string, object>? EnumMembers { get; init; }
     public bool IsDelegate { get; init; }
+    public bool IsExceptionRoot { get; init; }
+    public static bool IsException(IReadOnlyList<MlirClrType>? types, int id) =>
+        types != null && Hierarchy(types, id, false).Any(index => types[index - 1].IsExceptionRoot);
     public bool IsClosure { get; init; }
     public MlirMethodExport[]? ContractMethods { get; init; }
     public string[]? TypeParameters { get; init; }

@@ -1678,9 +1678,19 @@ internal static partial class MlirAssemblyEmitter
                             if (!op.Operands.IsEmpty) Expect(op.Operands[0], new(Kind.Error));
                             if (!op.Results.IsEmpty) Expect(op.Results[0].Id, new(Kind.Boolean));
                             if (op.Results.Length == 3) Expect(op.Results[2].Id, new(Kind.Boolean));
-                            if (op.Regions.Length != 2 || op.Regions.Any(region =>
-                                region.Blocks.IsEmpty || !region.Blocks[0].Arguments.IsEmpty))
-                                throw Unsupported("Try/catch requires two regions with zero entry arguments");
+                            if (op.Regions.Length != 2 || op.Regions.Any(region => region.Blocks.IsEmpty) ||
+                                !op.Regions[0].Blocks[0].Arguments.IsEmpty)
+                                throw Unsupported("Invalid try/catch regions");
+                            ImmutableArray<MlirValue> arguments = op.Regions[1].Blocks[0].Arguments;
+                            int catchType = exception;
+                            if (!arguments.IsEmpty)
+                            {
+                                if (arguments.Length != 1 || !op.Operands.IsEmpty ||
+                                    Type(arguments[0].Type) is not { Kind: Kind.ImportedClass } caught ||
+                                    !MlirClrType.IsException(importedTypes, caught.Parameter))
+                                    throw Unsupported("Catch parameter must be a CLR exception");
+                                catchType = IlType(caught);
+                            }
                             int start = f.NextLabel++, end = f.NextLabel++, handler = f.NextLabel++, handlerEnd = f.NextLabel++, done = f.NextLabel++;
                             if (ReferenceEquals(stopFlow?.Handler, op))
                             {
@@ -1693,7 +1703,8 @@ internal static partial class MlirAssemblyEmitter
                             Ins(-1, start);
                             EmitBlocks(op.Regions[0].Blocks, op, done);
                             Ins(-1, end); Ins(-1, handler);
-                            if (op.Operands.IsEmpty)
+                            if (!arguments.IsEmpty) Store(arguments[0].Id);
+                            else if (op.Operands.IsEmpty)
                                 Ins(0x26); // A bare catch has no binding for the CLR exception.
                             else
                             {
@@ -1704,7 +1715,7 @@ internal static partial class MlirAssemblyEmitter
                             }
                             EmitBlocks(op.Regions[1].Blocks, op, done);
                             Ins(-1, handlerEnd); Ins(-1, done);
-                            plan.Catch(f.Method, start, end, handler, handlerEnd, exception);
+                            plan.Catch(f.Method, start, end, handler, handlerEnd, catchType);
                             break;
                         }
                         case "tsnet.try_finally":
@@ -1765,6 +1776,26 @@ internal static partial class MlirAssemblyEmitter
                             Load(op.Operands[1]); Store(protectedOp.Results[1].Id);
                             Ins(0xdd, continuation); break;
                         case "tsnet.throw":
+                            if (op.Operands.IsEmpty)
+                            {
+                                Arity(0, 0);
+                                if (protectedOp?.Name != "tsnet.try_catch" ||
+                                    protectedOp.Regions[1].Blocks[0].Arguments.Length != 1 ||
+                                    !protectedOp.Regions[1].Blocks.Any(candidate => ReferenceEquals(candidate, block)))
+                                    throw Unsupported("Rethrow requires a typed CLR catch handler");
+                                Ins(0xfe1a);
+                                break;
+                            }
+                            if (op.Operands.Length == 1 && f.Values[op.Operands[0]].Type is { Kind: Kind.ImportedClass } thrown)
+                            {
+                                Arity(1, 0);
+                                if (!MlirClrType.IsException(importedTypes, thrown.Parameter))
+                                    throw Unsupported("CLR throw requires an exception type");
+                                Load(op.Operands[0]);
+                                Ins(0x7a);
+                                throwsTypedError = true;
+                                break;
+                            }
                             if (stopFlow?.Throws.Contains(op) == true)
                             {
                                 Load(op.Operands[0]);

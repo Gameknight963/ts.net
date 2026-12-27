@@ -365,6 +365,7 @@ public static class Vectors
     {
         Type api = System.Reflection.Assembly.LoadFrom(path).GetType("Config.Meters", true);
         CheckStructs(api);
+        ExceptionTests.Check(api.Assembly);
         CheckBoxes(api);
         System.Reflection.MethodInfo forward = api.GetMethod("forward");
         Type[] parameters = forward.GetGenericArguments();

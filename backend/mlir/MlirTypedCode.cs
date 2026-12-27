@@ -66,7 +66,7 @@ internal static partial class MlirAssemblyEmitter
                     }
                     else if (operation.Name == "tsnet.throw")
                     {
-                        if (operation.Operands.Length is not (1 or 2))
+                        if (operation.Operands.Length > 2)
                             throw Disabled(function, operation.Source, "throwing a dynamic value");
                     }
                     else if (!IsTypedOperation(operation.Name))

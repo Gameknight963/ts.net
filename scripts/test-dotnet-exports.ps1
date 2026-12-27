@@ -136,6 +136,18 @@ try {
         if ($LASTEXITCODE -or $actual -cne "$expected`n16777216 0 16777216 16777216 0.5`n16777216 16777216 16777216 16777216`nfloat double 1.25 33554432`n-Infinity`n16777216 16777216 16777216`n3 4294967295 4294967295 2147483647`ntrue 0 -4294967295 4294967294 4294967294 2147483647`nunsigned signed 2147483648 2147483648`n4294967295 0 4294967295`n65535 55296 57343 char ushort 55296`n55297 55297 65535`n255 -128 0 0 127 -32768 65535`n0 256 8 32 64`n24`nint double true`n1 5 3 3.75 true one!`n5 6 2`n2 20 21 21`n20 10 30`n9 6`n12992`nx/y 1 3`n11 32 10 9`n42 6 true`n6 42 0 3 3`n6 42 1`n12 2 ok 6 18 18 7") {
             throw "Incorrect .NET vectors in ${mode}: $actual"
         }
+        dotnet $compiler @options -r "$output/Consumer.dll" "$source/uncaught.ts" "$output/Uncaught.dll"
+        if ($LASTEXITCODE) { throw "Uncaught exception compilation failed in $mode" }
+        try {
+            $ErrorActionPreference = 'Continue'
+            $diagnostic = (& dotnet exec --runtimeconfig $runtime "$output/Uncaught.dll" 2>&1) -join "`n"
+        } finally {
+            $ErrorActionPreference = 'Stop'
+        }
+        if ($LASTEXITCODE -ne 1 -or $diagnostic -notmatch 'Example.Failure: unhandled in entry' -or
+            $mode -eq 'debug' -and $diagnostic -notmatch 'uncaught\.ts:line 2') {
+            throw "Incorrect uncaught exception in ${mode}: $diagnostic"
+        }
         dotnet $compiler @options -r "$output/Consumer.dll" --emit-mlir "$output/RefVectors.mlir" "$source/reference-vectors.ts" "$output/RefVectors.dll"
         if ($LASTEXITCODE) { throw "Reference vector compilation failed in $mode" }
         $actual = & dotnet "$client/Consumer.dll" vectors "$output/RefVectors.dll"
@@ -196,7 +208,7 @@ try {
         dotnet $compiler @options @frameworkReferences --emit-mlir "$output/Framework.mlir" "$source/framework.ts" "$output/Framework.dll"
         if ($LASTEXITCODE) { throw "Framework compilation failed: $mode" }
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/Framework.dll") -join "`n"
-        if ($LASTEXITCODE -or $actual -cne "false 27 true 0 0`n2 5 9 true`n0 b`ntrue 7 false 0`none/three`n0`ntrue`none`ntrue`ntrue`nfalse`ntrue 42 42`nfalse 0`ntrue 4294967295 0 0`n0 10`ntrue true`ntrue true`n-9007199254740993`n18446744073709551615`ntrue true`n3 true 1") { throw "Unexpected framework calls in ${mode}: $actual" }
+        if ($LASTEXITCODE -or $actual -cne "false 27 true 0 0`n2 5 9 true`n0 b`ntrue 7 false 0`none/three`n0`ntrue`none`ntrue`ntrue`nfalse`ntrue 42 42`nfalse 0`ntrue 4294967295 0 0`n0 10`ntrue true`ntrue true`n-9007199254740993`n18446744073709551615`ntrue true`n3 true 1`nbad argument") { throw "Unexpected framework calls in ${mode}: $actual" }
         $managed = (& dotnet "$client/Consumer.dll" scalars "$output/Framework.dll") -join "`n"
         if ($LASTEXITCODE -or $managed -cne $actual) { throw "C# calls to framework exports failed in ${mode}: $managed" }
     }
@@ -582,6 +594,8 @@ import { FixedParent } from "dotnet:Example";
         'import { Money } from "dotnet:Example"; Money.op_Addition(new Money(1), 2.5);' = 'No exact implicit CLR conversion'
         'import { Money } from "dotnet:Example"; Money.op_Addition(new Money(1), 2147483648);' = 'No exact implicit CLR conversion'
         'import { Receipt } from "dotnet:Example"; Receipt.Ambiguous(42);' = 'TS2769'
+        'import { Counter } from "dotnet:Example"; throw new Counter(1);' = 'expected a CLR System.Exception'
+        'import { Counter } from "dotnet:Example"; try {} catch (e) { if (!(e instanceof Counter)) throw e; }' = 'Expected a CLR System.Exception in catch guard'
         'import { Invoice } from "dotnet:Example"; new Invoice(1.5);' = 'No exact implicit CLR conversion'
         'import { Money, Receipt } from "dotnet:Example"; Receipt.AmountOnly(new Money(1));' = 'TS2739'
         'import { SourceUnit, TargetUnit } from "dotnet:Example"; TargetUnit.Read(new SourceUnit());' = 'Ambiguous implicit conversion'

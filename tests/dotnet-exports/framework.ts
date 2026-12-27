@@ -1,6 +1,6 @@
 import { Abs } from "dotnet:System.Math";
 import { TrimStart } from "dotnet:System.MemoryExtensions";
-import { Action_1 as Action, Func_2 as Func, Memory, Int64, UInt64, Console, Decimal, Half, Nullable_1 as Nullable } from "dotnet:System";
+import { ArgumentException, Action_1 as Action, Func_2 as Func, Memory, Int64, UInt64, Console, Decimal, Half, Nullable_1 as Nullable } from "dotnet:System";
 import type { long, ulong, nint, Ref, int, uint } from "dotnet";
 import { TryParse } from "dotnet:System.Int32";
 import { TryParse as parseUnsigned } from "dotnet:System.UInt32";
@@ -124,3 +124,13 @@ export function positive(value: Half): Half {
 const price: Decimal = new Decimal(2 as int);
 const half: Half = Half.Parse("-1");
 console.log(Decimal.op_ExplicitToInt32(plusOne(price)), Half.IsFinite(half), Half.Sign(positive(half)));
+
+/** @dotnet Config.Scalars */
+export function rejected(): string {
+    try { throw new ArgumentException("bad argument"); }
+    catch (error: unknown) {
+        if (!(error instanceof ArgumentException)) throw error;
+        return error.Message;
+    }
+}
+console.log(rejected());

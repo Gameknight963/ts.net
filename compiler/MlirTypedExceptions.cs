@@ -1,3 +1,4 @@
+using Tsnet.Mlir;
 using static Tsnet.Compiler.CompilerFunctions;
 
 namespace Tsnet.Compiler;
@@ -33,7 +34,7 @@ internal sealed partial class MlirCapturePlan
             var branch = N(guard);
             if (wrapper.kind != NodeKind.Block || !is_text(wrapper.name, "scope", c) ||
                 binding is not { kind: NodeKind.Variable, symbol: not 0, left: not 0, right: 0, third: 0, fourth: 0 } ||
-                N(binding.left).kind != NodeKind.CatchValue || N(body) is not { kind: NodeKind.Block, next: 0 } ||
+                N(binding.left) is not { kind: NodeKind.CatchValue, symbol: 0 } || N(body) is not { kind: NodeKind.Block, next: 0 } ||
                 branch is not { kind: NodeKind.If, left: not 0, right: not 0, third: 0, fourth: 0, children: 0 } ||
                 !new[] { id, handler, declaration, binding.left, body, guard, branch.left, branch.right }.All(node => incoming[node] == 1))
                 continue;
@@ -113,7 +114,7 @@ internal sealed partial class MlirCapturePlan
         {
             if (id == 0 || !visited.Add(id)) continue;
             var node = get_node(id, c);
-            if (node.kind == NodeKind.CatchValue) return false;
+            if (node.kind == NodeKind.CatchValue && node.symbol == 0) return false;
             if (node.kind == NodeKind.Try && IdentityCatches.TryGetValue(node.right, out var identity))
             {
                 pending.Push(node.left);
@@ -147,19 +148,35 @@ internal sealed partial class MlirFrontend
     sealed partial class Body
     {
         bool protectedReturn;
+        int clrCatchSymbol;
+
+        string ClrCatchType(Node node)
+        {
+            if (node.right == 0 || N(node.right).children == 0) return null;
+            Node binding = N(N(node.right).children);
+            if (binding.kind != NodeKind.Variable || binding.left == 0 ||
+                N(binding.left) is not { kind: NodeKind.CatchValue, symbol: > 0 } caught) return null;
+            string type = C.DotnetTypes.GetValueOrDefault(caught.symbol);
+            if (!MlirClrType.IsException(C.DotnetClasses, MlirClrType.ImportIndex(type)))
+                throw Error(binding, "Expected a CLR System.Exception in catch guard");
+            if (Captured(caught.symbol)) throw Error(binding, "Captured CLR catch variables are not supported");
+            return type;
+        }
 
         bool TryTypedProtectedRegion(Node node, bool returnsVoid)
         {
+            string catchType = ClrCatchType(node);
             bool guarded = owner.captures.IdentityCatches.TryGetValue(node.right, out var identity);
             bool finalizer = node.right == 0 && node.third != 0;
             int handler = finalizer ? node.third : guarded ? identity.Tail : node.right;
             // A recognized identity catch can have an empty tail: its guard
             // rethrows non-matching values and intentionally swallows the token.
-            if (!owner.NoDynamic || protectedScope != null || (handler == 0 && !guarded) || !finalizer && node.third != 0 ||
+            if (!owner.NoDynamic && catchType == null || protectedScope != null || (handler == 0 && !guarded) || !finalizer && node.third != 0 ||
                 !owner.captures.LocalProtectedControlFlow(node.left, C, siblings: false, out bool tryReturns) ||
                 !owner.captures.LocalProtectedControlFlow(handler, C, siblings: guarded, out bool handlerReturns) ||
                 finalizer && handlerReturns)
             {
+                if (catchType != null) throw Error(node, "Unsupported control flow in a CLR catch");
                 if (guarded) throw RejectTyped(node, "An identity catch cannot transfer control out of its protected blocks");
                 return false;
             }
@@ -188,8 +205,18 @@ internal sealed partial class MlirFrontend
             }
             string operation = finalizer ? "tsnet.try_finally" : "tsnet.try_catch";
             Line(prefix + $"\"{operation}\"({expected.Name}) ({{");
+            int previousSymbol = clrCatchSymbol;
+            clrCatchSymbol = 0;
             bool tryContinues = Region(() => Statement(node.left));
             Line("}, {");
+            Value? previousCatch = caughtValue;
+            if (catchType != null)
+            {
+                string argument = "%v" + nextValue++;
+                Line($"^{Label()}({argument}: {catchType}):");
+                caughtValue = new Value(argument, catchType);
+                clrCatchSymbol = N(N(node.right).children).symbol;
+            }
             bool handlerContinues = Region(() =>
             {
                 if (!guarded) Statement(handler);
@@ -197,6 +224,8 @@ internal sealed partial class MlirFrontend
                     for (int statement = identity.Tail; statement != 0 && !terminated; statement = N(statement).next)
                         Statement(statement);
             }, endFinally: finalizer);
+            caughtValue = previousCatch;
+            clrCatchSymbol = previousSymbol;
             Line($"}}) : ({expected.Type}) -> {results}");
             protectedReturn = enclosingReturn;
             initialized = before;

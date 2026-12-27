@@ -64,7 +64,7 @@ not count as CLR interop.
 
 | Capability | Import | Export | Coverage and remaining work |
 |---|---|---|---|
-| Exceptions | Open | Partial | C# observes CLR arithmetic exceptions. Cover typed catch, throw, rethrow, filters, finally and stack locations in both directions. |
+| Exceptions | Partial | Partial | [TypeScript](tests/dotnet-exports/exceptions.ts) throws imported and derived exceptions directly. Leading `instanceof` guards that rethrow nonmatches become typed CLR catches. [C#](tests/dotnet-exports/Exceptions.cs) checks identity, nested handlers, conditional rethrows, original stack frames, filters and finally order. An [uncaught exception](tests/dotnet-exports/uncaught.ts) reports the TypeScript line. Cover additional guard forms and catch bindings. |
 | Async and cancellation | Open | Open | Task, Task<T>, ValueTask, awaiters, cancellation tokens, faults and scheduling |
 | Resource lifetime | Partial | Open | Explicit IDisposable.Dispose works. Cover IAsyncDisposable, using and cleanup on exceptional exits. |
 | Attributes and reflection | Partial | Partial | The compiler reads signatures and C# can inspect emitted names and generic parameters. Cover user attributes, type tokens and reflection APIs. |

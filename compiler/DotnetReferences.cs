@@ -1287,6 +1287,16 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
         return reader.GetAssemblyReference((AssemblyReferenceHandle)marker.ResolutionScope).GetAssemblyName().FullName;
     }
 
+    static bool FrameworkException(string assembly)
+    {
+        if (assembly == null) return false;
+        AssemblyName identity = new(assembly);
+        string token = Convert.ToHexString(identity.GetPublicKeyToken() ?? []);
+        return (identity.Name, token) is ("System.Runtime", "B03F5F7F11D50A3A") or
+            ("System.Private.CoreLib", "7CEC85D7BEA7798E") or ("mscorlib", "B77A5C561934E089") or
+            ("netstandard", "CC7B13FFCD2DDD51");
+    }
+
     static EntityHandle AttributeType(MetadataReader reader, CustomAttributeHandle attr)
     {
         EntityHandle ctor = reader.GetCustomAttribute(attr).Constructor;
@@ -1449,6 +1459,10 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                 GenericParameterAttributes[] attributes = type.GetGenericParameters()
                     .Select(p => reader.GetGenericParameter(p).Attributes).ToArray();
                 types[index] = types[index] with { BaseType = types[index].IsStruct ? 0 : ParentId(type.BaseType), IsInterface = isInterface,
+                    // A library can directly derive from System.Exception even
+                    // when the framework declarations were not requested.
+                    IsExceptionRoot = space == "System" && owner == "Exception" && FrameworkException(identity) ||
+                        !type.BaseType.IsNil && FrameworkException(MarkerAssembly(reader, identity, type.BaseType, "System", "Exception")),
                     IsDelegate = !type.BaseType.IsNil && MarkerAssembly(reader, identity, type.BaseType, "System", "MulticastDelegate") != null,
                     ParameterBounds = TypeBounds(type),
                     AbstractMemberCount = (type.Attributes & TypeAttributes.Abstract) != 0 ? type.GetMethods().Count(id =>
