@@ -54,7 +54,7 @@ internal static partial class CompilerFunctions
             r = IrReader.create(NativeFrontend.Read(path.Decode(), experimentalDecorators, project, declarations, callerInfo));
         }
         finally { if (referenceTypes == null && declarations != null) File.Delete(declarations); }
-        if (r.integer() != 0x4152495f) { print("tsnetc: unsupported frontend IR version"); exit(1); }
+        if (r.integer() != 0x41524960) { print("tsnetc: unsupported frontend IR version"); exit(1); }
         int count = r.id();
         for (int i = 0; i < count; i++) { r.text(c); }
         count = r.id(); c.next_type = (int)count; c.types = count == 0 ? 0 : 1;
@@ -316,12 +316,12 @@ internal static partial class CompilerFunctions
         string ClrType(int kind) => kind switch
         {
             1 => "i32", 2 => "f64", 3 => "i1", 4 => "!tsnet.string", 5 => "void",
-            6 => "byte", 7 => "sbyte", 8 => "short", 9 => "ushort",
+            6 => "byte", 7 => "sbyte", 8 => "short", 9 => "ushort", 10 => "char",
             >= firstArray when kind - firstArray < arrays.Count => arrays[kind - firstArray].Type,
             >= firstArray => throw new CompilationException("Invalid CLR array reference"),
             int index when index > 65536 && index - 65536 <= c.DotnetClasses.Length =>
                 c.DotnetClasses[index - 65537].SignatureName(index - 65536),
-            int index when index >= 10 && index < 65536 => "!clr.m" + (index - 10),
+            int index when index >= 32 && index < 65536 => "!clr.m" + (index - 32),
             _ => throw new CompilationException("Invalid CLR type")
         };
 

@@ -32,6 +32,10 @@ public static class Vectors
     public static byte[] Bytes() => [255];
     public static sbyte[] Signed() => [-128];
     public static short[] Shorts() => [32767];
+    public static char[] Units() => ['\uffff'];
+    public static string Kind(ushort value) => "ushort";
+    public static string Kind(char value) => "char";
+    public static int Code(char value = '\udfff') => value;
     public static ushort[] Words() => [0];
     public static T TopLeft<T>(T[,] items) => items[0, 0];
     public static T[] FirstRow<T>(T[][] rows) => rows[0];
@@ -162,6 +166,11 @@ public static class Vectors
         byte[] bytes = Bytes();
         sbyte[] signed = Signed();
         short[] shorts = Shorts();
+        char[] units = Units();
+        char previous = Config.Vectors.codeUnit(units);
+        if (previous != '\uffff' || units[0] != '\ud800' ||
+            typeof(Config.Vectors).GetMethod("codeUnit").GetParameters()[1].DefaultValue is not '\ud800')
+            throw new Exception("Lost a UTF-16 code unit or char default");
         ushort[] words = Words();
         if (Config.Vectors.wrap(bytes, signed, shorts, words) != 0 || bytes[0] != 0 ||
             signed[0] != 127 || shorts[0] != -32768 || words[0] != 65535)

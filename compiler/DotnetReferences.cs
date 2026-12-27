@@ -157,11 +157,11 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
     MethodSignature Signature => SignatureOf(VisibleParameters);
     MethodSignature ExactSignature => new(Method.Method, Method.GenericParameters.Length,
         string.Join(",", VisibleParameters.Select(p => p.Type)));
-    static readonly string[] NumericTypes = ["byte", "sbyte", "short", "ushort", "i32", "f64"];
+    static readonly string[] NumericTypes = ["byte", "sbyte", "short", "ushort", "char", "i32", "f64"];
     static bool Numeric(string type) => NumericTypes.Contains(type);
     static bool Converts(string from, string to) => from == to ||
-        to == "f64" && Numeric(from) || to == "i32" && from is "byte" or "sbyte" or "short" or "ushort" ||
-        to == "short" && from is "byte" or "sbyte" || to == "ushort" && from == "byte";
+        to == "f64" && Numeric(from) || to == "i32" && from is "byte" or "sbyte" or "short" or "ushort" or "char" ||
+        to == "short" && from is "byte" or "sbyte" || to == "ushort" && from is "byte" or "char";
 
     internal static void ResolveOverloads(Compiler compiler, Dictionary<int, string> argumentTypes)
     {
@@ -668,7 +668,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
         return type switch
         {
             "i32" => "import(\"dotnet\").int",
-            "byte" or "sbyte" or "short" or "ushort" => $"import(\"dotnet\").{type}",
+            "byte" or "sbyte" or "short" or "ushort" or "char" => $"import(\"dotnet\").{type}",
             "f64" => "number", "i1" => "boolean", "!tsnet.string" => "string", "void" => "void",
             _ when MlirClrType.RectangularRank(type) is > 1 and int rank =>
                 $"import(\"dotnet\").RectangularArray<{TypeName(type[(7 + 2 * rank)..^1], types)}, {rank}>",
@@ -1037,6 +1037,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                 ("i32", ConstantTypeCode.Byte) => (int)data.ReadByte(),
                 ("i32", ConstantTypeCode.SByte) => (int)data.ReadSByte(),
                 ("i32", ConstantTypeCode.Int16) => (int)data.ReadInt16(),
+                ("i32", ConstantTypeCode.Char) => (int)data.ReadUInt16(),
                 ("i32", ConstantTypeCode.UInt16) => (int)data.ReadUInt16(),
                 ("f64", ConstantTypeCode.Double) => data.ReadDouble(),
                 ("i1", ConstantTypeCode.Boolean) => data.ReadBoolean(),
@@ -1120,7 +1121,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
     {
         SignatureTypeCode.Int32 => "i32",
         SignatureTypeCode.Byte => "byte", SignatureTypeCode.SByte => "sbyte",
-        SignatureTypeCode.Int16 => "short", SignatureTypeCode.UInt16 => "ushort",
+        SignatureTypeCode.Int16 => "short", SignatureTypeCode.UInt16 => "ushort", SignatureTypeCode.Char => "char",
         _ => null
     };
 

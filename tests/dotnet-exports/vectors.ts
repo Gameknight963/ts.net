@@ -1,4 +1,11 @@
-import type { Vector, RectangularArray, int, byte, sbyte, short, ushort } from "dotnet";
+import type { Vector, RectangularArray, int, byte, sbyte, short, ushort, char } from "dotnet";
+
+/** @dotnet Config.Vectors */
+export function codeUnit(units: Vector<char>, replacement: char = 55296): char {
+    const previous: char = units[0];
+    units[0] = replacement;
+    return previous;
+}
 
 /** @dotnet Config.Vectors */
 export function wrap(bytes: Vector<byte>, signed: Vector<sbyte>, shorts: Vector<short>, words: Vector<ushort>): byte {

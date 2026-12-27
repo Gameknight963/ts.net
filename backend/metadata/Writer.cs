@@ -180,6 +180,7 @@ sealed class AssemblyPlan
                         TypeCode.Int32 => reader.ReadInt32(),
                         TypeCode.Int16 => reader.ReadInt16(),
                         TypeCode.UInt16 => reader.ReadUInt16(),
+                        TypeCode.Char => (char)reader.ReadUInt16(),
                         TypeCode.Byte => reader.ReadByte(),
                         TypeCode.SByte => reader.ReadSByte(),
                         TypeCode.Double => reader.ReadDouble(),
@@ -242,6 +243,7 @@ sealed class AssemblyPlan
             case -21: encoder.UInt16(); break;
             case -22: encoder.SByte(); break;
             case -23: encoder.Int16(); break;
+            case -24: encoder.Char(); break;
             case <= FirstTypeParameter and >= FirstTypeParameter - 16:
                 encoder.GenericTypeParameter(FirstTypeParameter - type); break;
             default: encoder.Type(Handle(type), isValueType: externalValueTypes.Contains(type)); break;

@@ -1,8 +1,13 @@
-import type { int, Vector, RectangularArray, byte, sbyte, short, ushort } from "dotnet";
+import type { int, Vector, RectangularArray, byte, sbyte, short, ushort, char } from "dotnet";
 import { identity, first, replaceSecond } from "dotnet:MyLib.Generic";
 import { Batch, Vectors, Meter, Library, Item, Access, DerivedMeter } from "dotnet:Example";
 import { Vectors as Exported } from "dotnet:Config";
 
+const units: Vector<char> = Vectors.Units();
+const previous: char = Exported.codeUnit(units);
+console.log(previous, units[0], Vectors.Code(), Vectors.Kind(previous), Vectors.Kind(1 as ushort), first(units));
+units[0]++;
+console.log(units[0], Exported.codeUnit(units, -1), units[0]);
 const bytes: Vector<byte> = Vectors.Bytes();
 const signed: Vector<sbyte> = Vectors.Signed();
 const shorts: Vector<short> = Vectors.Shorts();

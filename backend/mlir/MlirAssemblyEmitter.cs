@@ -39,7 +39,7 @@ internal static partial class MlirAssemblyEmitter
     enum Kind { Double, Boolean, Int32, Int64, Index, Array, ClrArrayReference, ByteReadBuffer, ByteRecord, ByteView, Uint16View, TextDecoder, String, Value, Null, Number, OptionalBoolean, OptionalString,
         CollectionBlock, CollectionView, ClrRecord, ClrRecordList, RecordListResult, ClrRecordMap, ClrNumericRecordMap, ClrOrderedRecordMap, ClrList, ClrWeakMap,
         ClrRecordSelf, ClrRecordSelfList, ClrRecordSelfOrderedMap, ClrDelegate, ClrNumberDelegate, ClrNumberDelegateList, Error, MethodParameter, ImportedClass, ImportedEnum,
-        UInt8, Int8, Int16, UInt16,
+        UInt8, Int8, Int16, UInt16, Char,
         ClrNumberUnaryDelegate, ClrNumberPromise, ClrNumberResolver, ClrNumberExecutor, ClrNumberPromiseList, ClrStringArrayList,
         ClrNumberArrayPromise, ClrNumberArrayDelegate, Uint32Array, Uint16Array, Int32Array, NumericArray, BitArray, StringArray, NumberStringArray, NumericMap, NumericSet, RegExp, RegExpArray, RegExpMatch, StringOrRegExp, StringOrByteView, PrimitiveValue, Void }
     sealed record NestedArray(Storage Type);
@@ -50,7 +50,7 @@ internal static partial class MlirAssemblyEmitter
         public int IlType => Kind switch
         {
             Kind.Double => -3, Kind.Boolean => -2, Kind.Int32 => -6,
-            Kind.UInt8 => -20, Kind.UInt16 => -21, Kind.Int8 => -22, Kind.Int16 => -23,
+            Kind.UInt8 => -20, Kind.UInt16 => -21, Kind.Int8 => -22, Kind.Int16 => -23, Kind.Char => -24,
             Kind.MethodParameter => AssemblyPlan.MethodParameter(Parameter),
             Kind.Int64 or Kind.Index => -16,
             Kind.ByteReadBuffer => -13,
@@ -156,6 +156,7 @@ internal static partial class MlirAssemblyEmitter
         "integer" when t.Signedness == "signed" && t.Width == 8 => new(Kind.Int8),
         "integer" when t.Signedness == "unsigned" && t.Width == 16 => new(Kind.UInt16),
         "integer" when t.Signedness == "signed" && t.Width == 16 => new(Kind.Int16),
+        "integer" when t.Width == 16 => new(Kind.Char),
         "integer" when t.Signedness == "signless" && t.Width == 1 => new(Kind.Boolean),
         "integer" when t.Signedness == "signless" && t.Width == 32 => new(Kind.Int32),
         "integer" when t.Signedness == "signless" && t.Width == 64 => new(Kind.Int64),
@@ -186,7 +187,7 @@ internal static partial class MlirAssemblyEmitter
         var element = Type(type.Element);
         if (element is { Kind: Kind.Array, Length: -1 })
             return new(Kind.Array, type.Shape[0], Kind.Array, Nested: new(element));
-        if (element.Kind is Kind.Int32 or Kind.UInt8 or Kind.Int8 or Kind.UInt16 or Kind.Int16)
+        if (element.Kind is Kind.Int32 or Kind.UInt8 or Kind.Int8 or Kind.UInt16 or Kind.Char or Kind.Int16)
             return new(Kind.Array, type.Shape[0], element.Kind);
         if (element.Kind is Kind.ImportedClass or Kind.ImportedEnum or Kind.MethodParameter)
             return new(Kind.Array, type.Shape[0], element.Kind, Parameter: element.Parameter);
@@ -447,7 +448,7 @@ internal static partial class MlirAssemblyEmitter
             Kind.StringOrByteView => stringOrByteView != 0 ? stringOrByteView : stringOrByteView = plan.Ref("Tsnet.Runtime", "", "StringOrByteView", valueType: true),
             Kind.PrimitiveValue => primitiveValue != 0 ? primitiveValue : primitiveValue = plan.Ref("Tsnet.Runtime", "", "PrimitiveValue", valueType: true),
             Kind.Array when storage.Rank > 1 => plan.RectangularArray(IlType(storage.Item()), storage.Rank),
-            Kind.Array when storage.Element is Kind.UInt8 or Kind.Int8 or Kind.UInt16 or Kind.Int16 or Kind.Int32 => plan.ArrayType(IlType(storage.Item())),
+            Kind.Array when storage.Element is Kind.UInt8 or Kind.Int8 or Kind.UInt16 or Kind.Char or Kind.Int16 or Kind.Int32 => plan.ArrayType(IlType(storage.Item())),
             Kind.Array when storage.Element == Kind.Array => plan.ArrayType(IlType(storage.Item())),
             Kind.Array when storage.Element is Kind.ImportedClass or Kind.ImportedEnum or Kind.MethodParameter => plan.ArrayType(IlType(storage.Item())),
             Kind.Array when storage.Element == Kind.PrimitiveValue => plan.ArrayType(IlType(new(Kind.PrimitiveValue))),
@@ -1799,6 +1800,7 @@ internal static partial class MlirAssemblyEmitter
                                 Kind.UInt8 => plan.Ref("System.Runtime", "System", "Byte"),
                                 Kind.Int8 => plan.Ref("System.Runtime", "System", "SByte"),
                                 Kind.Int16 => plan.Ref("System.Runtime", "System", "Int16"),
+                                Kind.Char => plan.Ref("System.Runtime", "System", "Char"),
                                 Kind.UInt16 => plan.Ref("System.Runtime", "System", "UInt16"),
                                 Kind.Int32 => plan.Ref("System.Runtime", "System", "Int32"),
                                 Kind.ImportedClass or Kind.ImportedEnum or Kind.MethodParameter => IlType(Result().Item()),
@@ -1883,7 +1885,7 @@ internal static partial class MlirAssemblyEmitter
                                 Kind.Boolean or Kind.UInt8 => store ? 0x9c : 0x91,
                                 Kind.Int8 => store ? 0x9c : 0x90,
                                 Kind.Int16 => store ? 0x9d : 0x92,
-                                Kind.UInt16 => store ? 0x9d : 0x93,
+                                Kind.UInt16 or Kind.Char => store ? 0x9d : 0x93,
                                 Kind.Int32 => store ? 0x9e : 0x94,
                                 Kind.ImportedClass or Kind.Array => store ? 0xa2 : 0x9a,
                                 Kind.String or Kind.Value or Kind.Null or Kind.ClrRecord or Kind.ClrRecordList or Kind.ClrRecordMap or Kind.ClrNumericRecordMap or Kind.ClrOrderedRecordMap or Kind.ClrList or Kind.ClrWeakMap or Kind.ClrNumberDelegateList or Kind.ClrDelegate or
@@ -2796,6 +2798,7 @@ internal static partial class MlirAssemblyEmitter
                 case int i: writer.Write(i); break;
                 case short i: writer.Write(i); break;
                 case ushort i: writer.Write(i); break;
+                case char c: writer.Write((ushort)c); break;
                 case byte i: writer.Write(i); break;
                 case sbyte i: writer.Write(i); break;
                 case double d: writer.Write(d); break;

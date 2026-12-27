@@ -28,7 +28,7 @@ not count as CLR interop.
 | Capability | Import | Export | Coverage and remaining work |
 |---|---|---|---|
 | Scalar signatures | Tested | Tested | `int` maps to Int32, `number` and `double` to Double, `boolean` to Boolean and `string` to String. |
-| Other scalars | Partial | Partial | `byte`, `sbyte`, `short` and `ushort` preserve CLR signatures and narrow unchecked on assignment, calls and returns. Cover UInt32, native integers, Char, Single, Half, Decimal and exact 64-bit arithmetic. |
+| Other scalars | Partial | Partial | `byte`, `sbyte`, `short` and `ushort` preserve CLR signatures and narrow unchecked on assignment, calls and returns. [Char](tests/dotnet-exports/vector-imports.ts) uses a numeric UTF-16 code unit with distinct CLR signatures, arrays and defaults. Cover UInt32, native integers, Single, Half, Decimal and exact 64-bit arithmetic. |
 | Object, dynamic and nullability | Open | Open | Object identity, boxing, casts, nullable annotations, Nullable<T> and rules for undefined |
 | Reference classes | Partial | Open | Import public non-generic classes, including nested and global types. Export TypeScript classes with real CLR constructors and members. |
 | Imported references in locals and signatures | Partial | Partial | [Typed locals and module bindings](tests/dotnet-exports/instances.ts) support delayed `let` assignment, reassignment, reference equality and aliases. C# can pass a class instance into a TypeScript export and observe mutations. Hoisted `var` references support reads through functions before initialization and writes before declaration. Cover local captures and repeated module declarations. |

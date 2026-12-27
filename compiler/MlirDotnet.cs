@@ -162,6 +162,7 @@ internal sealed partial class MlirFrontend
                     "f64" => (object)n,
                     "i32" when n is >= int.MinValue and <= int.MaxValue => (int)n,
                     "short" when n is >= short.MinValue and <= short.MaxValue => (short)n,
+                    "char" when n is >= char.MinValue and <= char.MaxValue => (char)n,
                     "ushort" when n is >= ushort.MinValue and <= ushort.MaxValue => (ushort)n,
                     "byte" when n is >= byte.MinValue and <= byte.MaxValue => (byte)n,
                     "sbyte" when n is >= sbyte.MinValue and <= sbyte.MaxValue => (sbyte)n,
@@ -178,7 +179,7 @@ internal sealed partial class MlirFrontend
 
     sealed partial class Body
     {
-        static bool IsClrVector(string type) => type is "memref<?xui8>" or "memref<?xsi8>" or "memref<?xui16>" or "memref<?xsi16>" or
+        static bool IsClrVector(string type) => type is "memref<?xi16>" or "memref<?xui8>" or "memref<?xsi8>" or "memref<?xui16>" or "memref<?xsi16>" or
             "memref<?xi32>" or "memref<?xf64>" or
             "memref<?xi1>" or "memref<?x!tsnet.string>" || type?.StartsWith("memref<?xmemref<?x", StringComparison.Ordinal) == true ||
             type?.StartsWith("memref<?x", StringComparison.Ordinal) == true && MlirClrType.RectangularRank(type) == 0 &&
@@ -221,7 +222,7 @@ internal sealed partial class MlirFrontend
 
         Value ClrConstant(object literal) => literal switch
         {
-            byte or sbyte or short or ushort => ExplicitInteger(Integer(System.Convert.ToInt32(literal))),
+            byte or sbyte or short or ushort or char => ExplicitInteger(Integer(System.Convert.ToInt32(literal))),
             int number => ExplicitInteger(Integer(number)),
             double number => Constant(number),
             bool flag => Boolean(flag),
@@ -233,7 +234,7 @@ internal sealed partial class MlirFrontend
         {
             if (signature != null && MlirClrType.EnumIndex(signature, out int index))
                 signature = C.DotnetClasses[index - 1].EnumUnderlying;
-            if (signature is "byte" or "ushort")
+            if (signature is "byte" or "ushort" or "char")
             {
                 Value mask = Integer(signature == "byte" ? byte.MaxValue : ushort.MaxValue);
                 return Instruction($"arith.andi {integer.Name}, {mask.Name} : i32", "i32");
