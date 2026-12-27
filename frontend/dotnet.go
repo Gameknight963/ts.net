@@ -397,6 +397,15 @@ func (b *irBuilder) dotnetAccessor(property *ast.Node, kind ast.Kind) (int, *ast
 		if method == 0 {
 			continue
 		}
+		if decl.Kind == ast.KindPropertySignature && b.dotnetClasses[decl.Parent] >= dotnetLocal {
+			if kind == ast.KindSetAccessor {
+				if ast.HasModifier(decl, ast.ModifierFlagsReadonly) {
+					panic("cannot write to a readonly CLR property")
+				}
+				method++
+			}
+			return method, property.Expression()
+		}
 		literal := decl.Kind == ast.KindVariableDeclaration || decl.Kind == ast.KindEnumMember || decl.Kind == ast.KindPropertySignature
 		if decl.Kind == kind || literal && kind == ast.KindGetAccessor {
 			if literal || ast.HasModifier(decl, ast.ModifierFlagsStatic) {
@@ -925,6 +934,10 @@ func (b *irBuilder) prepareDotnetExports(files []*ast.SourceFile) {
 							}
 						}
 						b.dotnetExports[n] = owner
+						continue
+					}
+					if n.Kind == ast.KindInterfaceDeclaration {
+						b.dotnetInterfaces = append(b.dotnetInterfaces, dotnetInterface{node: n, owner: owner})
 						continue
 					}
 					if n.Kind == ast.KindEnumDeclaration {

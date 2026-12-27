@@ -58,6 +58,7 @@ type irBuilder struct {
 	dotnetProviders       map[int]string
 	dotnetClasses         map[*ast.Node]int
 	dotnetEnums           []dotnetEnum
+	dotnetInterfaces      []dotnetInterface
 	dotnetCalls           []dotnetCall
 	dotnetCallerInfo      bool
 	dotnetArgumentTypes   []int
@@ -2042,6 +2043,7 @@ func exportIR(s *session) (result []byte, err error) {
 	defer release()
 	b.c = c
 	b.prepareDotnetExports(files)
+	b.prepareDotnetInterfaces()
 	b.dotnetGenerics = map[int][]int{}
 	b.dotnetBounds = map[int][][]int{}
 	unusedDeclarations, pureNamespaces := b.unusedModuleDeclarations(s.file, files)
@@ -2194,7 +2196,7 @@ func exportIR(s *session) (result []byte, err error) {
 	b.normalizeDynamicBindings()
 	var data bytes.Buffer
 	put := func(v int) { _ = binary.Write(&data, binary.LittleEndian, int32(v)) }
-	put(0x41524966)
+	put(0x41524967)
 	put(len(b.texts))
 	for _, text := range b.texts {
 		put(len(text))
@@ -2290,6 +2292,7 @@ func exportIR(s *session) (result []byte, err error) {
 	}
 	putName := func(name string) { put(len(name)); data.WriteString(name) }
 	put(len(b.dotnetEnums))
+	put(len(b.dotnetInterfaces))
 	for _, enum := range b.dotnetEnums {
 		putName(enum.owner)
 		putName(enum.name)
@@ -2299,6 +2302,10 @@ func exportIR(s *session) (result []byte, err error) {
 			putName(member.name)
 			put(int(member.value))
 		}
+	}
+	for _, contract := range b.dotnetInterfaces {
+		putName(contract.owner)
+		putName(contract.node.Name().Text())
 	}
 	put(len(b.dotnetArrays))
 	for i, array := range b.dotnetArrays {
@@ -2310,6 +2317,37 @@ func exportIR(s *session) (result []byte, err error) {
 			put(len(args))
 			for _, arg := range args {
 				put(arg)
+			}
+		}
+	}
+	for _, contract := range b.dotnetInterfaces {
+		put(len(contract.parents))
+		for _, parent := range contract.parents {
+			put(parent)
+		}
+		put(len(contract.members))
+		for _, member := range contract.members {
+			putName(member.name)
+			put(member.result)
+			if member.writable {
+				put(2)
+			} else if member.property {
+				put(1)
+			} else {
+				put(0)
+				put(len(member.generics))
+				for i, name := range member.generics {
+					putName(name)
+					put(len(member.bounds[i]))
+					for _, bound := range member.bounds[i] {
+						put(bound)
+					}
+				}
+				put(len(member.parameters))
+				for _, p := range member.parameters {
+					putName(p.name)
+					put(p.kind)
+				}
 			}
 		}
 	}

@@ -88,7 +88,7 @@ try {
         dotnet $compiler @options --reference "$output/Lib.dll" -r "$output/Consumer.dll" --emit-mlir "$output/Imports.mlir" "$source/imports.ts" "$output/Imports.dll"
         if ($LASTEXITCODE) { throw "Import compilation failed: $mode" }
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/Imports.dll") -join "`n"
-        if ($LASTEXITCODE -or $actual -cne "$expected`n42`n27`n1.5`n-2147483648`nright`ntrue`ntext one`ninteger 42`ntext three`ninteger 8`n-5`n7`n16 -2 -1 true`n42 hello 65 -1 true 3.125`ntrue") {
+        if ($LASTEXITCODE -or $actual -cne "$expected`n42`n27`n1.5`n-2147483648`nright`ntrue`ntext one`ninteger 42`ntext three`ninteger 8`n-5`n7`n16 -2 -1 true`n42 hello 65 -1 true 3.125`ntrue`n4 10 14`n14 test true") {
             throw "Incorrect imported calls in ${mode}: $actual"
         }
         dotnet $compiler @options -r "$output/Lib.dll" -r "$output/Consumer.dll" --emit-mlir "$output/WideUse.mlir" "$source/wide-imports.ts" "$output/WideUse.dll"
@@ -219,7 +219,7 @@ try {
     $editor = "$root/refs.d.ts"
     dotnet $compiler --emit-reference-types "$root/overloads.d.ts" -r "$client/Consumer.dll" -r "$client/Lib.dll"
     if ($LASTEXITCODE) { throw 'Failed to emit overloaded declarations' }
-    tsc.cmd --noEmit --strict --target es2022 --module commonjs frontend/dotnet.d.ts "$root/overloads.d.ts" "$source/overloads.ts" "$source/extensions.ts" "$source/initializers.ts" "$source/vector-imports.ts"
+    tsc.cmd --noEmit --strict --target es2022 --module commonjs frontend/dotnet.d.ts "$root/overloads.d.ts" "$source/imports.ts" "$source/overloads.ts" "$source/extensions.ts" "$source/initializers.ts" "$source/vector-imports.ts"
     if ($LASTEXITCODE) { throw 'The editor and compiler disagree on numeric overload results' }
     Set-Content "$root/editor.ts" 'const value: number = 42;'
     dotnet $compiler --emit-reference-types $editor -r "$client/Consumer.dll" "$root/editor.ts" "$root/Editor.dll"
@@ -283,6 +283,14 @@ import type { ManagedSample } from "dotnet:Example";
     if (!$LASTEXITCODE -or $diagnostic -notmatch 'non-nullable value type') { throw "Invalid nullable type accepted: $diagnostic" }
 
     $invalid = @{
+        '/** @dotnet */ export interface Duplicate { Read(n: number): string; Read(n: number): number; }' = 'Duplicate CLR interface member'
+        '/** @dotnet */ export interface Optional { Read?(): number; }' = 'required properties or methods'
+        '/** @dotnet */ export interface Point { x: number; }
+        /** @dotnet */ export function bad(): Point { return { x: 1 }; }' = 'conversion between imported CLR classes'
+        '/** @dotnet */ export interface Point { readonly x: number; }
+        /** @dotnet */ export function bad(p: Point): void { p.x = 2; }' = 'TS2540'
+        'interface Base { x: number; }
+        /** @dotnet */ export interface Derived extends Base { y: number; }' = 'only extend CLR interfaces'
         '/** @dotnet Lib.C */ export let mutable: number = 1;' = 'exported const'
         '/** @dotnet Lib.C */ export const unknown: number = Math.random();' = 'require scalar literals'
         'import type { byte } from "dotnet";

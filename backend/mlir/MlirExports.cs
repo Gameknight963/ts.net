@@ -12,6 +12,8 @@ public sealed record MlirClrType(string Assembly, string Namespace, string Name,
     public int Arity => Name.LastIndexOf('`') is >= 0 and int tick &&
         int.TryParse(Name.AsSpan(tick + 1), out int count) ? count : 0;
     public IReadOnlyDictionary<string, object>? EnumMembers { get; init; }
+    public MlirMethodExport[]? InterfaceMethods { get; init; }
+    public bool IsExportedType => EnumMembers != null || InterfaceMethods != null;
     public bool IsEnum => EnumUnderlying != null;
     // Local classes use compiler-generated names. Imported classes carry the
     // index of their metadata identity in the same MLIR class type.
@@ -389,7 +391,7 @@ internal static partial class MlirAssemblyEmitter
         foreach (MlirMethodExport export in exports.Values) CheckNested(export.Namespace, export.Type);
         if (types != null)
             foreach (MlirClrType type in types)
-                if (type.EnumMembers != null) CheckNested(type.Namespace, type.Name);
+                if (type.IsExportedType) CheckNested(type.Namespace, type.Name);
 
         void CheckNested(string space, string type)
         {

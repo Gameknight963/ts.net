@@ -51,6 +51,19 @@ internal sealed class IrReader
 }
 internal static partial class CompilerFunctions
 {
+    static int[] ReadGenericBounds(IrReader r, MlirClrType[] types, Func<int, string> resolve)
+    {
+        // Bounds are encoded relative to the first CLR definition.
+        // A constructed interface uses the same table as an array.
+        int[] ids = Enumerable.Range(0, r.id()).Select(_ =>
+            MlirClrType.ImportIndex(resolve(checked(r.id() + 65536)))).ToArray();
+        if (ids.Any(id => id <= 0 || id > types.Length ||
+                types[id - 1] is { IsEnum: true } or { IsSealed: true }) ||
+            ids.Count(id => !types[id - 1].IsInterface) > 1)
+            throw new CompilationException("CLR generic constraints require interfaces and at most one non-sealed class");
+        return ids.Distinct().OrderBy(id => types[id - 1].IsInterface).ToArray();
+    }
+
     internal static void import_frontend(TextBytes path, Compiler c, bool experimentalDecorators = false, string project = null,
         string referenceTypes = null, string assemblyName = null)
     {
@@ -68,7 +81,7 @@ internal static partial class CompilerFunctions
             r = IrReader.create(NativeFrontend.Read(path.Decode(), experimentalDecorators, project, declarations, callerInfo));
         }
         finally { if (referenceTypes == null && declarations != null) File.Delete(declarations); }
-        if (r.integer() != 0x41524966) { print("tsnetc: unsupported frontend IR version"); exit(1); }
+        if (r.integer() != 0x41524967) { print("tsnetc: unsupported frontend IR version"); exit(1); }
         int count = r.id();
         for (int i = 0; i < count; i++) { r.text(c); }
         count = r.id(); c.next_type = (int)count; c.types = count == 0 ? 0 : 1;
@@ -245,7 +258,8 @@ internal static partial class CompilerFunctions
         // TypeScript declaration. Local IDs therefore start in their own range.
         const int firstLocal = 1 << 23, firstArray = 1 << 24;
         int importedCount = c.DotnetClasses.Length;
-        int localCount = r.id();
+        int enumCount = r.id(), interfaceCount = r.id();
+        int localCount = checked(enumCount + interfaceCount);
         if (localCount != 0)
         {
             List<MlirClrType> types = [.. c.DotnetClasses];
@@ -259,7 +273,12 @@ internal static partial class CompilerFunctions
                 string owner = qualified[(separator + 1)..];
                 if (separator >= 0 && !space.Split('.').All(DotnetReference.Identifier) ||
                     !owner.Split('+').All(DotnetReference.Identifier) || space == "" && owner.Split('+')[0] == "Program")
-                    throw new CompilationException($"Invalid CLR enum name '{qualified}'");
+                    throw new CompilationException($"Invalid CLR type name '{qualified}'");
+                if (i >= enumCount)
+                {
+                    types.Add(new(assemblyName, space, owner, IsInterface: true));
+                    continue;
+                }
                 bool unsigned = r.id() != 0;
                 Dictionary<string, object> members = new(StringComparer.Ordinal);
                 MlirClrType type = new(assemblyName, space, owner, EnumUnderlying: unsigned ? "uint" : "i32",
@@ -321,6 +340,16 @@ internal static partial class CompilerFunctions
             arrays.Add((Tsnet.Mlir.MlirClrType.Rectangular(type, rank), depth));
         }
         c.DotnetClasses = instances.All();
+        if (interfaceCount != 0)
+        {
+            List<DotnetReference> members = [.. c.DotnetReferences];
+            for (int i = 0; i < interfaceCount; i++)
+            {
+                int index = importedCount + enumCount + i;
+                c.DotnetClasses[index] = ReadInterface(r, c.DotnetClasses, index, ClrType, members);
+            }
+            c.DotnetReferences = members.ToArray();
+        }
         count = r.id();
         for (int i = 0; i < count; i++)
         {
@@ -344,15 +373,7 @@ internal static partial class CompilerFunctions
                 for (int j = 0; j < arity; j++)
                 {
                     names[j] = r.id();
-                    // Bounds are encoded relative to the first CLR definition.
-                    // A constructed interface uses the same table as an array.
-                    int[] ids = Enumerable.Range(0, r.id()).Select(_ =>
-                        MlirClrType.ImportIndex(ClrType(checked(r.id() + 65536)))).ToArray();
-                    if (ids.Any(id => id <= 0 || id > c.DotnetClasses.Length ||
-                            c.DotnetClasses[id - 1] is { IsEnum: true } or { IsSealed: true }) ||
-                        ids.Count(id => !c.DotnetClasses[id - 1].IsInterface) > 1)
-                        throw new CompilationException("CLR generic constraints require interfaces and at most one non-sealed class");
-                    bounds[j] = ids.Distinct().OrderBy(id => c.DotnetClasses[id - 1].IsInterface).ToArray();
+                    bounds[j] = ReadGenericBounds(r, c.DotnetClasses, ClrType);
                 }
                 c.DotnetGenerics.Add(symbol, names);
                 if (bounds.Any(row => row.Length > 0)) c.DotnetBounds.Add(symbol, bounds);

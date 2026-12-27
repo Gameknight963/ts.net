@@ -32,3 +32,8 @@ const mode: MyLib.Mode = MyLib.Controls.echo(MyLib.Mode.Alias);
 console.log(mode, MyLib.Controls.echo(), MyLib.Controls.warm(), MyLib.Controls.bit() === MyLib.Controls.Bits.Top);
 console.log(Max, Name, Letter, DefaultMode, MyLib.Numbers.Enabled, MyLib.Numbers.Math.Pi);
 console.log(Flag === 18446744073709551615n);
+const counter: MyLib.ICounter = new Example.ManagedCounter();
+counter.Value = 1;
+console.log(counter.Add("abc"), MyLib.Counters.bump(counter, 6), MyLib.Counters.label(counter));
+const named: MyLib.Labels.INamed = MyLib.Counters.asNamed(counter);
+console.log(counter.Value, named.Name, counter.Self() === counter);

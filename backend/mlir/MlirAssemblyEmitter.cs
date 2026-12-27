@@ -20,7 +20,10 @@ public sealed record MlirConstantExport(string Namespace, string Type, string Na
 public sealed record MlirExportParameter(string Name, string Type, object? Default = null,
     System.Reflection.ParameterAttributes Direction = System.Reflection.ParameterAttributes.None);
 public sealed record MlirMethodExport(string Namespace, string Type, string Method, MlirExportParameter[] Parameters,
-    string Result, string[] GenericParameters, bool Extension = false, int[][]? Bounds = null, bool ReadOnlyReturn = false);
+    string Result, string[] GenericParameters, bool Extension = false, int[][]? Bounds = null, bool ReadOnlyReturn = false)
+{
+    public bool Accessor { get; init; }
+}
 public sealed class MlirStringRepresentationException(string message) : Exception(message);
 
 // A deliberately limited IL lowering, not an optimizer. Only verified snapshots
@@ -661,7 +664,7 @@ internal static partial class MlirAssemblyEmitter
         // should be visible to consumers of the assembly.
         int program = plan.DefineType("Program", obj, flags: 0x180);
         Dictionary<(string Namespace, int Enclosing, string Name), int> owners = [];
-        HashSet<int> enumTypes = [];
+        HashSet<int> declaredTypes = [];
         int ExportOwner(string space, string name)
         {
             int enclosing = 0;
@@ -675,7 +678,7 @@ internal static partial class MlirAssemblyEmitter
                     else plan.NestedType(type, enclosing);
                     owners.Add(key, type);
                 }
-                if (enumTypes.Contains(type)) throw Unsupported($"CLR enum {name} conflicts with an export container");
+                if (declaredTypes.Contains(type)) throw Unsupported($"CLR type {name} conflicts with an export container");
                 enclosing = type;
             }
             return enclosing;
@@ -686,20 +689,32 @@ internal static partial class MlirAssemblyEmitter
             for (int i = 0; i < importedTypes.Count; i++)
             {
                 MlirClrType definition = importedTypes[i];
-                if (definition.EnumMembers == null) continue;
+                if (!definition.IsExportedType) continue;
                 string space = definition.Namespace;
                 int split = definition.Name.LastIndexOf('+');
                 string name = definition.Name[(split + 1)..];
                 int enclosing = split < 0 ? 0 : ExportOwner(space, definition.Name[..split]);
-                int parent = plan.Ref("System.Runtime", "System", "Enum");
-                int type = plan.DefineType(name, parent, flags: enclosing == 0 ? 0x101 : 0x102);
+                int parent = definition.IsEnum ? plan.Ref("System.Runtime", "System", "Enum") : 0;
+                int attributes = (definition.IsInterface ? 0xa0 : 0x100) | (enclosing == 0 ? 1 : 2);
+                int type = plan.DefineType(name, parent, flags: attributes);
                 if (!owners.TryAdd((space, enclosing, name), type))
                     throw Unsupported($"Duplicate CLR type {definition.Name}");
                 if (enclosing == 0) plan.Namespace(type, space);
                 else plan.NestedType(type, enclosing);
-                enumTypes.Add(type);
+                declaredTypes.Add(type);
                 importedHandles.Add(i + 1, type);
-                plan.EnumFields(type, IlType(ClrStorage(definition.EnumUnderlying!)), definition.EnumMembers);
+                if (definition.EnumMembers != null)
+                    plan.EnumFields(type, IlType(ClrStorage(definition.EnumUnderlying!)), definition.EnumMembers);
+            }
+            // All local handles must exist before a signature can reference another contract.
+            for (int i = 0; i < importedTypes.Count; i++)
+            {
+                MlirClrType contract = importedTypes[i];
+                if (contract.InterfaceMethods == null) continue;
+                int type = importedHandles[i + 1];
+                foreach (int parent in contract.Interfaces ?? [])
+                    plan.ImplementInterface(type, ImportedType(parent, Kind.ImportedClass));
+                plan.InterfaceMethods(type, contract.InterfaceMethods, signature => IlType(ClrStorage(signature)));
             }
         }
         if (constants != null)
@@ -3026,6 +3041,37 @@ internal static partial class MlirAssemblyEmitter
             writer.Write(18); writer.Write(method); writer.Write(index); writer.Write((int)direction);
         }
         public void ParameterName(int method, int index, string name) { writer.Write(26); writer.Write(method); writer.Write(index); Text(name); }
+        public void ImplementInterface(int owner, int contract)
+        {
+            writer.Write(3); writer.Write(owner); writer.Write(contract);
+        }
+        public void InterfaceMethods(int owner, MlirMethodExport[] methods, Func<string, int> type)
+        {
+            const System.Reflection.MethodAttributes flags = System.Reflection.MethodAttributes.Public |
+                System.Reflection.MethodAttributes.Abstract | System.Reflection.MethodAttributes.Virtual |
+                System.Reflection.MethodAttributes.NewSlot | System.Reflection.MethodAttributes.HideBySig;
+            Dictionary<string, int> setters = [];
+            List<(string Name, int Type, int Getter)> properties = [];
+            foreach (MlirMethodExport method in methods)
+            {
+                int result = type(method.Result);
+                int id = Method(5, owner, method.Method, result, method.Parameters.Select(p => type(p.Type)).ToArray(),
+                    flags: (int)(method.Accessor ? flags | System.Reflection.MethodAttributes.SpecialName : flags));
+                for (int i = 0; i < method.GenericParameters.Length; i++)
+                    GenericParameter(id, method.GenericParameters[i],
+                        method.Bounds![i].Select(bound => type(MlirClrType.StorageName(bound))).ToArray());
+                for (int i = 0; i < method.Parameters.Length; i++)
+                    ParameterName(id, i + 1, method.Parameters[i].Name);
+                if (!method.Accessor) continue;
+                if (method.Result == "void") setters.Add(method.Method[4..], id);
+                else properties.Add((method.Method[4..], result, id));
+            }
+            foreach ((string name, int result, int getter) in properties)
+            {
+                writer.Write(38); writer.Write(owner); Text(name); writer.Write(result);
+                writer.Write(getter); writer.Write(setters.GetValueOrDefault(name));
+            }
+        }
         public void EnumFields(int owner, int underlying, IReadOnlyDictionary<string, object> members)
         {
             writer.Write(36); writer.Write(owner);

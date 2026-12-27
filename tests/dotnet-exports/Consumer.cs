@@ -2,6 +2,20 @@ using System;
 using MyLib;
 using Numbers = Lib.Math;
 
+namespace Example
+{
+    public sealed class ManagedCounter : MyLib.ICounter
+    {
+        public string Name => "test";
+        public int Value { get; set; }
+        public int Add(int amount) => Value += amount;
+        public int Add(string label) => Value += label.Length;
+        public MyLib.ICounter Self() => this;
+        public T Echo<T>(T item) => item;
+        public T Keep<T>(T item) where T : MyLib.Labels.INamed => item;
+    }
+}
+
 public sealed class GlobalContainer
 {
     public sealed class Box(int value) { public int Value => value; }
@@ -589,6 +603,13 @@ internal static class Consumer
                 throw new Exception("Incorrect literal field " + name);
         }
 
+        Example.ManagedCounter managedCounter = new();
+        if (Counters.bump(managedCounter, 2) != 6 || managedCounter.Value != 6 || Counters.label(managedCounter) != 10 ||
+            !ReferenceEquals(Counters.asNamed(managedCounter), managedCounter) ||
+            typeof(ICounter).GetProperty("Value").PropertyType != typeof(int) ||
+            typeof(MyLib.Labels.INamed).GetProperty("Name").CanWrite ||
+            !typeof(ICounter).GetMethod("Self").IsAbstract)
+            throw new Exception("Incorrect exported interface dispatch");
         Func<MyLib.Mode, MyLib.Mode> echoMode = Controls.echo;
         if (Enum.GetUnderlyingType(typeof(MyLib.Mode)) != typeof(int) ||
             Enum.GetUnderlyingType(typeof(Controls.Bits)) != typeof(uint) ||

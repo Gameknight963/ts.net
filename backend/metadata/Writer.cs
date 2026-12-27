@@ -16,6 +16,7 @@ sealed class AssemblyPlan
         public string Name = name;
         public List<int> Interfaces = [];
         public List<FieldRow> Fields = [];
+        public List<(string Name, int Type, int Getter, int Setter)> Properties = [];
         public List<MethodRow> Methods = [];
     }
     sealed record FieldRow(int Id, int Attributes, int Type, string Name);
@@ -176,6 +177,9 @@ sealed class AssemblyPlan
                 case 31: methodRows[id].RequiredReturnModifier = reader.ReadInt32(); break;
                 case 32: extensions.Add(id); break;
                 case 36: valueTypes.Add(id); break;
+                case 38:
+                    typeRows[id].Properties.Add((Text(reader), reader.ReadInt32(), reader.ReadInt32(), reader.ReadInt32()));
+                    break;
                 case 33:
                 case 37:
                     int slot = command == 33 ? reader.ReadInt32() : 0;
@@ -593,6 +597,21 @@ sealed class AssemblyPlan
                 MetadataTokens.FieldDefinitionHandle(fieldIndex), MetadataTokens.MethodDefinitionHandle(methodIndex));
             if (type.EnclosingType != 0) metadata.AddNestedType(typeHandle, (TypeDefinitionHandle)Handle(type.EnclosingType));
             foreach (int implemented in type.Interfaces) metadata.AddInterfaceImplementation((TypeDefinitionHandle)Handle(type.Id), Handle(implemented));
+            if (type.Properties.Count != 0)
+            {
+                metadata.AddPropertyMap(typeHandle, MetadataTokens.PropertyDefinitionHandle(metadata.GetRowCount(TableIndex.Property) + 1));
+                foreach ((string name, int propertyType, int getter, int setter) in type.Properties)
+                {
+                    BlobBuilder signature = new();
+                    new BlobEncoder(signature).PropertySignature(true).Parameters(0,
+                        result => EncodeType(result.Type(), propertyType), _ => { });
+                    PropertyDefinitionHandle property = metadata.AddProperty(PropertyAttributes.None,
+                        metadata.GetOrAddString(name), metadata.GetOrAddBlob(signature));
+                    metadata.AddMethodSemantics(property, MethodSemanticsAttributes.Getter, (MethodDefinitionHandle)Handle(getter));
+                    if (setter != 0)
+                        metadata.AddMethodSemantics(property, MethodSemanticsAttributes.Setter, (MethodDefinitionHandle)Handle(setter));
+                }
+            }
             foreach (var field in type.Fields)
             {
                 var signature = new BlobBuilder();
