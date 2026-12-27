@@ -17,6 +17,8 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
     bool SetsRequiredMembers { get; init; }
     internal Dictionary<string, DotnetReference> Initializers { get; init; }
     internal HashSet<string> RequiredNames { get; init; }
+    internal enum CallerKind { Line, File, Member, Expression }
+    internal sealed record CallerInfo(CallerKind Kind, int Argument = -1, object Fallback = null);
     bool RequireRestArgument { get; init; }
     string[] OverloadParameters { get; init; }
 
@@ -811,15 +813,14 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                 yield return full;
                 if (count == 0 || indexer || member is ClrMember.Getter or ClrMember.Setter) continue;
                 // Short overloads allow omission without permitting explicit undefined.
-                // Custom attributes can change the default (e.g. CallerMemberName).
                 object[] defaults = [];
                 foreach (ParameterHandle parameterHandle in method.GetParameters().Reverse())
                 {
                     Parameter parameter = reader.GetParameter(parameterHandle);
                     if (parameter.SequenceNumber != count - defaults.Length || parameter.SequenceNumber == 0 ||
                         (parameter.Attributes & ParameterAttributes.Optional) == 0 ||
-                        parameter.GetCustomAttributes().Count != 0 || parameter.GetDefaultValue().IsNil) break;
-                    object value = ReadConstant(parameter.GetDefaultValue(), parameters[parameter.SequenceNumber - 1].Type);
+                        parameter.GetDefaultValue().IsNil) break;
+                    object value = ParameterDefault(method, parameter, parameters[parameter.SequenceNumber - 1].Type);
                     if (value == null) break;
                     defaults = [value, .. defaults];
                     yield return full with { Defaults = defaults };
@@ -860,17 +861,50 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
             names.Add(reader.GetString(name));
         }
 
+        EntityHandle AttributeType(CustomAttributeHandle attr)
+        {
+            EntityHandle ctor = reader.GetCustomAttribute(attr).Constructor;
+            return ctor.Kind switch
+            {
+                HandleKind.MethodDefinition => reader.GetMethodDefinition((MethodDefinitionHandle)ctor).GetDeclaringType(),
+                HandleKind.MemberReference => reader.GetMemberReference((MemberReferenceHandle)ctor).Parent,
+                _ => default
+            };
+        }
+
+        object ParameterDefault(MethodDefinition method, Parameter parameter, string type)
+        {
+            object fallback = ReadConstant(parameter.GetDefaultValue(), type);
+            const string space = "System.Runtime.CompilerServices";
+            CustomAttributeHandleCollection attributes = parameter.GetCustomAttributes();
+            if (attributes.Count == 0) return fallback;
+            if (type == "i32" && HasAttribute(attributes, space, "CallerLineNumberAttribute"))
+                return new CallerInfo(CallerKind.Line);
+            if (type != "!tsnet.string") return null;
+            if (HasAttribute(attributes, space, "CallerFilePathAttribute")) return new CallerInfo(CallerKind.File);
+            if (HasAttribute(attributes, space, "CallerMemberNameAttribute")) return new CallerInfo(CallerKind.Member);
+            foreach (CustomAttributeHandle attr in attributes)
+            {
+                EntityHandle marker = AttributeType(attr);
+                if (marker.IsNil || MarkerAssembly(marker, space, "CallerArgumentExpressionAttribute") == null) continue;
+                BlobReader blob = reader.GetBlobReader(reader.GetCustomAttribute(attr).Value);
+                if (blob.ReadUInt16() != 1) return null;
+                string name = blob.ReadSerializedString();
+                foreach (ParameterHandle handle in method.GetParameters())
+                {
+                    Parameter target = reader.GetParameter(handle);
+                    if (target.SequenceNumber != 0 && !target.Name.IsNil && reader.GetString(target.Name) == name)
+                        return new CallerInfo(CallerKind.Expression, target.SequenceNumber - 1, fallback);
+                }
+            }
+            return null;
+        }
+
         bool HasAttribute(CustomAttributeHandleCollection attributes, string space, string name)
         {
             foreach (CustomAttributeHandle attr in attributes)
             {
-                EntityHandle ctor = reader.GetCustomAttribute(attr).Constructor;
-                EntityHandle parent = ctor.Kind switch
-                {
-                    HandleKind.MethodDefinition => reader.GetMethodDefinition((MethodDefinitionHandle)ctor).GetDeclaringType(),
-                    HandleKind.MemberReference => reader.GetMemberReference((MemberReferenceHandle)ctor).Parent,
-                    _ => default
-                };
+                EntityHandle parent = AttributeType(attr);
                 if (!parent.IsNil && MarkerAssembly(parent, space, name) != null) return true;
             }
             return false;

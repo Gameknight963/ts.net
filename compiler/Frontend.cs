@@ -50,10 +50,11 @@ internal static partial class CompilerFunctions
                 declarations = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName() + ".d.ts");
                 File.WriteAllLines(declarations, DotnetReference.Declarations(c.DotnetReferences, c.DotnetClasses));
             }
-            r = IrReader.create(NativeFrontend.Read(path.Decode(), experimentalDecorators, project, declarations));
+            bool callerInfo = c.DotnetReferences.Any(m => m.Defaults?.Any(d => d is DotnetReference.CallerInfo) == true);
+            r = IrReader.create(NativeFrontend.Read(path.Decode(), experimentalDecorators, project, declarations, callerInfo));
         }
         finally { if (referenceTypes == null && declarations != null) File.Delete(declarations); }
-        if (r.integer() != 0x4152495a) { print("tsnetc: unsupported frontend IR version"); exit(1); }
+        if (r.integer() != 0x4152495b) { print("tsnetc: unsupported frontend IR version"); exit(1); }
         int count = r.id();
         for (int i = 0; i < count; i++) { r.text(c); }
         count = r.id(); c.next_type = (int)count; c.types = count == 0 ? 0 : 1;
@@ -247,6 +248,12 @@ internal static partial class CompilerFunctions
                 local != 0 && !c.DotnetGenerics.ContainsKey(local))
                 throw new CompilationException("Invalid CLR call");
             c.DotnetCalls.Add(node, (reference, local, Enumerable.Range(0, arity).Select(_ => ClrType(r.id())).ToArray()));
+            int member = r.id();
+            if (member != 0)
+            {
+                int line = r.id(), arguments = r.id();
+                c.DotnetCallers.Add(node, (member, line, Enumerable.Range(0, arguments).Select(_ => r.id()).ToArray()));
+            }
         }
         Dictionary<int, string> assertions = [];
         count = r.id();

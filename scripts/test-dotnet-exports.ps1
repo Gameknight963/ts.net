@@ -90,6 +90,12 @@ try {
             $ErrorActionPreference = 'Stop'
         }
         if ($LASTEXITCODE -ne 1 -or $early -notmatch 'before initialization') { throw "Invalid cycle result in ${mode}: $early" }
+        dotnet $compiler @options -r "$output/Consumer.dll" --emit-mlir "$output/Callers.mlir" "$source/callers.ts" "$output/Callers.dll"
+        if ($LASTEXITCODE) { throw "Caller information compilation failed in $mode" }
+        $actual = (& dotnet exec --runtimeconfig $runtime "$output/Callers.dll") -join ';'
+        if ($LASTEXITCODE -or $actual -cne '7|value + 2|inspect|callers.ts|6;1|default|<Main>$|callers.ts|10;8|custom|member|other.ts|99;("hi" + "there");13 123') {
+            throw "Incorrect .NET caller information in ${mode}: $actual"
+        }
         dotnet $compiler @options -r "$output/Consumer.dll" --emit-mlir "$output/Extensions.mlir" "$source/extensions.ts" "$output/Extensions.dll"
         if ($LASTEXITCODE) { throw "Extension compilation failed in $mode" }
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/Extensions.dll") -join '|'
@@ -126,7 +132,7 @@ try {
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/Framework.dll") -join "`n"
         if ($LASTEXITCODE -or $actual -cne "one/three`n0`ntrue`none`ntrue`nfalse") { throw "Unexpected framework calls in ${mode}: $actual" }
     }
-    foreach ($name in 'state', 'state-cycle', 'Overloads', 'Volatile', 'Initializers', 'Extensions') {
+    foreach ($name in 'state', 'state-cycle', 'Overloads', 'Volatile', 'Initializers', 'Extensions', 'Callers') {
         if ((Get-FileHash "$root/default/$name.mlir").Hash -ne (Get-FileHash "$root/typed/$name.mlir").Hash) {
             throw "Default and --no-dynamic module initialization differ for $name"
         }
@@ -179,6 +185,7 @@ try {
     }
 
     $invalid = @{
+        'import { Callers } from "dotnet:Example"; Callers.Describe(1, false);' = 'TS2345'
         'console.log("x".Wrap());' = 'import the .NET extension method'
         'import type { Extras } from "dotnet:Example"; console.log("x".Wrap());' = 'import the .NET extension method'
         'import * as E from "dotnet:Example"; console.log("x".Wrap());' = 'ambiguous .NET extension method'
@@ -206,7 +213,7 @@ try {
         'import { Hidden } from "dotnet:Example.Library"; new Hidden();' = 'TS2305'
         'import { GlobalContainer } from "dotnet:"; import { Box } from "dotnet:Example.Library"; new GlobalContainer().Read(new Box(1));' = 'TS2741'
         'import { Library } from "dotnet:Example"; Library.Conflict();' = 'TS2554'
-        'import { Library } from "dotnet:Example"; Library.Caller();' = 'TS2554'
+        'import { Library } from "dotnet:Example"; Library.Caller("invalid");' = 'TS2345'
         'import { Library } from "dotnet:Example"; Library.Format("hello", undefined);' = 'TS2345'
         '/** @dotnet */ function local(a: number): number { return a; }' = 'exported'
         '/** @dotnet */ export function missing(a: string[]): number { return a.length; }' = 'explicit int'

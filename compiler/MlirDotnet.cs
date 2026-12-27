@@ -215,7 +215,21 @@ internal sealed partial class MlirFrontend
                 }
                 if (i >= supplied)
                 {
-                    inputs[i] = ClrArgument(ClrConstant(defaults[i - supplied]), type, node);
+                    object argument = defaults[i - supplied];
+                    if (argument is DotnetReference.CallerInfo info)
+                    {
+                        (int member, int line, int[] expressions) = C.DotnetCallers[callId];
+                        int explicitCount = supplied - (call.HasReceiver ? 1 : 0);
+                        argument = info.Kind switch
+                        {
+                            DotnetReference.CallerKind.Line => line,
+                            DotnetReference.CallerKind.File => Path.GetFullPath(owner.Text(get_token(node.token, C).file)),
+                            DotnetReference.CallerKind.Member => owner.Text(member),
+                            _ when info.Argument < explicitCount => owner.Text(expressions[info.Argument]),
+                            _ => info.Fallback ?? throw Error(node, "A null caller expression default requires a nullable string")
+                        };
+                    }
+                    inputs[i] = ClrArgument(ClrConstant(argument), type, node);
                     i++;
                     continue;
                 }

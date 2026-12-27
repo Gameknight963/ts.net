@@ -9,6 +9,7 @@ import (
 
 	"github.com/microsoft/typescript-go/internal/ast"
 	"github.com/microsoft/typescript-go/internal/checker"
+	"github.com/microsoft/typescript-go/internal/scanner"
 )
 
 // A project's tsconfig can include the declarations for editor support.
@@ -34,6 +35,8 @@ func withDotnetDeclarations(files []string) []string {
 type dotnetCall struct {
 	node, method, local int
 	arguments           []int
+	member, line        int
+	expressions         []int
 }
 
 // Namespace re-exports point back to the same overloads. The compiler sends
@@ -48,6 +51,7 @@ func (b *irBuilder) prepareDotnetImports(s *session) {
 		panic("missing generated .NET declarations")
 	}
 	b.dotnetImports = map[*ast.Node]int{}
+	b.dotnetCallerInfo = os.Getenv("TSNET_CALLER_INFO") == "1"
 	b.dotnetBindings = map[*ast.Symbol]bool{}
 	b.dotnetClasses = map[*ast.Node]int{}
 	b.dotnetExtensions = map[*ast.Node][]int{}
@@ -275,6 +279,29 @@ func (b *irBuilder) lowerDotnetCall(n *ast.Node) int {
 		args = n.AsCallExpression().Arguments.Nodes
 	} else if list := n.AsNewExpression().Arguments; list != nil {
 		args = list.Nodes
+	}
+	if b.dotnetCallerInfo && call.method != 0 {
+		file := ast.GetSourceFileOfNode(n)
+		start := scanner.SkipTrivia(file.Text(), n.Pos())
+		call.line = strings.Count(file.Text()[:start], "\n") + 1
+		caller := "<Main>$"
+		for parent := n.Parent; parent != nil; parent = parent.Parent {
+			if parent.Kind == ast.KindConstructor {
+				caller = ".ctor"
+				break
+			}
+			if ast.IsFunctionLike(parent) && parent.Name() != nil && parent.Name().Kind == ast.KindIdentifier {
+				caller = parent.Name().Text()
+				break
+			}
+		}
+		call.member = b.text(caller)
+		if len(extensions) != 0 {
+			call.expressions = append(call.expressions, b.text(scanner.GetSourceTextOfNodeFromSourceFile(file, receiver, false)))
+		}
+		for _, arg := range args {
+			call.expressions = append(call.expressions, b.text(scanner.GetSourceTextOfNodeFromSourceFile(file, arg, false)))
+		}
 	}
 	return b.emitDotnetCall(n, call, receiver, args)
 }

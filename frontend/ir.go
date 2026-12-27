@@ -53,6 +53,7 @@ type irBuilder struct {
 	dotnetProviders       map[int]string
 	dotnetClasses         map[*ast.Node]int
 	dotnetCalls           []dotnetCall
+	dotnetCallerInfo      bool
 	dotnetAssertions      []int
 	jsxCalls              map[*ast.Node]*ast.CallExpression
 	calleeSummaries       *calleeSummaries
@@ -2134,7 +2135,7 @@ func exportIR(s *session) (result []byte, err error) {
 	b.normalizeDynamicBindings()
 	var data bytes.Buffer
 	put := func(v int) { _ = binary.Write(&data, binary.LittleEndian, int32(v)) }
-	put(0x4152495a)
+	put(0x4152495b)
 	put(len(b.texts))
 	for _, text := range b.texts {
 		put(len(text))
@@ -2248,6 +2249,14 @@ func exportIR(s *session) (result []byte, err error) {
 		put(len(call.arguments))
 		for _, arg := range call.arguments {
 			put(arg)
+		}
+		put(call.member)
+		if call.member != 0 {
+			put(call.line)
+			put(len(call.expressions))
+			for _, expression := range call.expressions {
+				put(expression)
+			}
 		}
 	}
 	put(len(b.dotnetAssertions) / 2)

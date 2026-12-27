@@ -4,7 +4,8 @@ namespace Tsnet.Compiler;
 
 internal static class NativeFrontend
 {
-    internal static byte[] Read(string path, bool experimentalDecorators = false, string project = null, string declarations = null)
+    internal static byte[] Read(string path, bool experimentalDecorators = false, string project = null, string declarations = null,
+        bool callerInfo = false)
     {
         string executable = Path.Combine(AppContext.BaseDirectory, OperatingSystem.IsWindows() ? "tsnet-frontend.exe" : "tsnet-frontend");
         var start = new System.Diagnostics.ProcessStartInfo(executable)
@@ -16,6 +17,7 @@ internal static class NativeFrontend
         };
         if (experimentalDecorators) start.ArgumentList.Add("--experimentalDecorators");
         start.Environment.Remove("TSNET_REFERENCE_TYPES");
+        start.Environment["TSNET_CALLER_INFO"] = callerInfo ? "1" : "0";
         if (declarations != null) start.Environment["TSNET_REFERENCE_TYPES"] = declarations;
         if (project != null) { start.ArgumentList.Add("--project"); start.ArgumentList.Add(project); }
         start.ArgumentList.Add(path);

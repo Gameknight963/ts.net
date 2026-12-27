@@ -150,6 +150,7 @@ internal sealed class Compiler
     internal readonly Dictionary<int, int> DotnetOwners = [];
     internal readonly Dictionary<int, int[]> DotnetGenerics = [];
     internal DotnetReference[] DotnetReferences = [];
+    internal readonly Dictionary<int, (int Member, int Line, int[] Expressions)> DotnetCallers = [];
     internal Tsnet.Mlir.MlirClrType[] DotnetClasses = [];
     internal readonly Dictionary<int, (int Reference, int Local, string[] Arguments)> DotnetCalls = [];
     internal bool HasPendingArrayTests;
