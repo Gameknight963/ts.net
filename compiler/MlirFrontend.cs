@@ -2519,6 +2519,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 owner.module.Append(privateBody ? "  func.func private @" : "  func.func @")
                     .Append(owner.FunctionName(f)).Append('(')
                     .Append(string.Join(", ", ExecutorCaptureParameters().Concat(owner.captures.Enabled ? ["%parent_environment: !tsnet.value"] : [])
+                        .Concat(DelegateReceiver(f))
                         .Concat(ClosureParameters())
                         .Concat(LocalArrowParameters(f))
                         .Concat(owner.Parameters(f).Select(p => $"%a{p.symbol}: {owner.ParameterType(p)}"))
@@ -2594,6 +2595,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             foreach (int scope in frameSlots) Line($"%e{scope} = \"tsnet.local\"() : () -> memref<1x!tsnet.value>");
             if (function is {} fn)
             {
+                if (owner.delegateClasses.TryGetValue(fn.symbol, out int closureType))
+                    delegateClosure = Call($"__closure_new_{fn.symbol}", MlirClrType.StorageName(closureType));
                 InitializeLocalArrowCaptures(fn);
                 if (owner.captures.Enabled)
                 {
@@ -2612,6 +2615,12 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     var argument = Unpack(new($"%a{p.symbol}", owner.ParameterType(p)));
                     if (owner.captures.RegexCallbackParameters.Contains(p.symbol))
                         argument = argument with { Defined = null };
+                    if (owner.captures.DelegateFields.ContainsKey(p.symbol))
+                    {
+                        WriteDelegateField(p, argument);
+                        initialized.Add(p.symbol);
+                        continue;
+                    }
                     if (owner.captures.PlainClasses.Receivers.ContainsKey(p.symbol) ||
                         owner.captures.StringOrRegExpParameters.Contains(p.symbol) ||
                         IsPrimitiveParameter(p.symbol) && !owner.captures.LocalArrowCells.ContainsKey(p.symbol))
@@ -2758,6 +2767,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         }
         void Ready(Node node)
         {
+            if (function is Node fn && owner.captures.DelegateMethods.TryGetValue(fn.symbol, out int creator) &&
+                owner.captures.DelegateFields.GetValueOrDefault(node.symbol) == creator) return;
             if (ClosureMethod?.State.ContainsKey(node.symbol) == true || HasLocalArrowCellParameter(node.symbol) ||
                 HasLocalArrayReferenceParameter(node.symbol)) return;
             if (Captured(node.symbol) || owner.StaticBindingType(node.symbol) != null ||
@@ -2768,6 +2779,11 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         }
         Value Read(Node node)
         {
+            if (owner.captures.DelegateFields.ContainsKey(node.symbol))
+            {
+                Ready(node);
+                return ReadDelegateField(node.symbol);
+            }
             if (IsManagedReference(node.symbol))
             {
                 Ready(node);
@@ -2882,6 +2898,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         Value Store(int symbol, Value value, bool initialize = false)
         {
             Node binding = Binding(symbol);
+            if (owner.captures.DelegateFields.ContainsKey(symbol)) return WriteDelegateField(binding, value);
             if (IsManagedReference(symbol)) throw Error(binding, "Cannot rebind a CLR reference");
             if (HasReceiverSlot(symbol))
             {

@@ -1,5 +1,5 @@
 import type { byte, int } from "dotnet";
-import { Formatter, Twice, Receiver, Report, ReportExtensions, Broadcast, Handler, Mapper, Signal } from "dotnet:Example";
+import { PairOfCallbacks, Formatter, Twice, Receiver, Report, ReportExtensions, Broadcast, Handler, Mapper, Signal } from "dotnet:Example";
 
 /** @dotnet Config.Signals */
 export function wire(signal: Signal, callback: Handler): Handler {
@@ -86,6 +86,26 @@ export function echoByte(): Mapper<byte, byte> {
 /** @dotnet Config.Signals */
 export function broadcast(): Handler {
     return new Handler((value: int): void => { Broadcast.Fire(value + 1); });
+}
+
+/** @dotnet Config.Signals */
+export function sum(start: number): Mapper<number, number> {
+    let total: number = start;
+    return new Mapper<number, number>((n: number): number => total += n);
+}
+
+/** @dotnet Config.Signals */
+export function pair(start: int): PairOfCallbacks {
+    let total: int = start;
+    const first: Mapper<int, int> = new Mapper<int, int>((n: int): int => total += n);
+    const second: Mapper<int, int> = new Mapper<int, int>((n: int): int => total -= n);
+    total++;
+    return new PairOfCallbacks(first, second);
+}
+
+/** @dotnet Config.Signals */
+export function capture(receiver: Receiver): Handler {
+    return new Handler((n: int): void => { receiver.Add(n); });
 }
 
 /** @dotnet Config.Signals */

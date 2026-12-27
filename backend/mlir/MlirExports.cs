@@ -18,6 +18,7 @@ public sealed record MlirClrType(string Assembly, string Namespace, string Name,
         int.TryParse(Name.AsSpan(tick + 1), out int count) ? count : 0;
     public IReadOnlyDictionary<string, object>? EnumMembers { get; init; }
     public bool IsDelegate { get; init; }
+    public bool IsClosure { get; init; }
     public MlirMethodExport[]? ContractMethods { get; init; }
     public string[]? TypeParameters { get; init; }
     public IReadOnlyDictionary<string, MlirFieldExport>? DeclaredFields { get; init; }

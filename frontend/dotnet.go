@@ -357,6 +357,7 @@ func (b *irBuilder) dotnetLambda(n *ast.Node) int {
 	b.nodes[function-1].next = b.functions
 	b.functions = function
 	b.lowerFunctionParts(n, function)
+	b.recordDotnetCaptureTypes(n)
 	result := b.c.GetReturnTypeOfSignature(b.c.GetSignatureFromDeclaration(n))
 	if n.Type() == nil {
 		if context := b.c.GetContextualType(n, checker.ContextFlagsNone); context != nil {
@@ -370,6 +371,41 @@ func (b *irBuilder) dotnetLambda(n *ast.Node) int {
 		b.dotnetTypes[b.symbol(p.Name())] = dotnetBindingType{kind: kind(p, b.c.GetTypeAtLocation(p.Name()))}
 	}
 	return symbol
+}
+
+// The ordinary frontend representation combines number and number | undefined.
+// Only attach a definite scalar signature when the declaration itself has one.
+func (b *irBuilder) recordDotnetCaptureTypes(lambda *ast.Node) {
+	var visit func(*ast.Node) bool
+	visit = func(n *ast.Node) bool {
+		if ast.IsFunctionLike(n) || ast.IsTypeNode(n) {
+			return false
+		}
+		if n.Kind != ast.KindIdentifier {
+			return n.ForEachChild(visit)
+		}
+		symbol := b.c.GetSymbolAtLocation(n)
+		id := b.symbolIDs[symbol]
+		if id <= 0 || b.dotnetTypes[id].kind != 0 || len(symbol.Declarations) != 1 {
+			return false
+		}
+		decl := symbol.ValueDeclaration
+		if decl == nil || decl.Kind != ast.KindVariableDeclaration || decl.Pos() >= lambda.Pos() {
+			return false
+		}
+		for parent := decl.Parent; parent != nil; parent = parent.Parent {
+			if !ast.IsFunctionLike(parent) {
+				continue
+			}
+			t := b.c.GetTypeOfSymbol(symbol)
+			if t.Flags()&(checker.TypeFlagsNumberLike|checker.TypeFlagsStringLike|checker.TypeFlagsBooleanLike) != 0 {
+				b.dotnetTypes[id] = dotnetBindingType{kind: b.clrArgument(t)}
+			}
+			break
+		}
+		return false
+	}
+	visit(lambda.Body())
 }
 
 // Delegate construction binds a method to a receiver. Evaluating the method

@@ -17,6 +17,7 @@ internal sealed partial class MlirFrontend
 
     void DeclareClrCalls(string assemblyName)
     {
+        DeclareDelegateClasses(assemblyName);
         clrExports = DotnetExports(assemblyName);
         DotnetTypeInstances instances = new(Source.DotnetClasses);
         Dictionary<string, int> argumentIds = new(StringComparer.Ordinal);
@@ -122,6 +123,8 @@ internal sealed partial class MlirFrontend
             if (arguments.Length != method.GenericParameters.Length) throw new CompilationException("Incorrect CLR type argument count");
             MlirClrCall call = new(method, arguments, target, import?.Member ?? ClrMember.Static,
                 import?.StaticAccessor == true ? null : import?.ClassType, import?.VolatileAssembly, import?.InitOnlyAssembly, receiverParameter, import?.ReadOnlyReturnAssembly, import?.ZeroInitialize == true);
+            if (import == null && method.InstanceType != 0)
+                call = call with { Owner = MlirClrType.StorageName(method.InstanceType), Member = ClrMember.Method };
             int definition = Math.Max(MlirClrType.StructIndex(call.Owner), MlirClrType.ImportIndex(call.Owner));
             if (definition > 0 && Source.DotnetClasses[definition - 1].Arity != 0)
             {
@@ -139,7 +142,7 @@ internal sealed partial class MlirFrontend
                 MlirClrType type = Source.DotnetClasses[index - 1];
                 if (!DotnetTypeInstances.MatchesDelegate(instances.DelegateSignature(index, Source.DotnetReferences), call))
                     throw new CompilationException($"Method {method.Method} must match the CLR signature of {type.Name}.Invoke");
-                bool virtualTarget = call.HasReceiver && (import.Virtual ||
+                bool virtualTarget = call.HasReceiver && import != null && (import.Virtual ||
                     method.InstanceType != 0 && method.Access != System.Reflection.MethodAttributes.Private);
                 call = call with { BoundDelegate = delegateType, VirtualTarget = virtualTarget };
             }
@@ -210,8 +213,10 @@ internal sealed partial class MlirFrontend
             if (owner == 0)
             {
                 string target = FunctionName(function);
-                exports.Add(target, new("", "Program", target, ParametersOf(function), SignatureType(symbol), [])
-                    { Access = System.Reflection.MethodAttributes.Assembly });
+                int closure = captures.DelegateMethods.TryGetValue(symbol, out int outer) ? delegateClasses[outer] : 0;
+                string container = closure == 0 ? "Program" : Source.DotnetClasses[closure - 1].Name;
+                exports.Add(target, new("", container, target, ParametersOf(function), SignatureType(symbol), [])
+                    { Access = System.Reflection.MethodAttributes.Assembly, DeclaringType = closure });
                 continue;
             }
             string name = Text(function.name);
@@ -718,6 +723,7 @@ internal sealed partial class MlirFrontend
             if (call.BoundDelegate != null)
             {
                 if (!call.HasReceiver) return Call(symbol, call.Result);
+                if (import == null) return Call(symbol, call.Result, delegateClosure);
                 Value receiver = ClrArgument(Expression(node.children), call.Owner, node);
                 return Call(symbol, call.Result, receiver);
             }

@@ -149,7 +149,7 @@ try {
         dotnet $compiler @options -r "$output/Consumer.dll" -r "$output/RefVectors.dll" --emit-mlir "$output/GenericUse.mlir" "$source/generic-imports.ts" "$output/GenericUse.dll"
         if ($LASTEXITCODE) { throw "Generic imports failed in $mode" }
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/GenericUse.dll") -join '|'
-        if ($LASTEXITCODE -or $actual -cne 'book! book! >book! book!|next 8 8|1 1 1 9|6 1 5|12 12 42 1 3 3|20 19 ok ok next!|ok 19 1|42 true|10 11|nested nested 25|alpha 17|25 77|paired left 5 5|6 5 updated 1.25 9 two|-3|21|17 17 15 16|21|15|139 8 108 15|10 7 12 data 18|fivenext auto child|5 7 9 0 1|pair 6 2 8|intdouble int double|6 3 121 107 1 2|4 17 19|true 22 value=7|16 24|1 12 formatted=16 21 7|9 4 label=5 16 255') {
+        if ($LASTEXITCODE -or $actual -cne 'book! book! >book! book!|next 8 8|1 1 1 9|6 1 5|12 12 42 1 3 3|20 19 ok ok next!|ok 19 1|42 true|10 11|nested nested 25|alpha 17|25 77|paired left 5 5|6 5 updated 1.25 9 two|-3|21|17 17 15 16|21|15|139 8 108 15|10 7 12 data 18|fivenext auto child|5 7 9 0 1|pair 6 2 8|intdouble int double|6 3 121 107 1 2|4 17 19|true 22 value=7|16 24|1 12 formatted=16 21 7|9 4 label=5 16 255|42 40 22') {
             throw "Incorrect generic calls in ${mode}: $actual"
         }
         dotnet $compiler @options -r "$output/Consumer.dll" --emit-mlir "$output/Callers.mlir" "$source/callers.ts" "$output/Callers.dll"
@@ -300,6 +300,10 @@ import type { ManagedSample } from "dotnet:Example";
     }
 
     $invalid = @{
+        'import type { int, Ref } from "dotnet"; import { Handler } from "dotnet:Example";
+/** @dotnet */ export function dangling(input: Ref<int>): Handler { return new Handler((n:int):void=>{input.value=n;}); }' = 'Cannot capture a CLR reference in a delegate'
+        'import type { int } from "dotnet"; import { Mapper } from "dotnet:Example";
+/** @dotnet */ export function early(): int { const f:Mapper<int,int> = new Mapper<int,int>((n:int):int=>total + n); let total:int = f.Invoke(3); return total; }' = 'Initialize the captured local before constructing a CLR delegate'
         'import { Mapper } from "dotnet:Example"; import type { int } from "dotnet"; new Mapper<int, int>((n: number): number => n);' = 'must match the CLR signature'
         'import { Handler } from "dotnet:Example"; new Handler(async (value: number): Promise<void> => { });' = 'synchronous non-generic lambda'
         '/** @dotnet */ export type A = (n:number)=>number;

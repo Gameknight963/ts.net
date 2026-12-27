@@ -34,6 +34,12 @@ public sealed class Label : Formatter<string>
     public override string Render<U>(U value) => "label=" + value;
 }
 
+public sealed class PairOfCallbacks(Mapper<int, int> first, Mapper<int, int> second)
+{
+    public Mapper<int, int> First => first;
+    public Mapper<int, int> Second => second;
+}
+
 public sealed class Signal
 {
     public static T Identity<T>(T value) => value;
@@ -84,6 +90,19 @@ public sealed class Signal
             echo(255) != 255 || echo.Method.GetParameters()[0].ParameterType != typeof(byte) ||
             echo.Method.ReturnType != typeof(byte) || received != 42 || broadcast.Method.ReturnType != typeof(void))
             throw new Exception("Incorrect CLR lambda target, signature or dispatch");
+        Mapper<double, double> sum = api.GetMethod("sum").CreateDelegate<Func<double, Mapper<double, double>>>()(1);
+        if (sum(1.5) != 2.5 || sum(0.5) != 3) throw new Exception("Incorrect captured number");
+        Func<int, PairOfCallbacks> pair = api.GetMethod("pair").CreateDelegate<Func<int, PairOfCallbacks>>();
+        PairOfCallbacks left = pair(10);
+        PairOfCallbacks right = pair(30);
+        if (!ReferenceEquals(left.First.Target, left.Second.Target) || ReferenceEquals(left.First.Target, right.First.Target) ||
+            left.First.Method.DeclaringType.IsPublic || !left.First.Method.DeclaringType.IsSealed ||
+            left.First(2) != 13 || left.Second(5) != 8 || right.Second(1) != 30 || left.First(1) != 9)
+            throw new Exception("Incorrect shared or independent CLR delegate state");
+        Func<Receiver, Handler> capture = api.GetMethod("capture").CreateDelegate<Func<Receiver, Handler>>();
+        Receiver destination = new Twice();
+        capture(destination)(8);
+        if (destination.Total != 16) throw new Exception("Incorrect captured CLR object");
         Handler handler = signal.Capture();
         Handler result = wire(signal, handler);
         signal.Fire(10);

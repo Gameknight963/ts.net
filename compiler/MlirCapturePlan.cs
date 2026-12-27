@@ -633,6 +633,7 @@ internal sealed partial class MlirCapturePlan
         }
         if (typedModuleStorage) result.ValidateClosedConstructorProofs();
         result.PlanBitwiseIntegerLocals(c);
+        result.PlanDelegateCaptures(c, declarationOwners, Function);
         foreach (int classSymbol in deferredClassInnerBindings.Values.Distinct())
             if (!result.PlainClasses.ClassDeclarations.Values.Contains(classSymbol))
                 throw new MlirTypedRejectionException("Dynamic code is disabled. A class captured by its own methods needs a complete typed class proof.");

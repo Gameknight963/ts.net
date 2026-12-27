@@ -710,7 +710,15 @@ internal static partial class MlirAssemblyEmitter
                     definition.IsEnum ? plan.Ref("System.Runtime", "System", "Enum") : definition.IsInterface ? 0 : obj;
                 int attributes = (definition.IsInterface ? 0xa0 : definition.IsEnum || definition.IsDelegate ? 0x100 : 0) | (enclosing == 0 ? 1 : 2);
                 if (definition.BaseType != 0) parent = ImportedType(definition.BaseType, Kind.ImportedClass);
+                if (definition.IsClosure) attributes = 0x100; // internal sealed
                 int type = plan.DefineType(importedHandles[i + 1], name, parent, flags: attributes);
+                if (definition.IsClosure)
+                {
+                    int constructor = plan.Method(5, type, ".ctor", -1, [], flags: 0x1883);
+                    plan.Instruction(constructor, 0xfe09, 0);
+                    plan.Instruction(constructor, 0x28, plan.Method(6, obj, ".ctor", -1, [], flags: 1));
+                    plan.Instruction(constructor, 0x2a);
+                }
                 if (!owners.TryAdd((space, enclosing, name), type))
                     throw Unsupported($"Duplicate CLR type {definition.Name}");
                 if (enclosing == 0) plan.Namespace(type, space);
@@ -805,7 +813,7 @@ internal static partial class MlirAssemblyEmitter
                     int owner = exported.DeclaringType == 0 ? ExportOwner(exported.Namespace, exported.Type)
                         : importedHandles[exported.DeclaringType];
                     int attributes = (int)exported.Access | (exported.InstanceType == 0 ? 0x90 : exported.Method == ".ctor" ? 0x1880 :
-                        exported.Access == System.Reflection.MethodAttributes.Private ? 0x80 :
+                        exported.Access is System.Reflection.MethodAttributes.Private or System.Reflection.MethodAttributes.Assembly ? 0x80 :
                         exported.Override ? 0xc0 : 0x1c0);
                     if (exported.Accessor) attributes |= (int)System.Reflection.MethodAttributes.SpecialName;
                     f.Method = plan.Method(5, owner, exported.Method, IlType(ClrStorage(exported.Result)),
