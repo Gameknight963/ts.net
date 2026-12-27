@@ -93,7 +93,7 @@ try {
         dotnet $compiler @options -r "$output/Consumer.dll" -r "$output/Lib.dll" --emit-mlir "$output/Vectors.mlir" "$source/vector-imports.ts" "$output/Vectors.dll"
         if ($LASTEXITCODE) { throw "Vector compilation failed in $mode" }
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/Vectors.dll") -join "`n"
-        if ($LASTEXITCODE -or $actual -cne "$expected`nint double true`n1 5 3 3.75 true one!") {
+        if ($LASTEXITCODE -or $actual -cne "$expected`nint double true`n1 5 3 3.75 true one!`n5 6 2") {
             throw "Incorrect .NET vectors in ${mode}: $actual"
         }
         dotnet $compiler @options -r "$output/Consumer.dll" --emit-mlir "$output/RefVectors.mlir" "$source/reference-vectors.ts" "$output/RefVectors.dll"
@@ -196,6 +196,7 @@ try {
     }
 
     $invalid = @{
+        'import { Vectors } from "dotnet:Example"; Vectors.Grid()[0] = Vectors.Fractions();' = 'TS2322'
         'import type { Vector } from "dotnet"; import { DerivedMeter, Meter } from "dotnet:Example"; function bad(x: Vector<Meter>): Vector<DerivedMeter> { return x; }' = 'TS2322'
         'import { Vectors } from "dotnet:Example"; Vectors.Same([1,2], Vectors.Numbers());' = 'TS2741'
         'import { Vectors } from "dotnet:Example"; Vectors.Same(Vectors.Fractions(), Vectors.Numbers());' = 'TS2345'

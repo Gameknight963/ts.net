@@ -271,14 +271,22 @@ internal static partial class CompilerFunctions
         {
             1 => "i32", 2 => "f64", 3 => "i1", 4 => "!tsnet.string", 5 => "void",
             6 => "byte", 7 => "sbyte", 8 => "short", 9 => "ushort",
-            > (1 << 24) and <= (1 << 24) + 4 => $"memref<?x{ClrType(kind - (1 << 24))}>",
-            > (1 << 24) + 65536 when kind - (1 << 24) - 65536 <= c.DotnetClasses.Length &&
-                !c.DotnetClasses[kind - (1 << 24) - 65537].IsEnum => $"memref<?x{ClrType(kind - (1 << 24))}>",
+            >= (1 << 24) => VectorType(kind),
             int index when index > 65536 && index - 65536 <= c.DotnetClasses.Length =>
                 c.DotnetClasses[index - 65537].SignatureName(index - 65536),
             int index when index >= 10 && index < 65536 => "!clr.m" + (index - 10),
             _ => throw new CompilationException("Invalid CLR type")
         };
+
+        string VectorType(int kind)
+        {
+            int leaf = kind & 0xffffff;
+            string type = ClrType(leaf);
+            if (leaf is not (>= 1 and <= 4) && Tsnet.Mlir.MlirClrType.ImportIndex(type) == 0)
+                throw new CompilationException("Invalid CLR vector element");
+            for (int depth = kind >> 24; depth > 0; depth--) type = $"memref<?x{type}>";
+            return type;
+        }
     }
 
     static bool SignatureHasArrayFamily(int first, int fieldId, Compiler c)

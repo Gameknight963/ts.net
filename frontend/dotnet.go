@@ -464,18 +464,25 @@ const (
 	dotnetVector  = 1 << 24
 )
 
-func (b *irBuilder) vectorType(t *checker.Type) int {
+func (b *irBuilder) vectorType(t *checker.Type, depth int) int {
 	if t == nil || t.ObjectFlags()&checker.ObjectFlagsReference == 0 || t.Symbol() == nil {
 		return 0
 	}
 	for _, decl := range t.Symbol().Declarations {
 		if decl.Kind != ast.KindInterfaceDeclaration || decl.Name().Text() != "Vector" ||
-			decl.Parent.Kind != ast.KindModuleBlock || decl.Parent.Parent.Name().Text() != "dotnet" {
+			decl.Parent.Kind != ast.KindModuleBlock || decl.Parent.Parent.Kind != ast.KindModuleDeclaration ||
+			decl.Parent.Parent.Name().Text() != "dotnet" {
 			continue
 		}
 		args := b.c.GetTypeArguments(t)
 		if len(args) != 2 {
 			return 0
+		}
+		if depth >= 127 {
+			panic("recursive or excessively nested CLR vector")
+		}
+		if nested := b.vectorType(args[0], depth+1); nested != 0 {
+			return dotnetVector + nested
 		}
 		element := numericAlias(args[0].Alias().Symbol())
 		if element == 0 {
@@ -545,7 +552,7 @@ func (b *irBuilder) recordDotnetBinding(n *ast.Node, symbol int, exported bool) 
 		}
 		kind = b.dotnetClassType(checked)
 		if kind == 0 {
-			kind = b.vectorType(checked)
+			kind = b.vectorType(checked, 0)
 		}
 	}
 	fn := n

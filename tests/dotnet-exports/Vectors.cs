@@ -20,6 +20,7 @@ public sealed class VectorReader : BaseReader
 public static class Vectors
 {
     public static int[] Numbers() => [1, 2, 3];
+    public static int[][] Grid() => [[1], [2, 3]];
     public static double[] Fractions() => [1.25, 2.5];
     public static string[] Labels() => ["one", "two"];
     public static bool[] Flags() => [false, true];
@@ -35,6 +36,12 @@ public static class Vectors
         Func<Meter[], Meter, Meter> replace = api.GetMethod("replace").CreateDelegate<Func<Meter[], Meter, Meter>>();
         Func<DerivedMeter[], Meter[]> widen = api.GetMethod("widen").CreateDelegate<Func<DerivedMeter[], Meter[]>>();
         DerivedMeter[] items = Meters();
+        Action<DerivedMeter[][], Meter[]> put = api.GetMethod("putRow").CreateDelegate<Action<DerivedMeter[][], Meter[]>>();
+        DerivedMeter[][] rows = [Meters()];
+        put(rows, items);
+        try { put(rows, [new Meter()]); throw new Exception("Invalid row replacement succeeded"); }
+        catch (ArrayTypeMismatchException) { }
+        if (rows[0] != items) throw new Exception("Row identity lost");
         DerivedMeter first = items[0];
         DerivedMeter next = new();
         if (!ReferenceEquals(widen(items), items) || replace(items, next) != first || items[0] != next)
@@ -46,6 +53,11 @@ public static class Vectors
 
     public static void Check()
     {
+        int[][] grid = Grid();
+        int[] row = [10];
+        int[] selected = Config.Vectors.replaceRow(grid, row);
+        if (selected != grid[1] || selected[0] != 6 || grid[0] != row || Config.Vectors.label([[], ["test"]]) != "test")
+            throw new Exception("Jagged vector mutation or selection failed");
         int[] values = [1, 2, int.MaxValue];
         if (!ReferenceEquals(values, Config.Vectors.bump(values)) || values is not [2, 3, int.MinValue])
             throw new Exception("Integer vector identity or write failed");

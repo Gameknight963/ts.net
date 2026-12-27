@@ -13,6 +13,12 @@ export function widen(items: Vector<DerivedMeter>): Vector<Meter> {
     return items;
 }
 
+/** @dotnet Config.Meters */
+export function putRow(rows: Vector<Vector<DerivedMeter>>, next: Vector<Meter>): void {
+    const wide: Vector<Vector<Meter>> = rows;
+    wide[0] = next;
+}
+
 const derived: Vector<DerivedMeter> = Vectors.Meters();
 const wide: Vector<Meter> = derived;
 const replacement: DerivedMeter = new DerivedMeter();

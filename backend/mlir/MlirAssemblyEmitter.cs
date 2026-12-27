@@ -42,9 +42,11 @@ internal static partial class MlirAssemblyEmitter
         UInt8, Int8, Int16, UInt16,
         ClrNumberUnaryDelegate, ClrNumberPromise, ClrNumberResolver, ClrNumberExecutor, ClrNumberPromiseList, ClrStringArrayList,
         ClrNumberArrayPromise, ClrNumberArrayDelegate, Uint32Array, Uint16Array, Int32Array, NumericArray, BitArray, StringArray, NumberStringArray, NumericMap, NumericSet, RegExp, RegExpArray, RegExpMatch, StringOrRegExp, StringOrByteView, PrimitiveValue, Void }
+    sealed record NestedArray(Storage Type);
     readonly record struct Storage(Kind Kind, long Length = -1, Kind Element = Kind.Double, RecordLayout? Layout = null,
-        DelegateSignature? Signature = null, ListElement? List = null, int Parameter = 0)
+        DelegateSignature? Signature = null, ListElement? List = null, int Parameter = 0, NestedArray? Nested = null)
     {
+        public Storage Item() => Nested?.Type ?? new(Element, Layout: Layout, Signature: Signature, List: List, Parameter: Parameter);
         public int IlType => Kind switch
         {
             Kind.Double => -3, Kind.Boolean => -2, Kind.Int32 => -6,
@@ -171,6 +173,8 @@ internal static partial class MlirAssemblyEmitter
         if (type.Shape[0] == -1 && type.Element is { Kind: "integer", Width: 8, Signedness: "signless" })
             return new(Kind.ByteReadBuffer);
         var element = Type(type.Element);
+        if (element is { Kind: Kind.Array, Length: -1 })
+            return new(Kind.Array, type.Shape[0], Kind.Array, Nested: new(element));
         if (element.Kind == Kind.Int32)
             return new(Kind.Array, type.Shape[0], Kind.Int32);
         if (element.Kind == Kind.ImportedClass && type.Shape[0] == -1)
@@ -193,8 +197,9 @@ internal static partial class MlirAssemblyEmitter
         {
             if (op.Results.Length != 1) continue;
             var result = op.Results[0];
-            if (op.Name == "tsnet.local" && Type(result.Type) is
-                { Kind: Kind.Array, Length: 1, Element: Kind.Double or Kind.Boolean or Kind.Int32 or Kind.String or Kind.RecordListResult or Kind.ImportedClass })
+            if ((op.Name == "tsnet.local" && Type(result.Type) is
+                { Kind: Kind.Array, Length: 1, Element: Kind.Double or Kind.Boolean or Kind.Int32 or Kind.String or Kind.RecordListResult or Kind.ImportedClass }) ||
+                (op.Name == "memref.alloca" && Type(result.Type) is { Kind: Kind.Array, Length: 1, Element: Kind.Array }))
                 slots.Add(result.Id);
             else if (op.Name == "arith.constant" && result.Type.Kind == "index" &&
                 op.Attributes is [{ NameHex: var name, Value: { Kind: "integer" } value }] &&
@@ -423,6 +428,7 @@ internal static partial class MlirAssemblyEmitter
             Kind.StringOrByteView => stringOrByteView != 0 ? stringOrByteView : stringOrByteView = plan.Ref("Tsnet.Runtime", "", "StringOrByteView", valueType: true),
             Kind.PrimitiveValue => primitiveValue != 0 ? primitiveValue : primitiveValue = plan.Ref("Tsnet.Runtime", "", "PrimitiveValue", valueType: true),
             Kind.Array when storage.Element == Kind.Int32 => plan.ArrayType(-6),
+            Kind.Array when storage.Element == Kind.Array => plan.ArrayType(IlType(storage.Item())),
             Kind.Array when storage.Element == Kind.ImportedClass => plan.ArrayType(ImportedType(storage.Parameter, false)),
             Kind.Array when storage.Element == Kind.PrimitiveValue => plan.ArrayType(IlType(new(Kind.PrimitiveValue))),
             Kind.Array when storage.Element == Kind.ByteReadBuffer => plan.ArrayType(-13),
@@ -1178,7 +1184,7 @@ internal static partial class MlirAssemblyEmitter
                     throw Unsupported("A record list result slot must be a scalar local");
                 if (storage is { Kind: Kind.Array, Length: 1, Element: Kind.ImportedClass } && !scalar)
                     throw Unsupported("An imported class slot must be a scalar local");
-                f.Values.Add(value.Id, (storage, Local(scalar ? new(storage.Element, Layout: storage.Layout, Parameter: storage.Parameter) : storage)));
+                f.Values.Add(value.Id, (storage, Local(scalar ? storage.Item() : storage)));
             }
             void Allocate(IEnumerable<MlirBlock> blocks)
             {
@@ -1709,6 +1715,12 @@ internal static partial class MlirAssemblyEmitter
                             if (dynamic && op.Name != "memref.alloc")
                                 throw Unsupported("Dynamic array sizes require memref.alloc");
                             Arity(dynamic ? 1 : 0, 1);
+                            if (op.Name != "tsnet.local")
+                            {
+                                var segments = Take("operandSegmentSizes");
+                                if (segments.Kind != "i32array" || !segments.Integers.SequenceEqual(new[] { dynamic ? 1 : 0, 0 }))
+                                    throw Unsupported("Unsupported allocation operand segments");
+                            }
                             if (scalarLocals.Contains(op.Results[0].Id))
                             {
                                 // Reset even when the allocation site runs repeatedly.
@@ -1718,14 +1730,8 @@ internal static partial class MlirAssemblyEmitter
                                     Ins(0x73, RecordListResult(Result().Layout!).Constructor);
                                 }
                                 else if (Result().Element == Kind.Double) plan.Number(f.Method, 0);
-                                else Ins(Result().Element is Kind.String or Kind.Null or Kind.Value ? 0x14 : 0x16);
+                                else Ins(Result().Element is Kind.String or Kind.Null or Kind.Value or Kind.Array or Kind.ImportedClass ? 0x14 : 0x16);
                                 break;
-                            }
-                            if (op.Name != "tsnet.local")
-                            {
-                                var segments = Take("operandSegmentSizes");
-                                if (segments.Kind != "i32array" || !segments.Integers.SequenceEqual(new[] { dynamic ? 1 : 0, 0 }))
-                                    throw Unsupported("Unsupported allocation operand segments");
                             }
                             if (dynamic) {
                                 Expect(op.Operands[0], new(Kind.Index));
@@ -1736,6 +1742,7 @@ internal static partial class MlirAssemblyEmitter
                             {
                                 Kind.Int32 => plan.Ref("System.Runtime", "System", "Int32"),
                                 Kind.ImportedClass => ImportedType(Result().Parameter, false),
+                                Kind.Array => plan.ArrayType(IlType(Result().Item().Item())),
                                 Kind.Boolean => boolean, Kind.String => text, Kind.Value or Kind.Null => obj,
                                 Kind.PrimitiveValue => IlType(new(Kind.PrimitiveValue)),
                                 Kind.ClrRecord => clrRecords.Record(Result().Layout!).Type,
@@ -1783,7 +1790,7 @@ internal static partial class MlirAssemblyEmitter
                             int array = op.Operands[store ? 1 : 0], index = op.Operands[store ? 2 : 1];
                             Expect(index, new(Kind.Index));
                             var storage = f.Values[array].Type;
-                            Storage element = new(storage.Element, Layout: storage.Layout, Signature: storage.Signature, List: storage.List, Parameter: storage.Parameter);
+                            Storage element = storage.Item();
                             if (storage.Kind == Kind.ClrArrayReference)
                             {
                                 if (!definitions.TryGetValue(index, out var offset) || offset.Name != "arith.constant" ||
@@ -1814,7 +1821,7 @@ internal static partial class MlirAssemblyEmitter
                             {
                                 Kind.Boolean => store ? 0x9c : 0x91,
                                 Kind.Int32 => store ? 0x9e : 0x94,
-                                Kind.ImportedClass => store ? 0xa2 : 0x9a,
+                                Kind.ImportedClass or Kind.Array => store ? 0xa2 : 0x9a,
                                 Kind.String or Kind.Value or Kind.Null or Kind.ClrRecord or Kind.ClrRecordList or Kind.ClrRecordMap or Kind.ClrNumericRecordMap or Kind.ClrOrderedRecordMap or Kind.ClrList or Kind.ClrWeakMap or Kind.ClrNumberDelegateList or Kind.ClrDelegate or
                                     Kind.ClrNumberUnaryDelegate or Kind.ClrNumberPromise or Kind.ClrNumberResolver or Kind.ClrNumberPromiseList or Kind.ClrStringArrayList or Kind.ClrNumberArrayPromise or
                                     Kind.ByteReadBuffer or Kind.ByteRecord or Kind.TextDecoder or Kind.Error or Kind.Uint32Array or Kind.Uint16Array or Kind.Int32Array or Kind.NumericArray or Kind.BitArray or Kind.StringArray or Kind.NumericMap or Kind.NumericSet or Kind.RegExp or Kind.RegExpArray => store ? 0xa2 : 0x9a,

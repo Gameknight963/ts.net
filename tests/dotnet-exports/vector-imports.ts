@@ -12,3 +12,6 @@ alias[index++] += 3;
 Exported.assign(fractions, flags, labels);
 console.log(Vectors.Kind(numbers), Vectors.Kind(fractions), Vectors.Same(numbers, alias));
 console.log(index, numbers[0], alias.length, fractions[0], flags[0], labels[0]);
+const grid: Vector<Vector<int>> = Vectors.Grid();
+const selected: Vector<int> = Exported.replaceRow(grid, numbers);
+console.log(grid[0][0], selected[0], grid[1].length);

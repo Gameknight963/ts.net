@@ -159,7 +159,8 @@ internal sealed partial class MlirFrontend
     sealed partial class Body
     {
         static bool IsClrVector(string type) => type is "memref<?xi32>" or "memref<?xf64>" or
-            "memref<?xi1>" or "memref<?x!tsnet.string>" || MlirClrType.VectorClassIndex(type) > 0;
+            "memref<?xi1>" or "memref<?x!tsnet.string>" || type?.StartsWith("memref<?xmemref<?x", StringComparison.Ordinal) == true ||
+            MlirClrType.VectorClassIndex(type) > 0;
 
         Value ReadVector(Reference reference, Node node)
         {

@@ -988,10 +988,12 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
             return ids.GetValueOrDefault(type);
         }
 
-        string ReadVector(ref BlobReader signature)
+        string ReadVector(ref BlobReader signature, int depth = 1)
         {
+            if (signature.RemainingBytes == 0 || depth > 127) return null;
             return signature.ReadSignatureTypeCode() switch
             {
+                SignatureTypeCode.SZArray when ReadVector(ref signature, depth + 1) is string row => $"memref<?x{row}>",
                 SignatureTypeCode.Int32 => "memref<?xi32>",
                 SignatureTypeCode.Double => "memref<?xf64>",
                 SignatureTypeCode.Boolean => "memref<?xi1>",

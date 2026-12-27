@@ -10,9 +10,18 @@ public sealed record MlirClrType(string Assembly, string Namespace, string Name,
     internal const string ImportPrefix = "import:";
     const string Prefix = "!tsnet.clr_class<\"" + ImportPrefix;
     public static string StorageName(int index) => Prefix + index + "\">";
-    public static int VectorClassIndex(string? type) =>
-        type != null && type.StartsWith("memref<?x" + Prefix, StringComparison.Ordinal) && type.EndsWith('>')
-            ? ImportIndex(type[9..^1]) : 0;
+    public static int VectorClassIndex(string? type) => VectorClassIndex(type, out _);
+    public static int VectorClassIndex(string? type, out int depth)
+    {
+        depth = 0;
+        if (type == null || !type.StartsWith("memref<?x", StringComparison.Ordinal)) return 0;
+        do
+        {
+            depth++;
+            type = type[9..^1];
+        } while (type.StartsWith("memref<?x", StringComparison.Ordinal));
+        return ImportIndex(type);
+    }
     public string SignatureName(int index) => IsEnum ? "!clr.e" + index : StorageName(index);
     public static bool EnumIndex(string type, out int index)
     {
@@ -66,6 +75,8 @@ internal static partial class MlirAssemblyEmitter
 {
     static bool ValidReferenceConversion(Storage from, Storage to, IReadOnlyList<MlirClrType>? types) =>
         from.Kind == Kind.Null && to.Kind is Kind.Value or Kind.Error ||
+        from is { Length: -1, Nested: {} left } && to is { Length: -1, Nested: {} right } &&
+        ValidReferenceConversion(left.Type, right.Type, types) ||
         from is { Kind: Kind.Array, Length: -1, Element: Kind.ImportedClass } &&
         to is { Kind: Kind.Array, Length: -1, Element: Kind.ImportedClass } &&
         MlirClrType.CanUpcast(types, from.Parameter, to.Parameter) ||
@@ -107,6 +118,8 @@ internal static partial class MlirAssemblyEmitter
         "memref<?xf64>" => new(Kind.Array, Element: Kind.Double),
         "memref<?xi1>" => new(Kind.Array, Element: Kind.Boolean),
         "memref<?x!tsnet.string>" => new(Kind.Array, Element: Kind.String),
+        _ when type.StartsWith("memref<?xmemref<?x", StringComparison.Ordinal) =>
+            new(Kind.Array, Element: Kind.Array, Nested: new(ClrStorage(type[9..^1]))),
         _ when MlirClrType.VectorClassIndex(type) is > 0 and int index =>
             new(Kind.Array, Element: Kind.ImportedClass, Parameter: index),
         _ when MlirClrType.EnumIndex(type, out int e) => new(Kind.ImportedEnum, Parameter: e),

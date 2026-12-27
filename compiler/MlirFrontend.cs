@@ -2034,10 +2034,15 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             }
             if (value.Type == type) return value;
             int targetIndex = MlirClrType.ImportIndex(type);
-            int vectorIndex = MlirClrType.VectorClassIndex(type);
+            int vectorIndex = MlirClrType.VectorClassIndex(type, out int depth);
             if (targetIndex > 0 || vectorIndex > 0)
             {
-                int source = vectorIndex > 0 ? MlirClrType.VectorClassIndex(value.Type) : MlirClrType.ImportIndex(value.Type);
+                int source = MlirClrType.ImportIndex(value.Type);
+                if (vectorIndex > 0)
+                {
+                    source = MlirClrType.VectorClassIndex(value.Type, out int sourceDepth);
+                    if (depth != sourceDepth) throw Error(node, "Incompatible CLR vector depths");
+                }
                 if (!MlirClrType.CanUpcast(C.DotnetClasses, source, vectorIndex > 0 ? vectorIndex : targetIndex))
                     throw Error(node, "Unsupported conversion between imported CLR classes");
                 return Instruction($"builtin.unrealized_conversion_cast {value.Name} : {value.Type} to {type}", type);
@@ -2491,8 +2496,12 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     IsPrimitiveParameter(slot.Key) && !owner.captures.LocalArrowCells.ContainsKey(slot.Key) ||
                     owner.captures.NumberStringIterationBindings.Contains(slot.Key) ||
                     owner.captures.PrimitiveLocals.Contains(slot.Key) || owner.captures.PrimitiveIndexLocals.Contains(slot.Key)) continue;
-                if (IsClrVector(C.DotnetTypes.GetValueOrDefault(slot.Key)) ||
-                    owner.captures.FixedViewArrayBindings.ContainsKey(slot.Key) ||
+                if (IsClrVector(C.DotnetTypes.GetValueOrDefault(slot.Key)))
+                {
+                    Line($"%s{slot.Key} = memref.alloca() : memref<1x{C.DotnetTypes[slot.Key]}>");
+                    continue;
+                }
+                if (owner.captures.FixedViewArrayBindings.ContainsKey(slot.Key) ||
                     owner.captures.RawStringArrayBindings.Contains(slot.Key) ||
                     owner.captures.TypedArrayBindings.GetValueOrDefault(slot.Key) == MlirCapturePlan.RawNumberStringArrayStorage ||
                     owner.captures.VisitorStateFields.ContainsKey(slot.Key)) continue;
@@ -2755,11 +2764,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             if (IsClrTypeParameter(symbol)) throw new CompilationException("Reassigning a generic @dotnet parameter is unsupported");
             var binding = Binding(symbol);
             if (IsImportedClass(symbol) && Captured(symbol)) throw Error(binding, "Unsupported captured CLR instance");
-            if (IsClrVector(C.DotnetTypes.GetValueOrDefault(symbol)))
-            {
-                if (Captured(symbol) || !initialize) throw Error(binding, "Cannot capture or reassign a CLR vector binding");
-                return packedValues[symbol] = Convert(value, C.DotnetTypes[symbol], binding);
-            }
+            if (Captured(symbol) && IsClrVector(C.DotnetTypes.GetValueOrDefault(symbol)))
+                throw Error(binding, "Cannot capture a CLR vector binding");
             if (owner.captures.NumericArrayLocals.Contains(symbol) && (value.Type != "f64" || value.Addition != null))
                 throw RejectTyped(binding, "The numeric array local requires a numeric value");
             if (owner.captures.PlainClasses.Instances.TryGetValue(symbol, out var record))
