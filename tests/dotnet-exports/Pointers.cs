@@ -76,6 +76,10 @@ public static unsafe class Buffers
         Config.IPoint boxed = original;
         boxed.Add(5);
         if (boxed.Sum != 12 || original.Sum != 7) throw new Exception("Incorrect boxed interface mutation");
+        MethodInfo separate = typeof(Config.Geometry).GetMethod("separate");
+        if (Config.Geometry.separate(original) != 1407 ||
+            IlInstructions.Read(separate.GetMethodBody().GetILAsByteArray()).Count(i => i.Code == OpCodes.Box) != 2)
+            throw new Exception("Expected two independent boxes and one shared interface reference");
         Config.Point[] points = [original];
         if (Config.Geometry.adjust(points) != 12 || points[0].X != 8)
             throw new Exception("Incorrect struct array mutation");

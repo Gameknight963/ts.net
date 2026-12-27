@@ -183,7 +183,6 @@ internal sealed partial class MlirFrontend
                 }
             }
             clrBindings.Add(symbol, new(import?.Assembly ?? "", method.Namespace, method.Type, method.Method) { ClrCall = call });
-            DeclareClrSignature(symbol, call);
         }
     }
 
@@ -199,6 +198,23 @@ internal sealed partial class MlirFrontend
         string inputs = string.Join(", ", call.Inputs());
         string result = call.Result == "void" ? "" : " -> " + call.Result;
         module.AppendLine($"  func.func private @{symbol}({inputs}){result}");
+    }
+
+    string BoxForInterface(string source, string target)
+    {
+        string symbol = $"__clr_box_{MlirClrType.StructIndex(source)}_{MlirClrType.ImportIndex(target)}";
+        if (!clrBindings.ContainsKey(symbol))
+        {
+            // Boxing creates a distinct mutable object each time. A pure MLIR cast could be shared.
+            MlirMethodExport signature = new("", "", "box", [new("value", "!clr.m0")], target, ["T"]);
+            MlirClrCall call = new(signature, [source], null)
+            {
+                ResolvedTypes = new Dictionary<string, string> { ["!clr.m0"] = source },
+                ObjectConversion = ClrObjectConversion.Box
+            };
+            clrBindings.Add(symbol, new("", "", "", "box") { ClrCall = call });
+        }
+        return symbol;
     }
 
     readonly Dictionary<string, string> elementAddresses = [];

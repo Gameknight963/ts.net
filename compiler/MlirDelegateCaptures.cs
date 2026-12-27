@@ -177,7 +177,6 @@ internal sealed partial class MlirFrontend
                 MlirMethodExport method = new("", name, member, inputs, result, []);
                 MlirClrCall call = new(method, [], null, kind, owner);
                 clrBindings.Add(symbol, new(assemblyName, "", name, member) { ClrCall = call });
-                DeclareClrSignature(symbol, call);
             }
         }
         Source.DotnetClasses = types.ToArray();

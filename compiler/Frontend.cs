@@ -426,7 +426,8 @@ internal static partial class CompilerFunctions
         {
             int target = MlirClrType.ImportIndex(ClrType(r.id()));
             int value = r.id();
-            int source = value == 0 ? 0 : MlirClrType.ImportIndex(ClrType(value));
+            string signature = value == 0 ? null : ClrType(value);
+            int source = Math.Max(MlirClrType.ImportIndex(signature), MlirClrType.StructIndex(signature));
             if (!MlirClrType.CanUpcast(c.DotnetClasses, source, target))
                 throw new CompilationException($"The assigned object does not implement CLR interface {c.DotnetClasses[target - 1].Name}");
         }

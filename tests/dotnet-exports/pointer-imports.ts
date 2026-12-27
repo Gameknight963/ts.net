@@ -1,6 +1,6 @@
 import type { Ptr, int } from "dotnet";
 import { Buffers, Small, Sample } from "dotnet:Example";
-import { Pointers, IAdvance, Advance, Geometry, Point, Segment } from "dotnet:Config";
+import { Pointers, IAdvance, Advance, Geometry, Point, IPoint, Segment } from "dotnet:Config";
 
 const buffer: Ptr<int> = Buffers.Allocate();
 let index: int = 1;
@@ -40,3 +40,8 @@ translated.First = 6;
 const line: Segment = new Segment(original, translated);
 line.Offset(2);
 console.log(line.Start.Sum, line.End.Sum, translated.Sum);
+const first: IPoint = original;
+const second: IPoint = original;
+const alias: IPoint = first;
+alias.Add(5);
+console.log(first.Sum, second.Sum, original.Sum, Geometry.separate(original));

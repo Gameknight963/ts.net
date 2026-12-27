@@ -549,8 +549,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         }
         DeclarePointerOperations();
         foreach ((string symbol, MlirExternalBinding binding) in clrBindings)
-            if (binding.ClrCall is {} address && (address.PointerReceiver != null || address.Member is ClrMember.ElementAddress or ClrMember.FieldAddress))
-                DeclareClrSignature(symbol, address);
+            if (binding.ClrCall is {} call)
+                DeclareClrSignature(symbol, call);
         module.AppendLine("}");
         return module.ToString();
     }
@@ -2110,6 +2110,10 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     MlirClrType.CanUpcastParameter(C.DotnetClasses, C.DotnetBounds.GetValueOrDefault(function?.symbol ?? 0),
                         int.Parse(value.Type.AsSpan(6)), targetIndex))
                     return Instruction($"builtin.unrealized_conversion_cast {value.Name} : {value.Type} to {type}", type);
+                if (targetIndex > 0 && C.DotnetClasses[targetIndex - 1].IsInterface &&
+                    MlirClrType.StructIndex(value.Type) is > 0 and int structure &&
+                    MlirClrType.CanUpcast(C.DotnetClasses, structure, targetIndex))
+                    return Call(owner.BoxForInterface(value.Type, type), type, value);
                 int source = MlirClrType.ImportIndex(value.Type);
                 if (vectorIndex > 0)
                 {

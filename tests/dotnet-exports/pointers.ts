@@ -88,3 +88,13 @@ export function sample(items: Ptr<Point>): int {
     items[1].X++;
     return items[1].Sum;
 }
+
+/** @dotnet Config.Geometry */
+export function separate(value: Point): int {
+    const a: IPoint = value;
+    const b: IPoint = value;
+    const alias: IPoint = a;
+    a.Add(5);
+    alias.Add(2);
+    return a.Sum * 100 + b.Sum;
+}
