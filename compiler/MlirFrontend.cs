@@ -4747,17 +4747,20 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             return Paired(argument.Type) && !owner.captures.ProjectedCallbackArguments.Contains(parameter.symbol)
                 ? Pack(argument) : argument;
         }
-        Value ExportDefault(int id, object value)
+        Value NullArgument(string type) => type == "!tsnet.string" ? NullString() :
+            MlirClrType.IsArray(type) ? MissingRecord(type) : Call(NullSymbol(type), type);
+
+        Value ExportDefault(int id, object value, string type)
         {
             if (id != 0 && N(id).left != 0) DiscardExpression(N(id).left);
-            return ClrConstant(value);
+            return value is DBNull ? NullArgument(type) : ClrConstant(value);
         }
 
         Value DirectSourceArgument(int id, Node parameter)
         {
             if ((id == 0 || N(id).kind == NodeKind.Undefined) &&
                 owner.exportDefaults.TryGetValue(parameter.symbol, out object fallback))
-                return ExportDefault(id, fallback);
+                return ExportDefault(id, fallback, owner.ParameterType(parameter));
             if (owner.captures.EmptyOptionParameters.Contains(parameter.symbol))
             {
                 if (!owner.captures.EmptyOptionArguments.Contains(id))

@@ -700,6 +700,11 @@ internal static class Consumer
         Example.References.Check();
         Example.Buffers.Check();
         Example.WideNumbers.Check();
+        System.Reflection.ParameterInfo keyParameter = typeof(Config.Values).GetMethod("hasKey").GetParameters()[0];
+        if (!keyParameter.IsOptional || !keyParameter.HasDefaultValue || keyParameter.DefaultValue != null || !Config.Values.optional() ||
+            !Config.Values.keyDefault() || !Config.Values.noValues() || Config.Values.label() != "missing" ||
+            Config.Values.hasKey() || !Config.Values.hasKey(new Config.Key("a")) ||
+            !Config.Values.empty() || Config.Values.empty([1])) throw new Exception("Incorrect null defaults");
         if (!Config.Values.local() || Config.Values.add(6) != 3 || Config.Values.text() != "" ||
             Config.Values.text(flag: true) != "set" || Config.Values.scale() != 3 ||
             Config.Values.choose(token, new object()) != token)

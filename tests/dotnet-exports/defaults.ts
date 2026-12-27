@@ -1,4 +1,4 @@
-import type { int, byte } from "dotnet";
+import type { int, byte, Vector } from "dotnet";
 
 /** @dotnet Config.Values */
 export function add(x: int, delta: int = -3): int { return x + delta; }
@@ -11,6 +11,30 @@ export function scale(x: byte = 2, factor: number = 1.5): number { return x * fa
 
 /** @dotnet Config.Values */
 export function choose<T>(x: T, y: T, flag: boolean = true): T { return flag ? x : y; }
+
+/** @dotnet Config.Values */
+export function label(value: string | null = null): string { return value ?? "missing"; }
+
+/** @dotnet Config.Values */
+export function optional(): boolean {
+    let count: number = 0;
+    return label() === "missing" && label(void count++) === "missing" && count === 1 && label("") === "";
+}
+
+/** @dotnet Config.Key */
+export class Key { constructor(public name: string) {} }
+
+/** @dotnet Config.Values */
+export function hasKey(value: Key | null = null): boolean { return value !== null; }
+
+/** @dotnet Config.Values */
+export function keyDefault(): boolean { return !hasKey() && hasKey(new Key("ok")); }
+
+/** @dotnet Config.Values */
+export function empty(values: Vector<int> | null = null): boolean { return values === null; }
+
+/** @dotnet Config.Values */
+export function noValues(): boolean { return empty(); }
 
 /** @dotnet Config.Values */
 export function local(): boolean {

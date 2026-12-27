@@ -245,6 +245,7 @@ sealed class AssemblyPlan
                         TypeCode.Single => reader.ReadSingle(),
                         TypeCode.Boolean => reader.ReadBoolean(),
                         TypeCode.String => Text(reader),
+                        TypeCode.DBNull when command == 33 => DBNull.Value,
                         _ => throw new InvalidDataException("Unsupported parameter constant")
                     };
                     if (command == 37)
@@ -782,7 +783,7 @@ sealed class AssemblyPlan
                             metadata.AddCustomAttribute(parameter, paramArray, metadata.GetOrAddBlob(new byte[] { 1, 0, 0, 0 }));
                         }
                         if (method.ParameterDefaults?.TryGetValue(annotation.Key, out object? constant) == true)
-                            metadata.AddConstant(parameter, constant);
+                            metadata.AddConstant(parameter, constant is DBNull ? null : constant);
                     }
                 MethodDefinitionHandle methodHandle = metadata.AddMethodDefinition((MethodAttributes)method.Attributes, method.Implementation, metadata.GetOrAddString(method.Name),
                     Signature(method, false), Body(method, bodies), firstParameter);

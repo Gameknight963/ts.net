@@ -1,4 +1,5 @@
 import type { int } from "dotnet";
+import { label, hasKey, empty } from "dotnet:Config.Values";
 import { Limit as Max, Flag, Name, Letter, DefaultMode } from "dotnet:MyLib.Numbers";
 import { add as sum } from "dotnet:Lib.Math";
 import { cube } from "dotnet:MyLib.Calc+Arithmetic+More";
@@ -100,3 +101,4 @@ const child: Child = new Example.$class.$enum();
 const generic: Example.class_1<int> = new Example.class_1<int>();
 console.log(widget.default(), widget.$constructor(), child.Value, new Example._class().default(),
     generic.Echo(5), Tools.$switch(widget), widget.$switch(), new MyLib.$class(12).Value);
+console.log(label(), hasKey(), empty());

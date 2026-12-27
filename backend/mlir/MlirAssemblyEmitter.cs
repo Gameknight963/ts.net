@@ -3459,6 +3459,7 @@ internal static partial class MlirAssemblyEmitter
                 case double d: writer.Write(d); break;
                 case bool b: writer.Write(b); break;
                 case string s: Text(s); break;
+                case DBNull: break;
                 default: throw Unsupported("Unsupported CLR parameter default");
             }
         }

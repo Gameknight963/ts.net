@@ -358,7 +358,10 @@ internal sealed partial class MlirFrontend
         object DefaultValue(Node parameter)
         {
             if (parameter.left == 0) return null;
-            object value = ScalarLiteral(parameter, field: false);
+            string type = SignatureType(parameter.symbol);
+            bool nullDefault = get_node(parameter.left, Source).kind == NodeKind.Null && MlirClrType.SupportsNullAnnotation(type);
+            if (nullDefault && !MlirClrType.IsArray(type)) DeclareNull(type);
+            object value = nullDefault ? DBNull.Value : ScalarLiteral(parameter, field: false);
             exportDefaults.Add(parameter.symbol, value);
             return value;
         }
@@ -884,7 +887,7 @@ internal sealed partial class MlirFrontend
                 if (call.Local != null && call.Definition.Parameters[i].Default is object fallback &&
                     (id == 0 || N(id).kind == NodeKind.Undefined))
                 {
-                    inputs[i++] = ClrArgument(ExportDefault(id, fallback), type, node);
+                    inputs[i++] = ClrArgument(ExportDefault(id, fallback, type), type, node);
                     if (id != 0) id = N(id).next;
                     continue;
                 }
@@ -909,8 +912,7 @@ internal sealed partial class MlirFrontend
                             _ => info.Fallback
                         };
                     }
-                    inputs[i] = argument is not DBNull ? ClrArgument(ClrConstant(argument), type, node) :
-                        MlirClrType.IsArray(type) ? MissingRecord(type) : Call(NullSymbol(type), type);
+                    inputs[i] = argument is not DBNull ? ClrArgument(ClrConstant(argument), type, node) : NullArgument(type);
                     i++;
                     continue;
                 }

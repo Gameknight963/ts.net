@@ -91,7 +91,7 @@ try {
         dotnet $compiler @options --reference "$output/Lib.dll" -r "$output/Consumer.dll" --emit-mlir "$output/Imports.mlir" "$source/imports.ts" "$output/Imports.dll"
         if ($LASTEXITCODE) { throw "Import compilation failed: $mode" }
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/Imports.dll") -join "`n"
-        if ($LASTEXITCODE -or $actual -cne "$expected`n42`n27`n1.5`n-2147483648`nright`ntrue`ntext one`ninteger 42`ntext three`ninteger 8`n-5`n7`n16 -2 -1 true`n42 hello 65 -1 true 3.125`ntrue`n4 10 14`n14 test true`n27 28 ok`ntest true`n8 8 16`n19 19 7`nwest 7 9 10`nbefore after 12`n10 5`n6 5 4 test 3 27`n8 12 14 8 6`n6 6 1`nb 2 13`n10 1 26 3`n8`n8 12 12`n47 48 49 2`ntrue formatted=9`nformatted=12`ndefault`n12 10 entry4 b! updated5`n42 2.5 true 8`n3 4 7 4 5 5 5 12") {
+        if ($LASTEXITCODE -or $actual -cne "$expected`n42`n27`n1.5`n-2147483648`nright`ntrue`ntext one`ninteger 42`ntext three`ninteger 8`n-5`n7`n16 -2 -1 true`n42 hello 65 -1 true 3.125`ntrue`n4 10 14`n14 test true`n27 28 ok`ntest true`n8 8 16`n19 19 7`nwest 7 9 10`nbefore after 12`n10 5`n6 5 4 test 3 27`n8 12 14 8 6`n6 6 1`nb 2 13`n10 1 26 3`n8`n8 12 12`n47 48 49 2`ntrue formatted=9`nformatted=12`ndefault`n12 10 entry4 b! updated5`n42 2.5 true 8`n3 4 7 4 5 5 5 12`nmissing false true") {
             throw "Incorrect imported calls in ${mode}: $actual"
         }
         dotnet $compiler @options -r "$output/Lib.dll" -r "$output/Consumer.dll" --emit-mlir "$output/WideUse.mlir" "$source/wide-imports.ts" "$output/WideUse.dll"
