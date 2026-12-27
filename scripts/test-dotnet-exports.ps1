@@ -339,6 +339,46 @@ type Invalid = Long<int, int, int, int, int, int, int, int>;
     }
 
     $invalid = @{
+        '/** @dotnet */ export function wrong(/** @dotnetAttribute Example.DeferredAttribute */ input: number): number { return input; }' = 'cannot be applied to Parameter'
+        '/** @dotnet */ export class Bad {
+ /** @dotnetAttribute Example.ArgumentAttribute("x") */ readonly x: number = 1; }' = 'requires a concrete CLR method'
+        '/** @dotnet
+ * @dotnetAttribute Example.LabelAttribute("bad", 0, true)
+ */
+export class Bad {}' = 'cannot be applied to Class'
+        '/** @dotnet
+ * @dotnetAttribute Example.DeferredAttribute
+ * @dotnetAttribute Example.DeferredAttribute
+ */
+export class Bad {}' = 'Duplicate attribute'
+        '/** @dotnet
+ * @dotnetAttribute Example.Table
+ */
+export class Bad {}' = 'must be a concrete System.Attribute'
+        '/** @dotnet
+ * @dotnetAttribute Example.MethodTagAttribute
+ */
+export class Bad {}' = 'must be a concrete System.Attribute'
+        '/** @dotnet
+ * @dotnetAttribute Example.UnknownAttribute
+ */
+export class Bad {}' = 'Unknown attribute type'
+        '/** @dotnet
+ * @dotnetAttribute Example.LabelAttribute("bad", 2147483648, false)
+ */
+export function bad(): void {}' = 'Expected a string, Int32 or Boolean'
+        '/** @dotnet
+ * @dotnetAttribute Example.LabelAttribute("bad", "priority", true)
+ */
+export function bad(): void {}' = 'matching public constructor'
+        '/** @dotnet
+ * @dotnetAttribute Example.LabelAttribute(x)
+ */
+export function bad(): void {}' = 'Invalid constant arguments'
+        '/** @dotnet
+ * @dotnetAttribute Example.LabelAttribute("unfinished"
+ */
+export function bad(): void {}' = 'Invalid @dotnetAttribute'
         'import { Failure } from "dotnet:Example"; using bad = new Failure("no dispose");' = 'TS2741'
         '/** @dotnet */ export class Bad {
     Dispose(): void {}

@@ -182,6 +182,10 @@ func (b *irBuilder) prepareDotnetContracts() {
 			if class && b.dotnetDisposeAlias(n) {
 				continue
 			}
+			if len(dotnetTags(n, "dotnetAttribute")) > 0 && (!class ||
+				n.Kind != ast.KindMethodDeclaration && n.Kind != ast.KindConstructor || n.Body() == nil) {
+				panic("@dotnetAttribute requires a concrete CLR method or constructor")
+			}
 			member := dotnetContractMember{access: dotnetAccess(n)}
 			for _, directive := range dotnetDirectives(n) {
 				if directive != "event" && directive != "indexer" && directive != "operator" && !strings.HasPrefix(directive, "operator ") {
@@ -420,6 +424,9 @@ func (b *irBuilder) lowerDotnetBodies(last int) {
 			b.symbols = append(b.symbols, irSymbol{name: name, typ: result, function: id})
 			symbol := len(b.symbols)
 			member.symbol = symbol
+			if n.Kind != ast.KindClassDeclaration {
+				b.dotnetAttributes[symbol] = dotnetTags(n, "dotnetAttribute")
+			}
 			if n.Kind == ast.KindMethodDeclaration || n.Kind == ast.KindGetAccessor {
 				b.recordTupleNames(n.Type(), symbol)
 			}

@@ -387,6 +387,7 @@ public static class Vectors
         CheckStructs(api);
         ExceptionTests.Check(api.Assembly);
         ResourceTests.Check(api.Assembly);
+        AttributeTests.Check(api.Assembly);
         CheckBoxes(api);
         System.Reflection.MethodInfo forward = api.GetMethod("forward");
         Type[] parameters = forward.GetGenericArguments();

@@ -25,6 +25,7 @@ internal sealed class IrReader
         position += sizeof(uint);
         return value;
     }
+    public string[] Attributes() => Enumerable.Range(0, id()).Select(_ => Name()).ToArray();
     public string Name()
     {
         int size = id();
@@ -345,6 +346,7 @@ internal static partial class CompilerFunctions
             arrays.Add((Tsnet.Mlir.MlirClrType.Rectangular(type, rank), depth));
         }
         Dictionary<int, (int Symbol, int Call, bool Forward)> constructors = [];
+        Dictionary<int, string[]> annotations = [];
         if (contractCount != 0)
         {
             // Member signatures can refer to constructed types, but closing their
@@ -354,11 +356,19 @@ internal static partial class CompilerFunctions
             for (int i = 0; i < contractCount; i++)
             {
                 int index = importedCount + enumCount + i;
+                string[] tags = r.Attributes();
+                if (tags.Length > 0) annotations.Add(index, tags);
                 c.DotnetClasses[index] = ReadContract(r, signatures, index, ClrType, members, c.DotnetMemberBodies, constructors);
             }
             c.DotnetReferences = members.ToArray();
         }
         c.DotnetClasses = instances.All();
+        foreach ((int index, string[] tags) in annotations)
+        {
+            MlirClrType type = c.DotnetClasses[index];
+            c.DotnetClasses[index] = type with { CustomAttributes = DotnetReference.BindAttributes(c, tags,
+                type.IsInterface ? AttributeTargets.Interface : AttributeTargets.Class) };
+        }
         if (c.DotnetMemberBodies.Count != 0)
         {
             CheckOperators(c);
@@ -392,6 +402,8 @@ internal static partial class CompilerFunctions
                 type = Tsnet.Mlir.MlirClrType.Reference(type);
             }
             int owner = r.id();
+            string[] attributes = r.Attributes();
+            if (attributes.Length > 0) c.DotnetAttributes.Add(symbol, attributes);
             int labelCount = r.id();
             if (labelCount != 0) c.DotnetTupleNames.Add(symbol, Enumerable.Range(0, labelCount).Select(_ => r.id()).ToArray());
             int arity = r.id();

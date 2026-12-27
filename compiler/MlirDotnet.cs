@@ -223,7 +223,11 @@ internal sealed partial class MlirFrontend
                 throw new CompilationException("An @dotnet export was removed during compilation");
             if (Source.DotnetMemberBodies.TryGetValue(symbol, out MlirMethodExport instance))
             {
-                exports.Add(FunctionName(function), instance with { TupleNames = TupleNames(function, instance.ReceiverCount) });
+                exports.Add(FunctionName(function), instance with
+                {
+                    TupleNames = TupleNames(function, instance.ReceiverCount),
+                    CustomAttributes = Attributes(function, instance.ReceiverCount, instance.Method == ".ctor")
+                });
                 continue;
             }
             if (owner == 0)
@@ -269,9 +273,28 @@ internal sealed partial class MlirFrontend
                 Source.DotnetGenerics.GetValueOrDefault(symbol, []).Select(Text).ToArray(), extension,
                 Source.DotnetBounds.GetValueOrDefault(symbol),
                 Source.DotnetDirections.GetValueOrDefault(symbol) == System.Reflection.ParameterAttributes.In)
-                { TupleNames = TupleNames(function) });
+                { TupleNames = TupleNames(function), CustomAttributes = Attributes(function) });
         }
         return exports;
+
+        MlirCustomAttribute[] Attributes(Node function, int receiverCount = 0, bool constructor = false)
+        {
+            if (Source.DotnetAttributes.Count == 0) return null;
+            List<MlirCustomAttribute> attributes = [];
+            int position = 0;
+            foreach (Node slot in SourceParameters(function).Skip(receiverCount).Prepend(function))
+            {
+                if (Source.DotnetAttributes.TryGetValue(slot.symbol, out string[] tags))
+                {
+                    AttributeTargets target = position > 0 ? AttributeTargets.Parameter :
+                        constructor ? AttributeTargets.Constructor : AttributeTargets.Method;
+                    foreach (MlirCustomAttribute attribute in DotnetReference.BindAttributes(Source, tags, target))
+                        attributes.Add(attribute with { Position = position });
+                }
+                position++;
+            }
+            return attributes.Count == 0 ? null : attributes.ToArray();
+        }
 
         Dictionary<int, string[]> TupleNames(Node function, int receiverCount = 0)
         {

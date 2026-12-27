@@ -1292,6 +1292,10 @@ func (b *irBuilder) genericBounds(parameter *ast.Node) []int {
 }
 
 func dotnetDirectives(n *ast.Node) []string {
+	return dotnetTags(n, "dotnet")
+}
+
+func dotnetTags(n *ast.Node, name string) []string {
 	if n.Flags&ast.NodeFlagsHasJSDoc == 0 {
 		return nil
 	}
@@ -1303,8 +1307,13 @@ func dotnetDirectives(n *ast.Node) []string {
 			continue
 		}
 		for _, tag := range tags.Nodes {
-			if tag.Kind == ast.KindJSDocUnknownTag && tag.TagName().Text() == "dotnet" {
-				directives = append(directives, strings.TrimSpace(file.Text()[tag.TagName().End():tag.End()]))
+			if tag.Kind == ast.KindJSDocUnknownTag && tag.TagName().Text() == name {
+				// The raw span can include the next line's leading JSDoc star.
+				value := file.Text()[tag.TagName().End():tag.End()]
+				if line := strings.LastIndexByte(value, '\n'); line >= 0 && strings.TrimSpace(value[line+1:]) == "*" {
+					value = value[:line]
+				}
+				directives = append(directives, strings.TrimSpace(value))
 			}
 		}
 	}
@@ -1315,9 +1324,15 @@ func (b *irBuilder) prepareDotnetExports(files []*ast.SourceFile) {
 	b.dotnetExports = map[*ast.Node]string{}
 	b.dotnetTypes = map[int]dotnetBindingType{}
 	b.dotnetOwners = map[int]int{}
+	b.dotnetAttributes = map[int][]string{}
 	for _, file := range files {
 		for _, n := range file.Statements.Nodes {
-			for _, owner := range dotnetDirectives(n) {
+			owners := dotnetDirectives(n)
+			if len(dotnetTags(n, "dotnetAttribute")) > 0 && (len(owners) == 0 ||
+				n.Kind != ast.KindClassDeclaration && n.Kind != ast.KindInterfaceDeclaration && n.Kind != ast.KindFunctionDeclaration) {
+				panic("@dotnetAttribute requires an exported CLR function, class or interface")
+			}
+			for _, owner := range owners {
 				if n.Kind == ast.KindVariableStatement {
 					if _, found := b.dotnetExports[n]; found {
 						panic("duplicate @dotnet directive")

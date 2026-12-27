@@ -31,6 +31,7 @@ public sealed record MlirMethodExport(string Namespace, string Type, string Meth
     public bool StaticMember { get; init; }
     public bool Override { get; init; }
     public bool SetsRequiredMembers { get; init; }
+    public MlirCustomAttribute[]? CustomAttributes { get; init; }
     public IReadOnlyDictionary<int, string?[]>? TupleNames { get; init; }
     public int InstanceType => StaticMember ? 0 : DeclaringType;
     public int ReceiverCount => InstanceType == 0 ? 0 : 1;
@@ -718,6 +719,7 @@ internal static partial class MlirAssemblyEmitter
                 if (definition.BaseType != 0) parent = ImportedType(definition.BaseType, Kind.ImportedClass);
                 if (definition.IsClosure) attributes = 0x100; // internal sealed
                 int type = plan.DefineType(importedHandles[i + 1], name, parent, flags: attributes);
+                WriteAttributes(type, definition.CustomAttributes);
                 if (definition.IsClosure)
                 {
                     int constructor = plan.Method(5, type, ".ctor", -1, [], flags: 0x1883);
@@ -823,6 +825,7 @@ internal static partial class MlirAssemblyEmitter
                     if (exported.Accessor || exported.EventName != null || exported.Operator) attributes |= (int)System.Reflection.MethodAttributes.SpecialName;
                     f.Method = plan.Method(5, owner, exported.Method, IlType(ClrStorage(exported.Result)),
                         exported.Parameters.Select(p => IlType(ClrStorage(p.Type))).ToArray(), flags: attributes);
+                    WriteAttributes(f.Method, exported.CustomAttributes);
                     if (exported.EventName != null)
                         plan.EventAccessor(owner, exported, f.Method, IlType(ClrStorage(exported.Parameters[0].Type)));
                     if (exported.Accessor)
@@ -862,6 +865,18 @@ internal static partial class MlirAssemblyEmitter
             }
         }
         plan.FinishProperties();
+
+        void WriteAttributes(int target, MlirCustomAttribute[]? attributes)
+        {
+            if (attributes == null) return;
+            foreach (MlirCustomAttribute attribute in attributes)
+            {
+                int type = ImportedType(attribute.Type, Kind.ImportedClass);
+                int[] parameters = attribute.Parameters.Select(parameter => IlType(ClrStorage(parameter))).ToArray();
+                int constructor = plan.Method(6, type, ".ctor", -1, parameters, flags: 1);
+                plan.CustomAttribute(target, constructor, attribute.Position, attribute.Blob);
+            }
+        }
 
         int TypeToken(Storage type) => type.Kind switch
         {
@@ -3178,6 +3193,15 @@ internal static partial class MlirAssemblyEmitter
         public void ParameterDirection(int method, int index, System.Reflection.ParameterAttributes direction)
         {
             writer.Write(18); writer.Write(method); writer.Write(index); writer.Write((int)direction);
+        }
+        public void CustomAttribute(int target, int constructor, int position, byte[] blob)
+        {
+            writer.Write(43);
+            writer.Write(target);
+            writer.Write(constructor);
+            writer.Write(position);
+            writer.Write(blob.Length);
+            writer.Write(blob);
         }
         public void TupleNames(int method, int index, string?[] names)
         {

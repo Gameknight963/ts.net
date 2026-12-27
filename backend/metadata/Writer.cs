@@ -35,6 +35,7 @@ sealed class AssemblyPlan
         public SortedDictionary<int, int>? ParameterFlags;
         public Dictionary<int, string>? ParameterNames;
         public Dictionary<int, string?[]>? TupleNames;
+        public Dictionary<int, List<(int Constructor, byte[] Blob)>>? ParameterAnnotations;
         public Dictionary<int, object>? ParameterDefaults;
         public List<(string Name, int[] Bounds)> GenericParameters = [];
         public string Name = name;
@@ -46,6 +47,7 @@ sealed class AssemblyPlan
         public int LocalSignature;
         public MethodImplAttributes Implementation = MethodImplAttributes.IL;
     }
+    readonly List<(int Target, int Constructor, byte[] Blob)> customAttributes = [];
     readonly List<(int Method,int Constructor,string Source)> functionSources = [];
     readonly List<ExternalType> references = [];
     readonly HashSet<int> valueTypes = [];
@@ -198,6 +200,20 @@ sealed class AssemblyPlan
                 case 32: extensions.Add(id); break;
                 case 39: setsRequiredMembers.Add(id); break;
                 case 40: methodRows[id].ParamArray = true; break;
+                case 43:
+                    int attributeConstructor = reader.ReadInt32(), attributePosition = reader.ReadInt32();
+                    byte[] attributeData = reader.ReadBytes(reader.ReadInt32());
+                    if (attributePosition == 0) customAttributes.Add((id, attributeConstructor, attributeData));
+                    else
+                    {
+                        MethodRow attributeMethod = methodRows[id];
+                        if (attributePosition < 1 || attributePosition > attributeMethod.Parameters.Length)
+                            throw new InvalidDataException("Invalid attribute parameter");
+                        (attributeMethod.ParameterFlags ??= []).TryAdd(attributePosition, 0);
+                        (attributeMethod.ParameterAnnotations ??= []).TryAdd(attributePosition, []);
+                        attributeMethod.ParameterAnnotations[attributePosition].Add((attributeConstructor, attributeData));
+                    }
+                    break;
                 case 42:
                     MethodRow tuple = methodRows[id];
                     int tuplePosition = reader.ReadInt32(), nameCount = reader.ReadInt32();
@@ -744,6 +760,9 @@ sealed class AssemblyPlan
                     {
                         ParameterHandle parameter = metadata.AddParameter((ParameterAttributes)annotation.Value,
                             metadata.GetOrAddString(method.ParameterNames?.GetValueOrDefault(annotation.Key) ?? ""), annotation.Key);
+                        if (method.ParameterAnnotations?.TryGetValue(annotation.Key, out List<(int Constructor, byte[] Blob)>? items) == true)
+                            foreach ((int ctor, byte[] blob) in items)
+                                metadata.AddCustomAttribute(parameter, Handle(ctor), metadata.GetOrAddBlob(blob));
                         if (annotation.Key == 0 && byReferenceTypes.ContainsKey(method.Result) ||
                             annotation.Value == (int)ParameterAttributes.In && annotation.Key > 0 &&
                             byReferenceTypes.ContainsKey(method.Parameters[annotation.Key - 1]))
@@ -803,6 +822,8 @@ sealed class AssemblyPlan
             foreach (int method in setsRequiredMembers) metadata.AddCustomAttribute(Handle(method), marker, value);
         }
         if (extensions.Count > 0) AddExtensionAttributes(definition, assemblies["System.Runtime"]);
+        foreach ((int target, int constructor, byte[] blob) in customAttributes)
+            metadata.AddCustomAttribute(Handle(target), Handle(constructor), metadata.GetOrAddBlob(blob));
         foreach(var source in functionSources)
         {
             var blob = new BlobBuilder(); blob.WriteUInt16(1); blob.WriteSerializedString(source.Source); blob.WriteUInt16(0);

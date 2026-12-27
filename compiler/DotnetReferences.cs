@@ -5,7 +5,7 @@ using Tsnet.Mlir;
 
 namespace Tsnet.Compiler;
 
-internal sealed record DotnetReference(string Assembly, MlirMethodExport Method, ClrMember Member, string ClassType = null,
+internal sealed partial record DotnetReference(string Assembly, MlirMethodExport Method, ClrMember Member, string ClassType = null,
     bool StaticAccessor = false, object Literal = null, object[] Defaults = null, bool Indexer = false)
 {
     // A signature may need to appear on a derived declaration while the
@@ -1572,6 +1572,9 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                 types[index] = types[index] with { BaseType = types[index].IsStruct ? 0 : ParentId(type.BaseType), IsInterface = isInterface,
                     // A library can directly derive from System.Exception even
                     // when the framework declarations were not requested.
+                    IsAttributeRoot = space == "System" && owner == "Attribute" && FrameworkAssembly(identity) ||
+                        !type.BaseType.IsNil && FrameworkAssembly(MarkerAssembly(reader, identity, type.BaseType, "System", "Attribute")),
+                    AttributeUsage = AttributeUsage(reader, identity, type.GetCustomAttributes()),
                     IsExceptionRoot = space == "System" && owner == "Exception" && FrameworkAssembly(identity) ||
                         !type.BaseType.IsNil && FrameworkAssembly(MarkerAssembly(reader, identity, type.BaseType, "System", "Exception")),
                     IsDelegate = !type.BaseType.IsNil && MarkerAssembly(reader, identity, type.BaseType, "System", "MulticastDelegate") != null,

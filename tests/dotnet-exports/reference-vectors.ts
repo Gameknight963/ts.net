@@ -1,4 +1,5 @@
 import "./structs";
+import "./attributes";
 import "./exceptions";
 import "./resources";
 import "./events";

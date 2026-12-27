@@ -51,6 +51,7 @@ type irBuilder struct {
 	dotnetExports         map[*ast.Node]string
 	dotnetOwners          map[int]int
 	dotnetTupleNames      map[int][]int
+	dotnetAttributes      map[int][]string
 	dotnetGenerics        map[int][]int
 	dotnetBounds          map[int][][]int
 	dotnetImports         map[*ast.Node]int
@@ -2056,6 +2057,14 @@ func (b *irBuilder) lower(n *ast.Node) int {
 		owner, exported := b.dotnetExports[n.Parent.Parent]
 		exported = exported && n.Kind == ast.KindVariableDeclaration && n.Parent.Parent.Kind == ast.KindVariableStatement
 		b.recordDotnetBinding(n, row.symbol, exported)
+		if n.Kind == ast.KindParameter {
+			if tags := dotnetTags(n, "dotnetAttribute"); len(tags) != 0 {
+				if _, ok := b.dotnetExports[n.Parent]; !ok && (b.dotnetBodyClass == nil || n.Parent.Parent != b.dotnetBodyClass) {
+					panic("@dotnetAttribute requires a parameter on an exported CLR method")
+				}
+				b.dotnetAttributes[row.symbol] = tags
+			}
+		}
 		if exported {
 			b.dotnetOwners[row.symbol] = b.text(owner)
 		}
@@ -2152,6 +2161,7 @@ func exportIR(s *session) (result []byte, err error) {
 			b.recordDotnetBinding(n, symbol, exported)
 			if exported {
 				b.dotnetOwners[symbol] = b.text(owner)
+				b.dotnetAttributes[symbol] = dotnetTags(n, "dotnetAttribute")
 				for _, p := range n.TypeParameters() {
 					b.dotnetGenerics[symbol] = append(b.dotnetGenerics[symbol], b.text(p.Name().Text()))
 					b.dotnetBounds[symbol] = append(b.dotnetBounds[symbol], b.genericBounds(p))
@@ -2363,6 +2373,12 @@ func exportIR(s *session) (result []byte, err error) {
 		put(binding)
 	}
 	putName := func(name string) { put(len(name)); data.WriteString(name) }
+	putAttributes := func(tags []string) {
+		put(len(tags))
+		for _, tag := range tags {
+			putName(tag)
+		}
+	}
 	put(len(b.dotnetEnums))
 	put(len(b.dotnetContracts))
 	for _, enum := range b.dotnetEnums {
@@ -2407,6 +2423,7 @@ func exportIR(s *session) (result []byte, err error) {
 		}
 	}
 	for _, contract := range b.dotnetContracts {
+		putAttributes(dotnetTags(contract.node, "dotnetAttribute"))
 		for _, bounds := range contract.bounds {
 			put(len(bounds))
 			for _, bound := range bounds {
@@ -2484,6 +2501,7 @@ func exportIR(s *session) (result []byte, err error) {
 			put(binding.kind)
 			put(binding.mode)
 			put(b.dotnetOwners[symbol])
+			putAttributes(b.dotnetAttributes[symbol])
 			put(len(b.dotnetTupleNames[symbol]))
 			for _, name := range b.dotnetTupleNames[symbol] {
 				put(name)
