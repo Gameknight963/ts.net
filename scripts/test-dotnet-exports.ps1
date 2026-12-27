@@ -99,7 +99,7 @@ try {
         dotnet $compiler @options -r "$output/Consumer.dll" --emit-mlir "$output/RefVectors.mlir" "$source/reference-vectors.ts" "$output/RefVectors.dll"
         if ($LASTEXITCODE) { throw "Reference vector compilation failed in $mode" }
         $actual = & dotnet "$client/Consumer.dll" vectors "$output/RefVectors.dll"
-        if ($LASTEXITCODE -or $actual -cne '12 12 42 1 3') { throw "Reference vector check failed in ${mode}: $actual" }
+        if ($LASTEXITCODE -or $actual -cne '12 12 42 1 3 3') { throw "Reference vector check failed in ${mode}: $actual" }
         dotnet $compiler @options -r "$output/Consumer.dll" --emit-mlir "$output/Callers.mlir" "$source/callers.ts" "$output/Callers.dll"
         if ($LASTEXITCODE) { throw "Caller information compilation failed in $mode" }
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/Callers.dll") -join ';'
@@ -196,6 +196,9 @@ try {
     }
 
     $invalid = @{
+        'import { Vectors } from "dotnet:Example"; import type { Vector } from "dotnet"; const wrong: Vector<number> = Vectors.Permissions();' = 'TS2322'
+        'import { Vectors, Access } from "dotnet:Example"; import type { Vector } from "dotnet"; const wrong: Vector<Access> = Vectors.Fractions();' = 'TS2322'
+        'import { Vectors, Small } from "dotnet:Example"; import type { Vector } from "dotnet"; const wrong: Vector<Small> = Vectors.Permissions();' = 'TS2322'
         'import { Batch } from "dotnet:Example"; const wrong: string[] = ["x"]; Batch.Last(...wrong);' = 'TS2345'
         'import { Vectors } from "dotnet:Example"; Vectors.Rows(Vectors.Fractions());' = 'TS2345'
         'import { Vectors } from "dotnet:Example"; import type { Vector, sbyte } from "dotnet"; const signed: Vector<sbyte> = Vectors.Bytes();' = 'TS2322'

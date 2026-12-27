@@ -20,6 +20,8 @@ public sealed class VectorReader : BaseReader
 
 public static class Vectors
 {
+    public static Access[] Permissions() => [Access.Read];
+    public static int Combine(params Access[] flags) => (int)(flags[0] | flags[1]);
     public static int Change(params int[] values) => ++values[0];
     public static int Total(params byte[] values) => values.Sum(value => (int)value);
     public static int SelectWidth(params byte[] values) => 8;
@@ -49,6 +51,15 @@ public static class Vectors
     public static void CheckCovariance(string path)
     {
         Type api = System.Reflection.Assembly.LoadFrom(path).GetType("Config.Meters", true);
+        Func<Access[], Access, Access> swap = api.GetMethod("swapAccess").CreateDelegate<Func<Access[], Access, Access>>();
+        Access[] permissions = Permissions();
+        if (swap(permissions, Access.All) != Access.Read || permissions[0] != Access.All)
+            throw new Exception("Enum vector identity lost");
+        Func<Small[], Signed[,], Signed> copy = api.GetMethod("copyEnum").CreateDelegate<Func<Small[], Signed[,], Signed>>();
+        Small[] small = [Small.Zero];
+        Signed[,] grid = new Signed[1, 1];
+        if (copy(small, grid) != Example.Signed.Min || small[0] != Small.Max || grid[0, 0] != Example.Signed.Min)
+            throw new Exception("Enum array conversion failed");
         Func<Meter[], Meter, Meter> replace = api.GetMethod("replace").CreateDelegate<Func<Meter[], Meter, Meter>>();
         Func<DerivedMeter[], Meter[]> widen = api.GetMethod("widen").CreateDelegate<Func<DerivedMeter[], Meter[]>>();
         DerivedMeter[] items = Meters();

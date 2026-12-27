@@ -1016,7 +1016,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                 SignatureTypeCode.Boolean => "i1",
                 SignatureTypeCode.String => "!tsnet.string",
                 SignatureTypeCode.TypeHandle when ClassType(signature.ReadTypeHandle()) is string type &&
-                    MlirClrType.ImportIndex(type) > 0 => type,
+                    (MlirClrType.ImportIndex(type) > 0 || MlirClrType.EnumIndex(type, out _)) => type,
                 _ => null
             };
             if (element == null) return null;

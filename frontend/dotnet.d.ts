@@ -21,7 +21,8 @@ declare module "dotnet" {
     type ElementKind<T> =
         Keys["byte"] extends keyof T ? "byte" : Keys["sbyte"] extends keyof T ? "sbyte" :
         Keys["short"] extends keyof T ? "short" : Keys["ushort"] extends keyof T ? "ushort" :
-        Keys["int"] extends keyof T ? "int" : T extends number ? "double" : T;
+        Keys["int"] extends keyof T ? "int" : Keys["double"] extends keyof T ? "double" :
+        T extends number ? {} extends Record<T, unknown> ? "double" : ["enum", T] : T;
     export interface Vector<T, K extends ElementKind<T> = ElementKind<T>> {
         readonly [vectorKind]: K;
         readonly length: int;

@@ -134,6 +134,8 @@ internal static partial class MlirAssemblyEmitter
         "clr_weak_map" when t.Element is {} element => new(Kind.ClrWeakMap, List: new(UnborrowedType(element))),
         "clr_class" when Text(t.DataHex).StartsWith(MlirClrType.ImportPrefix, StringComparison.Ordinal) =>
             new(Kind.ImportedClass, Parameter: int.Parse(Text(t.DataHex).AsSpan(MlirClrType.ImportPrefix.Length))),
+        "clr_class" when Text(t.DataHex).StartsWith(MlirClrType.EnumPrefix, StringComparison.Ordinal) =>
+            new(Kind.ImportedEnum, Parameter: int.Parse(Text(t.DataHex).AsSpan(MlirClrType.EnumPrefix.Length))),
         "clr_class" => new(Kind.ClrRecord, Layout: new RecordLayout([], Text(t.DataHex))),
         "clr_record" or "clr_record_list" or "record_list_result" or "clr_record_map" or "clr_numeric_record_map" or "clr_ordered_record_map" => new(t.Kind switch
             { "clr_record_list" => Kind.ClrRecordList, "record_list_result" => Kind.RecordListResult, "clr_record_map" => Kind.ClrRecordMap,
@@ -184,8 +186,8 @@ internal static partial class MlirAssemblyEmitter
             return new(Kind.Array, type.Shape[0], Kind.Array, Nested: new(element));
         if (element.Kind is Kind.Int32 or Kind.UInt8 or Kind.Int8 or Kind.UInt16 or Kind.Int16)
             return new(Kind.Array, type.Shape[0], element.Kind);
-        if (element.Kind == Kind.ImportedClass)
-            return new(Kind.Array, type.Shape[0], Kind.ImportedClass, Parameter: element.Parameter);
+        if (element.Kind is Kind.ImportedClass or Kind.ImportedEnum)
+            return new(Kind.Array, type.Shape[0], element.Kind, Parameter: element.Parameter);
         if (element.Kind == Kind.RecordListResult && type.Shape[0] == 1)
             return new(Kind.Array, 1, element.Kind, element.Layout, Parameter: element.Parameter);
         if (element.Kind is not (Kind.Double or Kind.Boolean or Kind.String or Kind.Value or Kind.Null or Kind.PrimitiveValue or Kind.ClrRecord or Kind.ClrRecordList or Kind.ClrRecordMap or Kind.ClrNumericRecordMap or Kind.ClrOrderedRecordMap or Kind.ClrList or Kind.ClrDelegate or
@@ -437,7 +439,7 @@ internal static partial class MlirAssemblyEmitter
             Kind.Array when storage.Rank > 1 => plan.RectangularArray(IlType(storage.Item()), storage.Rank),
             Kind.Array when storage.Element is Kind.UInt8 or Kind.Int8 or Kind.UInt16 or Kind.Int16 or Kind.Int32 => plan.ArrayType(IlType(storage.Item())),
             Kind.Array when storage.Element == Kind.Array => plan.ArrayType(IlType(storage.Item())),
-            Kind.Array when storage.Element == Kind.ImportedClass => plan.ArrayType(ImportedType(storage.Parameter, false)),
+            Kind.Array when storage.Element is Kind.ImportedClass or Kind.ImportedEnum => plan.ArrayType(IlType(storage.Item())),
             Kind.Array when storage.Element == Kind.PrimitiveValue => plan.ArrayType(IlType(new(Kind.PrimitiveValue))),
             Kind.Array when storage.Element == Kind.ByteReadBuffer => plan.ArrayType(-13),
             Kind.Array when storage.Element == Kind.StringOrByteView => plan.ArrayType(IlType(new(storage.Element))),
@@ -1756,7 +1758,7 @@ internal static partial class MlirAssemblyEmitter
                                 Kind.Int16 => plan.Ref("System.Runtime", "System", "Int16"),
                                 Kind.UInt16 => plan.Ref("System.Runtime", "System", "UInt16"),
                                 Kind.Int32 => plan.Ref("System.Runtime", "System", "Int32"),
-                                Kind.ImportedClass => ImportedType(Result().Parameter, false),
+                                Kind.ImportedClass or Kind.ImportedEnum => IlType(Result().Item()),
                                 Kind.Array when Result().Item().Rank > 1 => IlType(Result().Item()),
                                 Kind.Array => plan.ArrayType(IlType(Result().Item().Item())),
                                 Kind.Boolean => boolean, Kind.String => text, Kind.Value or Kind.Null => obj,
@@ -1828,7 +1830,7 @@ internal static partial class MlirAssemblyEmitter
                             }
                             Load(array); Load(index); Ins(0xb7);
                             if (store) Load(op.Operands[0]);
-                            if (element.Kind is Kind.RegExpMatch or Kind.ByteView or Kind.Uint16View or Kind.StringOrByteView or Kind.PrimitiveValue)
+                            if (element.Kind is Kind.ImportedEnum or Kind.RegExpMatch or Kind.ByteView or Kind.Uint16View or Kind.StringOrByteView or Kind.PrimitiveValue)
                             {
                                 Ins(store ? 0xa4 : 0xa3, IlType(element));
                                 break;

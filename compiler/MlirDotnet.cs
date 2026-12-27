@@ -161,7 +161,8 @@ internal sealed partial class MlirFrontend
         static bool IsClrVector(string type) => type is "memref<?xui8>" or "memref<?xsi8>" or "memref<?xui16>" or "memref<?xsi16>" or
             "memref<?xi32>" or "memref<?xf64>" or
             "memref<?xi1>" or "memref<?x!tsnet.string>" || type?.StartsWith("memref<?xmemref<?x", StringComparison.Ordinal) == true ||
-            MlirClrType.RectangularRank(type) == 0 && MlirClrType.ArrayClassIndex(type) > 0;
+            type?.StartsWith("memref<?x", StringComparison.Ordinal) == true && MlirClrType.RectangularRank(type) == 0 &&
+            (MlirClrType.ArrayClassIndex(type) > 0 || MlirClrType.EnumIndex(MlirClrType.ArrayElementSignature(type[9..^1]), out _));
 
         Value ReadVector(Reference reference, Node node)
         {

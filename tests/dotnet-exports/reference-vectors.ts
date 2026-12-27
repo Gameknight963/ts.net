@@ -1,5 +1,19 @@
 import type { Vector, RectangularArray } from "dotnet";
-import { DerivedMeter, Meter, Vectors, VectorReader } from "dotnet:Example";
+import { Access, Small, Signed, DerivedMeter, Meter, Vectors, VectorReader } from "dotnet:Example";
+
+/** @dotnet Config.Meters */
+export function swapAccess(items: Vector<Access>, next: Access): Access {
+    const old: Access = items[0];
+    items[0] = next;
+    return old;
+}
+
+/** @dotnet Config.Meters */
+export function copyEnum(items: Vector<Small>, grid: RectangularArray<Signed, 2>): Signed {
+    items[0] = Small.Max;
+    grid.Set(0, 0, Signed.Min);
+    return grid.Get(0, 0);
+}
 
 /** @dotnet Config.Meters */
 export function replace(items: Vector<Meter>, next: Meter): Meter {
@@ -29,5 +43,7 @@ const derived: Vector<DerivedMeter> = Vectors.Meters();
 const wide: Vector<Meter> = derived;
 const replacement: DerivedMeter = new DerivedMeter();
 replacement.Value = 42;
+const permissions: Vector<Access> = Vectors.Permissions();
+const combined: number = Vectors.Combine(permissions[0], Access.Write);
 const reader: VectorReader = new VectorReader();
-console.log(Vectors.Read(derived), replace(wide, replacement).Value, derived[0].Value, reader.Count(wide), reader.Count("abc"));
+console.log(Vectors.Read(derived), replace(wide, replacement).Value, derived[0].Value, reader.Count(wide), reader.Count("abc"), combined);

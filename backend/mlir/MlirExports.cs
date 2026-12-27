@@ -10,15 +10,21 @@ public sealed record MlirClrType(string Assembly, string Namespace, string Name,
     internal const string ImportPrefix = "import:";
     const string Prefix = "!tsnet.clr_class<\"" + ImportPrefix;
     public static string StorageName(int index) => Prefix + index + "\">";
+    internal const string EnumPrefix = "enum:";
+    const string EnumStorage = "!tsnet.clr_class<\"" + EnumPrefix;
     public static string ArrayElementSignature(string element) => element switch
     {
-        "ui8" => "byte", "si8" => "sbyte", "si16" => "short", "ui16" => "ushort", _ => element
+        "ui8" => "byte", "si8" => "sbyte", "si16" => "short", "ui16" => "ushort",
+        _ when element.StartsWith(EnumStorage, StringComparison.Ordinal) => "!clr.e" + element[EnumStorage.Length..^2],
+        _ => element
     };
     public static string Rectangular(string element, int rank)
     {
         string storage = element switch
         {
-            "byte" => "ui8", "sbyte" => "si8", "short" => "si16", "ushort" => "ui16", _ => element
+            "byte" => "ui8", "sbyte" => "si8", "short" => "si16", "ushort" => "ui16",
+            _ when EnumIndex(element, out int index) => EnumStorage + index + "\">",
+            _ => element
         };
         return $"memref<{string.Concat(Enumerable.Repeat("?x", rank))}{storage}>";
     }
@@ -103,8 +109,8 @@ public sealed record MlirClrCall(MlirMethodExport Definition, string[] Arguments
 internal static partial class MlirAssemblyEmitter
 {
     static bool ValidStorageConversion(Storage from, Storage to, IReadOnlyList<MlirClrType>? types) =>
-        from.Kind == Kind.Int32 && to.Kind is Kind.UInt8 or Kind.Int8 or Kind.Int16 or Kind.UInt16 ||
-        to.Kind == Kind.Int32 && from.Kind is Kind.UInt8 or Kind.Int8 or Kind.Int16 or Kind.UInt16 ||
+        from.Kind == Kind.Int32 && to.Kind is Kind.UInt8 or Kind.Int8 or Kind.Int16 or Kind.UInt16 or Kind.ImportedEnum ||
+        to.Kind == Kind.Int32 && from.Kind is Kind.UInt8 or Kind.Int8 or Kind.Int16 or Kind.UInt16 or Kind.ImportedEnum ||
         ValidReferenceConversion(from, to, types);
 
     static bool ValidReferenceConversion(Storage from, Storage to, IReadOnlyList<MlirClrType>? types) =>
@@ -150,7 +156,7 @@ internal static partial class MlirAssemblyEmitter
     {
         if (rank is >= 2 and <= 32 && element is { Kind: Kind.Array, Length: -1 })
             return new(Kind.Array, Element: Kind.Array, Nested: new(element), Rank: rank);
-        if (rank is < 2 or > 32 || element.Kind is not (Kind.UInt8 or Kind.Int8 or Kind.UInt16 or Kind.Int16 or Kind.Int32 or Kind.Boolean or Kind.Double or Kind.String or Kind.ImportedClass))
+        if (rank is < 2 or > 32 || element.Kind is not (Kind.UInt8 or Kind.Int8 or Kind.UInt16 or Kind.Int16 or Kind.Int32 or Kind.Boolean or Kind.Double or Kind.String or Kind.ImportedClass or Kind.ImportedEnum))
             throw Unsupported("Unsupported CLR rectangular array");
         return new(Kind.Array, Element: element.Kind, Parameter: element.Parameter, Rank: rank);
     }
@@ -166,9 +172,12 @@ internal static partial class MlirAssemblyEmitter
         "memref<?xf64>" => new(Kind.Array, Element: Kind.Double),
         "memref<?xi1>" => new(Kind.Array, Element: Kind.Boolean),
         "memref<?x!tsnet.string>" => new(Kind.Array, Element: Kind.String),
-        _ when MlirClrType.RectangularRank(type) is > 1 and int rank => RectangularStorage(ClrStorage(type[(7 + 2 * rank)..^1]), rank),
+        _ when MlirClrType.RectangularRank(type) is > 1 and int rank => RectangularStorage(ClrStorage(MlirClrType.ArrayElementSignature(type[(7 + 2 * rank)..^1])), rank),
         _ when type.StartsWith("memref<?xmemref<?x", StringComparison.Ordinal) =>
             new(Kind.Array, Element: Kind.Array, Nested: new(ClrStorage(type[9..^1]))),
+        _ when type.StartsWith("memref<?x", StringComparison.Ordinal) &&
+            MlirClrType.EnumIndex(MlirClrType.ArrayElementSignature(type[9..^1]), out int enumIndex) =>
+            new(Kind.Array, Element: Kind.ImportedEnum, Parameter: enumIndex),
         _ when MlirClrType.ArrayClassIndex(type) is > 0 and int index =>
             new(Kind.Array, Element: Kind.ImportedClass, Parameter: index),
         _ when MlirClrType.EnumIndex(type, out int e) => new(Kind.ImportedEnum, Parameter: e),
