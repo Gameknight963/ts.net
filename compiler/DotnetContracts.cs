@@ -11,6 +11,8 @@ internal static partial class CompilerFunctions
         5 when MlirClrType.SupportsNullAnnotation(type) => (type, ParameterAttributes.None),
         5 => throw new CompilationException("CLR null unions require a reference type"),
         4 => (MlirClrType.Pointer(type, types) ?? throw new CompilationException("Ptr requires an unmanaged element type"), ParameterAttributes.None),
+        1 or 2 or 3 when MlirClrType.ByRefLike(type, types) =>
+            throw new CompilationException("Passing a ref struct by reference requires lifetime tracking"),
         1 or 2 or 3 when type != "void" => (MlirClrType.Reference(type),
             mode == 1 ? ParameterAttributes.None : mode == 2 ? ParameterAttributes.In : ParameterAttributes.Out),
         _ => throw new CompilationException("Invalid CLR reference")
@@ -395,6 +397,7 @@ internal static partial class CompilerFunctions
                 throw new CompilationException($"Readonly struct {contract.Name} cannot declare writable member {name}");
             if (!contract.IsInterface && property is 1 or 2)
             {
+                if (MlirClrType.ByRefLike(type, types)) throw new CompilationException("A ref struct cannot be stored in a field");
                 FieldAttributes attributes = (FieldAttributes)access;
                 if (property == 1) attributes |= FieldAttributes.InitOnly;
                 (isStatic ? staticFields : fields).Add(name, new(type, attributes, returnFlags, resultNames));

@@ -412,6 +412,7 @@ public static class Vectors
         Type api = System.Reflection.Assembly.LoadFrom(path).GetType("Config.Meters", true);
         CheckStructs(api);
         CheckReadonlyReceivers(api);
+        SpanTests.Check(api.Assembly);
         ExceptionTests.Check(api.Assembly);
         ResourceTests.Check(api.Assembly);
         AttributeTests.Check(api.Assembly);

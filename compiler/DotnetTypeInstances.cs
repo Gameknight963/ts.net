@@ -35,6 +35,8 @@ internal sealed class DotnetTypeInstances
         return types[definition - 1].OwnerName(id);
     }
 
+    public bool ByRefLike(string signature) => MlirClrType.StructIndex(signature) is > 0 and int id && At(id).IsByRefLike;
+
     public string Pointer(string element)
     {
         int id = MlirClrType.StructIndex(element);

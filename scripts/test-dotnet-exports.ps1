@@ -161,6 +161,10 @@ try {
                 if ($LASTEXITCODE -or ($optimized -join '|') -cne ($actual -join '|')) { throw "Optimized array checks failed: $optimized" }
             } finally { $env:DOTNET_TieredCompilation = $previousTiering }
         }
+        dotnet $compiler @options -r "$output/Consumer.dll" -r "$output/RefVectors.dll" -r "$framework/System.Runtime.dll" --emit-mlir "$output/SpanImports.mlir" "$source/span-imports.ts" "$output/SpanImports.dll"
+        if ($LASTEXITCODE) { throw "Span import compilation failed in $mode" }
+        $actual = (& dotnet exec --runtimeconfig $runtime "$output/SpanImports.dll") -join '|'
+        if ($LASTEXITCODE -or $actual -cne '6 1 5|12 12 42 1 3 3|3 8 12|0 0') { throw "Incorrect imported spans in ${mode}: $actual" }
         dotnet $compiler @options -r "$output/Consumer.dll" -r "$output/RefVectors.dll" --emit-mlir "$output/GenericUse.mlir" "$source/generic-imports.ts" "$output/GenericUse.dll"
         if ($LASTEXITCODE) { throw "Generic imports failed in $mode" }
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/GenericUse.dll") -join '|'
@@ -218,7 +222,7 @@ try {
         $managed = (& dotnet "$client/Consumer.dll" scalars "$output/Framework.dll") -join "`n"
         if ($LASTEXITCODE -or $managed -cne $actual) { throw "C# calls to framework exports failed in ${mode}: $managed" }
     }
-    foreach ($name in 'state', 'state-cycle', 'Overloads', 'Volatile', 'Initializers', 'Extensions', 'Callers', 'Vectors', 'ManagedRefs', 'RefVectors', 'Pointers', 'PointerImports', 'WideUse', 'GenericUse', 'Objects') {
+    foreach ($name in 'state', 'state-cycle', 'Overloads', 'Volatile', 'Initializers', 'Extensions', 'Callers', 'Vectors', 'ManagedRefs', 'RefVectors', 'SpanImports', 'Pointers', 'PointerImports', 'WideUse', 'GenericUse', 'Objects') {
         if ((Get-FileHash "$root/default/$name.mlir").Hash -ne (Get-FileHash "$root/typed/$name.mlir").Hash) {
             throw "Default and --no-dynamic module initialization differ for $name"
         }
@@ -321,6 +325,23 @@ import type { CellPair } from "dotnet:Config";
     }
 
     $invalidFramework = @{
+        'import { Span } from "dotnet:System"; import type { int, Ref } from "dotnet";
+/** @dotnet Config.Bad */ export function bad(): Span<int> { const slot: Ref<int> = { value: 5 }; return new Span<int>(slot).Slice(0); }' = 'Cannot create a span from a managed reference'
+        'import type { Span } from "dotnet:System"; import type { int, Vector } from "dotnet";
+/** @dotnet Config.Bad */ export function bad(v: Vector<Span<int>>): int { return v.length; }' = 'cannot be an array element'
+        'import { Span } from "dotnet:System"; import type { int } from "dotnet";
+/** @dotnet Config.Bad */ export class Bad { constructor(public a: Span<int>) {} }' = 'cannot be stored in a field'
+        'import { Span, Nullable_1 as Nullable } from "dotnet:System"; import type { int } from "dotnet";
+/** @dotnet Config.Bad */ export function bad(v: Nullable<Span<int>>): boolean {return v.HasValue;}' = 'cannot be a generic type argument'
+        'import { Span } from "dotnet:System"; import { box, type int } from "dotnet";
+/** @dotnet Config.Bad */ export function bad(a: Span<int>): void { box<Span<int>>(a); }' = 'cannot be a generic method argument'
+        'import { ReadOnlySpan } from "dotnet:System"; import type { int } from "dotnet";
+/** @dotnet Config.Bad */ export function bad(a: ReadOnlySpan<int>): void { a[0].value++; }' = 'TS2540'
+        'import { Span } from "dotnet:System"; import type { int, Out } from "dotnet";
+/** @dotnet Config.Bad */ export function bad(a: Out<Span<int>>, b: Span<int>): void { a.value = b; }' = 'Passing a ref struct by reference'
+        'import { Span } from "dotnet:System"; import type { int } from "dotnet";
+const shared: Span<int> = new Span<int>();
+/** @dotnet Config.Bad */ export function bad(): int {return shared.Length;}' = 'cannot be captured'
         'import { ValueTuple_2 as Pair } from "dotnet:System"; import type { NamedTuple, int } from "dotnet";
 type A = NamedTuple<Pair<int,string>, ["first", "second"]>;
 type B = NamedTuple<Pair<int,string>, ["x", "y"]>;

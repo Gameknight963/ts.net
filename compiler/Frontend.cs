@@ -367,12 +367,15 @@ internal static partial class CompilerFunctions
                     if (argument >= firstArray) nesting = Math.Max(nesting, arrays[argument - firstArray].Depth + 1);
                 }
                 if (nesting > 127) throw new CompilationException("Excessively nested CLR type");
+                if (arguments.Any(instances.ByRefLike))
+                    throw new CompilationException("A ref struct cannot be a generic type argument");
                 string instance = instances.Construct(definition, arguments);
                 arrays.Add((instance, nesting, flags.ToArray()));
                 constructions.Add((instance, caller, contract, member));
                 continue;
             }
             string type = ClrType(element);
+            if (instances.ByRefLike(type)) throw new CompilationException("A ref struct cannot be an array element");
             int depth = element >= firstArray ? arrays[element - firstArray].Depth + 1 : 1;
             if (rank is < 1 or > 32 || depth > 127 ||
                 element < firstArray && element is not (>= 1 and <= 4 or >= 6 and < 65536) &&

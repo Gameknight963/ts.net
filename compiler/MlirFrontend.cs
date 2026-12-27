@@ -49,6 +49,10 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
     }
     internal string Lower(string assemblyName = "Program")
     {
+        foreach ((int symbol, string signature) in compiler.DotnetTypes)
+            if (MlirClrType.ByRefLike(signature, compiler.DotnetClasses) &&
+                (captures.Captured.Contains(symbol) || captures.HasStaticBinding(symbol)))
+                throw new CompilationException("A ref struct cannot be captured or stored in a static field");
         // A lexical frame is a general value in every function signature and in module initialization.
         // Reject before emitting typed delegates whose signatures cannot carry that frame.
         if (NoDynamic && captures.Enabled)
@@ -2112,6 +2116,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     return Instruction($"builtin.unrealized_conversion_cast {value.Name} : {value.Type} to {type}", type);
                 if (targetIndex > 0 && C.DotnetClasses[targetIndex - 1].IsInterface &&
                     MlirClrType.StructIndex(value.Type) is > 0 and int structure &&
+                    !C.DotnetClasses[structure - 1].IsByRefLike &&
                     MlirClrType.CanUpcast(C.DotnetClasses, structure, targetIndex))
                     return Call(owner.BoxForInterface(value.Type, type), type, value);
                 int source = MlirClrType.ImportIndex(value.Type);

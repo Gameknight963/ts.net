@@ -76,7 +76,7 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
         Dictionary<MlirClrType, List<LayoutField>> dependencies = [];
         classes = files.SelectMany(path => Classes(path, dependencies, forwarders)).ToArray();
         Dictionary<MlirClrType, int> ids = new();
-        for (int i = 0; i < classes.Length; i++) ids.Add(classes[i] with { EnumUnderlying = null, IsStruct = false }, i + 1);
+        for (int i = 0; i < classes.Length; i++) ids.Add(classes[i] with { EnumUnderlying = null, IsStruct = false, IsByRefLike = false }, i + 1);
         CheckUnmanagedFields(dependencies, ids, classes, forwarders);
         int objectId = Array.FindIndex(classes, type => type is { Namespace: "System", Name: "Object" } &&
             FrameworkAssembly(type.Assembly)) + 1;
@@ -655,6 +655,21 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
             CheckTypeBounds(compiler, call.BoundDelegate, caller);
             call = call with { BoundDelegate = null };
         }
+        MlirClrType[] types = compiler.DotnetClasses;
+        if (call.Arguments.Any(argument => MlirClrType.ByRefLike(argument, types)) && call.TypeFromHandle == null)
+            throw new CompilationException("A ref struct cannot be a generic method argument or boxed");
+        // A by-value span may be returned through a chain of local copies. Do not
+        // allow it to originate from a local managed address or a raw pointer.
+        bool returnsSpan = MlirClrType.ByRefLike(call.Result, types);
+        foreach (MlirExportParameter parameter in method.Parameters)
+        {
+            string input = call.Resolve(parameter.Type);
+            if (MlirClrType.ReferenceElement(input) is string reference &&
+                MlirClrType.ByRefLike(MlirClrType.ArrayElementSignature(reference), types))
+                throw new CompilationException("Passing a ref struct by reference requires lifetime tracking");
+            if (returnsSpan && (MlirClrType.ReferenceElement(input) != null || MlirClrType.PointerElement(input) != null))
+                throw new CompilationException("Cannot create a span from a managed reference or pointer");
+        }
         CheckTypeBounds(compiler, call.Result, caller);
         foreach (string input in call.SignatureInputs()) CheckTypeBounds(compiler, input, caller);
         if (import?.Bounds == null && method.Bounds == null) return;
@@ -1227,7 +1242,9 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
                 m.Method.Parameters is [MlirExportParameter key, MlirExportParameter value] &&
                 group.Any(g => g.Method.Parameters[0].Type == key.Type && g.Method.Result == value.Type));
             DotnetReference getter = group.First();
-            string item = AnnotatedName(getter.Method.Result, types, getter.DeclaringArguments, getter.Method.ReturnNullability, getter.DeclaringNames);
+            string item = getter.Method.ReadOnlyReturn && MlirClrType.ReferenceElement(getter.Method.Result) is string element
+                ? $"import(\"dotnet\").In<{TypeName(element, types, getter.DeclaringArguments)}>"
+                : AnnotatedName(getter.Method.Result, types, getter.DeclaringArguments, getter.Method.ReturnNullability, getter.DeclaringNames);
             yield return (writable ? "" : "readonly ") + $"[index: {group.Key}]: {item}{(getter.Method.NullableReturn ? " | null" : "")};";
         }
     }
@@ -1576,11 +1593,13 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
                 if (space == "System" && name is "Void" or "Boolean" or "Char" or "Byte" or "SByte" or "Int16" or
                     "UInt16" or "Int32" or "UInt32" or "Int64" or "UInt64" or "IntPtr" or "UIntPtr" or "Single" or
                     "Double" or "TypedReference" or "ArgIterator" or "RuntimeArgumentHandle" or "Enum") continue;
-                if (type.GetCustomAttributes().Any(attribute =>
-                    MarkerAssembly(reader, identity, AttributeType(reader, attribute), "System.Runtime.CompilerServices", "IsByRefLikeAttribute") != null)) continue;
-                if (FieldDependencies(reader, identity, type) is List<LayoutField> fields)
+                bool byRefLike = type.GetCustomAttributes().Any(attribute =>
+                    MarkerAssembly(reader, identity, AttributeType(reader, attribute), "System.Runtime.CompilerServices", "IsByRefLikeAttribute") != null);
+                if (byRefLike && !(space == "System" && name is "Span`1" or "ReadOnlySpan`1" && FrameworkAssembly(identity)))
+                    continue;
+                if (!byRefLike && FieldDependencies(reader, identity, type) is List<LayoutField> fields)
                     dependencies[new(identity, space, name)] = fields;
-                yield return new(identity, space, name, IsStruct: true);
+                yield return new MlirClrType(identity, space, name, IsStruct: true) { IsByRefLike = byRefLike };
                 continue;
             }
             if (!type.BaseType.IsNil && MarkerAssembly(reader, identity, type.BaseType, "System", "Delegate") != null) continue;

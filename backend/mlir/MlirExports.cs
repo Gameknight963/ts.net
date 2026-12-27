@@ -33,6 +33,9 @@ public sealed record MlirClrType(string Assembly, string Namespace, string Name,
     public static bool IsException(IReadOnlyList<MlirClrType>? types, int id) =>
         types != null && Hierarchy(types, id, false).Any(index => types[index - 1].IsExceptionRoot);
     public int[]? UnmanagedSlots { get; init; }
+    public bool IsByRefLike { get; init; }
+    public static bool ByRefLike(string? signature, IReadOnlyList<MlirClrType> types) =>
+        StructIndex(signature) is > 0 and int id && types[id - 1].IsByRefLike;
     public bool IsReadOnlyStruct { get; init; }
     public bool ExplicitLayout { get; init; }
     public ushort PackingSize { get; init; }
