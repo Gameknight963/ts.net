@@ -81,6 +81,8 @@ internal sealed partial record DotnetReference
             "Sequential" or "0" => false,
             _ => throw new CompilationException("Expected Sequential or Explicit CLR struct layout")
         };
+        if (explicitLayout && type.Arity != 0)
+            throw new CompilationException("Generic CLR structs cannot use explicit layout");
         if (explicitLayout && !type.IsUnmanaged)
             throw new CompilationException("Explicit layout requires an unmanaged CLR struct");
         ushort pack = 0;

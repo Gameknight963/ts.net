@@ -385,6 +385,13 @@ func (b *irBuilder) typ(t *checker.Type) int {
 			b.classIDs[symbol] = classID
 		}
 		b.types[id-1].name = b.text("class:" + strconv.Itoa(classID))
+		// CLR fields are bound through the nominal contract. Expanding their
+		// structural shape here can recurse forever for C<T> containing C<C<T>>.
+		for _, decl := range symbol.Declarations {
+			if b.dotnetClasses[decl] != 0 {
+				return id
+			}
+		}
 	}
 	last := 0
 	for _, property := range b.c.GetPropertiesOfType(t) {

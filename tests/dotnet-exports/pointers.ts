@@ -125,3 +125,29 @@ export function update(p: Ptr<Packet>): int {
     p[1].Code++;
     return p[0].Tag + p[1].Alias;
 }
+
+/** @dotnet struct Config.CellPair */
+export class CellPair<T> {
+    constructor(public Left: Cell<T>, public Right: Cell<T>) {}
+}
+
+/** @dotnet struct Config.Cell */
+export class Cell<T> {
+    constructor(public Value: T) {}
+    Change(value: T): T {
+        const old: T = this.Value;
+        this.Value = value;
+        return old;
+    }
+}
+
+/** @dotnet Config.Geometry */
+export function change(input: Cell<int>, value: int): Cell<int> {
+    input.Change(value);
+    return input;
+}
+
+/** @dotnet Config.Geometry */
+export function changeCellPair(entries: Ptr<CellPair<int>>, value: int): int {
+    return entries[1].Right.Change(value);
+}

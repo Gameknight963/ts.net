@@ -436,7 +436,7 @@ internal static partial class MlirAssemblyEmitter
                 int receiver = export.InstanceType;
                 if (types![receiver - 1].Arity is > 0 and int arity)
                 {
-                    if (function.Inputs is not [{ Kind: Kind.ImportedClass, Parameter: int self }, ..] ||
+                    if (function.Inputs is not [{ Parameter: > 0 and int self }, ..] || self > types.Count ||
                         types[self - 1].Definition != receiver ||
                         !types[self - 1].TypeArguments!.SequenceEqual(Enumerable.Range(0, arity).Select(i => "!clr.t" + i)))
                         throw Unsupported($"Incorrect generic receiver for {name}");

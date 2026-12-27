@@ -1012,7 +1012,7 @@ internal static partial class MlirAssemblyEmitter
                 {
                     plan.Instruction(f.Method, 0xfe09, 0);
                     if (importedTypes[exported.DeclaringType - 1].IsStruct)
-                        plan.Instruction(f.Method, 0xfe15, importedHandles[exported.DeclaringType]);
+                        plan.Instruction(f.Method, 0xfe15, IlType(f.Inputs[0].Item()));
                     else plan.Instruction(f.Method, 0x28, plan.Method(6, obj, ".ctor", -1, [], flags: 1));
                 }
                 plan.Instruction(f.Method, 0x28, initialize);

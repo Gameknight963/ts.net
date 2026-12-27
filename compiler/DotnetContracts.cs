@@ -294,43 +294,6 @@ internal static partial class CompilerFunctions
         }
     }
 
-    static void ValidateStructFields(MlirClrType[] types, int start, int count)
-    {
-        if (count == 0) return;
-        HashSet<int> active = [];
-        HashSet<int> complete = [];
-        for (int i = start; i < start + count; i++)
-            if (types[i].IsStruct) Visit(i);
-
-        bool Visit(int index)
-        {
-            MlirClrType type = types[index];
-            if (complete.Contains(index)) return type.IsUnmanaged;
-            if (!active.Add(index)) throw new CompilationException($"Recursive CLR struct layout for {type.Name}");
-            if (active.Count > 256) throw new CompilationException("CLR struct layout is nested too deeply");
-            bool unmanaged = true;
-            if (type.DeclaredFields != null)
-            {
-                foreach (MlirFieldExport field in type.DeclaredFields.Values)
-                {
-                    int nested = MlirClrType.StructIndex(field.Type);
-                    unmanaged &= nested != 0 ? Visit(nested - 1) : MlirClrType.Pointer(field.Type, types) != null;
-                }
-                types[index] = type with { IsUnmanaged = unmanaged };
-            }
-            else
-            {
-                // A constructed value type can reintroduce an enclosing struct by value.
-                foreach (string argument in type.TypeArguments ?? [])
-                    if (MlirClrType.StructIndex(argument) is > 0 and int nested) Visit(nested - 1);
-                unmanaged = type.IsUnmanaged;
-            }
-            active.Remove(index);
-            complete.Add(index);
-            return unmanaged;
-        }
-    }
-
     static MlirClrType ReadContract(IrReader reader, MlirClrType[] types, int index,
         Func<int, string> resolve, Func<int, int, byte[]> signatureFlags, HashSet<int> pointerElements,
         Dictionary<(int Owner, bool Static, string Name), string[]> fieldTags, List<DotnetReference> members, Dictionary<int, MlirMethodExport> bodies,

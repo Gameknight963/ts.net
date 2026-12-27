@@ -117,6 +117,46 @@ internal sealed class DotnetTypeInstances
         return owner != 0 ? owner : throw new CompilationException($"Missing CLR type arguments for {types[definition - 1].Name}");
     }
 
+    // Field signatures remain open in metadata. Only layout checks substitute
+    // the arguments of each constructed value type, including nested fields.
+    public void ValidateStructFields(int start)
+    {
+        HashSet<int> active = [];
+        Dictionary<int, bool> complete = [];
+        for (int i = start; i < types.Length; i++)
+            if (types[i] is { IsStruct: true, DeclaredFields: not null })
+                types[i] = types[i] with { IsUnmanaged = Visit(i + 1) };
+
+        bool Visit(int id)
+        {
+            if (complete.TryGetValue(id, out bool known)) return known;
+            MlirClrType type = At(id);
+            if (!active.Add(id)) throw new CompilationException($"Recursive CLR struct layout for {type.Name}");
+            if (active.Count > 128) throw new CompilationException("CLR struct layout is nested too deeply");
+            bool unmanaged = true;
+            if (type.DeclaredFields != null)
+            {
+                Dictionary<string, string> resolved = [];
+                foreach (MlirFieldExport field in type.DeclaredFields.Values)
+                {
+                    string storage = type.TypeArguments == null ? field.Type : Resolve(field.Type, type.TypeArguments, [], resolved);
+                    int nested = MlirClrType.StructIndex(storage);
+                    unmanaged &= nested != 0 ? Visit(nested) : MlirClrType.Pointer(storage, types) != null;
+                }
+            }
+            else
+            {
+                // Imported value types may store their arguments inline.
+                foreach (string argument in type.TypeArguments ?? [])
+                    if (MlirClrType.StructIndex(argument) is > 0 and int nested) Visit(nested);
+                unmanaged = type.IsUnmanaged;
+            }
+            active.Remove(id);
+            complete.Add(id, unmanaged);
+            return unmanaged;
+        }
+    }
+
     public MlirClrType[] SignatureTypes()
     {
         if (added.Count == 0) return types;

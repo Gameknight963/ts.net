@@ -65,6 +65,16 @@ public static unsafe class Buffers
 
     internal static void Check()
     {
+        Config.Cell<string> message = new("start");
+        Config.Cell<int> cell = new(3);
+        Config.CellPair<int>* groups = stackalloc Config.CellPair<int>[] { new(cell, cell), new(cell, cell) };
+        if (message.Change("finish") != "start" || message.Value != "finish" ||
+            Config.Geometry.change(cell, 7).Value != 7 || cell.Value != 3 ||
+            Config.Geometry.changeCellPair(groups, 8) != 3 || groups[1].Right.Value != 8 ||
+            groups[0].Right.Value != 3 || groups[1].Left.Value != 3 ||
+            typeof(Config.Cell<>).GetField("Value").FieldType != typeof(Config.Cell<>).GetGenericArguments()[0])
+            throw new Exception("Incorrect generic struct layout or copy");
+
         Config.Packet* packets = stackalloc Config.Packet[] { new(3), new(4), new(5) };
         if (sizeof(Config.Packet) != 16 || sizeof(Config.Packed) != 5 ||
             Marshal.OffsetOf<Config.Packed>("Code").ToInt32() != 1 ||

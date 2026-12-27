@@ -1,6 +1,6 @@
 import type { Ptr, int } from "dotnet";
 import { Buffers, Small, Sample } from "dotnet:Example";
-import { Pointers, IAdvance, Advance, Geometry, Point, IPoint, Segment, Packet } from "dotnet:Config";
+import { Pointers, IAdvance, Advance, Geometry, Point, IPoint, Segment, Packet, Cell } from "dotnet:Config";
 
 const buffer: Ptr<int> = Buffers.Allocate();
 let index: int = 1;
@@ -33,6 +33,8 @@ const sample: Sample = copied.value;
 console.log(sample.Code, sample.Reading.Meter.Value);
 Buffers.FreeSamples(samples);
 
+const cell: Cell<int> = new Cell<int>(3);
+console.log(Geometry.change(cell, 7).Value, cell.Value, cell.Change(9), cell.Value);
 const packet: Packet = new Packet(9);
 packet.Alias = 21;
 console.log(packet.Tag, packet.Code);

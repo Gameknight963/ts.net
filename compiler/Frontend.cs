@@ -289,8 +289,6 @@ internal static partial class CompilerFunctions
                     string[] parameters = new string[r.id()];
                     for (int j = 0; j < parameters.Length; j++) parameters[j] = r.Name();
                     if (parameters.Length > 0) owner += "`" + parameters.Length;
-                    if (kind == 3 && parameters.Length != 0)
-                        throw new CompilationException("Generic CLR struct definitions are not supported yet");
                     types.Add(new(assemblyName, space, owner, IsInterface: kind == 0, IsSealed: kind is 2 or 3, IsStruct: kind == 3)
                         { TypeParameters = parameters, IsDelegate = kind == 2 });
                     continue;
@@ -403,7 +401,8 @@ internal static partial class CompilerFunctions
             c.DotnetReferences = members.ToArray();
         }
         c.DotnetClasses = instances.All();
-        ValidateStructFields(c.DotnetClasses, importedCount + enumCount, contractCount);
+        if (contractCount > 0 && c.DotnetClasses.Any(t => t is { IsStruct: true, DeclaredFields: not null }))
+            new DotnetTypeInstances(c.DotnetClasses).ValidateStructFields(importedCount + enumCount);
         foreach (int element in pointerElements)
             if (!c.DotnetClasses[element - 1].IsUnmanaged)
                 throw new CompilationException("Ptr requires an unmanaged element type");
@@ -463,7 +462,8 @@ internal static partial class CompilerFunctions
         }
         foreach ((string signature, int caller, int contract, int member) in constructions)
         {
-            int owner = contract == 0 ? 0 : MlirClrType.ImportIndex(ClrType(contract));
+            string declaringType = contract == 0 ? null : ClrType(contract);
+            int owner = Math.Max(MlirClrType.ImportIndex(declaringType), MlirClrType.StructIndex(declaringType));
             DotnetReference.CheckTypeBounds(c, signature, caller,
                 owner == 0 ? null : c.DotnetClasses[owner - 1].ParameterBounds,
                 member == 0 ? null : c.DotnetReferences[member - 1].Method.Bounds);
