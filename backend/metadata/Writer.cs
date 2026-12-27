@@ -534,6 +534,7 @@ sealed class AssemblyPlan
         }
         var il = new BlobBuilder();
         var bodies = new MethodBodyStreamEncoder(il);
+        MemberReferenceHandle readOnly = default;
         fieldIndex = methodIndex = 1;
         foreach (var type in types)
         {
@@ -556,6 +557,12 @@ sealed class AssemblyPlan
                     {
                         ParameterHandle parameter = metadata.AddParameter((ParameterAttributes)annotation.Value,
                             metadata.GetOrAddString(method.ParameterNames?.GetValueOrDefault(annotation.Key) ?? ""), annotation.Key);
+                        if (annotation.Value == (int)ParameterAttributes.In && annotation.Key > 0 &&
+                            byReferenceTypes.ContainsKey(method.Parameters[annotation.Key - 1]))
+                        {
+                            if (readOnly.IsNil) readOnly = MarkerConstructor(assemblies["System.Runtime"], "IsReadOnlyAttribute");
+                            metadata.AddCustomAttribute(parameter, readOnly, metadata.GetOrAddBlob(new byte[] { 1, 0, 0, 0 }));
+                        }
                         if (method.ParameterDefaults?.TryGetValue(annotation.Key, out object? constant) == true)
                             metadata.AddConstant(parameter, constant);
                     }
@@ -584,14 +591,18 @@ sealed class AssemblyPlan
         pe.Serialize(result);
         return result.ToArray();
     }
-    void AddExtensionAttributes(AssemblyDefinitionHandle definition, AssemblyReferenceHandle runtime)
+    MemberReferenceHandle MarkerConstructor(AssemblyReferenceHandle runtime, string name)
     {
         TypeReferenceHandle attribute = metadata.AddTypeReference(runtime,
-            metadata.GetOrAddString("System.Runtime.CompilerServices"), metadata.GetOrAddString("ExtensionAttribute"));
+            metadata.GetOrAddString("System.Runtime.CompilerServices"), metadata.GetOrAddString(name));
         BlobBuilder signature = new();
         new BlobEncoder(signature).MethodSignature(isInstanceMethod: true).Parameters(0, result => result.Void(), _ => { });
-        MemberReferenceHandle constructor = metadata.AddMemberReference(attribute,
-            metadata.GetOrAddString(".ctor"), metadata.GetOrAddBlob(signature));
+        return metadata.AddMemberReference(attribute, metadata.GetOrAddString(".ctor"), metadata.GetOrAddBlob(signature));
+    }
+
+    void AddExtensionAttributes(AssemblyDefinitionHandle definition, AssemblyReferenceHandle runtime)
+    {
+        MemberReferenceHandle constructor = MarkerConstructor(runtime, "ExtensionAttribute");
         BlobHandle value = metadata.GetOrAddBlob(new byte[] { 1, 0, 0, 0 });
         metadata.AddCustomAttribute(definition, constructor, value);
         HashSet<int> owners = [];

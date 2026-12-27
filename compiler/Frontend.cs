@@ -245,7 +245,13 @@ internal static partial class CompilerFunctions
         for (int i = 0; i < count; i++)
         {
             int symbol = r.id();
-            string type = ClrType(r.id());
+            int kind = r.id();
+            if (kind is >= 21 and <= 28)
+            {
+                c.DotnetDirections.Add(symbol, kind <= 24 ? System.Reflection.ParameterAttributes.In : System.Reflection.ParameterAttributes.Out);
+                kind -= kind <= 24 ? 4 : 8;
+            }
+            string type = ClrType(kind);
             int owner = r.id();
             int arity = r.id();
             if (arity != 0)

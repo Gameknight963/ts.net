@@ -14,7 +14,8 @@ public sealed record MlirExternalBinding(string Assembly, string Namespace, stri
     internal int DivisionOpcode => this == Int32Division ? 0x5b : this == UInt32Division ? 0x5c :
         this == Int32Remainder ? 0x5d : this == UInt32Remainder ? 0x5e : 0;
 }
-public sealed record MlirExportParameter(string Name, string Type, object? Default = null);
+public sealed record MlirExportParameter(string Name, string Type, object? Default = null,
+    System.Reflection.ParameterAttributes Direction = System.Reflection.ParameterAttributes.None);
 public sealed record MlirMethodExport(string Namespace, string Type, string Method, MlirExportParameter[] Parameters,
     string Result, string[] GenericParameters, bool Extension = false, int[][]? Bounds = null);
 public sealed class MlirStringRepresentationException(string message) : Exception(message);
@@ -699,6 +700,8 @@ internal static partial class MlirAssemblyEmitter
                             exported.Bounds?[i].Select(id => ImportedType(id, false)).ToArray() ?? []);
                     for (int i = 0; i < exported.Parameters.Length; i++)
                     {
+                        if (exported.Parameters[i].Direction != System.Reflection.ParameterAttributes.None)
+                            plan.ParameterDirection(f.Method, i + 1, exported.Parameters[i].Direction);
                         plan.ParameterName(f.Method, i + 1, exported.Parameters[i].Name);
                         if (exported.Parameters[i].Default is object value) plan.ParameterDefault(f.Method, i + 1, value);
                     }
@@ -2815,6 +2818,10 @@ internal static partial class MlirAssemblyEmitter
             writer.Write(28); writer.Write(method); Text(name);
             writer.Write(bounds?.Length ?? 0);
             if (bounds != null) foreach (int id in bounds) writer.Write(id);
+        }
+        public void ParameterDirection(int method, int index, System.Reflection.ParameterAttributes direction)
+        {
+            writer.Write(18); writer.Write(method); writer.Write(index); writer.Write((int)direction);
         }
         public void ParameterName(int method, int index, string name) { writer.Write(26); writer.Write(method); writer.Write(index); Text(name); }
         public void ParameterDefault(int method, int index, object value)

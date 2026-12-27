@@ -639,6 +639,8 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
         }
         string Parameter(MlirExportParameter parameter, int position)
         {
+            if (parameter.Direction != ParameterAttributes.None && MlirClrType.ReferenceElement(parameter.Type) is string referent)
+                return $"{parameter.Name}: import(\"dotnet\").{parameter.Direction}<{TypeName(referent, types)}>";
             if (receiverSyntax && position == 0)
                 return $"this: {OverloadParameters?[position] ?? TypeName(parameter.Type, types)}";
             // A parameter rename must not distinguish otherwise identical providers.
@@ -870,9 +872,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                     if (input is null or "void") break;
                     if (byReference)
                     {
-                        if (input is not ("i32" or "f64" or "i1" or "!tsnet.string") ||
-                            method.GetParameters().Select(reader.GetParameter).Any(p => p.SequenceNumber == i + 1 &&
-                                (p.Attributes & (ParameterAttributes.In | ParameterAttributes.Out)) != 0)) break;
+                        if (input is not ("i32" or "f64" or "i1" or "!tsnet.string")) break;
                         input = MlirClrType.Reference(input);
                     }
                     parameters.Add(new("arg" + i, input));
@@ -884,7 +884,15 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                 {
                     Parameter parameter = reader.GetParameter(parameterHandle);
                     int position = parameter.SequenceNumber - 1;
-                    if (position < 0 || position >= count || parameter.Name.IsNil) continue;
+                    if (position < 0 || position >= count) continue;
+                    if (MlirClrType.ReferenceElement(parameters[position].Type) != null)
+                    {
+                        ParameterAttributes direction = parameter.Attributes & (ParameterAttributes.In | ParameterAttributes.Out);
+                        if (direction == ParameterAttributes.Out || direction == ParameterAttributes.In &&
+                            HasAttribute(parameter.GetCustomAttributes(), "System.Runtime.CompilerServices", "IsReadOnlyAttribute"))
+                            parameters[position] = parameters[position] with { Direction = direction };
+                    }
+                    if (parameter.Name.IsNil) continue;
                     string parameterName = reader.GetString(parameter.Name);
                     if (!Identifier(parameterName)) continue;
                     if (ReservedParameter(parameterName)) parameterName = "_" + parameterName;

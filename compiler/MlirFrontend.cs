@@ -2479,8 +2479,9 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     if (p.right != 0) CollectPattern(p.right);
                 }
                 Collect(f.left);
-                bool privateBody = IsVoidTypedBody || owner.captures.PlainClasses.Methods.Contains(f.symbol) ||
-                    owner.IsModuleLocalArrow(f.symbol) || owner.captures.DirectStringMapFunctions.Contains(f.symbol);
+                bool privateBody = !C.DotnetOwners.ContainsKey(f.symbol) &&
+                    (IsVoidTypedBody || owner.captures.PlainClasses.Methods.Contains(f.symbol) ||
+                     owner.IsModuleLocalArrow(f.symbol) || owner.captures.DirectStringMapFunctions.Contains(f.symbol));
                 owner.module.Append(privateBody ? "  func.func private @" : "  func.func @")
                     .Append(owner.FunctionName(f)).Append('(')
                     .Append(string.Join(", ", ExecutorCaptureParameters().Concat(owner.captures.Enabled ? ["%parent_environment: !tsnet.value"] : [])

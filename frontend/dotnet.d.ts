@@ -30,6 +30,12 @@ declare module "dotnet" {
         value: T;
     }
 
+    export interface In<T, K extends ElementKind<T> = ElementKind<T>> {
+        readonly [refKind]?: K;
+        readonly value: T;
+    }
+    export interface Out<T, K extends ElementKind<T> = ElementKind<T>> extends Ref<T, K> {}
+
     const vectorKind: unique symbol;
     type ElementKind<T> =
         Keys["byte"] extends keyof T ? "byte" : Keys["sbyte"] extends keyof T ? "sbyte" :

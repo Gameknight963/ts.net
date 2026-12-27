@@ -512,6 +512,8 @@ const (
 	dotnetFloat   = 11
 	dotnetUInt    = 12
 	dotnetRef     = 16
+	dotnetIn      = 20
+	dotnetOut     = 24
 	dotnetGeneric = 32
 	dotnetClass   = 1 << 16
 	dotnetArray   = 1 << 24
@@ -624,9 +626,20 @@ func (b *irBuilder) refType(t *checker.Type) int {
 		return 0
 	}
 	for _, decl := range t.Symbol().Declarations {
-		if decl.Kind != ast.KindInterfaceDeclaration || decl.Name().Text() != "Ref" ||
+		if decl.Kind != ast.KindInterfaceDeclaration ||
 			decl.Parent.Kind != ast.KindModuleBlock || decl.Parent.Parent.Kind != ast.KindModuleDeclaration ||
 			decl.Parent.Parent.Name().Text() != "dotnet" {
+			continue
+		}
+		var mode int
+		switch decl.Name().Text() {
+		case "Ref":
+			mode = dotnetRef
+		case "In":
+			mode = dotnetIn
+		case "Out":
+			mode = dotnetOut
+		default:
 			continue
 		}
 		args := b.c.GetTypeArguments(t)
@@ -640,7 +653,7 @@ func (b *irBuilder) refType(t *checker.Type) int {
 		if kind < dotnetInt || kind > dotnetString {
 			panic("unsupported CLR ref element")
 		}
-		return dotnetRef + kind
+		return mode + kind
 	}
 	return 0
 }
@@ -662,6 +675,11 @@ func (b *irBuilder) recordDotnetBinding(n *ast.Node, symbol int, exported bool) 
 			checked = b.c.GetTypeAtLocation(n.Name())
 		}
 		kind = b.refType(checked)
+		if kind > dotnetIn {
+			if _, ok := b.dotnetExports[n.Parent]; n.Kind != ast.KindParameter || !ok {
+				panic("In and Out require an exported CLR parameter; use Ref for local storage")
+			}
+		}
 		if kind != 0 && n.Kind == ast.KindFunctionDeclaration {
 			panic("cannot return a CLR ref local")
 		}

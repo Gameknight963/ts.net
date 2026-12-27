@@ -147,6 +147,7 @@ internal sealed class Compiler
 {
     internal readonly Dictionary<int, string> DotnetTypes = [];
     internal readonly Dictionary<int, string> DotnetExactSignatures = [];
+    internal readonly Dictionary<int, System.Reflection.ParameterAttributes> DotnetDirections = [];
     internal readonly Dictionary<int, int> DotnetOwners = [];
     internal readonly Dictionary<int, int[]> DotnetGenerics = [];
     internal readonly Dictionary<int, int[][]> DotnetBounds = [];

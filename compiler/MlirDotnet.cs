@@ -128,7 +128,8 @@ internal sealed partial class MlirFrontend
                 (space.Length == 0 && (type == "Program" || type.StartsWith("Program+", StringComparison.Ordinal))))
                 throw Error(function, $"Invalid CLR name '{qualified}.{name}'. Specify @dotnet Namespace.Class");
             MlirExportParameter[] inputs = SourceParameters(function).Select(parameter =>
-                new MlirExportParameter(Text(parameter.name), SignatureType(parameter.symbol), DefaultValue(parameter))).ToArray();
+                new MlirExportParameter(Text(parameter.name), SignatureType(parameter.symbol), DefaultValue(parameter),
+                    Source.DotnetDirections.GetValueOrDefault(parameter.symbol))).ToArray();
             if (extension && (inputs.Length == 0 || type.Contains('+')))
                 throw Error(function, "A CLR extension requires a receiver parameter and a top-level class");
             if (extension && inputs[0].Default != null) throw Error(function, "An extension receiver cannot have a default");

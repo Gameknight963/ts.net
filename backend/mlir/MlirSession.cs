@@ -138,6 +138,10 @@ public sealed class MlirSession : IDisposable
                 .Replace(",tsnet-narrow-integer-quotients,", integerQuotients, StringComparison.Ordinal)
                 .Replace(",tsnet-narrow-integer-carries,", integerCarries, StringComparison.Ordinal), allowUnregisteredDialects);
 
+        // Validate before simplification can discard an illegal read or write.
+        if (exports != null && exports.Values.Any(method => method.Parameters.Any(p => p.Direction != 0)))
+            MlirAssemblyEmitter.CheckReferenceParameters(OptimizeForBindings("builtin.module()"), exports, bindings);
+
         if (pipeline != TypedDefaultPipeline) return Emit(OptimizeForBindings(pipeline));
         var module = OptimizeForBindings(TypedBoundedInliningPipeline);
         if (module.Attributes.FirstOrDefault(attribute =>

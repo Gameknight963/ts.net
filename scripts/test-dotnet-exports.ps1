@@ -93,7 +93,7 @@ try {
         dotnet $compiler @options -r "$output/Consumer.dll" -r "$output/Lib.dll" --emit-mlir "$output/ManagedRefs.mlir" "$source/reference-imports.ts" "$output/ManagedRefs.dll"
         if ($LASTEXITCODE) { throw "Managed reference compilation failed in $mode" }
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/ManagedRefs.dll") -join "`n"
-        if ($LASTEXITCODE -or $actual -cne "10 10`n11 11 12`n$expected`n24 24`n2.5 true ok!`n5 false ok!!") {
+        if ($LASTEXITCODE -or $actual -cne "10 10`n11 11 12`n$expected`n24 24`n24 48`n96 48`n2.5 true ok!`n5 false ok!!") {
             throw "Incorrect managed references in ${mode}: $actual"
         }
         dotnet $compiler @options -r "$output/Consumer.dll" -r "$output/Lib.dll" --emit-mlir "$output/Vectors.mlir" "$source/vector-imports.ts" "$output/Vectors.dll"
@@ -269,6 +269,10 @@ try {
         'import { References } from "dotnet:Example"; import type { Ref } from "dotnet"; const x: Ref<number> = {value: 0}; References.Change(x,x);' = 'TS2345'
         'import type { Ref, int } from "dotnet"; const x: Ref<int> = {value: 1}; const y: Ref<int> = x;' = 'const binding initialized'
         'import type { Ref, int } from "dotnet"; const x: Ref<int> = {value: 1}; function read(): number { return x.value; } console.log(read());' = 'Cannot capture a CLR reference'
+        "import type { In, int } from 'dotnet';`n/** @dotnet */ export function bad(x: In<int>): void { x.value++; }" = 'TS2540'
+        "import type { In, int } from 'dotnet'; import { References } from 'dotnet:Example';`n/** @dotnet */ export function bad(x: In<int>): void { References.Change(x, x); }" = 'writable reference'
+        "import type { Out, int } from 'dotnet';`n/** @dotnet */ export function bad(x: Out<int>): void { x.value++; }" = 'before reading'
+        "import type { Out, int } from 'dotnet';`n/** @dotnet */ export function bad(x: Out<int>, flag: boolean): void { if (flag) x.value = 1; }" = 'before returning'
         'import type { Ref, int } from "dotnet"; function escape(x: Ref<int>): Ref<int> { return x; }' = 'cannot return a CLR ref'
         'import { Library } from "dotnet:Example"; const invalid: string = Library.Absent;' = 'TS2322'
         'import { ReadOnlyTable } from "dotnet:Example"; new ReadOnlyTable()[0] = "bad";' = 'TS2542'

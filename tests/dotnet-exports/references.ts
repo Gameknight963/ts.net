@@ -1,4 +1,18 @@
-import type { Ref, int } from "dotnet";
+import type { In, Out, Ref, int } from "dotnet";
+
+/** @dotnet Config.References */
+export function twice(input: In<int>, result: Out<int>): void {
+    if (input.value < 0) {
+        result.value = 0;
+        return;
+    }
+    result.value = input.value * 2;
+}
+
+/** @dotnet Config.References */
+export function relay(input: In<int>, result: Out<int>): void {
+    twice(input, result);
+}
 
 /** @dotnet Config.References */
 export function change(left: Ref<int>, right: Ref<int>): int {
