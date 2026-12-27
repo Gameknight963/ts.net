@@ -1129,6 +1129,9 @@ func nonNullClass(t *checker.Type) *checker.Type {
 
 func (b *irBuilder) signatureBinding(t *checker.Type) dotnetBindingType {
 	if inner := nonNullClass(t); inner != t {
+		if inner.Flags()&checker.TypeFlagsString != 0 {
+			return dotnetBindingType{kind: dotnetString, mode: dotnetNullable}
+		}
 		if id := b.dotnetClassType(inner); id != 0 {
 			return dotnetBindingType{kind: id, mode: dotnetNullable}
 		}
@@ -1221,6 +1224,13 @@ func (b *irBuilder) recordDotnetBinding(n *ast.Node, symbol int, exported bool) 
 			checked = b.c.GetTypeAtLocation(n.Name())
 		}
 		ref := b.signatureBinding(checked)
+		if ref.kind == dotnetString && ref.mode == dotnetNullable && !exported {
+			_, parameter := b.dotnetExports[n.Parent]
+			local := n.Kind == ast.KindVariableDeclaration && (len(b.dotnetImports) != 0 || len(b.dotnetExports) != 0)
+			if !local && !(n.Kind == ast.KindParameter && (parameter || b.dotnetBodyClass != nil && n.Parent.Parent == b.dotnetBodyClass)) {
+				ref = dotnetBindingType{}
+			}
+		}
 		kind, mode = ref.kind, ref.mode
 		if mode != 0 && mode != dotnetPointer && mode != dotnetNullable && n.Kind == ast.KindFunctionDeclaration {
 			if !exported || mode == dotnetOut {

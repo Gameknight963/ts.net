@@ -3403,7 +3403,8 @@ internal static partial class MlirAssemblyEmitter
         void ReferenceAnnotation(int method, int position, string signature, bool nullable)
         {
             int index = MlirClrType.ImportIndex(signature);
-            if (index == 0 || clrTypes == null || clrTypes[index - 1].TypeArguments != null) return;
+            if (!MlirClrType.SupportsNullAnnotation(signature) ||
+                index > 0 && (clrTypes == null || clrTypes[index - 1].TypeArguments != null)) return;
             if (nullableConstructor == 0)
             {
                 int attribute = Ref("System.Runtime", "System.Runtime.CompilerServices", "NullableAttribute");

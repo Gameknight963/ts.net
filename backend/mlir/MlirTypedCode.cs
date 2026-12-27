@@ -157,6 +157,8 @@ internal static partial class MlirAssemblyEmitter
         if (binding is { Assembly: "Tsnet.Runtime", Namespace: "", Type: "Js", Method: "GetUndefined" })
             return Signature(Kind.Value);
         if (binding == NullBinding) return IsNullSignature(function);
+        if (binding is { Assembly: "System.Runtime", Namespace: "System", Type: "String", Method: "IsNullOrEmpty" })
+            return Signature(Kind.Boolean, Kind.String);
         if (binding is { Assembly: "Tsnet.Runtime", Namespace: "", Type: "TypedError" })
             return binding.Method switch
             {

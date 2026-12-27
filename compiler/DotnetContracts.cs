@@ -8,7 +8,7 @@ internal static partial class CompilerFunctions
     static (string, ParameterAttributes) ParameterMode(string type, int mode, MlirClrType[] types) => mode switch
     {
         0 => (type, ParameterAttributes.None),
-        5 when MlirClrType.ImportIndex(type) > 0 => (type, ParameterAttributes.None),
+        5 when MlirClrType.SupportsNullAnnotation(type) => (type, ParameterAttributes.None),
         5 => throw new CompilationException("CLR null unions require a reference type"),
         4 => (MlirClrType.Pointer(type, types) ?? throw new CompilationException("Ptr requires an unmanaged element type"), ParameterAttributes.None),
         1 or 2 or 3 when type != "void" => (MlirClrType.Reference(type),

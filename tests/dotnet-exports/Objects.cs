@@ -10,6 +10,8 @@ namespace Example;
 public static class ObjectCalls
 {
     public static object? Maybe(object value, bool keep) => keep ? value : null;
+    public static string? Text(string? value) => value;
+    public static string? MissingText() => null;
     public static object? Pass(object? item) => item;
     public static object Fallback(object? input, object other) => input ?? other;
     public static object Echo(object value) => value;
@@ -44,6 +46,18 @@ internal static class ObjectTests
             fallback.CreateDelegate<Func<object, object, object>>()(null, instance) != instance ||
             pick.Invoke(Activator.CreateInstance(pick.DeclaringType), [null, instance]) != instance)
             throw new Exception("Nullable class results");
+        MethodInfo maybeText = api.GetMethod("maybeText");
+        MethodInfo describe = api.GetMethod("describe");
+        Func<string, bool, string> produce = maybeText.CreateDelegate<Func<string, bool, string>>();
+        Func<string, string> read = describe.CreateDelegate<Func<string, string>>();
+        Func<string, string> orFail = api.GetMethod("orFail").CreateDelegate<Func<string, string>>();
+        if (context.Create(maybeText.ReturnParameter).ReadState != NullabilityState.Nullable ||
+            context.Create(maybeText.GetParameters()[0]).ReadState != NullabilityState.NotNull ||
+            context.Create(describe.ReturnParameter).ReadState != NullabilityState.NotNull ||
+            context.Create(describe.GetParameters()[0]).ReadState != NullabilityState.Nullable ||
+            produce("test", false) != null || produce("", true) != "" || read(null) != "absent" ||
+            read("") != "empty" || read("null") != "null" || orFail("") != "" || orFail("ok") != "ok")
+            throw new Exception("Incorrect nullable string handling");
         if (echo(instance) != instance || echo(null) != null || Box<object>()(instance) != instance ||
             Cast<object>()(instance) != instance || Cast<string>()(null) != null || Box<int?>()(null) != null)
             throw new Exception("Object identity lost");
@@ -69,6 +83,8 @@ internal static class ObjectTests
         catch (InvalidCastException) { }
         OpCode[] Body(string method) => IlInstructions.Read(api.GetMethod(method).GetMethodBody().GetILAsByteArray())
             .Select(item => item.Code).ToArray();
+        if (!Body("maybeText").Contains(OpCodes.Ldnull) || Body("describe").Contains(OpCodes.Box))
+            throw new Exception("Expected direct CLR null strings");
         if (!Body("wrap").Contains(OpCodes.Box) || !Body("unwrap").Contains(OpCodes.Unbox_Any) ||
             !Body("readString").Contains(OpCodes.Castclass) || Body("echo").Contains(OpCodes.Box) ||
             Body("pack").Count(opcode => opcode == OpCodes.Box) != 3)

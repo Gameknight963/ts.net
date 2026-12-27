@@ -4,8 +4,28 @@ import { Object as ClrObject, DayOfWeek } from "dotnet:System";
 
 /** @dotnet Jobs.Objects */
 export function fallback(value: ClrObject | null, other: ClrObject): ClrObject {
-    if (value === null) return other;
-    return value;
+    return value ?? other;
+}
+
+function fail(): string { throw new Error("unexpected fallback"); }
+
+/** @dotnet Jobs.Objects */
+export function orFail(value: string | null): string {
+    return value ?? fail();
+}
+
+/** @dotnet Jobs.Objects */
+export function maybeText(value: string, keep: boolean): string | null {
+    return keep ? value : null;
+}
+
+/** @dotnet Jobs.Objects */
+export function describe(value: string | null): string {
+    let copy: string | null = value;
+    if (copy === null) return "absent";
+    if (!copy) return "empty";
+    copy = maybeText(copy, true);
+    return copy ?? "other";
 }
 
 /** @dotnet Jobs.Objects */

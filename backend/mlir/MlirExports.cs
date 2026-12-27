@@ -152,6 +152,7 @@ public sealed record MlirClrType(string Assembly, string Namespace, string Name,
         signature == "float" ? "f64" :
         EnumIndex(signature, out _) && signature.IndexOf(':') is > 0 and int split ? signature[(split + 1)..] :
         signature is "byte" or "sbyte" or "short" or "ushort" or "char" or "uint" || EnumIndex(signature, out _) ? "i32" : signature;
+    public static bool SupportsNullAnnotation(string type) => type == "!tsnet.string" || ImportIndex(type) > 0;
     public static int ImportIndex(string? type) => StorageIndex(type, Prefix);
     static int StorageIndex(string? type, string prefix) =>
         type != null && type.StartsWith(prefix, StringComparison.Ordinal) && type.EndsWith("\">", StringComparison.Ordinal) &&

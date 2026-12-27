@@ -18,6 +18,12 @@ internal sealed partial class MlirFrontend
 
     void DeclareClrCalls(string assemblyName)
     {
+        if (Source.DotnetTypes.Count != 0 || Source.DotnetCalls.Count != 0)
+        {
+            DeclareNull("!tsnet.string");
+            clrBindings.Add("__clr_null_or_empty", new("System.Runtime", "System", "String", "IsNullOrEmpty"));
+            module.AppendLine("  func.func private @__clr_null_or_empty(!tsnet.string) -> i1");
+        }
         DeclareDelegateClasses(assemblyName);
         clrExports = DotnetExports(assemblyName);
         DotnetTypeInstances instances = new(Source.DotnetClasses);
@@ -173,14 +179,19 @@ internal sealed partial class MlirFrontend
                 {
                     if (defaults[i] is not (DBNull or DotnetReference.CallerInfo { Fallback: DBNull })) continue;
                     string type = call.Resolve(method.Parameters[method.Parameters.Length - defaults.Length + i].Type);
-                    string name = NullSymbol(type);
-                    if (clrBindings.TryAdd(name, new("Tsnet.Runtime", "", "Js", "MlirNull")))
-                        module.AppendLine($"  func.func private @{name}() -> {type}");
+                    DeclareNull(type);
                 }
             }
             clrBindings.Add(symbol, new(import?.Assembly ?? "", method.Namespace, method.Type, method.Method) { ClrCall = call });
             DeclareClrSignature(symbol, call);
         }
+    }
+
+    void DeclareNull(string type)
+    {
+        string name = NullSymbol(type);
+        if (clrBindings.TryAdd(name, new("Tsnet.Runtime", "", "Js", "MlirNull")))
+            module.AppendLine($"  func.func private @{name}() -> {type}");
     }
 
     void DeclareClrSignature(string symbol, MlirClrCall call)
@@ -552,7 +563,8 @@ internal sealed partial class MlirFrontend
             "f64" when type == "float" => ExtendSingle(ToSingle(NumericValue(Convert(value, "f64", node), node))),
             "f64" => NumericValue(Convert(value, "f64", node), node),
             "i1" => Truthy(value, node),
-            "!tsnet.string" => StringValue(value, node),
+            "!tsnet.string" when value.Type == "!tsnet.null" => NullString(),
+            "!tsnet.string" => StringValue(value with { NullableString = false }, node),
             "i64" or "ui64" or MlirClrType.NativeInt or MlirClrType.NativeUInt when value.Type == MlirClrType.StackType(type) => value,
             _ when value.Type == type => value,
             _ when MlirClrType.PointerElement(type) != null => throw Error(node, "Pass a CLR pointer with the exact element type"),
@@ -893,6 +905,8 @@ internal sealed partial class MlirFrontend
                 return new("", "void");
             }
             Value returned = Call(symbol, result, inputs);
+            if (result == "!tsnet.string" && call.Definition.NullableReturn)
+                returned = returned with { NullableString = true };
             if (call.Definition.ReadOnlyReturn) readOnlyResults.Add(returned.Name);
             if (initializer != 0)
             {

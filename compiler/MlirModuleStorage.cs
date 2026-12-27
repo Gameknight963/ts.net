@@ -108,7 +108,8 @@ internal sealed partial class MlirCapturePlan
             string imported = compiler.DotnetTypes.GetValueOrDefault(node.symbol);
             if (MlirClrType.ReferenceElement(imported) != null) return;
             if (declaration.IsVar ? MlirClrType.ImportIndex(imported) == 0 : node.fourth != 0) return;
-            string type = MlirClrType.ImportIndex(imported) > 0 ? imported :
+            string type = MlirClrType.ImportIndex(imported) > 0 ||
+                imported == "!tsnet.string" && compiler.DotnetNullable.Contains(node.symbol) ? imported :
                 ErrorBindings.Contains(node.symbol) ? ErrorStorage :
                 TextEncoderBindings.Contains(node.symbol) ? "i1" :
                 TextDecoderBindings.Contains(node.symbol) ? TextDecoderStorage :

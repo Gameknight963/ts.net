@@ -209,7 +209,7 @@ try {
         dotnet $compiler @options -r "$output/Consumer.dll" --emit-mlir "$output/Objects.mlir" "$source/object-imports.ts" "$output/Objects.dll"
         if ($LASTEXITCODE) { throw "Object import compilation failed in $mode" }
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/Objects.dll") -join '|'
-        if ($LASTEXITCODE -or $actual -cne 'true true true|true false Int32 42 hello') { throw "Incorrect object conversions in ${mode}: $actual" }
+        if ($LASTEXITCODE -or $actual -cne 'true true true|true true false object none|true true false true true|true  false|true false Int32 42 hello') { throw "Incorrect object conversions in ${mode}: $actual" }
 
         dotnet $compiler @options @frameworkReferences --emit-mlir "$output/Framework.mlir" "$source/framework.ts" "$output/Framework.dll"
         if ($LASTEXITCODE) { throw "Framework compilation failed: $mode" }
@@ -349,6 +349,8 @@ type Invalid = Long<int, int, int, int, int, int, int, int>;
     }
 
     $invalid = @{
+        'import { ObjectCalls } from "dotnet:Example"; ObjectCalls.Text(undefined);' = 'TS2345'
+        'import { ObjectCalls } from "dotnet:Example"; const invalid: string = ObjectCalls.MissingText();' = 'TS2322'
         'import { ObjectCalls } from "dotnet:Example"; ObjectCalls.Pass(undefined);' = 'TS2345'
         'import { ObjectCalls } from "dotnet:Example"; import type { Object as ClrObject } from "dotnet:System"; const illegal: ClrObject = ObjectCalls.Pass(null);' = 'TS2322'
         'import type { Object as ClrObject } from "dotnet:System";

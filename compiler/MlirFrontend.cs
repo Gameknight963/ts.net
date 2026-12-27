@@ -1168,7 +1168,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
 
     readonly record struct Value(string Name, string Type, string Defined = null, bool Missing = false,
         StringOrNaN Addition = null, string Int32Source = null, bool Int32Unsigned = false,
-        double? NumberConstant = null, bool ExplicitInt = false);
+        double? NumberConstant = null, bool ExplicitInt = false, bool NullableString = false);
     // Primitive '+' with an optional string has exactly two result domains:
     // concatenation when a string operand is present, otherwise numeric NaN.
     // Capture operand SSA values once; each consumer chooses a projection.
@@ -2036,8 +2036,16 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             var neither = Not(either);
             return Instruction($"arith.select {both.Name}, {equal.Name}, {neither.Name} : i1", "i1");
         }
+        // A nullable CLR string can hold null while Defined still distinguishes undefined.
+        Value NullString() => Call(NullSymbol("!tsnet.string"), "!tsnet.string") with { NullableString = true };
+        Value StringIsNull(Value value) =>
+            Instruction($"\"tsnet.string_equal\"({value.Name}, {NullString().Name}) : (!tsnet.string, !tsnet.string) -> i1", "i1");
+        Value NonNullString(Value value) => Present(Not(StringIsNull(value)), value);
+
         Value StrictEqual(Value left, Value right, Node node)
         {
+            if (left.NullableString && right.Type == "!tsnet.null") return Present(StringIsNull(left), left);
+            if (right.NullableString && left.Type == "!tsnet.null") return Present(StringIsNull(right), right);
             int first = MlirClrType.ImportIndex(left.Type);
             int second = MlirClrType.ImportIndex(right.Type);
             if (first > 0 && right.Type == "!tsnet.null") return RecordsEqual(left, MissingRecord(left.Type));
@@ -2087,6 +2095,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             }
             if (value.Type == type) return value;
             int targetIndex = MlirClrType.ImportIndex(type);
+            if (type == "!tsnet.string" && value.Type == "!tsnet.null" && C.DotnetNullable.Contains(node.symbol)) return NullString();
             if (targetIndex > 0 && value.Type == "!tsnet.null") return MissingRecord(type);
             int vectorIndex = MlirClrType.ArrayClassIndex(type);
             if (targetIndex > 0 || vectorIndex > 0)
@@ -2145,6 +2154,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 }, "!tsnet.value", value);
             if (type != "!tsnet.value") return Expect(value, type, node);
             if (value.Type == "void") return Undefined();
+            if (value.NullableString && value.Defined != null)
+                return Merge(Defined(value), () => Call("__tsnet_box_string", "!tsnet.value", value), Undefined, node);
             if (Paired(value.Type) && value.Defined != null)
                 return Call(value.Type == "f64" ? "__tsnet_box_nullable" : "__tsnet_box_optional_" + ScalarTag(value.Type), "!tsnet.value", Pack(value));
             string helper = value.Type switch {
@@ -2197,6 +2208,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             if (value.Type == "i1") return Present(value with { Defined = null }, value);
             if (value.Type == "!tsnet.string")
             {
+                if (value.NullableString) return Present(Not(Call("__clr_null_or_empty", "i1", value)), value);
                 var length = StringLength(value with { Defined = null }); var zeroLength = Constant(0);
                 return Present(Instruction($"arith.cmpf one, {length.Name}, {zeroLength.Name} : f64", "i1"), value);
             }
@@ -2248,15 +2260,21 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             Mark(yes); var first = whenTrue(); Jump(yesEdge);
             Mark(no); var second = whenFalse(); Jump(noEdge);
             string resultType = Join(first, second);
+            if ((first.Type == "!tsnet.null" && second.Type == "!tsnet.string" ||
+                first.Type == "!tsnet.string" && second.Type == "!tsnet.null") &&
+                node.type != 0 && get_type(node.type, C).flags == TypeFlags.NullableString &&
+                owner.clrBindings.ContainsKey(NullSymbol("!tsnet.string")))
+                resultType = "!tsnet.string";
             bool missing = first.Missing && second.Missing;
             Mark(yesEdge); first = JoinValue(first);
             Value JoinValue(Value value) => resultType == PrimitiveValueStorage
-                ? PackPrimitive(value, node) : Convert(value, resultType, node);
+                ? PackPrimitive(value, node) : resultType == "!tsnet.string" && value.Type == "!tsnet.null"
+                    ? NullString() : Convert(value, resultType, node);
             string Arguments(Value v) => Paired(v.Type) ? $"{v.Name}, {Defined(v).Name} : {v.Type}, i1" : $"{v.Name} : {v.Type}";
             Line($"cf.br ^{done}({Arguments(first)})");
             Mark(noEdge); second = JoinValue(second);
             Line($"cf.br ^{done}({Arguments(second)})");
-            var result = new Value("%v" + nextValue++, first.Type, Missing: missing);
+            Value result = new("%v" + nextValue++, first.Type, Missing: missing, NullableString: first.NullableString || second.NullableString);
             if (Paired(result.Type)) result = result with { Defined = "%v" + nextValue++ };
             owner.module.Append("  ^").Append(done).Append('(').Append(result.Name).Append(": ").Append(result.Type);
             if (result.Defined != null) owner.module.Append(", ").Append(result.Defined).Append(": i1");
@@ -3413,6 +3431,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 "i1" => Call("__tsnet_boolean_text", "!tsnet.string", value with { Defined = null }),
                 _ => throw Error(node, "Unsupported string coercion")
             };
+            if (value.NullableString)
+                text = Instruction($"arith.select {StringIsNull(value).Name}, {Text("null").Name}, {value.Name} : !tsnet.string", "!tsnet.string");
             if (value.Defined == null) return text;
             var missing = Text("undefined");
             return Instruction($"arith.select {value.Defined}, {text.Name}, {missing.Name} : !tsnet.string", "!tsnet.string");
@@ -3741,6 +3761,12 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         return Instruction($"arith.select {addition.IsString.Name}, {text.Name}, {number.Name} : !tsnet.string", "!tsnet.string");
                     }
                     if (value.Type == "!tsnet.value") return Instruction($"func.call @__tsnet_typeof({value.Name}) : (!tsnet.value) -> !tsnet.string", "!tsnet.string");
+                    if (value.NullableString)
+                    {
+                        Value presentType = Instruction($"arith.select {StringIsNull(value).Name}, {Text("object").Name}, {Text("string").Name} : !tsnet.string", "!tsnet.string");
+                        return value.Defined == null ? presentType :
+                            Instruction($"arith.select {value.Defined}, {presentType.Name}, {Text("undefined").Name} : !tsnet.string", "!tsnet.string");
+                    }
                     if (Paired(value.Type) && value.Defined != null)
                     {
                         var defined = Text(ScalarTag(value.Type)); var missing = Text("undefined");
@@ -3754,7 +3780,9 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 {
                     if (owner.captures.NamedRecordCallbacks.TryGetValue(id, out var callback))
                         return CreateTypedCallback(callback);
-                    var value = Read(n);
+                    Value value = Read(n);
+                    if (value.Type == "!tsnet.string" && C.DotnetNullable.Contains(n.symbol))
+                        return value with { NullableString = true };
                     if (C.DotnetTypes.GetValueOrDefault(n.symbol) == "i32")
                         return ExplicitInteger(value, C.DotnetExactSignatures.GetValueOrDefault(n.symbol));
                     if (owner.captures.PlainClasses.ListAttachmentFields.ContainsKey(n.symbol))
@@ -3928,10 +3956,11 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     if (left.Type == "!tsnet.optional_string") left = Unpack(left);
                     if (left.Type == "!tsnet.null") return Expression(n.right, discardResult: discardResult);
                     if (left.Addition != null) left = Convert(left, "!tsnet.value", n);
-                    var isNullish = left.Type == MlirCapturePlan.RegExpMatchStorage ? Not(Truthy(left, n)) :
+                    Value isNullish = left.Type == MlirCapturePlan.RegExpMatchStorage || MlirClrType.ImportIndex(left.Type) > 0 ? Not(Truthy(left, n)) :
+                        left.NullableString ? Not(NonNullString(left)) :
                         Paired(left.Type) ? Not(Defined(left)) :
                         Call("__tsnet_nullish", "i1", Convert(left, "!tsnet.value", n));
-                    return Merge(isNullish, () => Expression(n.right), () => left, n);
+                    return Merge(isNullish, () => Expression(n.right), () => left with { NullableString = false }, n);
                 }
                 case NodeKind.Unary:
                 {
@@ -4630,6 +4659,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 return new("", "void", Missing: voidFunction);
             }
             var result = Unpack(CallFunctionBody(callee, arguments.ToArray(), discardResult));
+            if (result.Type == "!tsnet.string" && C.DotnetNullable.Contains(callee.symbol))
+                return result with { NullableString = true };
             if (result.Type == "i32" && C.DotnetTypes.ContainsKey(callee.symbol)) return ExplicitInteger(result, C.DotnetExactSignatures.GetValueOrDefault(callee.symbol));
             if (result.Type != "!tsnet.value") return result;
             // Type parameters use the general ABI. Concrete numeric and

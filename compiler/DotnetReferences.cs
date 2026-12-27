@@ -1776,10 +1776,10 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
                 }
                 if (parameters.Count != count || signature.RemainingBytes != 0) continue;
                 byte? context = Nullability(method.GetCustomAttributes(), context: true) ?? typeContext;
-                bool nullableResult = context == 2 && MlirClrType.ImportIndex(result) > 0;
+                bool nullableResult = context == 2 && MlirClrType.SupportsNullAnnotation(result);
                 if (context == 2)
                     for (int i = 0; i < count; i++)
-                        if (MlirClrType.ImportIndex(parameters[i].Type) > 0)
+                        if (MlirClrType.SupportsNullAnnotation(parameters[i].Type))
                             parameters[i] = parameters[i] with { Nullable = true };
                 Dictionary<int, string[]> tupleNames = null;
                 // Param rows are optional. Sequence zero describes the return
@@ -1789,7 +1789,7 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
                     Parameter parameter = reader.GetParameter(parameterHandle);
                     int position = parameter.SequenceNumber - 1;
                     if (position >= count) continue;
-                    if (MlirClrType.ImportIndex(position < 0 ? result : parameters[position].Type) > 0 &&
+                    if (MlirClrType.SupportsNullAnnotation(position < 0 ? result : parameters[position].Type) &&
                         Nullability(parameter.GetCustomAttributes(), context: false) is byte state)
                     {
                         if (position < 0) nullableResult = state == 2;
