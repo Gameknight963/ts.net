@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using System.Reflection.Emit;
 
 namespace Example;
 
@@ -22,6 +23,8 @@ public sealed class VectorReader : BaseReader
 
 public static class Vectors
 {
+    delegate T AdvanceRef<T>(ref T value);
+    delegate double ReadIn<T>(in T value);
     public static Access[] Permissions() => [Access.Read];
     public static int Combine(params Access[] flags) => (int)(flags[0] | flags[1]);
     public static int Change(params int[] values) => ++values[0];
@@ -107,6 +110,20 @@ public static class Vectors
         Func<MeterValue, MeterValue> snapshot = api.GetMethod("snapshot").MakeGenericMethod(typeof(MeterValue))
             .CreateDelegate<Func<MeterValue, MeterValue>>();
         MeterValue original = new() { Value = 8 };
+        foreach (string method in new string[] { "advance", "advanceRef", "readIn" })
+        {
+            byte[] body = api.GetMethod(method).GetMethodBody().GetILAsByteArray();
+            OpCode[] codes = IlInstructions.Read(body).Select(instruction => instruction.Code).ToArray();
+            if (codes.Contains(OpCodes.Ldnull) || !codes.Contains(OpCodes.Constrained))
+                throw new Exception($"Expected typed receiver storage and constrained calls in {method}");
+        }
+        AdvanceRef<MeterValue> advanceRef = api.GetMethod("advanceRef").MakeGenericMethod(typeof(MeterValue))
+            .CreateDelegate<AdvanceRef<MeterValue>>();
+        ReadIn<MeterValue> readIn = api.GetMethod("readIn").MakeGenericMethod(typeof(MeterValue))
+            .CreateDelegate<ReadIn<MeterValue>>();
+        MeterValue writable = original;
+        if (advanceRef(ref writable).Value != 10 || writable.Value != 10 || readIn(in writable) != 11 || writable.Value != 10)
+            throw new Exception("Constrained ref and in receivers require different storage");
         Meter left = new();
         Meter right = new();
         if (advanceValue(original, original).Value != 10 || original.Value != 8 || snapshot(original).Value != 8 ||

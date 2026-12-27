@@ -1,4 +1,4 @@
-import type { Vector, RectangularArray } from "dotnet";
+import type { Vector, RectangularArray, Ref, In } from "dotnet";
 import type { IValue, IMeasurement, Shape, ITable } from "dotnet:Contracts";
 import { Table, Library, Access, HighBit, Small, Signed, DerivedMeter, Meter, Vectors, VectorReader } from "dotnet:Example";
 
@@ -48,6 +48,18 @@ export function copyAndUpdate<T extends IMeasurement>(input: T, next: T): T {
     let copy = input;
     copy.Value += (copy = next, 2);
     return copy;
+}
+
+/** @dotnet Config.Meters */
+export function advanceRef<T extends IMeasurement>(input: Ref<T>): T {
+    input.value.Value++;
+    input.value.Read();
+    return input.value;
+}
+
+/** @dotnet Config.Meters */
+export function readIn<T extends IMeasurement>(input: In<T>): number {
+    return input.value.Read();
 }
 
 /** @dotnet Config.Meters */

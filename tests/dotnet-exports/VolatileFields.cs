@@ -13,18 +13,11 @@ internal static class VolatileFields
         if (change(signal) != 9 || !Example.Signals.Done || signal.Snapshot() != 11)
             throw new Exception("Field mutations did not reach the C# caller");
 
-        Dictionary<ushort, OpCode> codes = [];
-        foreach (FieldInfo field in typeof(OpCodes).GetFields(BindingFlags.Public | BindingFlags.Static))
-            if (field.GetValue(null) is OpCode code) codes[unchecked((ushort)code.Value)] = code;
-
         HashSet<OpCode> accesses = [];
         bool prefix = false;
         byte[] il = method.GetMethodBody().GetILAsByteArray();
-        for (int offset = 0; offset < il.Length;)
+        foreach ((OpCode op, int offset) in IlInstructions.Read(il))
         {
-            ushort key = il[offset++];
-            if (key == 0xfe) key = (ushort)(0xfe00 | il[offset++]);
-            OpCode op = codes[key];
             if (op.OperandType == OperandType.InlineField)
             {
                 int token = BitConverter.ToInt32(il, offset);
@@ -40,15 +33,6 @@ internal static class VolatileFields
             }
             else if (prefix) throw new Exception("Misplaced volatile prefix");
             prefix = op == OpCodes.Volatile;
-            offset += op.OperandType switch
-            {
-                OperandType.InlineNone => 0,
-                OperandType.ShortInlineBrTarget or OperandType.ShortInlineI or OperandType.ShortInlineVar => 1,
-                OperandType.InlineVar => 2,
-                OperandType.InlineI8 or OperandType.InlineR => 8,
-                OperandType.InlineSwitch => 4 + 4 * BitConverter.ToInt32(il, offset),
-                _ => 4
-            };
         }
         if (!accesses.SetEquals([OpCodes.Ldfld, OpCodes.Stfld, OpCodes.Ldsfld, OpCodes.Stsfld]))
             throw new Exception("Missing volatile field access");

@@ -220,18 +220,12 @@ internal static partial class MlirAssemblyEmitter
     {
         var slots = new HashSet<int>();
         var zeroIndices = new HashSet<int>();
-        HashSet<int> receiverSlots = [];
         var operations = Operations(blocks).ToArray();
         foreach (var op in operations)
         {
             if (op.Results.Length != 1) continue;
             var result = op.Results[0];
-            if (op.Name == "tsnet.local" && Type(result.Type) is { Kind: Kind.Array, Length: 1, Element: Kind.MethodParameter })
-            {
-                slots.Add(result.Id);
-                receiverSlots.Add(result.Id);
-            }
-            else if ((op.Name == "tsnet.local" && Type(result.Type) is
+            if ((op.Name == "tsnet.local" && Type(result.Type) is
                 { Kind: Kind.Array, Length: 1, Element: Kind.Double or Kind.Boolean or Kind.Int32 or Kind.String or Kind.RecordListResult or Kind.ImportedClass }) ||
                 (op.Name == "memref.alloca" && Type(result.Type) is { Kind: Kind.Array, Length: 1, Element: Kind.Array }))
                 slots.Add(result.Id);
@@ -245,7 +239,6 @@ internal static partial class MlirAssemblyEmitter
         {
             int slotOperand = op.Name switch
             {
-                "func.call" when op.Operands.Length > 0 && receiverSlots.Contains(op.Operands[0]) => 0,
                 "memref.load" when op.Operands.Length == 2 && zeroIndices.Contains(op.Operands[1]) => 0,
                 "memref.store" when op.Operands.Length == 3 && zeroIndices.Contains(op.Operands[2]) => 1,
                 _ => -1
@@ -1789,8 +1782,13 @@ internal static partial class MlirAssemblyEmitter
                             if (op.Results.Length == 1 && Result().Kind == Kind.ManagedReference && op.Name == "tsnet.local")
                             {
                                 Arity(0, 1);
-                                Ins(0x14);
-                                Store(op.Results[0].Id);
+                                // Only captured typed arrays need a null reset. CLR ref locals
+                                // and generic slots have explicit initializers of their own.
+                                if (Result().Element is Kind.ByteReadBuffer or Kind.Uint16Array or Kind.Int32Array)
+                                {
+                                    Ins(0x14);
+                                    Store(op.Results[0].Id);
+                                }
                                 break;
                             }
                             if (op.Results.Length != 1 || Result().Kind != Kind.Array)
@@ -2055,13 +2053,13 @@ internal static partial class MlirAssemblyEmitter
                                 int parameter = callee.ReceiverParameter;
                                 int receiver = op.Operands[0];
                                 int[][]? bounds = exports?.GetValueOrDefault(f.Name)?.Bounds;
-                                if (!scalarLocals.Contains(receiver) || callee.CallOpcode != 0x6f ||
+                                if (!refOrigins.ContainsKey(receiver) || callee.CallOpcode != 0x6f ||
                                     bounds == null || parameter >= bounds.Length || importedTypes == null ||
                                     callee.ReceiverInterface <= 0 || !importedTypes[callee.ReceiverInterface - 1].IsInterface ||
                                     !bounds[parameter].Any(id => MlirClrType.CanUpcast(importedTypes, id, callee.ReceiverInterface)))
                                     throw Unsupported("Invalid constrained interface receiver");
                                 int generic = AssemblyPlan.MethodParameter(parameter);
-                                if (op.Operands.Length == 2) Ins(0xfe0d, f.Values[receiver].Slot);
+                                if (op.Operands.Length == 2) Load(receiver);
                                 else
                                 {
                                     // Arguments may reassign the receiver. Classes keep the original
@@ -2075,7 +2073,7 @@ internal static partial class MlirAssemblyEmitter
                                     Ins(0xfe0d, f.Values[op.Operands[1]].Slot);
                                     Ins(0x38, ready);
                                     Ins(-1, live);
-                                    Ins(0xfe0d, f.Values[receiver].Slot);
+                                    Load(receiver);
                                     Ins(-1, ready);
                                 }
                                 for (int i = 2; i < op.Operands.Length; i++) Load(op.Operands[i]);

@@ -20,7 +20,7 @@ public sealed record MlirClrType(string Assembly, string Namespace, string Name,
         type != null && type.StartsWith("memref<1x", StringComparison.Ordinal) && type.EndsWith(ReferenceSuffix, StringComparison.Ordinal)
             ? type[9..^ReferenceSuffix.Length] : null;
 
-    public static string ParameterSlot(int index) => $"memref<1x{MethodStorage}{index}\">>";
+    public static string ParameterSlot(int index) => Reference("!clr.m" + index);
     public static string ArrayElementSignature(string element) => element switch
     {
         "ui8" => "byte", "si8" => "sbyte", "si16" => "short", "ui16" => "ushort", "i16" => "char", "f32" => "float", "ui32" => "uint",
@@ -209,9 +209,6 @@ internal static partial class MlirAssemblyEmitter
         "ui32" or "i16" or "ui8" or "si8" or "ui16" or "si16" => ClrStorage(MlirClrType.ArrayElementSignature(type)),
         "memref<?xui32>" or "memref<?xi16>" or "memref<?xui8>" or "memref<?xsi8>" or "memref<?xui16>" or "memref<?xsi16>" =>
             new(Kind.Array, Element: ClrStorage(type[9..^1]).Kind),
-        _ when type.StartsWith("memref<1x", StringComparison.Ordinal) &&
-            MlirClrType.ArrayElementSignature(type[9..^1]) is string slot && slot.StartsWith("!clr.m", StringComparison.Ordinal) =>
-            new(Kind.Array, 1, Kind.MethodParameter, Parameter: ClrStorage(slot).Parameter),
         "memref<?xi32>" => new(Kind.Array, Element: Kind.Int32),
         "memref<?xf32>" => new(Kind.Array, Element: Kind.Single),
         "memref<?xf64>" => new(Kind.Array, Element: Kind.Double),

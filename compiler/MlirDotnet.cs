@@ -36,8 +36,13 @@ internal sealed partial class MlirFrontend
             {
                 int receiver = call.kind == NodeKind.Update || call.kind == NodeKind.Assign && call.children == 0
                     ? get_node(call.left, Source).children : call.children;
-                if (receiver != 0 && get_node(receiver, Source) is { kind: NodeKind.Name } input &&
-                    Source.DotnetTypes.TryGetValue(input.symbol, out string inputType) && inputType.StartsWith("!clr.m", StringComparison.Ordinal))
+                Node input = receiver == 0 ? default : get_node(receiver, Source);
+                bool dereference = input.kind == NodeKind.Property && Text(input.name) == "value";
+                if (dereference) input = get_node(input.left, Source);
+                string inputType = input.kind == NodeKind.Name ? Source.DotnetTypes.GetValueOrDefault(input.symbol) : null;
+                if (dereference)
+                    inputType = MlirClrType.ReferenceElement(inputType) is string element ? MlirClrType.ArrayElementSignature(element) : null;
+                if (inputType?.StartsWith("!clr.m", StringComparison.Ordinal) == true)
                 {
                     parameter = int.Parse(inputType.AsSpan(6));
                     symbol += "_receiver" + parameter;
@@ -300,9 +305,20 @@ internal sealed partial class MlirFrontend
             _ => throw Error(node, "Unsupported CLR conversion to " + type)
         };
 
-        Value ReceiverSlot(int id, string type)
+        Value ReceiverSlot(int id, string type, out Value snapshot)
         {
             Node name = N(id);
+            snapshot = Expression(id);
+            if (name.kind == NodeKind.Property && owner.Text(name.name) == "value")
+            {
+                Node binding = N(name.left);
+                if (C.DotnetDirections.GetValueOrDefault(binding.symbol) != System.Reflection.ParameterAttributes.In)
+                    return Expect(ManagedReference(binding), type, name);
+                // Calling a mutable struct method on a readonly input uses a copy.
+                Value copy = Instruction($"\"tsnet.local\"() : () -> {type}", type);
+                StoreVectorElement(copy, new("%zero_index", "index"), snapshot);
+                return copy;
+            }
             if (name.kind != NodeKind.Name || Captured(name.symbol) || !IsClrTypeParameter(name.symbol) || GenericSlot(name.symbol) != type)
                 throw Error(name, "Expected a generic receiver parameter");
             Ready(name);
@@ -320,9 +336,12 @@ internal sealed partial class MlirFrontend
             List<Value> inputs = [];
             foreach (string type in read.SignatureInputs())
             {
-                inputs.Add(inputs.Count == 0 && read.ReceiverParameter >= 0 ? ReceiverSlot(child, type) :
-                    ClrArgument(Expression(child), type, node));
-                if (inputs.Count == 1 && read.ReceiverParameter >= 0) inputs.Add(Read(N(child)));
+                if (inputs.Count == 0 && read.ReceiverParameter >= 0)
+                {
+                    inputs.Add(ReceiverSlot(child, type, out Value snapshot));
+                    inputs.Add(snapshot);
+                }
+                else inputs.Add(ClrArgument(Expression(child), type, node));
                 child = N(child).next;
             }
             Value previous = Call(getter, read.Result, inputs.ToArray());
@@ -484,8 +503,7 @@ internal sealed partial class MlirFrontend
                     continue;
                 }
                 if (id == 0 || N(id).kind == NodeKind.Spread) throw Error(node, "CLR calls require positional arguments");
-                Value value = i == 0 && call.ReceiverParameter >= 0 ? ReceiverSlot(id, type) : Expression(id);
-                if (i == 0 && call.ReceiverParameter >= 0) snapshot = Read(N(id));
+                Value value = i == 0 && call.ReceiverParameter >= 0 ? ReceiverSlot(id, type, out snapshot) : Expression(id);
                 inputs[i++] = ClrArgument(value, type, node);
                 assigned = type == "float" ? inputs[i - 1] : value;
                 id = N(id).next;

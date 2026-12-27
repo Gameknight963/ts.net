@@ -2767,10 +2767,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 if (Captured(node.symbol)) throw Error(node, "Cannot capture an open CLR type parameter");
                 Ready(node);
                 string receiverSlot = GenericSlot(node.symbol);
-                string element = receiverSlot[9..^1];
-                Value receiverValue = Instruction($"memref.load %s{node.symbol}[%zero_index] : {receiverSlot}", element);
-                string signature = MlirClrType.ArrayElementSignature(element);
-                return Instruction($"builtin.unrealized_conversion_cast {receiverValue.Name} : {element} to {signature}", signature);
+                string element = MlirClrType.ReferenceElement(receiverSlot);
+                return ReadElement(Instruction($"memref.load %s{node.symbol}[%zero_index] : {receiverSlot}", element));
             }
             if (packedValues.TryGetValue(node.symbol, out var packed)) return packed;
             if (owner.captures.FixedViewArrayBindings.ContainsKey(node.symbol))
