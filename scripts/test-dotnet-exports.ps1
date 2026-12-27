@@ -209,7 +209,7 @@ try {
         dotnet $compiler @options -r "$output/Consumer.dll" --emit-mlir "$output/Objects.mlir" "$source/object-imports.ts" "$output/Objects.dll"
         if ($LASTEXITCODE) { throw "Object import compilation failed in $mode" }
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/Objects.dll") -join '|'
-        if ($LASTEXITCODE -or $actual -cne 'true true true|true true false object none|true true false true true|true  false|true 0 0|true true 12 1|true true true|true value fallback|true missing true|true|true false Int32 42 hello') { throw "Incorrect object conversions in ${mode}: $actual" }
+        if ($LASTEXITCODE -or $actual -cne 'true true true|true true false object none|true true false true true|true  false|true 0 0|true true 12 1|true true true|true value fallback|true missing true|true|true first true true|true changed|true false Int32 42 hello') { throw "Incorrect object conversions in ${mode}: $actual" }
 
         dotnet $compiler @options @frameworkReferences --emit-mlir "$output/Framework.mlir" "$source/framework.ts" "$output/Framework.dll"
         if ($LASTEXITCODE) { throw "Framework compilation failed: $mode" }
@@ -350,6 +350,8 @@ type Invalid = Long<int, int, int, int, int, int, int, int>;
 
     $invalid = @{
         "import type { Vector, int } from 'dotnet';`n/** @dotnet */`nexport function invalid(v: Vector<int | null>): void {}" = 'Nullable CLR elements require a reference type'
+        'import { Notes } from "dotnet:Example"; const invalid: string = new Notes().Label;' = 'TS2322'
+        'import { Notes } from "dotnet:Example"; new Notes().Name = null;' = 'TS2322'
         'import { ObjectCalls } from "dotnet:Example"; const invalid: string = ObjectCalls.TextItems()[0];' = 'TS2322'
         'import { ObjectCalls } from "dotnet:Example"; const invalid: string = ObjectCalls.TextBox().Value;' = 'TS2322'
         'import { ObjectCalls } from "dotnet:Example"; ObjectCalls.Items(undefined);' = 'TS2345'

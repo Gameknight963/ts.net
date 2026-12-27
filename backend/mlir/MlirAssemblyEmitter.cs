@@ -762,8 +762,8 @@ internal static partial class MlirAssemblyEmitter
                 if (contract.DeclaredFields != null)
                     foreach ((string name, MlirFieldExport field) in contract.DeclaredFields)
                         if (contract.ImplementedProperties?.Contains(name) == true)
-                            plan.AutoProperty(type, name, IlType(ClrStorage(field.Type)), field.ReadOnly);
-                        else plan.Field(type, IlType(ClrStorage(field.Type)), name, flags: (int)field.Attributes);
+                            plan.AutoProperty(type, name, IlType(ClrStorage(field.Type)), field);
+                        else plan.DeclaredField(type, name, IlType(ClrStorage(field.Type)), field, (int)field.Attributes);
             }
         }
         if (constants != null)
@@ -3268,35 +3268,57 @@ internal static partial class MlirAssemblyEmitter
             writer.Write(add ? id : first); writer.Write(add ? first : id);
         }
 
-        readonly Dictionary<(int Owner, string Name, string Keys), (int Type, int Getter, int Setter)> properties = [];
+        readonly Dictionary<(int Owner, string Name, string Keys), (int Type, int Getter, int Setter, string Signature, byte[]? Flags)> properties = [];
         public void PropertyAccessor(int owner, MlirMethodExport method, int id, Func<string, int> type)
         {
             bool setter = method.Result == "void";
             int count = method.Parameters.Length - (setter ? 1 : 0);
             string keys = string.Join("|", method.Parameters.Take(count).Select(p => p.Type));
             (int, string, string) key = (owner, method.Method[4..], keys);
-            (int Type, int Getter, int Setter) pair = properties.GetValueOrDefault(key);
-            properties[key] = setter ? (type(method.Parameters[^1].Type), pair.Getter, id)
-                : (type(method.Result), id, pair.Setter);
+            (int Type, int Getter, int Setter, string Signature, byte[]? Flags) pair = properties.GetValueOrDefault(key);
+            if (setter && pair.Getter != 0)
+            {
+                properties[key] = pair with { Setter = id };
+                return;
+            }
+            string signature = setter ? method.Parameters[^1].Type : method.Result;
+            byte[]? flags = setter ? method.Parameters[^1].Nullability : method.ReturnNullability;
+            properties[key] = (type(signature), setter ? 0 : id, setter ? id : pair.Setter, signature, flags);
         }
 
         public void FinishProperties()
         {
-            foreach (((int owner, string name, string _), (int type, int getter, int setter)) in properties)
-                Property(owner, name, type, getter, setter);
+            foreach (((int owner, string name, string _), (int type, int getter, int setter, string signature, byte[]? flags)) in properties)
+                Property(owner, name, type, getter, setter, signature, flags);
         }
 
-        public void Property(int owner, string name, int type, int getter, int setter)
+        void Property(int owner, string name, int type, int getter, int setter, string signature, byte[]? flags)
         {
-            writer.Write(38); writer.Write(owner); Text(name); writer.Write(type);
+            int property = Command(38);
+            writer.Write(owner); Text(name); writer.Write(type);
             writer.Write(getter); writer.Write(setter);
+            ReferenceAnnotation(property, -1, signature, flags);
+        }
+
+        public int DeclaredField(int owner, string name, int type, MlirFieldExport declaration, int attributes)
+        {
+            int field = Field(owner, type, name, flags: attributes);
+            ReferenceAnnotation(field, -1, declaration.Type, declaration.Nullability);
+            return field;
+        }
+
+        void GeneratedProperty(int owner, string name, int type, int getter, int setter, MlirFieldExport declaration)
+        {
+            ReferenceAnnotation(getter, 0, declaration.Type, declaration.Nullability);
+            if (setter != 0) ReferenceAnnotation(setter, 1, declaration.Type, declaration.Nullability);
+            Property(owner, name, type, getter, setter, declaration.Type, declaration.Nullability);
         }
         // A per-class .cctor could finish while another export is still
         // initializing the module. Guard every external access with the shared initializer.
         public void StaticProperty(int owner, string name, int type, MlirFieldExport declaration, int initialize)
         {
-            int field = Field(owner, type, MlirClrType.BackingField(name),
-                flags: declaration.Access == System.Reflection.FieldAttributes.Public ? 0x13 : 0x11);
+            int field = DeclaredField(owner, MlirClrType.BackingField(name), type, declaration,
+                declaration.Access == System.Reflection.FieldAttributes.Public ? 0x13 : 0x11);
             int accessor = 0x890 | (int)declaration.Access; // static hidebysig specialname
             int getter = Method(5, owner, "get_" + name, type, [], flags: accessor);
             Instruction(getter, 0x28, initialize);
@@ -3312,19 +3334,19 @@ internal static partial class MlirAssemblyEmitter
                 Instruction(setter, 0x80, field);
                 Instruction(setter, 0x2a);
             }
-            Property(owner, name, type, getter, setter);
+            GeneratedProperty(owner, name, type, getter, setter, declaration);
         }
-        public void AutoProperty(int owner, string name, int type, bool readOnly)
+        public void AutoProperty(int owner, string name, int type, MlirFieldExport declaration)
         {
-            int field = Field(owner, type, MlirClrType.BackingField(name), flags: readOnly ? 0x21 : 1);
+            int field = DeclaredField(owner, MlirClrType.BackingField(name), type, declaration, declaration.ReadOnly ? 0x21 : 1);
             const int accessor = 0x9e6; // Public, final, virtual, newslot, hidebysig, specialname
             int getter = Method(5, owner, "get_" + name, type, [], flags: accessor);
             Instruction(getter, 0xfe09, 0);
             Instruction(getter, 0x7b, field);
             Instruction(getter, 0x2a);
-            if (readOnly)
+            if (declaration.ReadOnly)
             {
-                Property(owner, name, type, getter, 0);
+                GeneratedProperty(owner, name, type, getter, 0, declaration);
                 return;
             }
             int setter = Method(5, owner, "set_" + name, -1, [type], flags: accessor);
@@ -3333,7 +3355,7 @@ internal static partial class MlirAssemblyEmitter
             Instruction(setter, 0xfe09, 1);
             Instruction(setter, 0x7d, field);
             Instruction(setter, 0x2a);
-            Property(owner, name, type, getter, setter);
+            GeneratedProperty(owner, name, type, getter, setter, declaration);
         }
         public void EnumFields(int owner, int underlying, IReadOnlyDictionary<string, object> members)
         {

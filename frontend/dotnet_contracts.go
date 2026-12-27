@@ -258,17 +258,17 @@ func (b *irBuilder) prepareDotnetContracts() {
 			if n.Kind == ast.KindSetAccessor {
 				member.result = dotnetVoid
 			} else if n.Kind != ast.KindConstructor {
-				if n.Kind == ast.KindMethodDeclaration || n.Kind == ast.KindMethodSignature || n.Kind == ast.KindFunctionType {
-					if n.Type() == nil {
-						panic("@dotnet members require explicit types")
-					}
-					ref := b.signatureBinding(b.c.GetTypeFromTypeNode(n.Type()))
-					if ref.mode == dotnetOut {
-						panic("cannot return a CLR out reference")
-					}
-					member.result, member.resultMode = ref.kind, ref.mode
+				if n.Type() == nil {
+					panic("@dotnet members require explicit types")
 				}
-				if member.resultMode == 0 {
+				ref := b.signatureBinding(b.c.GetTypeFromTypeNode(n.Type()))
+				method := n.Kind == ast.KindMethodDeclaration || n.Kind == ast.KindMethodSignature || n.Kind == ast.KindFunctionType
+				if method && ref.mode == dotnetOut {
+					panic("cannot return a CLR out reference")
+				}
+				if ref.mode == dotnetNullable || method && ref.mode != 0 {
+					member.result, member.resultMode = ref.kind, ref.mode
+				} else {
 					member.result = b.contractType(n.Type())
 				}
 			}
@@ -295,7 +295,7 @@ func (b *irBuilder) prepareDotnetContracts() {
 					kind := ref.kind
 					if ref.mode == 0 {
 						kind = b.contractType(p.Type())
-					} else if ast.IsParameterPropertyDeclaration(p, n) || n.Kind == ast.KindSetAccessor {
+					} else if ref.mode != dotnetNullable && (ast.IsParameterPropertyDeclaration(p, n) || n.Kind == ast.KindSetAccessor) {
 						panic("CLR reference parameters cannot be stored as properties")
 					}
 					if kind == dotnetVoid {
@@ -314,7 +314,7 @@ func (b *irBuilder) prepareDotnetContracts() {
 					next += 2
 					contract.members = append(contract.members, dotnetContractMember{
 						name: p.Name().Text(), access: dotnetAccess(p), property: true, writable: !ast.HasModifier(p, ast.ModifierFlagsReadonly),
-						result: member.parameters[i].kind,
+						result: member.parameters[i].kind, resultMode: member.parameters[i].mode,
 					})
 				}
 			}

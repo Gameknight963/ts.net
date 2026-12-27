@@ -18,7 +18,7 @@ sealed class AssemblyPlan
         public List<int> Interfaces = [];
         public List<FieldRow> Fields = [];
         public List<(string Name, int[] Bounds)> GenericParameters = [];
-        public List<(string Name, int Type, int Getter, int Setter)> Properties = [];
+        public List<(int Id, string Name, int Type, int Getter, int Setter)> Properties = [];
         public List<(string Name, int Type, int Add, int Remove)> Events = [];
         public List<MethodRow> Methods = [];
     }
@@ -236,7 +236,7 @@ sealed class AssemblyPlan
                     typeRows[id].Events.Add((Text(reader), reader.ReadInt32(), reader.ReadInt32(), reader.ReadInt32()));
                     break;
                 case 38:
-                    typeRows[id].Properties.Add((Text(reader), reader.ReadInt32(), reader.ReadInt32(), reader.ReadInt32()));
+                    typeRows[reader.ReadInt32()].Properties.Add((id, Text(reader), reader.ReadInt32(), reader.ReadInt32(), reader.ReadInt32()));
                     break;
                 case 33:
                 case 37:
@@ -731,7 +731,7 @@ sealed class AssemblyPlan
             {
                 metadata.AddPropertyMap(typeHandle, MetadataTokens.PropertyDefinitionHandle(metadata.GetRowCount(TableIndex.Property) + 1));
                 string? defaultMember = null;
-                foreach ((string name, int propertyType, int getter, int setter) in type.Properties)
+                foreach ((int propertyId, string name, int propertyType, int getter, int setter) in type.Properties)
                 {
                     BlobBuilder signature = new();
                     MethodRow accessor = methodRows[getter != 0 ? getter : setter];
@@ -750,6 +750,7 @@ sealed class AssemblyPlan
                         });
                     PropertyDefinitionHandle property = metadata.AddProperty(PropertyAttributes.None,
                         metadata.GetOrAddString(name), metadata.GetOrAddBlob(signature));
+                    handles.Add(propertyId, property);
                     if (getter != 0)
                         metadata.AddMethodSemantics(property, MethodSemanticsAttributes.Getter, (MethodDefinitionHandle)Handle(getter));
                     if (setter != 0)

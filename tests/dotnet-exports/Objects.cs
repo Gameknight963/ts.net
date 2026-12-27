@@ -7,6 +7,14 @@ using System.Reflection.Emit;
 namespace Example;
 
 #nullable enable
+public sealed class Notes
+{
+    public string? Label;
+    public string Name = "first";
+    public static string? Header;
+    public string?[] Words = [null, "word"];
+}
+
 public static class ObjectCalls
 {
     public static object? Maybe(object value, bool keep) => keep ? value : null;
@@ -111,6 +119,40 @@ internal static class ObjectTests
         if (pair(new(1, null)).Value != null ||
             context.Create(textPair.ReturnParameter).GenericTypeArguments[1].ReadState != NullabilityState.Nullable)
             throw new Exception("Incorrect generic struct annotations");
+        Type caption = assembly.GetType("Jobs.Caption", true);
+        object note = Activator.CreateInstance(caption, [null]);
+        FieldInfo label = caption.GetField("label");
+        if (label.FieldType != typeof(string) || label.GetValue(note) != null ||
+            context.Create(label).ReadState != NullabilityState.Nullable ||
+            context.Create(caption.GetField("name")).ReadState != NullabilityState.NotNull ||
+            context.Create(caption.GetField("words")).ElementType?.ReadState != NullabilityState.Nullable)
+            throw new Exception("Incorrect CLR field annotations");
+        label.SetValue(note, "set");
+        PropertyInfo title = caption.GetProperty("title");
+        PropertyInfo header = caption.GetProperty("header");
+        if (!IlInstructions.Read(title.GetMethod.GetMethodBody().GetILAsByteArray()).Any(op => op.Code == OpCodes.Ldfld) ||
+            !IlInstructions.Read(title.SetMethod.GetMethodBody().GetILAsByteArray()).Any(op => op.Code == OpCodes.Stfld))
+            throw new Exception("Expected direct CLR field reads and writes");
+        if (!Equals(title.GetValue(note), "set") || header.GetValue(null) != null)
+            throw new Exception("Incorrect property initialization");
+        title.SetValue(note, null);
+        header.SetValue(null, "shared");
+        if (label.GetValue(note) != null || !Equals(header.GetValue(null), "shared"))
+            throw new Exception("Incorrect nullable property writes");
+        Type entry = assembly.GetType("Jobs.Entry", true);
+        Type contract = assembly.GetType("Jobs.IEntry", true);
+        object instanceEntry = Activator.CreateInstance(entry, [null, "read"]);
+        PropertyInfo fieldProperty = entry.GetProperty("label");
+        fieldProperty.SetValue(instanceEntry, "updated");
+        if (!Equals(contract.GetProperty("label").GetValue(instanceEntry), "updated") ||
+            !Equals(entry.GetProperty("key").GetValue(instanceEntry), "read"))
+            throw new Exception("Nullable interface property lost its value");
+        foreach (PropertyInfo property in new[] { title, header, fieldProperty, entry.GetProperty("key"),
+            contract.GetProperty("label"), contract.GetProperty("key") })
+            if (context.Create(property).ReadState != NullabilityState.Nullable ||
+                context.Create(property.GetMethod.ReturnParameter).ReadState != NullabilityState.Nullable ||
+                property.SetMethod != null && context.Create(property.SetMethod.GetParameters()[0]).ReadState != NullabilityState.Nullable)
+                throw new Exception("Incorrect property nullability on " + property.Name);
         MethodInfo maybeText = api.GetMethod("maybeText");
         MethodInfo describe = api.GetMethod("describe");
         Func<string, bool, string> produce = maybeText.CreateDelegate<Func<string, bool, string>>();

@@ -361,11 +361,11 @@ internal static partial class CompilerFunctions
             {
                 FieldAttributes attributes = (FieldAttributes)access;
                 if (property == 1) attributes |= FieldAttributes.InitOnly;
-                (isStatic ? staticFields : fields).Add(name, new(type, attributes));
+                (isStatic ? staticFields : fields).Add(name, new(type, attributes, returnFlags));
                 string field = isStatic ? MlirClrType.BackingField(name) : name;
                 MlirMethodExport get = new(contract.Namespace, contract.Name, field, [], type, [])
-                    { DeclaringType = index + 1, StaticMember = isStatic };
-                MlirMethodExport set = get with { Parameters = [new("value", type)], Result = "void" };
+                    { DeclaringType = index + 1, StaticMember = isStatic, ReturnNullability = returnFlags };
+                MlirMethodExport set = get with { Parameters = [new("value", type, Nullability: returnFlags)], Result = "void", ReturnNullability = null };
                 members.Add(new(contract.Assembly, get, ClrMember.FieldGet, owner, isStatic) { ReadOnlyField = property == 1 });
                 members.Add(new(contract.Assembly, set, ClrMember.FieldSet, owner, isStatic));
                 continue;
@@ -373,7 +373,7 @@ internal static partial class CompilerFunctions
             if (property is 1 or 2)
             {
                 Add("get_" + name, [], type, ClrMember.Getter);
-                if (property == 2) Add("set_" + name, [new("value", type)], "void", ClrMember.Setter);
+                if (property == 2) Add("set_" + name, [new("value", type, Nullability: returnFlags)], "void", ClrMember.Setter);
                 continue;
             }
             string[] generics = new string[reader.id()];
@@ -481,7 +481,7 @@ internal static partial class CompilerFunctions
                 throw new CompilationException($"Duplicate CLR {category} member {contract.Name}.{name}");
             MlirMethodExport signature = new(contract.Namespace, contract.Name, name, parameters, result, generics ?? [], Bounds: bounds, ReadOnlyReturn: readOnlyReturn)
                 {
-                    ReturnNullability = returnFlags, Access = access, EventName = eventName, Operator = operatorAlias != null,
+                    ReturnNullability = result == "void" ? null : returnFlags, Access = access, EventName = eventName, Operator = operatorAlias != null,
                     Accessor = indexer || kind is ClrMember.Getter or ClrMember.Setter,
                     DeclaringType = symbol == 0 ? 0 : index + 1, StaticMember = isStatic
                 };

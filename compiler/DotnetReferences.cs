@@ -1681,6 +1681,14 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
                     IsAbstract = (type.Attributes & TypeAttributes.Abstract) != 0,
                     IsSealed = (type.Attributes & TypeAttributes.Sealed) != 0, Interfaces = interfaces.ToArray() };
             }
+            byte? typeContext = null;
+            for (TypeDefinitionHandle current = handle; !current.IsNil && typeContext == null;)
+            {
+                TypeDefinition enclosing = reader.GetTypeDefinition(current);
+                typeContext = Nullability(enclosing.GetCustomAttributes(), context: true)?[0];
+                current = enclosing.GetDeclaringType();
+            }
+            byte[] defaultFlags = typeContext.HasValue ? [typeContext.Value] : null;
             // Literal fields have no storage. Read the Constant table even for
             // owners such as Int32 whose instances we cannot import.
             foreach (FieldDefinitionHandle fieldId in type.GetFields())
@@ -1738,22 +1746,17 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
                     string volatileAssembly = ReadModifier(ref blob, "IsVolatile");
                     string fieldType = ReadType(ref blob, 0);
                     if (fieldType == null || blob.RemainingBytes != 0) continue;
-                    yield return new DotnetReference(identity, new(space, owner, fieldName, [], fieldType, []) { Access = fieldAccess }, ClrMember.FieldGet, classType, shared)
+                    byte[] flags = Nullability(field.GetCustomAttributes(), context: false) ?? defaultFlags;
+                    yield return new DotnetReference(identity, new(space, owner, fieldName, [], fieldType, [])
+                        { Access = fieldAccess, ReturnNullability = flags }, ClrMember.FieldGet, classType, shared)
                         { VolatileAssembly = volatileAssembly, ReadOnlyField = (field.Attributes & FieldAttributes.InitOnly) != 0 };
                     if ((field.Attributes & FieldAttributes.InitOnly) == 0)
-                        yield return new DotnetReference(identity, new(space, owner, fieldName, [new("value", fieldType)], "void", []) { Access = fieldAccess }, ClrMember.FieldSet, classType, shared)
+                        yield return new DotnetReference(identity, new(space, owner, fieldName, [new("value", fieldType, Nullability: flags)], "void", []) { Access = fieldAccess }, ClrMember.FieldSet, classType, shared)
                             { VolatileAssembly = volatileAssembly };
                 }
             }
             bool needsDefault = typeId != 0 && types[typeId - 1].IsStruct;
             bool abstractType = (type.Attributes & TypeAttributes.Abstract) != 0;
-            byte? typeContext = null;
-            for (TypeDefinitionHandle current = handle; !current.IsNil && typeContext == null;)
-            {
-                TypeDefinition enclosing = reader.GetTypeDefinition(current);
-                typeContext = Nullability(enclosing.GetCustomAttributes(), context: true)?[0];
-                current = enclosing.GetDeclaringType();
-            }
             foreach (MethodDefinitionHandle id in type.GetMethods())
             {
                 MethodDefinition method = reader.GetMethodDefinition(id);
@@ -1826,8 +1829,7 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
                         RequiredInAssembly: requiredIn));
                 }
                 if (parameters.Count != count || signature.RemainingBytes != 0) continue;
-                byte[] context = Nullability(method.GetCustomAttributes(), context: true) ??
-                    (typeContext.HasValue ? [typeContext.Value] : null);
+                byte[] context = Nullability(method.GetCustomAttributes(), context: true) ?? defaultFlags;
                 byte[] resultFlags = context;
                 if (context != null)
                     for (int i = 0; i < count; i++)

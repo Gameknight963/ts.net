@@ -2,6 +2,27 @@ import { box, cast, type byte, type int, type float, type Vector, type Rectangul
 import { List, KeyValuePair_2 as KeyValuePair } from "dotnet:System.Collections.Generic";
 import { Object as ClrObject, DayOfWeek } from "dotnet:System";
 
+/** @dotnet Jobs.Caption */
+export class Caption {
+    static header: string | null = null;
+    name: string = "first";
+    words: Vector<string | null> | null = null;
+    constructor(public label: string | null) {}
+    get title(): string | null { return this.label; }
+    set title(value: string | null) { this.label = value; }
+}
+
+/** @dotnet Jobs.IEntry */
+export interface IEntry {
+    label: string | null;
+    readonly key: string | null;
+}
+
+/** @dotnet Jobs.Entry */
+export class Entry implements IEntry {
+    constructor(public label: string | null, public readonly key: string | null) {}
+}
+
 /** @dotnet Jobs.Objects */
 export function fallback(value: ClrObject | null, other: ClrObject): ClrObject {
     return value ?? other;
