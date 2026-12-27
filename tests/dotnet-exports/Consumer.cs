@@ -211,6 +211,8 @@ namespace Example
         public double Scale(double factor = 1.5, bool invert = false) => start * (invert ? -factor : factor);
     }
 
+    public sealed class OptionalOnly(int value = 0) { public int Value => value; }
+    public sealed class Similar { public int Value { get; set; } }
     public static class Library
     {
         public static int Rename(int @default, int _default) => @default + _default;
@@ -240,6 +242,10 @@ namespace Example
         public static int Ambiguous(int value) => value;
         public static double Ambiguous(double value) => value;
         public static T Restricted<T>(T value) where T : struct => value;
+        public static T Reference<T>(T value) where T : class => value;
+        public static T Make<T>() where T : new() => new();
+        public static int Measure<T>(T value) where T : class, Contracts.IValue => value.Value;
+        public static T AsMeter<T>(T value) where T : Meter => value;
     }
 }
 

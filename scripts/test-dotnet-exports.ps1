@@ -93,7 +93,7 @@ try {
         dotnet $compiler @options -r "$output/Consumer.dll" -r "$output/Lib.dll" --emit-mlir "$output/Vectors.mlir" "$source/vector-imports.ts" "$output/Vectors.dll"
         if ($LASTEXITCODE) { throw "Vector compilation failed in $mode" }
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/Vectors.dll") -join "`n"
-        if ($LASTEXITCODE -or $actual -cne "$expected`n255 -128 0 0 127 -32768 65535`n0 256 8 32 64`n24`nint double true`n1 5 3 3.75 true one!`n5 6 2`n2 20 21 21`n20 10 30`n9 6`n12992`nx/y 1 3`n11 32 10 9`n42 6 true`n6 42 0 3 3`n6 42 1") {
+        if ($LASTEXITCODE -or $actual -cne "$expected`n255 -128 0 0 127 -32768 65535`n0 256 8 32 64`n24`nint double true`n1 5 3 3.75 true one!`n5 6 2`n2 20 21 21`n20 10 30`n9 6`n12992`nx/y 1 3`n11 32 10 9`n42 6 true`n6 42 0 3 3`n6 42 1`n12 2 ok 6 18 18 7") {
             throw "Incorrect .NET vectors in ${mode}: $actual"
         }
         dotnet $compiler @options -r "$output/Consumer.dll" --emit-mlir "$output/RefVectors.mlir" "$source/reference-vectors.ts" "$output/RefVectors.dll"
@@ -258,7 +258,12 @@ try {
         'import { Numeric } from "dotnet:Example"; import type { int } from "dotnet"; Numeric.Mixed(1 as int, 1 as int);' = 'No unique CLR overload'
         'import { PartialIndex } from "dotnet:Example"; import type { int } from "dotnet"; new PartialIndex()[1 as int] = 1;' = 'Read-only CLR indexer'
         'import { PartialIndex } from "dotnet:Example"; import type { int } from "dotnet"; new PartialIndex()[1 as int]++;' = 'Read-only CLR indexer'
-        'import { Restricted } from "dotnet:Example.Library"; Restricted(1);' = 'TS2305'
+        'import { Restricted } from "dotnet:Example.Library"; Restricted<string>("x");' = 'TS2344'
+        'import { Library } from "dotnet:Example"; Library.Reference<number>(1);' = 'TS2344'
+        'import { Library, Similar } from "dotnet:Example"; Library.Measure(new Similar());' = 'TS2345'
+        'import { Library, OptionalOnly } from "dotnet:Example"; Library.Make<OptionalOnly>();' = 'public parameterless constructor'
+        'import { Library, NamedItem } from "dotnet:Example"; Library.Make<NamedItem>();' = 'outstanding required members'
+        'import { Library } from "dotnet:Example"; Library.Make<string>();' = 'public parameterless constructor'
         'import { Describe } from "dotnet:Example.Library"; Describe(false);' = 'TS2769'
         'import { Choose } from "dotnet:Example.Library"; Choose(true, {}, {});' = 'CLR generic arguments'
         'import { Print } from "dotnet:Example.Library"; const p = Print; p("text");' = 'must be called directly'

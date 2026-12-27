@@ -1,6 +1,6 @@
 import type { int, Vector, RectangularArray, byte, sbyte, short, ushort } from "dotnet";
 import { identity, first, replaceSecond } from "dotnet:MyLib.Generic";
-import { Batch, Vectors, Meter, Library } from "dotnet:Example";
+import { Batch, Vectors, Meter, Library, Item, Access, DerivedMeter } from "dotnet:Example";
 import { Vectors as Exported } from "dotnet:Config";
 
 const bytes: Vector<byte> = Vectors.Bytes();
@@ -54,3 +54,8 @@ console.log(pickedRows[0][0].Value, table.Get(0, 0).Value, Vectors.Same(identity
 console.log(first(numbers), first(picked).Value, first(bytes), replaceSecond("tag", numbers, large), numbers[1]);
 const collected: Vector<byte> = Vectors.Collect<byte>(256, 257);
 console.log(Vectors.TopLeft(table).Value, Vectors.FirstRow(rows)[0].Value, collected[1]);
+const generated: DerivedMeter = Library.Make<DerivedMeter>();
+generated.Value = 18;
+console.log(Library.Restricted<int>(12), Library.Restricted<Access>(Access.Write), Library.Reference("ok"),
+    Library.Reference(numbers)[0], Library.Measure(generated), Library.AsMeter(generated).Value,
+    Library.Make<Item>().Rank);

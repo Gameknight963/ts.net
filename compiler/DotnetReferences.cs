@@ -31,6 +31,8 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
         string result = name == "Get" ? element : name == "Set" ? "void" : "i32";
         return new("System.Runtime", new("", array, name, parameters.ToArray(), result, []), ClrMember.Method, array);
     }
+    sealed record GenericBound(GenericParameterAttributes Flags, int[] Bases);
+    GenericBound[] Bounds { get; init; }
     bool RequireRestArgument { get; init; }
     string[] OverloadParameters { get; init; }
 
@@ -251,6 +253,35 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
             if (method.Method.Result != result && !(Numeric(method.Method.Result) && Numeric(result)))
                 throw new CompilationException($"TypeScript and CLR overload results differ for {method.Owner}.{method.Method.Method}. Specify the argument type explicitly.");
             compiler.DotnetCalls[id] = (selected + 1, local, arguments);
+        }
+        foreach ((int reference, int _, string[] arguments) in compiler.DotnetCalls.Values)
+            if (reference != 0 && methods[reference - 1].Bounds != null)
+                methods[reference - 1].CheckBounds(compiler, arguments);
+    }
+
+    void CheckBounds(Compiler compiler, string[] arguments)
+    {
+        for (int i = 0; i < Bounds.Length; i++)
+        {
+            GenericBound bound = Bounds[i];
+            string type = arguments[i];
+            int index = MlirClrType.ImportIndex(type);
+            bool scalar = Numeric(type) || type == "i1" || MlirClrType.EnumIndex(type, out _);
+            bool reference = index > 0 || type == "!tsnet.string" || type.StartsWith("memref<?x", StringComparison.Ordinal);
+            if (bound.Flags.HasFlag(GenericParameterAttributes.NotNullableValueTypeConstraint) && !scalar)
+                Reject("a non-nullable value type");
+            if (bound.Flags.HasFlag(GenericParameterAttributes.ReferenceTypeConstraint) && !reference)
+                Reject("a reference type");
+            foreach (int parent in bound.Bases)
+                if (!MlirClrType.CanUpcast(compiler.DotnetClasses, index, parent))
+                    Reject(ClassName(compiler.DotnetClasses[parent - 1]));
+            if (bound.Flags.HasFlag(GenericParameterAttributes.DefaultConstructorConstraint) && !scalar &&
+                (index == 0 || !compiler.DotnetReferences.Any(m => m.Member == ClrMember.Constructor &&
+                    m.ClassType == type && m.Method.Parameters.Length == 0 && m.RequiredNames is null or { Count: 0 })))
+                Reject("a public parameterless constructor with no outstanding required members");
+
+            void Reject(string requirement) => throw new CompilationException(
+                $"{Owner}.{Method.Method} in {Assembly} requires {requirement} for {Method.GenericParameters[i]}");
         }
     }
 
@@ -574,7 +605,19 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
 
     string Declaration(MlirClrType[] types, bool receiverSyntax = false)
     {
-        string generics = Method.GenericParameters.Length == 0 ? "" : "<" + string.Join(", ", Method.GenericParameters) + ">";
+        string generics = Method.GenericParameters.Length == 0 ? "" : "<" + string.Join(", ", Method.GenericParameters.Select(Generic)) + ">";
+        string Generic(string name, int index)
+        {
+            if (Bounds == null) return name;
+            GenericBound bound = Bounds[index];
+            List<string> constraints = [];
+            if (bound.Flags.HasFlag(GenericParameterAttributes.NotNullableValueTypeConstraint))
+                constraints.Add("(number | boolean)");
+            if (bound.Flags.HasFlag(GenericParameterAttributes.ReferenceTypeConstraint))
+                constraints.Add("(object | string)");
+            foreach (int parent in bound.Bases) constraints.Add(ClassName(types[parent - 1]));
+            return constraints.Count == 0 ? name : name + " extends " + string.Join(" & ", constraints);
+        }
         string initializer = Initializers == null ? null : "{ " + string.Join(" ", Initializers.Select(pair =>
             pair.Key + (RequiredNames.Contains(pair.Key) ? "" : "?") + ": " +
             TypeName(pair.Value.Method.Parameters[0].Type, types) + ";")) + " }";
@@ -629,11 +672,12 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
             _ when MlirClrType.ImportIndex(type) is > 0 and int index => ClassName(types[index - 1]),
             _ => "T" + type[6..]
         };
-        static string ClassName(MlirClrType type)
-        {
-            (string module, string leaf) = ImportName(type);
-            return $"import(\"dotnet:{module}\").{leaf}";
-        }
+    }
+
+    static string ClassName(MlirClrType type)
+    {
+        (string module, string leaf) = ImportName(type);
+        return $"import(\"dotnet:{module}\").{leaf}";
     }
 
     static bool PublicType(MetadataReader reader, TypeDefinition type, out string space, out string owner)
@@ -779,8 +823,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                     member = accessor;
                 else if ((method.Attributes & MethodAttributes.SpecialName) != 0 ||
                     !instance && (method.Attributes & MethodAttributes.Abstract) != 0) continue;
-                if (member != ClrMember.Constructor && !Identifier(name) || method.GetGenericParameters().Select(reader.GetGenericParameter)
-                    .Any(p => p.Attributes != 0 || p.GetConstraints().Count != 0)) continue;
+                if (member != ClrMember.Constructor && !Identifier(name) || !ReadBounds(method, out GenericBound[] bounds)) continue;
                 BlobReader signature = reader.GetBlobReader(method.Signature);
                 SignatureHeader header = signature.ReadSignatureHeader();
                 if (header.CallingConvention != SignatureCallingConvention.Default || header.IsInstance != instance) continue;
@@ -831,7 +874,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                     Enumerable.Range(0, arity).Select(i => "T" + i).ToArray(), extension), member,
                     member == ClrMember.Static ? null : classType, !instance && member != ClrMember.Static, Indexer: indexer)
                     {
-                        RestElement = rest, InitOnlyAssembly = initOnly,
+                        Bounds = bounds, RestElement = rest, InitOnlyAssembly = initOnly,
                         SetsRequiredMembers = member == ClrMember.Constructor && HasAttribute(method.GetCustomAttributes(),
                             "System.Diagnostics.CodeAnalysis", "SetsRequiredMembersAttribute")
                     };
@@ -851,6 +894,33 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                     yield return full with { Defaults = defaults };
                 }
             }
+        }
+
+        bool ReadBounds(MethodDefinition method, out GenericBound[] bounds)
+        {
+            bounds = null;
+            GenericParameterHandleCollection parameters = method.GetGenericParameters();
+            if (parameters.Count == 0) return true;
+            const GenericParameterAttributes supported = GenericParameterAttributes.SpecialConstraintMask;
+            List<GenericBound> result = [];
+            foreach (GenericParameterHandle handle in parameters)
+            {
+                GenericParameter parameter = reader.GetGenericParameter(handle);
+                if ((parameter.Attributes & ~supported) != 0 || parameter.Index != result.Count) return false;
+                List<int> bases = [];
+                foreach (GenericParameterConstraintHandle constraint in parameter.GetConstraints())
+                {
+                    EntityHandle type = reader.GetGenericParameterConstraint(constraint).Type;
+                    if (parameter.Attributes.HasFlag(GenericParameterAttributes.NotNullableValueTypeConstraint) &&
+                        MarkerAssembly(type, "System", "ValueType") != null) continue;
+                    int parent = ClassId(type);
+                    if (parent == 0) return false;
+                    bases.Add(parent);
+                }
+                result.Add(new(parameter.Attributes, bases.ToArray()));
+            }
+            if (result.Any(b => b.Flags != 0 || b.Bases.Length != 0)) bounds = result.ToArray();
+            return true;
         }
 
         static bool IsVector(BlobReader signature) => signature.ReadSignatureTypeCode() == SignatureTypeCode.SZArray;
