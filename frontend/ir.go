@@ -59,6 +59,7 @@ type irBuilder struct {
 	dotnetClasses         map[*ast.Node]int
 	dotnetEnums           []dotnetEnum
 	dotnetContracts       []dotnetContract
+	dotnetConstructor     *ast.Node
 	dotnetAssignments     []int
 	dotnetCalls           []dotnetCall
 	dotnetCallerInfo      bool

@@ -269,6 +269,18 @@ func (b *irBuilder) extensionCandidates(target, selected *ast.Node) []int {
 }
 
 func (b *irBuilder) lowerDotnetCall(n *ast.Node) int {
+	if n.Kind == ast.KindNewExpression && len(b.dotnetContracts) != 0 {
+		if t := b.c.GetTypeAtLocation(n); t != nil && t.Symbol() != nil {
+			for _, decl := range t.Symbol().Declarations {
+				if decl.Kind == ast.KindClassDeclaration && b.dotnetClasses[decl] >= dotnetLocal && b.dotnetImports[decl] != 0 {
+					if !b.directDotnetName(n.Expression(), decl) {
+						panic("construct a CLR class using its declared name")
+					}
+					return b.emitDotnetCall(n, dotnetCall{method: b.dotnetImports[decl]}, nil, nil)
+				}
+			}
+		}
+	}
 	signature := b.c.GetResolvedSignature(n)
 	if signature == nil || signature.Declaration() == nil {
 		return 0
@@ -425,9 +437,14 @@ func (b *irBuilder) dotnetAccessor(property *ast.Node, kind ast.Kind) (int, *ast
 		if method == 0 {
 			continue
 		}
-		if (decl.Kind == ast.KindPropertySignature || decl.Kind == ast.KindPropertyDeclaration) && b.dotnetClasses[decl.Parent] >= dotnetLocal {
+		parent := decl.Parent
+		if decl.Kind == ast.KindParameter {
+			parent = parent.Parent
+		}
+		if (decl.Kind == ast.KindPropertySignature || decl.Kind == ast.KindPropertyDeclaration || decl.Kind == ast.KindParameter) && b.dotnetClasses[parent] >= dotnetLocal {
 			if kind == ast.KindSetAccessor {
-				if ast.HasModifier(decl, ast.ModifierFlagsReadonly) {
+				if ast.HasModifier(decl, ast.ModifierFlagsReadonly) && (property.Expression().Kind != ast.KindThisKeyword ||
+					b.dotnetConstructor != parent) {
 					panic("cannot write to a readonly CLR property")
 				}
 				method++
@@ -530,21 +547,26 @@ func (b *irBuilder) dotnetReceiverType(receiver *ast.Node) int {
 	return 0
 }
 
+func (b *irBuilder) dotnetCallNode(n *ast.Node, token string, call dotnetCall) int {
+	call.node = b.node(6, n, token)
+	b.dotnetCalls = append(b.dotnetCalls, call)
+	helper := b.node(66, n, "__dotnet")
+	b.nodes[helper-1].typ = b.typ(b.c.GetAnyType())
+	b.nodes[call.node-1].left = helper
+	return call.node
+}
+
 func (b *irBuilder) emitDotnetCall(n *ast.Node, call dotnetCall, receiver *ast.Node, args []*ast.Node) int {
 	token := "("
 	if n.Kind == ast.KindBinaryExpression && n.AsBinaryExpression().OperatorToken.Kind == ast.KindEqualsToken {
 		token = "="
 	}
-	call.node = b.node(6, n, token)
 	if n.Kind == ast.KindNewExpression {
 		call.owner = b.dotnetReceiverType(n)
 	} else {
 		call.owner = b.dotnetReceiverType(receiver)
 	}
-	b.dotnetCalls = append(b.dotnetCalls, call)
-	helper := b.node(66, n, "__dotnet")
-	b.nodes[helper-1].typ = b.typ(b.c.GetAnyType())
-	b.nodes[call.node-1].left = helper
+	call.node = b.dotnetCallNode(n, token, call)
 	if receiver != nil {
 		args = append([]*ast.Node{receiver}, args...)
 	}

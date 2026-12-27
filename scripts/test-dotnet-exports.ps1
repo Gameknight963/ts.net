@@ -88,7 +88,7 @@ try {
         dotnet $compiler @options --reference "$output/Lib.dll" -r "$output/Consumer.dll" --emit-mlir "$output/Imports.mlir" "$source/imports.ts" "$output/Imports.dll"
         if ($LASTEXITCODE) { throw "Import compilation failed: $mode" }
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/Imports.dll") -join "`n"
-        if ($LASTEXITCODE -or $actual -cne "$expected`n42`n27`n1.5`n-2147483648`nright`ntrue`ntext one`ninteger 42`ntext three`ninteger 8`n-5`n7`n16 -2 -1 true`n42 hello 65 -1 true 3.125`ntrue`n4 10 14`n14 test true`n27 28 ok`ntest true`n8 8 16`n19 19 7") {
+        if ($LASTEXITCODE -or $actual -cne "$expected`n42`n27`n1.5`n-2147483648`nright`ntrue`ntext one`ninteger 42`ntext three`ninteger 8`n-5`n7`n16 -2 -1 true`n42 hello 65 -1 true 3.125`ntrue`n4 10 14`n14 test true`n27 28 ok`ntest true`n8 8 16`n19 19 7`nwest 7 9 10") {
             throw "Incorrect imported calls in ${mode}: $actual"
         }
         dotnet $compiler @options -r "$output/Lib.dll" -r "$output/Consumer.dll" --emit-mlir "$output/WideUse.mlir" "$source/wide-imports.ts" "$output/WideUse.dll"
@@ -282,7 +282,15 @@ import type { ManagedSample } from "dotnet:Example";
     } finally { $ErrorActionPreference = 'Stop' }
     if (!$LASTEXITCODE -or $diagnostic -notmatch 'non-nullable value type') { throw "Invalid nullable type accepted: $diagnostic" }
 
+    Set-Content "$root/readonly.ts" 'import { Position } from "dotnet:MyLib"; new Position(1, "east").Name = "west";'
+    try {
+        $ErrorActionPreference = 'Continue'
+        $diagnostic = (& dotnet $compiler -r "$client/Lib.dll" "$root/readonly.ts" "$root/Invalid.dll" 2>&1) -join "`n"
+    } finally { $ErrorActionPreference = 'Stop' }
+    if (!$LASTEXITCODE -or $diagnostic -notmatch 'TS2540') { throw "Unexpected readonly field result: $diagnostic" }
+
     $invalid = @{
+        "/** @dotnet */ export interface HasId { Id: number; }`n/** @dotnet */ export class Bad implements HasId { readonly Id: number = 1; }" = 'cannot implement writable property'
         'import type { int } from "dotnet";
         /** @dotnet */ export interface IntValues { Get(): int; }
         /** @dotnet */ export class Bad implements IntValues { constructor(){} Get(): number {return 0;} }' = 'exact CLR signature'

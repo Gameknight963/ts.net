@@ -36,6 +36,8 @@ internal static partial class CompilerFunctions
                         string storage = declaration.Member == ClrMember.Getter ? result : call.Resolve(method.Parameters[0].Type);
                         if (!declaration.Indexer && type.DeclaredFields.GetValueOrDefault(name) == storage)
                         {
+                            if (type.ReadOnlyFields.Contains(name) && declaration.Member == ClrMember.Setter)
+                                throw new CompilationException($"Readonly field {type.Name}.{name} cannot implement writable property {contract.Name}.{name}");
                             properties.Add(name);
                             continue;
                         }
@@ -58,6 +60,11 @@ internal static partial class CompilerFunctions
                     throw new CompilationException($"CLR property accessor conflicts with {type.Name}.{field.Method.Method}");
                 if (!properties.Contains(field.Method.Method)) continue;
                 bool getter = field.Member == ClrMember.FieldGet;
+                if (!getter && type.ReadOnlyFields.Contains(field.Method.Method))
+                {
+                    members[i] = field with { Method = field.Method with { Method = MlirClrType.BackingField(field.Method.Method) } };
+                    continue;
+                }
                 members[i] = field with
                 {
                     Member = getter ? ClrMember.Getter : ClrMember.Setter,
@@ -87,6 +94,7 @@ internal static partial class CompilerFunctions
         HashSet<(string, int, string)> signatures = [];
         List<MlirMethodExport> methods = [];
         Dictionary<string, string> fields = [];
+        HashSet<string> readOnly = [];
         int count = reader.id();
         for (int i = 0; i < count; i++)
         {
@@ -99,7 +107,8 @@ internal static partial class CompilerFunctions
             if (!contract.IsInterface && property != 0)
             {
                 fields.Add(name, type);
-                members.Add(new(contract.Assembly, new(contract.Namespace, contract.Name, name, [], type, []), ClrMember.FieldGet, owner));
+                if (property == 1) readOnly.Add(name);
+                members.Add(new(contract.Assembly, new(contract.Namespace, contract.Name, name, [], type, []), ClrMember.FieldGet, owner) { ReadOnlyField = property == 1 });
                 members.Add(new(contract.Assembly, new(contract.Namespace, contract.Name, name, [new("value", type)], "void", []), ClrMember.FieldSet, owner));
                 continue;
             }
@@ -123,7 +132,7 @@ internal static partial class CompilerFunctions
         }
         return contract with { Interfaces = parents.Distinct().ToArray(), InterfaceMethods = contract.IsInterface ? methods.ToArray() : null,
             AbstractMemberCount = contract.IsInterface ? methods.Count : 0,
-            DeclaredFields = contract.IsInterface ? null : fields, ParameterBounds = typeBounds };
+            DeclaredFields = contract.IsInterface ? null : fields, ReadOnlyFields = readOnly, ParameterBounds = typeBounds };
 
         void Add(string name, MlirExportParameter[] parameters, string result, ClrMember kind, string[] generics = null, int[][] bounds = null, int symbol = 0)
         {

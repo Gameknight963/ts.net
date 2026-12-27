@@ -621,6 +621,18 @@ internal static class Consumer
                 throw new Exception("Incorrect literal field " + name);
         }
 
+        Ticket firstTicket = new();
+        Ticket secondTicket = new();
+        ITicket ticket = firstTicket;
+        if (typeof(Ticket).GetProperty("Id").CanWrite || ticket.Id != 1 || firstTicket.Next != 2 || secondTicket.Id != 2)
+            throw new Exception("Instance field initializers ran out of order");
+        Position position = Totals.position("east");
+        if (position.Name != "east" || position.X != 12 || position.Initial != 10 ||
+            !typeof(Position).GetField("Name").IsInitOnly || !typeof(Position).GetField("Initial").IsInitOnly ||
+            !typeof(Defaults).GetField("Twice").IsInitOnly || typeof(Position).GetField("X").IsInitOnly)
+            throw new Exception("Incorrect parameter property or field initializer");
+        position.X += 4;
+        if (position.X != 16 || position.Initial != 10) throw new Exception("Incorrect parameter property mutation");
         Total total = new(5);
         IAdder adder = total;
         if (adder.Add(3) != 8 || total.Twice(4) != 16 || total.Value != 16)

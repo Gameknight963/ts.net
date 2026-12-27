@@ -46,3 +46,5 @@ const adder: MyLib.IAdder = total;
 console.log(adder.Add(5), total.Value, total.Twice(4));
 total.Value++;
 console.log(MyLib.Totals.change(adder, 2), total.Value, MyLib.Totals.create(7).Value);
+const position: MyLib.Position = new MyLib.Position(7, "west");
+console.log(position.Name, position.Initial, position.X, new MyLib.Defaults().Twice);

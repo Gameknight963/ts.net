@@ -28,3 +28,37 @@ export function create(start: int): Total { return new Total(start); }
 
 /** @dotnet MyLib.Totals */
 export function change(total: Adder, amount: int): int { return total.Add(amount); }
+
+/** @dotnet MyLib.Defaults */
+export class Defaults {
+    Level: int = 5;
+    readonly Twice: int = this.Level * 2;
+}
+
+const X: int = 2;
+
+/** @dotnet MyLib.Position */
+export class Position {
+    Step: int = X;
+    readonly Initial: int;
+    constructor(public X: int, public readonly Name: string) {
+        this.Initial = X;
+        this.X += this.Step;
+    }
+}
+
+/** @dotnet MyLib.Totals */
+export function position(name: string): Position {
+    return new Position(new Defaults().Twice, name);
+}
+
+/** @dotnet MyLib.ITicket */
+export interface TicketInfo { readonly Id: int; }
+
+let serial: int = 0;
+
+/** @dotnet MyLib.Ticket */
+export class Ticket implements TicketInfo {
+    readonly Id: int = ++serial;
+    readonly Next: int = this.Id + 1;
+}

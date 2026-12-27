@@ -144,11 +144,7 @@ func (b *irBuilder) prepareDotnetContracts() {
 					n.Kind != ast.KindConstructor && n.Kind != ast.KindPropertyDeclaration && n.Kind != ast.KindMethodDeclaration {
 					panic("@dotnet class requires public instance fields and methods")
 				}
-				if n.Kind == ast.KindPropertyDeclaration {
-					if n.Initializer() != nil || ast.HasModifier(n, ast.ModifierFlagsReadonly) {
-						panic("@dotnet fields require explicit constructor assignment")
-					}
-				} else {
+				if n.Kind != ast.KindPropertyDeclaration {
 					if n.Body() == nil || generatorFunction(n) || ast.HasModifier(n, ast.ModifierFlagsAsync) || len(n.TypeParameters()) != 0 {
 						panic("@dotnet requires synchronous instance methods with bodies")
 					}
@@ -188,13 +184,14 @@ func (b *irBuilder) prepareDotnetContracts() {
 				}
 				member.property = true
 				member.writable = !ast.HasModifier(n, ast.ModifierFlagsReadonly)
-				if member.writable {
-					next++ // setter immediately follows the getter
+				if member.writable || class {
+					// Reserve a constructor-only store even for readonly fields.
+					next++
 				}
 			} else {
 				for _, p := range n.Parameters() {
 					param := p.AsParameterDeclaration()
-					if ast.IsParameterPropertyDeclaration(p, n) || param.Initializer != nil || p.Name().Kind != ast.KindIdentifier || p.Name().Text() == "this" || param.QuestionToken != nil || param.DotDotDotToken != nil {
+					if param.Initializer != nil || p.Name().Kind != ast.KindIdentifier || p.Name().Text() == "this" || param.QuestionToken != nil || param.DotDotDotToken != nil {
 						panic("expected required CLR method parameters")
 					}
 					kind := b.contractType(p.Type())
@@ -205,9 +202,27 @@ func (b *irBuilder) prepareDotnetContracts() {
 				}
 			}
 			contract.members = append(contract.members, member)
+			if n.Kind == ast.KindConstructor {
+				for i, p := range n.Parameters() {
+					if !ast.IsParameterPropertyDeclaration(p, n) {
+						continue
+					}
+					if ast.HasModifier(p, ast.ModifierFlagsPrivate|ast.ModifierFlagsProtected) {
+						panic("expected a public CLR parameter property")
+					}
+					b.dotnetImports[p] = next
+					next += 2
+					contract.members = append(contract.members, dotnetContractMember{
+						name: p.Name().Text(), property: true, writable: !ast.HasModifier(p, ast.ModifierFlagsReadonly),
+						result: member.parameters[i].kind,
+					})
+				}
+			}
 		}
 		if class && !constructor {
-			panic("@dotnet class requires an explicit constructor")
+			b.dotnetImports[contract.node] = next
+			next++
+			contract.members = append(contract.members, dotnetContractMember{name: ".ctor", result: dotnetVoid, body: contract.node})
 		}
 	}
 }
@@ -229,7 +244,7 @@ func (b *irBuilder) lowerDotnetBodies(last int) {
 				continue
 			}
 			result := b.typ(b.c.GetVoidType())
-			if n.Kind != ast.KindConstructor {
+			if member.name != ".ctor" {
 				result = b.functionResultType(n)
 			}
 			id := b.node(19, n, member.name)
@@ -257,11 +272,67 @@ func (b *irBuilder) lowerDotnetBodies(last int) {
 			b.nodes[receiver-1].symbol = b.thisSymbol
 			b.nodes[receiver-1].typ = receiverType
 			b.nodes[id-1].children = receiver
-			parameters := b.list(n.Parameters())
-			b.nodes[receiver-1].next = parameters
-			body := b.lower(n.Body())
+			if member.name == ".ctor" {
+				b.dotnetConstructor = contract.node
+			}
+			var body int
+			if n.Kind == ast.KindClassDeclaration {
+				body = b.node(12, n, "default constructor")
+			} else {
+				parameters := b.list(n.Parameters())
+				b.nodes[receiver-1].next = parameters
+				body = b.lower(n.Body())
+			}
+			if member.name == ".ctor" {
+				b.dotnetInitializeFields(contract.node, n, body)
+				b.dotnetConstructor = nil
+			}
 			b.nodes[id-1].left = body
 			b.thisSymbol, b.thisScope = 0, false
 		}
+	}
+}
+
+func (b *irBuilder) dotnetInitializeFields(class, constructor *ast.Node, body int) {
+	first, last := 0, 0
+	store := func(field, source *ast.Node) {
+		receiver := b.classReference(field, b.thisSymbol)
+		b.nodes[receiver-1].typ = b.symbols[b.thisSymbol-1].typ
+		value := b.lower(source)
+		b.nodes[receiver-1].next = value
+		node := b.dotnetCallNode(field, "=", dotnetCall{method: b.dotnetImports[field] + 1, owner: b.dotnetClasses[class]})
+		b.nodes[node-1].children = receiver
+		b.nodes[node-1].typ = b.nodes[value-1].typ
+		statement := b.expressionStatement(field, node)
+		if last == 0 {
+			first = statement
+		} else {
+			b.nodes[last-1].next = statement
+		}
+		last = statement
+	}
+	fields := func() {
+		for _, field := range class.Members() {
+			if field.Kind == ast.KindPropertyDeclaration && field.Initializer() != nil {
+				store(field, field.Initializer())
+			}
+		}
+	}
+	if !b.assignClassFields {
+		fields()
+	}
+	if constructor.Kind == ast.KindConstructor {
+		for _, p := range constructor.Parameters() {
+			if ast.IsParameterPropertyDeclaration(p, constructor) {
+				store(p, p.Name())
+			}
+		}
+	}
+	if b.assignClassFields {
+		fields()
+	}
+	if last != 0 {
+		b.nodes[last-1].next = b.nodes[body-1].children
+		b.nodes[body-1].children = first
 	}
 }

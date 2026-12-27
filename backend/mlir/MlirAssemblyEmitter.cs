@@ -724,8 +724,9 @@ internal static partial class MlirAssemblyEmitter
                 if (contract.DeclaredFields != null)
                     foreach ((string name, string signature) in contract.DeclaredFields)
                         if (contract.ImplementedProperties?.Contains(name) == true)
-                            plan.AutoProperty(type, name, IlType(ClrStorage(signature)));
-                        else plan.Field(type, IlType(ClrStorage(signature)), name, flags: 6);
+                            plan.AutoProperty(type, name, IlType(ClrStorage(signature)), contract.ReadOnlyFields!.Contains(name));
+                        else plan.Field(type, IlType(ClrStorage(signature)), name,
+                            flags: contract.ReadOnlyFields!.Contains(name) ? 0x26 : 6);
             }
         }
         if (constants != null)
@@ -3097,14 +3098,19 @@ internal static partial class MlirAssemblyEmitter
             writer.Write(38); writer.Write(owner); Text(name); writer.Write(type);
             writer.Write(getter); writer.Write(setter);
         }
-        public void AutoProperty(int owner, string name, int type)
+        public void AutoProperty(int owner, string name, int type, bool readOnly)
         {
-            int field = Field(owner, type, $"<{name}>k__BackingField", flags: 1);
+            int field = Field(owner, type, MlirClrType.BackingField(name), flags: readOnly ? 0x21 : 1);
             const int accessor = 0x9e6; // Public, final, virtual, newslot, hidebysig, specialname
             int getter = Method(5, owner, "get_" + name, type, [], flags: accessor);
             Instruction(getter, 0xfe09, 0);
             Instruction(getter, 0x7b, field);
             Instruction(getter, 0x2a);
+            if (readOnly)
+            {
+                Property(owner, name, type, getter, 0);
+                return;
+            }
             int setter = Method(5, owner, "set_" + name, -1, [type], flags: accessor);
             ParameterName(setter, 1, "value");
             Instruction(setter, 0xfe09, 0);
