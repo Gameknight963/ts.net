@@ -126,6 +126,15 @@ public static unsafe class Buffers
             typeof(Config.Cell<>).GetField("Value").FieldType != typeof(Config.Cell<>).GetGenericArguments()[0])
             throw new Exception("Incorrect generic struct layout or copy");
 
+        Config.Message[] messages = [new(new string('x', 27), 42)];
+        Config.Message copy = messages[0];
+        messages[0].Text = "changed";
+        GC.Collect();
+        if (!typeof(Config.Message).IsExplicitLayout || copy.Text != new string('x', 27) ||
+            messages[0].Text != "changed" || copy.Code != 42 || messages[0].Code != 42 ||
+            typeof(Config.Message).GetField("Code").GetCustomAttribute<FieldOffsetAttribute>()?.Value != 8)
+            throw new Exception("Incorrect reference or offset in an explicit layout");
+
         Config.Packet* packets = stackalloc Config.Packet[] { new(3), new(4), new(5) };
         if (sizeof(Config.Packet) != 16 || sizeof(Config.Packed) != 5 ||
             Marshal.OffsetOf<Config.Packed>("Code").ToInt32() != 1 ||

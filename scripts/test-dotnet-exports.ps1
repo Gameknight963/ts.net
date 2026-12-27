@@ -103,7 +103,7 @@ try {
         dotnet $compiler @options --allow-unsafe -r "$output/Pointers.dll" -r "$output/Consumer.dll" --emit-mlir "$output/PointerImports.mlir" "$source/pointer-imports.ts" "$output/PointerImports.dll"
         if ($LASTEXITCODE) { throw "Pointer imports failed in $mode" }
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/PointerImports.dll") -join "`n"
-        if ($LASTEXITCODE -or $actual -cne "2 1 22 0`n37 37`n24 24`ntrue true`n43 8`n9 8 9 9`n4`n7 3 3 9`n9 21`n7 17`n9 12 10`n12 7 7 1407") { throw "Incorrect pointer access in ${mode}: $actual" }
+        if ($LASTEXITCODE -or $actual -cne "2 1 22 0`n37 37`n24 24`ntrue true`n43 8`n9 8 9 9`n4`n7 3 3 9`nchanged text 42`n9 21`n7 17`n9 12 10`n12 7 7 1407") { throw "Incorrect pointer access in ${mode}: $actual" }
         $managed = (& dotnet "$client/Consumer.dll" samples "$output/PointerImports.dll") -join "`n"
         if ($LASTEXITCODE -or $managed -cne $actual) { throw "Incorrect struct pointer exports in ${mode}: $managed" }
         dotnet $compiler @options -r "$output/Lib.dll" -r "$output/Consumer.dll" --emit-mlir "$output/Overloads.mlir" "$source/overloads.ts" "$output/Overloads.dll"
@@ -536,9 +536,29 @@ export class Record {
  * @dotnetAttribute System.Runtime.InteropServices.StructLayoutAttribute("Explicit")
  */
 export class Record {
+    /** @dotnetAttribute System.Runtime.InteropServices.FieldOffsetAttribute(4) */
+    x: string = "";
+}' = 'Unaligned managed field'
+        'import type { int } from "dotnet";
+/** @dotnet struct Test.Record
+ * @dotnetAttribute System.Runtime.InteropServices.StructLayoutAttribute("Explicit")
+ */
+export class Record {
     /** @dotnetAttribute System.Runtime.InteropServices.FieldOffsetAttribute(0) */
     x: string = "";
-}' = 'requires an unmanaged CLR struct'
+    /** @dotnetAttribute System.Runtime.InteropServices.FieldOffsetAttribute(4) */
+    y: int = 0;
+}' = 'overlaps a managed field'
+        'import type { int } from "dotnet";
+/** @dotnet struct Test.Record
+ * @dotnetAttribute System.Runtime.InteropServices.StructLayoutAttribute("Explicit")
+ */
+export class Record {
+    /** @dotnetAttribute System.Runtime.InteropServices.FieldOffsetAttribute(8) */
+    x: string = "";
+    /** @dotnetAttribute System.Runtime.InteropServices.FieldOffsetAttribute(6) */
+    y: int = 0;
+}' = 'overlaps a managed field'
         'import type { int } from "dotnet";
 /** @dotnet struct Test.Record
  * @dotnetAttribute System.Runtime.InteropServices.StructLayoutAttribute("Explicit")

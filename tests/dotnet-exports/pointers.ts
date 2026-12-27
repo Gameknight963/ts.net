@@ -103,6 +103,15 @@ export function separate(value: Point): int {
 /** @dotnet Config.ICode */
 export interface ICode { Code: int; }
 
+/** @dotnet struct Config.Message
+ * @dotnetAttribute System.Runtime.InteropServices.StructLayoutAttribute("Explicit")
+ */
+export class Message {
+    constructor(
+        /** @dotnetAttribute System.Runtime.InteropServices.FieldOffsetAttribute(0) */ public Text: string,
+        /** @dotnetAttribute System.Runtime.InteropServices.FieldOffsetAttribute(8) */ public Code: int) {}
+}
+
 /** @dotnet struct Config.Packet
  * @dotnetAttribute System.Runtime.InteropServices.StructLayoutAttribute("Explicit", {"Size":16})
  */

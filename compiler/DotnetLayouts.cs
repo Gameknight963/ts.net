@@ -18,10 +18,13 @@ internal sealed partial record DotnetReference
             if (!type.IsStruct) throw new CompilationException("StructLayoutAttribute requires a CLR struct");
             type = ApplyLayout(type, layout);
         }
+        IReadOnlyDictionary<string, MlirFieldExport> fields = BindFields(type.DeclaredFields, false);
+        if (type.ExplicitLayout && !type.IsUnmanaged && fields != null)
+            CheckReferenceLayout(type.Name, fields, source.DotnetClasses);
         return type with
         {
             CustomAttributes = BindAttributes(source, tags, target),
-            DeclaredFields = BindFields(type.DeclaredFields, false),
+            DeclaredFields = fields,
             StaticFields = BindFields(type.StaticFields, true)
         };
 
@@ -54,6 +57,41 @@ internal sealed partial record DotnetReference
         }
     }
 
+    static void CheckReferenceLayout(string owner, IReadOnlyDictionary<string, MlirFieldExport> fields, MlirClrType[] types)
+    {
+        // The assembly can run on 64-bit targets even when compiled on a
+        // 32-bit host. Reserve a full pointer slot for every reference.
+        const int pointerSize = 8;
+        int end = 0, referenceEnd = 0;
+        foreach ((string name, MlirFieldExport field) in fields.OrderBy(pair => pair.Value.Offset))
+        {
+            int start = field.Offset.Value;
+            string signature = field.Type;
+            if (MlirClrType.EnumIndex(signature, out int id)) signature = types[id - 1].EnumUnderlying;
+            int nested = MlirClrType.StructIndex(signature);
+            bool reference = MlirClrType.SupportsNullAnnotation(signature) || nested > 0 && !types[nested - 1].IsUnmanaged;
+            if (reference && start % pointerSize != 0)
+                throw new CompilationException($"Unaligned managed field {owner}.{name}");
+            if (start < referenceEnd || reference && start < end)
+                throw new CompilationException($"Field {owner}.{name} overlaps a managed field");
+
+            // We do not know a nested struct's extent. Do not put a reference
+            // after it or allow any following field if it could contain one.
+            int width = signature switch
+            {
+                "byte" or "sbyte" or "i1" => 1,
+                "short" or "ushort" or "char" => 2,
+                "i32" or "uint" or "float" => 4,
+                "i64" or "ui64" or "f64" or "nint" or "nuint" => 8,
+                _ when nested > 0 => StructSizeLimit,
+                _ when reference || MlirClrType.PointerElement(signature) != null => pointerSize,
+                _ => throw new CompilationException($"Unknown field size for {owner}.{name}")
+            };
+            end = Math.Max(end, start + width);
+            if (reference) referenceEnd = end;
+        }
+    }
+
     // The CLR stores these two attributes in ClassLayout and FieldLayout tables.
     static JsonElement? TakeLayoutAttribute(ref string[] tags, string attribute)
     {
@@ -83,8 +121,8 @@ internal sealed partial record DotnetReference
         };
         if (explicitLayout && type.Arity != 0)
             throw new CompilationException("Generic CLR structs cannot use explicit layout");
-        if (explicitLayout && !type.IsUnmanaged)
-            throw new CompilationException("Explicit layout requires an unmanaged CLR struct");
+        if (explicitLayout && type.IsByRefLike)
+            throw new CompilationException("Explicit layout is unsupported on ref structs");
         ushort pack = 0;
         uint size = 0;
         if (args.GetArrayLength() == 2)

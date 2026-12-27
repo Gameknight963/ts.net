@@ -1,6 +1,6 @@
 import type { Ptr, Ref, In, int } from "dotnet";
 import { Buffers, Small, Sample, Reordered, Storage } from "dotnet:Example";
-import { Pointers, IAdvance, Advance, Geometry, Point, IPoint, Segment, Packet, Cell, CellPair, Mutable, Stamp } from "dotnet:Config";
+import { Pointers, IAdvance, Advance, Geometry, Point, IPoint, Segment, Packet, Message, Cell, CellPair, Mutable, Stamp } from "dotnet:Config";
 
 const buffer: Ptr<int> = Buffers.Allocate();
 let index: int = 1;
@@ -58,6 +58,10 @@ export function readSame(input: In<Mutable>, alias: Ref<Mutable>): int {
 
 const cell: Cell<int> = new Cell<int>(3);
 console.log(Geometry.change(cell, 7).Value, cell.Value, cell.Change(9), cell.Value);
+const message: Message = new Message("text", 42);
+const messageCopy: Message = message;
+message.Text = "changed";
+console.log(message.Text, messageCopy.Text, messageCopy.Code);
 const packet: Packet = new Packet(9);
 packet.Alias = 21;
 console.log(packet.Tag, packet.Code);
