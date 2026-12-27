@@ -93,7 +93,8 @@ try {
         dotnet $compiler @options -r "$output/Consumer.dll" --emit-mlir "$output/Callers.mlir" "$source/callers.ts" "$output/Callers.dll"
         if ($LASTEXITCODE) { throw "Caller information compilation failed in $mode" }
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/Callers.dll") -join ';'
-        if ($LASTEXITCODE -or $actual -cne '7|value + 2|inspect|callers.ts|6;1|default|<Main>$|callers.ts|10;8|custom|member|other.ts|99;("hi" + "there");13 123') {
+        $callerOutput = '7|value + 2|inspect|callers.ts|6;1|default|<Main>$|callers.ts|10;8|custom|member|other.ts|99;("hi" + "there");13 123'
+        if ($LASTEXITCODE -or $actual -cne "$callerOutput;missing|-1 one|-1 two|2;true false") {
             throw "Incorrect .NET caller information in ${mode}: $actual"
         }
         dotnet $compiler @options -r "$output/Consumer.dll" --emit-mlir "$output/Extensions.mlir" "$source/extensions.ts" "$output/Extensions.dll"
@@ -186,6 +187,7 @@ try {
 
     $invalid = @{
         'import { Callers } from "dotnet:Example"; Callers.Describe(1, false);' = 'TS2345'
+        'import { Callers } from "dotnet:Example"; Callers.Label("test", 1);' = 'TS2345'
         'console.log("x".Wrap());' = 'import the .NET extension method'
         'import type { Extras } from "dotnet:Example"; console.log("x".Wrap());' = 'import the .NET extension method'
         'import * as E from "dotnet:Example"; console.log("x".Wrap());' = 'ambiguous .NET extension method'

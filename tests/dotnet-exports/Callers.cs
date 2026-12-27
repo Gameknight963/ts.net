@@ -5,6 +5,12 @@ namespace Example;
 
 public static class Callers
 {
+    public static string Label(string title = null, Counter item = null)
+        => $"{title ?? "missing"}|{item?.Value ?? -1}";
+
+    public static bool Missing(string text = null, [CallerArgumentExpression(nameof(text))] string expression = null)
+        => text == null && expression == null;
+
     public static string Describe(int value = 1,
         [CallerArgumentExpression(nameof(value))] string expression = "default",
         [CallerMemberName] string member = "",

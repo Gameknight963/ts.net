@@ -637,6 +637,8 @@ internal static partial class MlirAssemblyEmitter
                 }
                 if (binding == NullBinding)
                 {
+                    if (!IsNullSignature(f))
+                        throw Unsupported("Invalid CLR null signature for " + f.Name);
                     f.Method = 0;
                     continue;
                 }
@@ -1825,7 +1827,7 @@ internal static partial class MlirAssemblyEmitter
                                 Ins(Binds(callee, MlirExternalBinding.Int32Division) ? 0x5b : 0x5d);
                                 break;
                             }
-                            if (callee.Inputs.Length == 0 && callee.Output.Kind == Kind.Null && Binds(callee, NullBinding))
+                            if (Binds(callee, NullBinding))
                             {
                                 // CLR null is the existing representation of TypeScript null.
                                 // Avoid calling the compatibility helper to construct it.

@@ -144,6 +144,9 @@ internal static partial class MlirAssemblyEmitter
         throw Disabled(function, source, $"storage type '{type.Kind}'");
     }
 
+    static bool IsNullSignature(Function function) =>
+        function.Inputs.Length == 0 && function.Output.Kind is Kind.Null or Kind.String or Kind.ImportedClass;
+
     static bool IsTypedExternal(Function function, MlirExternalBinding binding)
     {
         if (binding.ClrCall is {} call) return MatchesClrCall(function, call);
@@ -151,8 +154,7 @@ internal static partial class MlirAssemblyEmitter
             return Signature(Kind.Int32, Kind.Int32, Kind.Int32);
         if (binding is { Assembly: "Tsnet.Runtime", Namespace: "", Type: "Js", Method: "GetUndefined" })
             return Signature(Kind.Value);
-        if (binding is { Assembly: "Tsnet.Runtime", Namespace: "", Type: "Js", Method: "MlirNull" })
-            return Signature(Kind.Null);
+        if (binding == NullBinding) return IsNullSignature(function);
         if (binding is { Assembly: "Tsnet.Runtime", Namespace: "", Type: "TypedError" })
             return binding.Method switch
             {

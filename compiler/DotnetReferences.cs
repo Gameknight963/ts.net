@@ -874,10 +874,14 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
 
         object ParameterDefault(MethodDefinition method, Parameter parameter, string type)
         {
-            object fallback = ReadConstant(parameter.GetDefaultValue(), type);
+            ConstantHandle constant = parameter.GetDefaultValue();
+            // A null result from ReadConstant means the signature is unsupported.
+            object fallback = reader.GetConstant(constant).TypeCode == ConstantTypeCode.NullReference &&
+                (type == "!tsnet.string" || MlirClrType.ImportIndex(type) > 0) ? DBNull.Value : ReadConstant(constant, type);
             const string space = "System.Runtime.CompilerServices";
             CustomAttributeHandleCollection attributes = parameter.GetCustomAttributes();
             if (attributes.Count == 0) return fallback;
+            if (attributes.Count == 1 && HasAttribute(attributes, space, "NullableAttribute")) return fallback;
             if (type == "i32" && HasAttribute(attributes, space, "CallerLineNumberAttribute"))
                 return new CallerInfo(CallerKind.Line);
             if (type != "!tsnet.string") return null;

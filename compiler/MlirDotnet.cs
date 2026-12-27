@@ -9,6 +9,7 @@ internal sealed partial class MlirFrontend
     readonly Dictionary<string, MlirExternalBinding> clrBindings = [];
     readonly Dictionary<int, string> clrTargets = [];
     readonly Dictionary<int, int> clrInitializers = [];
+    static string NullSymbol(string type) => "__clr_null_" + MlirClrType.ImportIndex(type);
     IReadOnlyDictionary<string, MlirMethodExport> clrExports;
 
     void DeclareClrCalls(string assemblyName)
@@ -58,6 +59,17 @@ internal sealed partial class MlirFrontend
         {
             if (clrBindings.ContainsKey(symbol)) return;
             MlirMethodExport method = import?.Method ?? clrExports[target];
+            if (import?.Defaults is object[] defaults)
+            {
+                for (int i = 0; i < defaults.Length; i++)
+                {
+                    if (defaults[i] is not (DBNull or DotnetReference.CallerInfo { Fallback: DBNull })) continue;
+                    string type = method.Parameters[method.Parameters.Length - defaults.Length + i].Type;
+                    string name = NullSymbol(type);
+                    if (clrBindings.TryAdd(name, new("Tsnet.Runtime", "", "Js", "MlirNull")))
+                        module.AppendLine($"  func.func private @{name}() -> {type}");
+                }
+            }
             if (arguments.Length != method.GenericParameters.Length) throw new CompilationException("Incorrect CLR type argument count");
             MlirClrCall call = new(method, arguments, target, import?.Member ?? ClrMember.Static,
                 import?.StaticAccessor == true ? null : import?.ClassType, import?.VolatileAssembly, import?.InitOnlyAssembly);
@@ -226,10 +238,10 @@ internal sealed partial class MlirFrontend
                             DotnetReference.CallerKind.File => Path.GetFullPath(owner.Text(get_token(node.token, C).file)),
                             DotnetReference.CallerKind.Member => owner.Text(member),
                             _ when info.Argument < explicitCount => owner.Text(expressions[info.Argument]),
-                            _ => info.Fallback ?? throw Error(node, "A null caller expression default requires a nullable string")
+                            _ => info.Fallback
                         };
                     }
-                    inputs[i] = ClrArgument(ClrConstant(argument), type, node);
+                    inputs[i] = argument is DBNull ? Call(NullSymbol(type), type) : ClrArgument(ClrConstant(argument), type, node);
                     i++;
                     continue;
                 }
