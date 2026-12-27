@@ -489,7 +489,7 @@ const fake: Item | null = { Price: 1 };' = 'does not implement CLR interface'
 /** @dotnet */ export interface Unsafe { Next(p: Ptr<int>): Ptr<int>; }' = '--allow-unsafe'
         '/** @dotnet */ export function wrong(/** @dotnetAttribute Example.DeferredAttribute */ input: number): number { return input; }' = 'cannot be applied to Parameter'
         '/** @dotnet */ export class Bad {
- /** @dotnetAttribute Example.ArgumentAttribute("x") */ readonly x: number = 1; }' = 'requires a concrete CLR method'
+ /** @dotnetAttribute Example.ArgumentAttribute("x") */ readonly x: number = 1; }' = 'cannot be applied to Field'
         '/** @dotnet
  * @dotnetAttribute Example.LabelAttribute("bad", 0, true)
  */
