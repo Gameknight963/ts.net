@@ -93,7 +93,7 @@ try {
         dotnet $compiler @options -r "$output/Consumer.dll" -r "$output/Lib.dll" --emit-mlir "$output/Vectors.mlir" "$source/vector-imports.ts" "$output/Vectors.dll"
         if ($LASTEXITCODE) { throw "Vector compilation failed in $mode" }
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/Vectors.dll") -join "`n"
-        if ($LASTEXITCODE -or $actual -cne "$expected`nint double true`n1 5 3 3.75 true one!`n5 6 2`n2 20 21 21") {
+        if ($LASTEXITCODE -or $actual -cne "$expected`nint double true`n1 5 3 3.75 true one!`n5 6 2`n2 20 21 21`n20 10 30") {
             throw "Incorrect .NET vectors in ${mode}: $actual"
         }
         dotnet $compiler @options -r "$output/Consumer.dll" --emit-mlir "$output/RefVectors.mlir" "$source/reference-vectors.ts" "$output/RefVectors.dll"
@@ -196,6 +196,7 @@ try {
     }
 
     $invalid = @{
+        'import { Vectors } from "dotnet:Example"; import type { RectangularArray, Vector, int } from "dotnet"; const mixed: Vector<RectangularArray<int, 2>> = Vectors.Cells();' = 'TS2741'
         'import { Vectors } from "dotnet:Example"; Vectors.ReadMatrix(Vectors.Grid());' = 'TS2739'
         'import { Vectors } from "dotnet:Example"; Vectors.Matrix().Get(1);' = 'TS2554'
         'import { Vectors } from "dotnet:Example"; Vectors.Matrix().Set(0,0,false);' = 'TS2345'

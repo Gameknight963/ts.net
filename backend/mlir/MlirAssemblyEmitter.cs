@@ -1747,6 +1747,7 @@ internal static partial class MlirAssemblyEmitter
                             {
                                 Kind.Int32 => plan.Ref("System.Runtime", "System", "Int32"),
                                 Kind.ImportedClass => ImportedType(Result().Parameter, false),
+                                Kind.Array when Result().Item().Rank > 1 => IlType(Result().Item()),
                                 Kind.Array => plan.ArrayType(IlType(Result().Item().Item())),
                                 Kind.Boolean => boolean, Kind.String => text, Kind.Value or Kind.Null => obj,
                                 Kind.PrimitiveValue => IlType(new(Kind.PrimitiveValue)),

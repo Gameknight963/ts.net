@@ -19,17 +19,27 @@ public sealed record MlirClrType(string Assembly, string Namespace, string Name,
         while (type.AsSpan(offset).StartsWith("?x")) offset += 2;
         return (offset - 7) / 2;
     }
-    public static int VectorClassIndex(string? type) => VectorClassIndex(type, out _);
-    public static int VectorClassIndex(string? type, out int depth)
+    public static int ArrayClassIndex(string? type)
     {
-        depth = 0;
         if (type == null || !type.StartsWith("memref<?x", StringComparison.Ordinal)) return 0;
         do
         {
-            depth++;
-            type = type[9..^1];
+            int rank = Math.Max(1, RectangularRank(type));
+            type = type[(7 + 2 * rank)..^1];
         } while (type.StartsWith("memref<?x", StringComparison.Ordinal));
         return ImportIndex(type);
+    }
+    public static bool SameArrayShape(string source, string target)
+    {
+        while (target.StartsWith("memref<?x", StringComparison.Ordinal))
+        {
+            int rank = RectangularRank(target);
+            if (!source.StartsWith("memref<?x", StringComparison.Ordinal) || RectangularRank(source) != rank) return false;
+            int offset = 7 + 2 * Math.Max(1, rank);
+            source = source[offset..^1];
+            target = target[offset..^1];
+        }
+        return !source.StartsWith("memref<?x", StringComparison.Ordinal);
     }
     public string SignatureName(int index) => IsEnum ? "!clr.e" + index : StorageName(index);
     public static bool EnumIndex(string type, out int index)
@@ -84,7 +94,7 @@ internal static partial class MlirAssemblyEmitter
 {
     static bool ValidReferenceConversion(Storage from, Storage to, IReadOnlyList<MlirClrType>? types) =>
         from.Kind == Kind.Null && to.Kind is Kind.Value or Kind.Error ||
-        from is { Length: -1, Nested: {} left } && to is { Length: -1, Nested: {} right } &&
+        from.Rank == to.Rank && from is { Length: -1, Nested: {} left } && to is { Length: -1, Nested: {} right } &&
         ValidReferenceConversion(left.Type, right.Type, types) ||
         from.Rank == to.Rank && from is { Kind: Kind.Array, Length: -1, Element: Kind.ImportedClass } &&
         to is { Kind: Kind.Array, Length: -1, Element: Kind.ImportedClass } &&
@@ -123,6 +133,8 @@ internal static partial class MlirAssemblyEmitter
 
     static Storage RectangularStorage(Storage element, int rank)
     {
+        if (rank is >= 2 and <= 32 && element is { Kind: Kind.Array, Length: -1 })
+            return new(Kind.Array, Element: Kind.Array, Nested: new(element), Rank: rank);
         if (rank is < 2 or > 32 || element.Kind is not (Kind.Int32 or Kind.Boolean or Kind.Double or Kind.String or Kind.ImportedClass))
             throw Unsupported("Unsupported CLR rectangular array");
         return new(Kind.Array, Element: element.Kind, Parameter: element.Parameter, Rank: rank);
@@ -139,7 +151,7 @@ internal static partial class MlirAssemblyEmitter
         _ when MlirClrType.RectangularRank(type) is > 1 and int rank => RectangularStorage(ClrStorage(type[(7 + 2 * rank)..^1]), rank),
         _ when type.StartsWith("memref<?xmemref<?x", StringComparison.Ordinal) =>
             new(Kind.Array, Element: Kind.Array, Nested: new(ClrStorage(type[9..^1]))),
-        _ when MlirClrType.VectorClassIndex(type) is > 0 and int index =>
+        _ when MlirClrType.ArrayClassIndex(type) is > 0 and int index =>
             new(Kind.Array, Element: Kind.ImportedClass, Parameter: index),
         _ when MlirClrType.EnumIndex(type, out int e) => new(Kind.ImportedEnum, Parameter: e),
         _ when MlirClrType.ImportIndex(type) is > 0 and int r =>

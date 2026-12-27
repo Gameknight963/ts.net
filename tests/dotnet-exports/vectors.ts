@@ -45,3 +45,11 @@ export function labels(grid: RectangularArray<string, 3>): RectangularArray<stri
     grid.Set(0, 0, 1, grid.Get(0, 0, 0) + "!");
     return grid;
 }
+
+/** @dotnet Config.Vectors */
+export function exchange(grids: Vector<RectangularArray<int, 2>>, cells: RectangularArray<Vector<int>, 2>): Vector<int> {
+    const previous: Vector<int> = cells.Get(0, 1);
+    grids[0].Set(1, 2, previous[0]);
+    cells.Set(0, 1, cells.Get(0, 0));
+    return previous;
+}

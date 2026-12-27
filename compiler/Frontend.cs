@@ -54,7 +54,7 @@ internal static partial class CompilerFunctions
             r = IrReader.create(NativeFrontend.Read(path.Decode(), experimentalDecorators, project, declarations, callerInfo));
         }
         finally { if (referenceTypes == null && declarations != null) File.Delete(declarations); }
-        if (r.integer() != 0x4152495c) { print("tsnetc: unsupported frontend IR version"); exit(1); }
+        if (r.integer() != 0x4152495d) { print("tsnetc: unsupported frontend IR version"); exit(1); }
         int count = r.id();
         for (int i = 0; i < count; i++) { r.text(c); }
         count = r.id(); c.next_type = (int)count; c.types = count == 0 ? 0 : 1;
@@ -227,6 +227,19 @@ internal static partial class CompilerFunctions
             c.BundleLocalFunctionBindings.Add(binding);
             previous = binding;
         }
+        const int firstArray = 1 << 24;
+        List<(string Type, int Depth)> arrays = [];
+        count = r.id();
+        for (int i = 0; i < count; i++)
+        {
+            int rank = r.id(), element = r.id();
+            string type = ClrType(element);
+            int depth = element >= firstArray ? arrays[element - firstArray].Depth + 1 : 1;
+            if (rank is < 1 or > 32 || depth > 127 ||
+                element < firstArray && element is not (>= 1 and <= 4) && Tsnet.Mlir.MlirClrType.ImportIndex(type) == 0)
+                throw new CompilationException("Invalid CLR array type");
+            arrays.Add((Tsnet.Mlir.MlirClrType.Rectangular(type, rank), depth));
+        }
         count = r.id();
         for (int i = 0; i < count; i++)
         {
@@ -287,23 +300,14 @@ internal static partial class CompilerFunctions
         {
             1 => "i32", 2 => "f64", 3 => "i1", 4 => "!tsnet.string", 5 => "void",
             6 => "byte", 7 => "sbyte", 8 => "short", 9 => "ushort",
-            >= (1 << 24) => VectorType(kind),
+            >= firstArray when kind - firstArray < arrays.Count => arrays[kind - firstArray].Type,
+            >= firstArray => throw new CompilationException("Invalid CLR array reference"),
             int index when index > 65536 && index - 65536 <= c.DotnetClasses.Length =>
                 c.DotnetClasses[index - 65537].SignatureName(index - 65536),
             int index when index >= 10 && index < 65536 => "!clr.m" + (index - 10),
             _ => throw new CompilationException("Invalid CLR type")
         };
 
-        string VectorType(int kind)
-        {
-            int leaf = kind & 0x7fffff;
-            string type = ClrType(leaf);
-            if (leaf is not (>= 1 and <= 4) && Tsnet.Mlir.MlirClrType.ImportIndex(type) == 0)
-                throw new CompilationException("Invalid CLR vector element");
-            if ((kind & (1 << 23)) != 0) return Tsnet.Mlir.MlirClrType.Rectangular(type, kind >> 24);
-            for (int depth = kind >> 24; depth > 0; depth--) type = $"memref<?x{type}>";
-            return type;
-        }
     }
 
     static bool SignatureHasArrayFamily(int first, int fieldId, Compiler c)

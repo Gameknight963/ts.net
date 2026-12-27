@@ -23,6 +23,8 @@ public static class Vectors
     public static int[][] Grid() => [[1], [2, 3]];
     public static int[,] Matrix() => new int[,] { { 1, 2, 3 }, { 4, 5, 6 } };
     public static int ReadMatrix(int[,] matrix) => matrix[1, 0];
+    public static int[][,] Matrices() => [Matrix()];
+    public static int[,][] Cells() => new int[,][] { { new[] { 10 }, new[] { 20, 30 } } };
     public static double[] Fractions() => [1.25, 2.5];
     public static string[] Labels() => ["one", "two"];
     public static bool[] Flags() => [false, true];
@@ -44,6 +46,12 @@ public static class Vectors
         try { put(rows, [new Meter()]); throw new Exception("Invalid row replacement succeeded"); }
         catch (ArrayTypeMismatchException) { }
         if (rows[0] != items) throw new Exception("Row identity lost");
+        Action<DerivedMeter[,][], Meter[]> putCell = api.GetMethod("putCell").CreateDelegate<Action<DerivedMeter[,][], Meter[]>>();
+        DerivedMeter[,][] cells = new DerivedMeter[1, 1][];
+        putCell(cells, items);
+        try { putCell(cells, [new Meter()]); throw new Exception("Invalid cell replacement succeeded"); }
+        catch (ArrayTypeMismatchException) { }
+        if (cells[0, 0] != items) throw new Exception("Cell identity lost");
         DerivedMeter first = items[0];
         DerivedMeter next = new();
         if (!ReferenceEquals(widen(items), items) || replace(items, next) != first || items[0] != next)
@@ -55,6 +63,11 @@ public static class Vectors
 
     public static void Check()
     {
+        int[][,] matrices = Matrices();
+        int[,][] cells = Cells();
+        int[] original = cells[0, 1];
+        if (Config.Vectors.exchange(matrices, cells) != original || cells[0, 1] != cells[0, 0] || matrices[0][1, 2] != 20)
+            throw new Exception("Mixed array shape or identity lost");
         int[,] matrix = Matrix();
         if (Config.Vectors.copyLast(matrix) != 4 || matrix[1, 0] != 4)
             throw new Exception("Incorrect rectangular array addressing");

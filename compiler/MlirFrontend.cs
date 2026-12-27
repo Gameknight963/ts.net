@@ -2034,14 +2034,14 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             }
             if (value.Type == type) return value;
             int targetIndex = MlirClrType.ImportIndex(type);
-            int vectorIndex = MlirClrType.VectorClassIndex(type, out int depth);
+            int vectorIndex = MlirClrType.ArrayClassIndex(type);
             if (targetIndex > 0 || vectorIndex > 0)
             {
                 int source = MlirClrType.ImportIndex(value.Type);
                 if (vectorIndex > 0)
                 {
-                    source = MlirClrType.VectorClassIndex(value.Type, out int sourceDepth);
-                    if (depth != sourceDepth) throw Error(node, "Incompatible CLR vector depths");
+                    source = MlirClrType.ArrayClassIndex(value.Type);
+                    if (!MlirClrType.SameArrayShape(value.Type, type)) throw Error(node, "Incompatible CLR array shapes");
                 }
                 if (!MlirClrType.CanUpcast(C.DotnetClasses, source, vectorIndex > 0 ? vectorIndex : targetIndex))
                     throw Error(node, "Unsupported conversion between imported CLR classes");

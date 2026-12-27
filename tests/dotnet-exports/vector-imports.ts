@@ -18,3 +18,7 @@ console.log(grid[0][0], selected[0], grid[1].length);
 const matrix: RectangularArray<int, 2> = Vectors.Matrix();
 matrix.Set(0, 2, 20);
 console.log(matrix.GetLength(0), matrix.Get(0, 2), Exported.copyLast(matrix), Vectors.ReadMatrix(matrix));
+const matrices: Vector<RectangularArray<int, 2>> = Vectors.Matrices();
+const cells: RectangularArray<Vector<int>, 2> = Vectors.Cells();
+const original: Vector<int> = Exported.exchange(matrices, cells);
+console.log(matrices[0].Get(1, 2), cells.Get(0, 1)[0], original[1]);

@@ -1,4 +1,4 @@
-import type { Vector } from "dotnet";
+import type { Vector, RectangularArray } from "dotnet";
 import { DerivedMeter, Meter, Vectors, VectorReader } from "dotnet:Example";
 
 /** @dotnet Config.Meters */
@@ -17,6 +17,12 @@ export function widen(items: Vector<DerivedMeter>): Vector<Meter> {
 export function putRow(rows: Vector<Vector<DerivedMeter>>, next: Vector<Meter>): void {
     const wide: Vector<Vector<Meter>> = rows;
     wide[0] = next;
+}
+
+/** @dotnet Config.Meters */
+export function putCell(rows: RectangularArray<Vector<DerivedMeter>, 2>, next: Vector<Meter>): void {
+    const wide: RectangularArray<Vector<Meter>, 2> = rows;
+    wide.Set(0, 0, next);
 }
 
 const derived: Vector<DerivedMeter> = Vectors.Meters();

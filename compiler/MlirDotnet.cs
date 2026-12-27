@@ -160,7 +160,7 @@ internal sealed partial class MlirFrontend
     {
         static bool IsClrVector(string type) => type is "memref<?xi32>" or "memref<?xf64>" or
             "memref<?xi1>" or "memref<?x!tsnet.string>" || type?.StartsWith("memref<?xmemref<?x", StringComparison.Ordinal) == true ||
-            MlirClrType.VectorClassIndex(type) > 0;
+            MlirClrType.RectangularRank(type) == 0 && MlirClrType.ArrayClassIndex(type) > 0;
 
         Value ReadVector(Reference reference, Node node)
         {
@@ -217,7 +217,7 @@ internal sealed partial class MlirFrontend
             "i1" => Truthy(value, node),
             "!tsnet.string" => StringValue(value, node),
             _ when value.Type == type => value,
-            _ when MlirClrType.ImportIndex(type) != 0 || MlirClrType.VectorClassIndex(type) > 0 => Convert(value, type, node),
+            _ when MlirClrType.ImportIndex(type) != 0 || MlirClrType.ArrayClassIndex(type) > 0 => Convert(value, type, node),
             _ => throw Error(node, "Unsupported CLR conversion to " + type)
         };
 

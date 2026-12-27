@@ -1002,36 +1002,33 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
             return ids.GetValueOrDefault(type);
         }
 
-        string ReadVector(ref BlobReader signature, int depth = 1)
+        string ReadArray(ref BlobReader signature, SignatureTypeCode shape, int depth = 1)
         {
             if (signature.RemainingBytes == 0 || depth > 127) return null;
-            return signature.ReadSignatureTypeCode() switch
+            string element = signature.ReadSignatureTypeCode() switch
             {
-                SignatureTypeCode.SZArray when ReadVector(ref signature, depth + 1) is string row => $"memref<?x{row}>",
-                SignatureTypeCode.Int32 => "memref<?xi32>",
-                SignatureTypeCode.Double => "memref<?xf64>",
-                SignatureTypeCode.Boolean => "memref<?xi1>",
-                SignatureTypeCode.String => "memref<?x!tsnet.string>",
-                SignatureTypeCode.TypeHandle when ClassType(signature.ReadTypeHandle()) is string element &&
-                    MlirClrType.ImportIndex(element) > 0 => $"memref<?x{element}>",
+                SignatureTypeCode nested when nested is SignatureTypeCode.Array or SignatureTypeCode.SZArray =>
+                    ReadArray(ref signature, nested, depth + 1),
+                SignatureTypeCode.Int32 => "i32",
+                SignatureTypeCode.Double => "f64",
+                SignatureTypeCode.Boolean => "i1",
+                SignatureTypeCode.String => "!tsnet.string",
+                SignatureTypeCode.TypeHandle when ClassType(signature.ReadTypeHandle()) is string type &&
+                    MlirClrType.ImportIndex(type) > 0 => type,
                 _ => null
             };
-        }
-
-        string ReadRectangular(ref BlobReader signature)
-        {
-            string vector = ReadVector(ref signature);
-            if (vector == null || vector.StartsWith("memref<?xmemref", StringComparison.Ordinal)) return null;
+            if (element == null) return null;
+            if (shape == SignatureTypeCode.SZArray) return $"memref<?x{element}>";
             int rank = signature.ReadCompressedInteger();
             if (rank is < 2 or > 32 || signature.ReadCompressedInteger() != 0 || signature.ReadCompressedInteger() != rank) return null;
             for (int i = 0; i < rank; i++) if (signature.ReadCompressedSignedInteger() != 0) return null;
-            return MlirClrType.Rectangular(vector[9..^1], rank);
+            return MlirClrType.Rectangular(element, rank);
         }
 
         string ReadType(ref BlobReader signature, int arity) => signature.ReadSignatureTypeCode() switch
         {
-            SignatureTypeCode.Array => ReadRectangular(ref signature),
-            SignatureTypeCode.SZArray => ReadVector(ref signature),
+            SignatureTypeCode shape when shape is SignatureTypeCode.Array or SignatureTypeCode.SZArray =>
+                ReadArray(ref signature, shape),
             SignatureTypeCode.Double => "f64", SignatureTypeCode.Boolean => "i1",
             SignatureTypeCode.String => "!tsnet.string", SignatureTypeCode.Void => "void",
             SignatureTypeCode.TypeHandle => ClassType(signature.ReadTypeHandle()),

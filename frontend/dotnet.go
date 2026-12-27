@@ -208,7 +208,7 @@ func (b *irBuilder) lowerDotnetCall(n *ast.Node) int {
 		}
 		receiver := target.Expression()
 		array := b.vectorType(b.c.GetTypeAtLocation(receiver), 0)
-		if array&dotnetRectangular == 0 {
+		if array < dotnetArray || b.dotnetArrays[array-dotnetArray].rank < 2 {
 			panic("unsupported CLR rectangular array")
 		}
 		return b.emitDotnetCall(n, dotnetCall{arrayType: array, arrayMember: b.text(decl.Name().Text())},
@@ -467,20 +467,36 @@ func (b *irBuilder) clrArgument(t *checker.Type) int {
 }
 
 const (
-	dotnetInt         = 1
-	dotnetDouble      = 2
-	dotnetBoolean     = 3
-	dotnetString      = 4
-	dotnetVoid        = 5
-	dotnetByte        = 6
-	dotnetSByte       = 7
-	dotnetShort       = 8
-	dotnetUShort      = 9
-	dotnetGeneric     = 10
-	dotnetClass       = 1 << 16
-	dotnetRectangular = 1 << 23
-	dotnetVector      = 1 << 24
+	dotnetInt     = 1
+	dotnetDouble  = 2
+	dotnetBoolean = 3
+	dotnetString  = 4
+	dotnetVoid    = 5
+	dotnetByte    = 6
+	dotnetSByte   = 7
+	dotnetShort   = 8
+	dotnetUShort  = 9
+	dotnetGeneric = 10
+	dotnetClass   = 1 << 16
+	dotnetArray   = 1 << 24
 )
+
+type dotnetArrayType struct{ rank, element int }
+
+// Resolve the element first so every array entry only refers to earlier types.
+func (b *irBuilder) arrayTypeID(rank, element int) int {
+	array := dotnetArrayType{rank, element}
+	if id := b.dotnetArrayIDs[array]; id != 0 {
+		return id
+	}
+	if b.dotnetArrayIDs == nil {
+		b.dotnetArrayIDs = map[dotnetArrayType]int{}
+	}
+	id := dotnetArray + len(b.dotnetArrays)
+	b.dotnetArrays = append(b.dotnetArrays, array)
+	b.dotnetArrayIDs[array] = id
+	return id
+}
 
 func (b *irBuilder) vectorType(t *checker.Type, depth int) int {
 	if t == nil || t.ObjectFlags()&checker.ObjectFlagsReference == 0 || t.Symbol() == nil {
@@ -499,27 +515,24 @@ func (b *irBuilder) vectorType(t *checker.Type, depth int) int {
 		if depth >= 127 {
 			panic("recursive or excessively nested CLR vector")
 		}
-		if nested := b.vectorType(args[0], depth+1); nested != 0 {
-			if nested&dotnetRectangular != 0 || decl.Name().Text() != "Vector" {
-				panic("mixed rectangular and jagged arrays are unsupported")
-			}
-			return dotnetVector + nested
+		element := b.vectorType(args[0], depth+1)
+		if element == 0 {
+			element = numericAlias(args[0].Alias().Symbol())
 		}
-		element := numericAlias(args[0].Alias().Symbol())
 		if element == 0 {
 			element = b.clrArgument(args[0])
 		}
-		if element >= dotnetInt && element <= dotnetString || element > dotnetClass && element < dotnetRectangular {
+		if element >= dotnetInt && element <= dotnetString || element > dotnetClass {
 			if decl.Name().Text() == "RectangularArray" {
 				if args[1].IsNumberLiteral() {
 					rank := args[1].AsLiteralType().Value().(jsnum.Number)
 					if rank >= 2 && rank <= 32 && jsnum.Number(int(rank)) == rank {
-						return int(rank)*dotnetVector + dotnetRectangular + element
+						return b.arrayTypeID(int(rank), element)
 					}
 				}
 				panic("CLR rectangular array rank must be an integer from 2 to 32")
 			}
-			return dotnetVector + element
+			return b.arrayTypeID(1, element)
 		}
 	}
 	return 0
