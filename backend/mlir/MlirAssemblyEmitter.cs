@@ -168,10 +168,8 @@ internal static partial class MlirAssemblyEmitter
         "integer" when t.Signedness == "signless" && t.Width == 32 => new(Kind.Int32),
         "integer" when t.Signedness == "signless" && t.Width == 64 => new(Kind.Int64),
         "memref" => ArrayType(t),
-        "clr_array_ref" when t.IdentityLayout && t.Shape is [1] && t.Element is
-            ({ Kind: "uint8_array" or "uint16_array" or "int32_array" or "f64" or "string" } or
-             { Kind: "integer", Width: 1 or 32, Signedness: "signless" }) =>
-            new(Kind.ManagedReference, Element: Type(t.Element).Kind),
+        "clr_array_ref" when t.IdentityLayout && t.Shape is [1] && t.Element != null =>
+            ManagedReferenceStorage(Type(t.Element)),
         "opaque" when Text(t.NamespaceHex) == "poc" && Text(t.DataHex) == "string" => new(Kind.String),
         "opaque" when Text(t.NamespaceHex) == "clr" => ClrStorage("!clr." + Text(t.DataHex)),
         _ => throw Unsupported($"Unsupported type or memory layout ({t.Kind})")
@@ -182,6 +180,16 @@ internal static partial class MlirAssemblyEmitter
         return storage.Kind != Kind.ManagedReference ? storage :
             throw Unsupported("Managed references cannot be stored in records or delegates");
     }
+    static Storage ManagedReferenceStorage(Storage element) => element.Kind switch
+    {
+        Kind.Boolean or Kind.String or Kind.Double or Kind.Single or Kind.Int32 or Kind.UInt32 or Kind.Char or
+        Kind.Int8 or Kind.UInt8 or Kind.Int16 or Kind.UInt16 or Kind.ImportedClass or Kind.ImportedEnum or
+        Kind.MethodParameter or Kind.ByteReadBuffer or Kind.Uint16Array or Kind.Int32Array =>
+            new(Kind.ManagedReference, Element: element.Kind, Parameter: element.Parameter),
+        Kind.Array when element.Length == -1 => new(Kind.ManagedReference, Element: Kind.Array, Nested: new(element)),
+        _ => throw Unsupported("Unsupported managed reference element")
+    };
+
     static Storage ArrayType(MlirType type)
     {
         if (type.IdentityLayout && type.DefaultMemorySpace && type.Shape.Length > 1 &&
@@ -367,11 +375,11 @@ internal static partial class MlirAssemblyEmitter
             _ => throw Unsupported("Expected CLR list storage")
         };
         int collectionBlock = 0, collectionView = 0, numberReference = 0, collectionRead = 0, collectionReadKey = 0, collectionGetBlock = 0;
-        Dictionary<Kind, int> referenceTypes = [];
-        int ManagedReferenceType(Kind element)
+        Dictionary<Storage, int> referenceTypes = [];
+        int ManagedReferenceType(Storage element)
         {
             if (!referenceTypes.TryGetValue(element, out int reference))
-                referenceTypes.Add(element, reference = plan.ByReference(IlType(new(element))));
+                referenceTypes.Add(element, reference = plan.ByReference(IlType(element)));
             return reference;
         }
         int byteRecord = 0, byteView = 0, uint16View = 0, stringOrByteView = 0, arraySegment = 0, textDecoder = 0, errorType = 0;
@@ -415,7 +423,7 @@ internal static partial class MlirAssemblyEmitter
         int IlType(Storage storage) => storage.Kind switch
         {
             Kind.ImportedClass or Kind.ImportedEnum => ImportedType(storage.Parameter, storage.Kind == Kind.ImportedEnum),
-            Kind.ManagedReference => ManagedReferenceType(storage.Element),
+            Kind.ManagedReference => ManagedReferenceType(storage.Item()),
             Kind.CollectionBlock => collectionBlock != 0 ? collectionBlock : collectionBlock = plan.Ref("Tsnet.Runtime", "", "CollectionNumberBlock", valueType: true),
             Kind.CollectionView => collectionView != 0 ? collectionView : collectionView = plan.Ref("Tsnet.Runtime", "", "CollectionNumberView", valueType: true),
             Kind.ClrRecord => clrRecords.Record(storage.Layout!).Type,
@@ -1232,7 +1240,7 @@ internal static partial class MlirAssemblyEmitter
                 if (storage.Kind == Kind.ManagedReference)
                 {
                     if (parameter < 0 && !local) throw Unsupported("Managed reference must originate at a local slot or parameter");
-                    int slot = parameter >= 0 ? parameter : Local(new(storage.Element));
+                    int slot = parameter >= 0 ? parameter : Local(storage.Item());
                     refOrigins.Add(value.Id, (slot, parameter >= 0));
                     f.Values.Add(value.Id, (storage, slot));
                     return;
@@ -1885,11 +1893,18 @@ internal static partial class MlirAssemblyEmitter
                                 if (store) Expect(op.Operands[0], element); else Expect(op.Results[0].Id, element);
                                 Load(array);
                                 if (store) Load(op.Operands[0]);
-                                Ins(element.Kind switch
+                                if (element.Kind is Kind.MethodParameter or Kind.ImportedEnum)
+                                    Ins(store ? 0x81 : 0x71, IlType(element));
+                                else Ins(element.Kind switch
                                 {
+                                    Kind.Int8 => store ? 0x52 : 0x46,
+                                    Kind.Boolean or Kind.UInt8 => store ? 0x52 : 0x47,
+                                    Kind.Int16 => store ? 0x53 : 0x48,
+                                    Kind.Char or Kind.UInt16 => store ? 0x53 : 0x49,
                                     Kind.Int32 => store ? 0x54 : 0x4a,
+                                    Kind.UInt32 => store ? 0x54 : 0x4b,
+                                    Kind.Single => store ? 0x56 : 0x4e,
                                     Kind.Double => store ? 0x57 : 0x4f,
-                                    Kind.Boolean => store ? 0x52 : 0x47,
                                     _ => store ? 0x51 : 0x50
                                 });
                                 break;

@@ -1,4 +1,29 @@
-import type { In, Out, Ref, int } from "dotnet";
+import type { In, Out, Ref, int, sbyte, byte, short, ushort, char, uint, float, Vector } from "dotnet";
+
+/** @dotnet Config.References */
+export function exchange<T>(slot: Ref<T>, next: T): T {
+    const previous: T = slot.value;
+    slot.value = next;
+    return previous;
+}
+
+/** @dotnet Config.References */
+export function replaceRow(slot: Ref<Vector<int>>, next: Vector<int>): Vector<int> {
+    const previous: Vector<int> = slot.value;
+    slot.value = next;
+    return previous;
+}
+
+/** @dotnet Config.References */
+export function step(a: Ref<byte>, b: Ref<sbyte>, c: Ref<short>, d: Ref<ushort>, e: Ref<char>, f: Ref<uint>, g: Ref<float>): void {
+    a.value++;
+    b.value--;
+    c.value++;
+    d.value--;
+    e.value++;
+    f.value++;
+    g.value++;
+}
 
 /** @dotnet Config.References */
 export function twice(input: In<int>, result: Out<int>): void {

@@ -43,7 +43,7 @@ type irLabel struct {
 	statement *ast.Node
 }
 type irBuilder struct {
-	dotnetTypes           map[int]int
+	dotnetTypes           map[int]dotnetBindingType
 	dotnetArrays          []dotnetArrayType
 	dotnetArrayIDs        map[dotnetArrayType]int
 	dotnetExports         map[*ast.Node]string
@@ -1599,7 +1599,7 @@ func (b *irBuilder) lower(n *ast.Node) int {
 		}
 		checkedType := b.c.GetTypeAtLocation(n.Name())
 		initializer := n.Initializer()
-		if n.Kind == ast.KindVariableDeclaration && !pattern && b.refType(checkedType) != 0 {
+		if n.Kind == ast.KindVariableDeclaration && !pattern && b.refType(checkedType).mode != 0 {
 			// A ref local owns the element slot. Do not plan a separate object
 			// for its initializer or promote that object to a module field.
 			if ast.GetCombinedNodeFlags(n)&ast.NodeFlagsConst == 0 || initializer == nil || initializer.Kind != ast.KindObjectLiteralExpression {
@@ -2162,7 +2162,7 @@ func exportIR(s *session) (result []byte, err error) {
 	b.normalizeDynamicBindings()
 	var data bytes.Buffer
 	put := func(v int) { _ = binary.Write(&data, binary.LittleEndian, int32(v)) }
-	put(0x41524960)
+	put(0x41524961)
 	put(len(b.texts))
 	for _, text := range b.texts {
 		put(len(text))
@@ -2263,9 +2263,10 @@ func exportIR(s *session) (result []byte, err error) {
 	}
 	put(len(b.dotnetTypes))
 	for symbol := 1; symbol <= len(b.symbols); symbol++ {
-		if kind := b.dotnetTypes[symbol]; kind != 0 {
+		if binding := b.dotnetTypes[symbol]; binding.kind != 0 {
 			put(symbol)
-			put(kind)
+			put(binding.kind)
+			put(binding.mode)
 			put(b.dotnetOwners[symbol])
 			put(len(b.dotnetGenerics[symbol]))
 			for i, name := range b.dotnetGenerics[symbol] {

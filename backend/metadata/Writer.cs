@@ -337,6 +337,12 @@ sealed class AssemblyPlan
                 case 0xfe04:
                 case 0xfe05: pop = 2; push = 1; break;
                 case 0x90: case 0x91: case 0x92: case 0x93: case 0x94: case 0x95: case 0x98: case 0x99: case 0x9a: case 0xa3: pop = 2; push = 1; break;
+                case 0x71: // ldobj
+                case 0x46: // ldind.i1
+                case 0x48: // ldind.i2
+                case 0x49: // ldind.u2
+                case 0x4b: // ldind.u4
+                case 0x4e: // ldind.r4
                 case 0x47: // ldind.u1
                 case 0x4a: // ldind.i4
                 case 0x4f: // ldind.r8
@@ -358,6 +364,9 @@ sealed class AssemblyPlan
                 case 0x8e:
                 case 0xa5: pop = 1; push = 1; break;
                 case 0x51: // stind.ref
+                case 0x81: // stobj
+                case 0x53: // stind.i2
+                case 0x56: // stind.r4
                 case 0x52: // stind.i1
                 case 0x54: // stind.i4
                 case 0x7d: pop = 2; break;
@@ -437,6 +446,8 @@ sealed class AssemblyPlan
                 case 0x7d:
                 case 0x7e:
                 case 0x80:
+                case 0x81:
+                case 0x71:
                 case 0x8c:
                 case 0x8d:
                 case 0xa3:

@@ -1,5 +1,5 @@
-import type { Ref, int } from "dotnet";
-import { References } from "dotnet:Example";
+import type { Ref, int, uint, Vector } from "dotnet";
+import { References, Meter, Vectors, Access } from "dotnet:Example";
 import { References as Exported } from "dotnet:Config";
 
 const value: Ref<int> = { value: 4 };
@@ -16,5 +16,13 @@ const flag: Ref<boolean> = { value: false };
 const text: Ref<string> = { value: "ok" };
 References.Update(amount, flag, text);
 console.log(amount.value, flag.value, text.value);
+const meter: Ref<Meter> = { value: new Meter() };
+const access: Ref<Access> = { value: Access.Read };
+const row: Ref<Vector<int>> = { value: Vectors.Numbers() };
+const originalLength: number = row.value.length;
+References.Replace(meter, access, row);
+console.log(meter.value.Value, access.value === Access.All, row.value[0] === originalLength);
+const high: Ref<uint> = { value: 4294967295 };
+console.log(References.Exchange<uint>(high, 3), Exported.exchange<uint>(high, 4), high.value);
 Exported.update(amount, flag, text);
 console.log(amount.value, flag.value, text.value);

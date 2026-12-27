@@ -1345,7 +1345,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             if (MlirClrType.ReferenceElement(reference.Receiver.Type) is string element)
             {
                 Value item = Instruction($"memref.load {reference.Receiver.Name}[%zero_index] : {reference.Receiver.Type}", element);
-                return element == "i32" ? ExplicitInteger(item) : item;
+                return ReadElement(item);
             }
             if (IsClrVector(reference.Receiver.Type)) return ReadVector(reference, node);
             if (IsTypedArray(reference.Receiver.Type)) return TypedArrayRead(reference, node);

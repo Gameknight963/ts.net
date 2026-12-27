@@ -15,7 +15,7 @@ public sealed record MlirClrType(string Assembly, string Namespace, string Name,
     internal const string EnumPrefix = "enum:";
     const string EnumStorage = "!tsnet.clr_class<\"" + EnumPrefix;
     const string ReferenceSuffix = ", \"tsnet.byref\">";
-    public static string Reference(string element) => $"memref<1x{element}{ReferenceSuffix}";
+    public static string Reference(string element) => $"memref<1x{ElementStorage(element)}{ReferenceSuffix}";
     public static string? ReferenceElement(string? type) =>
         type != null && type.StartsWith("memref<1x", StringComparison.Ordinal) && type.EndsWith(ReferenceSuffix, StringComparison.Ordinal)
             ? type[9..^ReferenceSuffix.Length] : null;
@@ -28,17 +28,15 @@ public sealed record MlirClrType(string Assembly, string Namespace, string Name,
         _ when element.StartsWith(EnumStorage, StringComparison.Ordinal) => "!clr.e" + element[EnumStorage.Length..^2],
         _ => element
     };
-    public static string Rectangular(string element, int rank)
-    {
-        string storage = element switch
+    public static string ElementStorage(string element) => element switch
         {
             "byte" => "ui8", "sbyte" => "si8", "short" => "si16", "ushort" => "ui16", "char" => "i16", "float" => "f32", "uint" => "ui32",
             _ when element.StartsWith("!clr.m", StringComparison.Ordinal) => MethodStorage + element[6..] + "\">",
             _ when EnumIndex(element, out int index) => EnumStorage + index + "\">",
             _ => element
         };
-        return $"memref<{string.Concat(Enumerable.Repeat("?x", rank))}{storage}>";
-    }
+    public static string Rectangular(string element, int rank) =>
+        $"memref<{string.Concat(Enumerable.Repeat("?x", rank))}{ElementStorage(element)}>";
     public static int RectangularRank(string? type)
     {
         if (type == null || !type.StartsWith("memref<?x?x", StringComparison.Ordinal)) return 0;
@@ -131,6 +129,8 @@ public sealed record MlirClrCall(MlirMethodExport Definition, string[] Arguments
     }
     public string Resolve(string type)
     {
+        if (MlirClrType.ReferenceElement(type) is string elementType)
+            return MlirClrType.Reference(Resolve(MlirClrType.ArrayElementSignature(elementType)));
         if (type.StartsWith("!clr.m", StringComparison.Ordinal)) return Arguments[int.Parse(type.AsSpan(6))];
         if (type.StartsWith("memref<?x", StringComparison.Ordinal) && type.Contains(MlirClrType.MethodPrefix, StringComparison.Ordinal))
         {
@@ -154,7 +154,7 @@ internal static partial class MlirAssemblyEmitter
 
     static bool ValidReferenceConversion(Storage from, Storage to, IReadOnlyList<MlirClrType>? types) =>
         from.Kind == Kind.Null && to.Kind is Kind.Value or Kind.Error ||
-        from.Rank == to.Rank && from is { Length: -1, Nested: {} left } && to is { Length: -1, Nested: {} right } &&
+        from.Rank == to.Rank && from is { Kind: Kind.Array, Length: -1, Nested: {} left } && to is { Kind: Kind.Array, Length: -1, Nested: {} right } &&
         ValidReferenceConversion(left.Type, right.Type, types) ||
         from.Rank == to.Rank && from is { Kind: Kind.Array, Length: -1, Element: Kind.ImportedClass } &&
         to is { Kind: Kind.Array, Length: -1, Element: Kind.ImportedClass } &&
@@ -203,7 +203,7 @@ internal static partial class MlirAssemblyEmitter
     static Storage ClrStorage(string type) => type switch
     {
         _ when MlirClrType.ReferenceElement(type) is string element =>
-            new(Kind.ManagedReference, Element: ClrStorage(element).Kind),
+            ManagedReferenceStorage(ClrStorage(MlirClrType.ArrayElementSignature(element))),
         "i32" => new(Kind.Int32), "f64" => new(Kind.Double), "float" => new(Kind.Single), "i1" => new(Kind.Boolean),
         "byte" => new(Kind.UInt8), "ushort" => new(Kind.UInt16), "char" => new(Kind.Char), "uint" => new(Kind.UInt32), "sbyte" => new(Kind.Int8), "short" => new(Kind.Int16),
         "ui32" or "i16" or "ui8" or "si8" or "ui16" or "si16" => ClrStorage(MlirClrType.ArrayElementSignature(type)),

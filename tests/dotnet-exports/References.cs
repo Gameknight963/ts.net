@@ -4,6 +4,22 @@ namespace Example;
 
 public static class References
 {
+    public static T Exchange<T>(ref T item, T next)
+    {
+        T previous = item;
+        item = next;
+        return previous;
+    }
+
+    public static void Replace(ref Meter item, ref Access permission, ref int[] row)
+    {
+        item = new Meter { Value = item.Value + 1 };
+        permission = Access.All;
+        row = [row.Length];
+    }
+
+    public static void ReplaceMeters(ref Meter[] items) => items = [new Meter()];
+
     public static void Double(in int input, out int output) => output = input * 2;
 
     public static int Change(ref int left, ref int right)
@@ -22,6 +38,24 @@ public static class References
 
     public static void Check()
     {
+        byte a = 255;
+        sbyte b = -128;
+        short c = 32767;
+        ushort d = 0;
+        char e = '\uffff';
+        uint f = uint.MaxValue;
+        float g = 16777216;
+        Config.References.step(ref a, ref b, ref c, ref d, ref e, ref f, ref g);
+        if (a != 0 || b != 127 || c != -32768 || d != 65535 || e != 0 || f != 0 || g != 16777216)
+            throw new Exception("Incorrect numeric reference storage");
+        (string, int) pair = ("first", 1);
+        if (Config.References.exchange(ref pair, ("second", 2)) != ("first", 1) || pair != ("second", 2))
+            throw new Exception("Lost generic struct mutation");
+        int[] row = [10, 20];
+        int[] previous = row;
+        int[] next = [30];
+        if (Config.References.replaceRow(ref row, next) != previous || row != next)
+            throw new Exception("Lost array reference identity");
         int value = 4;
         Config.References.relay(in value, out int result);
         if (result != 8) throw new Exception("Forwarding in/out failed");

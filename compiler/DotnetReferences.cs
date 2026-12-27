@@ -870,11 +870,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                     if (byReference) signature = peek;
                     string input = ReadType(ref signature, arity);
                     if (input is null or "void") break;
-                    if (byReference)
-                    {
-                        if (input is not ("i32" or "f64" or "i1" or "!tsnet.string")) break;
-                        input = MlirClrType.Reference(input);
-                    }
+                    if (byReference) input = MlirClrType.Reference(input);
                     parameters.Add(new("arg" + i, input));
                 }
                 if (parameters.Count != count || signature.RemainingBytes != 0) continue;

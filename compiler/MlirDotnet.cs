@@ -206,9 +206,10 @@ internal sealed partial class MlirFrontend
         Value WriteReference(Value reference, Value value, Node node)
         {
             string element = MlirClrType.ReferenceElement(reference.Type);
-            Value item = ClrArgument(value, element, node);
-            Line($"memref.store {item.Name}, {reference.Name}[%zero_index] : {reference.Type}");
-            return element == "i32" ? ExplicitInteger(item) : item;
+            string signature = MlirClrType.ArrayElementSignature(element);
+            Value item = ClrArgument(value, signature, node);
+            StoreVectorElement(reference, new("%zero_index", "index"), item);
+            return item.Type == "i32" ? ExplicitInteger(item, signature) : item;
         }
 
         Value ReadVector(Reference reference, Node node)
@@ -216,7 +217,11 @@ internal sealed partial class MlirFrontend
             Value array = reference.Receiver;
             if (!reference.Numeric) return ExplicitInteger(VectorLength(array));
             Value index = ToInt32(NumericValue(reference.Key, node));
-            Value value = LoadFixedArrayItem(array, index, array.Type[9..^1]);
+            return ReadElement(LoadFixedArrayItem(array, index, array.Type[9..^1]));
+        }
+
+        Value ReadElement(Value value)
+        {
             string signature = MlirClrType.ArrayElementSignature(value.Type);
             if (value.Type == "f32") return ExtendSingle(value);
             if (signature != value.Type)
@@ -241,7 +246,7 @@ internal sealed partial class MlirFrontend
 
         void StoreVectorElement(Value array, Value offset, Value item)
         {
-            string element = array.Type[9..^1];
+            string element = MlirClrType.ReferenceElement(array.Type) ?? array.Type[9..^1];
             Value stored = item.Type == element ? item : element == "f32" ? ToSingle(item) :
                 Instruction($"builtin.unrealized_conversion_cast {item.Name} : {item.Type} to {element}", element);
             Line($"memref.store {stored.Name}, {array.Name}[{offset.Name}] : {array.Type}");

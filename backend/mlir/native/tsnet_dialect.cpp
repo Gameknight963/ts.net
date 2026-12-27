@@ -1013,11 +1013,15 @@ mlir::LogicalResult LocalOp::verify() {
     auto integer = mlir::dyn_cast_or_null<mlir::IntegerAttr>(space);
     auto element = type.getElementType();
     auto reference = mlir::dyn_cast_or_null<mlir::StringAttr>(space);
-    if (space && (!integer || !integer.getValue().isZero()) &&
-        (!reference || reference.getValue() != "tsnet.byref" ||
-         (!element.isF64() && !element.isSignlessInteger(1) && !element.isSignlessInteger(32) &&
-          !mlir::isa<StringType, Uint8ArrayType, Uint16ArrayType, Int32ArrayType>(element))))
-        return emitOpError("requires the default memory space or a supported byref slot");
+    if (reference && reference.getValue() == "tsnet.byref") {
+        if (element.isF32() || element.isF64() || element.isSignlessInteger(1) ||
+            element.isInteger(8) || element.isInteger(16) || element.isInteger(32) ||
+            mlir::isa<StringType, Uint8ArrayType, Uint16ArrayType, Int32ArrayType, ClrClassType, mlir::MemRefType>(element))
+            return getOperation()->getAttrs().empty() ? mlir::success() : emitOpError("does not support attributes");
+        return emitOpError("unsupported managed reference element");
+    }
+    if (space && (!integer || !integer.getValue().isZero()))
+        return emitOpError("requires the default memory space or a managed reference");
     if (!element.isF64() && !element.isSignlessInteger(1) && !element.isSignlessInteger(32) &&
         !mlir::isa<StringType, ValueType, NullType, PrimitiveValueType, Uint8ArrayType, ByteRecordType, ByteViewType, Uint16ViewType, TextDecoderType, ErrorType, Uint16ArrayType, Int32ArrayType, Uint32ArrayType, NumericArrayType, BitArrayType, NumberStringArrayType, NumericMapType, NumericSetType, RegExpType, RegExpArrayType, RegExpMatchType, StringArrayType, ClrClassType, ClrRecordType, ClrRecordListType, ClrRecordMapType, ClrNumericRecordMapType, ClrOrderedRecordMapType,
             StringOrByteViewType, ClrListType, ClrDelegateType, ClrNumberDelegateListType, ClrNumberUnaryDelegateType, ClrNumberPromiseType, ClrNumberResolverType,

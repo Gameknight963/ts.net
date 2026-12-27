@@ -511,9 +511,9 @@ const (
 	dotnetChar    = 10
 	dotnetFloat   = 11
 	dotnetUInt    = 12
-	dotnetRef     = 16
-	dotnetIn      = 20
-	dotnetOut     = 24
+	dotnetRef     = 1
+	dotnetIn      = 2
+	dotnetOut     = 3
 	dotnetGeneric = 32
 	dotnetClass   = 1 << 16
 	dotnetArray   = 1 << 24
@@ -621,9 +621,11 @@ func numericAlias(symbol *ast.Symbol) int {
 	return 0
 }
 
-func (b *irBuilder) refType(t *checker.Type) int {
+type dotnetBindingType struct{ kind, mode int }
+
+func (b *irBuilder) refType(t *checker.Type) dotnetBindingType {
 	if t == nil || t.ObjectFlags()&checker.ObjectFlagsReference == 0 || t.Symbol() == nil {
-		return 0
+		return dotnetBindingType{}
 	}
 	for _, decl := range t.Symbol().Declarations {
 		if decl.Kind != ast.KindInterfaceDeclaration ||
@@ -648,14 +650,14 @@ func (b *irBuilder) refType(t *checker.Type) int {
 		}
 		kind := numericAlias(args[0].Alias().Symbol())
 		if kind == 0 {
-			kind = b.clrArgument(args[0])
+			kind = b.clrGenericArgument(args[0])
 		}
-		if kind < dotnetInt || kind > dotnetString {
+		if kind == 0 || kind == dotnetVoid {
 			panic("unsupported CLR ref element")
 		}
-		return mode + kind
+		return dotnetBindingType{kind: kind, mode: mode}
 	}
-	return 0
+	return dotnetBindingType{}
 }
 
 func (b *irBuilder) recordDotnetBinding(n *ast.Node, symbol int, exported bool) {
@@ -663,6 +665,7 @@ func (b *irBuilder) recordDotnetBinding(n *ast.Node, symbol int, exported bool) 
 		return
 	}
 	typ := n.Type()
+	var mode int
 	kind := b.numericAnnotation(typ)
 	if kind == 0 && !exported && typ == nil && n.Kind == ast.KindVariableDeclaration && n.Name() != nil {
 		kind = numericAlias(b.c.GetTypeAtLocation(n.Name()).Alias().Symbol())
@@ -674,8 +677,9 @@ func (b *irBuilder) recordDotnetBinding(n *ast.Node, symbol int, exported bool) 
 		} else if n.Name() != nil {
 			checked = b.c.GetTypeAtLocation(n.Name())
 		}
-		kind = b.refType(checked)
-		if kind > dotnetIn {
+		ref := b.refType(checked)
+		kind, mode = ref.kind, ref.mode
+		if mode == dotnetIn || mode == dotnetOut {
 			if _, ok := b.dotnetExports[n.Parent]; n.Kind != ast.KindParameter || !ok {
 				panic("In and Out require an exported CLR parameter; use Ref for local storage")
 			}
@@ -732,7 +736,7 @@ func (b *irBuilder) recordDotnetBinding(n *ast.Node, symbol int, exported bool) 
 		}
 	}
 	if kind != 0 {
-		b.dotnetTypes[symbol] = kind
+		b.dotnetTypes[symbol] = dotnetBindingType{kind: kind, mode: mode}
 	}
 }
 
@@ -758,7 +762,7 @@ func (b *irBuilder) genericBounds(parameter *ast.Node) []int {
 
 func (b *irBuilder) prepareDotnetExports(files []*ast.SourceFile) {
 	b.dotnetExports = map[*ast.Node]string{}
-	b.dotnetTypes = map[int]int{}
+	b.dotnetTypes = map[int]dotnetBindingType{}
 	b.dotnetOwners = map[int]int{}
 	for _, file := range files {
 		for _, n := range file.Statements.Nodes {
