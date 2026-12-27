@@ -4,6 +4,13 @@ using Numbers = Lib.Math;
 
 namespace Example
 {
+    public struct ReadingTicket : MyLib.IReading, ITicket
+    {
+        public int Value { get; set; }
+        public readonly int Id => 3;
+        public readonly int Changes => 0;
+    }
+
     public class ManagedStore<T>(T value) : IStore<T>
     {
         public T Value { get; private set; } = value;
@@ -637,7 +644,18 @@ internal static class Consumer
                 throw new Exception("Incorrect literal field " + name);
         }
 
+        Choice key = new(false);
+        IChooser<int> chooser = key;
+        Example.ReadingTicket measurement = new() { Value = 41 };
+        if (Choice.Read(chooser.Keep(12, "reading", measurement)) != 41)
+            throw new Exception("Constrained generic member lost a value type argument");
         Gauge gauge = new();
+        if (chooser.Pick("left", "right") != "right" || Totals.choose(key, gauge) != 13 ||
+            Choice.Read(gauge) != 2 || typeof(Choice).GetMethod("Keep").GetGenericArguments()[1].GetGenericParameterConstraints().Length != 2)
+            throw new Exception("Incorrect generic member or constraint");
+        key.UseFirst = true;
+        if (key.Pick(11, 9) != 11 || Totals.choose(key, gauge) != 2)
+            throw new Exception("Generic method lost the receiver");
         IReading reading = gauge;
         if (Totals.adjustGauge(gauge) != 10 || gauge.Raw != 5 || reading.Changes != 2)
             throw new Exception("Compound property update evaluated the receiver or setter incorrectly");

@@ -41,6 +41,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
     }
     sealed record GenericBound(GenericParameterAttributes Flags, int[] Bases);
     GenericBound[] Bounds { get; init; }
+    internal bool HasSpecialConstraints => Bounds?.Any(b => b.Flags != 0) == true;
     bool RequireRestArgument { get; init; }
     string[] OverloadParameters { get; init; }
 

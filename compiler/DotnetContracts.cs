@@ -27,7 +27,10 @@ internal static partial class CompilerFunctions
                 foreach (DotnetReference declaration in required)
                 {
                     MlirMethodExport method = declaration.Method;
-                    MlirClrCall call = instances.Bind(new(method, [], null, declaration.Member, signature,
+                    if (declaration.HasSpecialConstraints)
+                        throw new CompilationException($"Cannot implement {contract.Name}.{method.Method} with special CLR constraints");
+                    string[] slots = Enumerable.Range(0, method.GenericParameters.Length).Select(i => "!clr.m" + i).ToArray();
+                    MlirClrCall call = instances.Bind(new(method, slots, null, declaration.Member, signature,
                         TypeArguments: contract.TypeArguments));
                     string result = call.Resolve(method.Result);
                     if (declaration.Member is ClrMember.Getter or ClrMember.Setter)
@@ -45,6 +48,8 @@ internal static partial class CompilerFunctions
                     if (compiler.DotnetMemberBodies.Values.Any(body => body.InstanceType == index + 1 &&
                         body.Accessor == (declaration.Member is ClrMember.Getter or ClrMember.Setter) &&
                         body.Method == method.Method && body.Result == result && body.GenericParameters.Length == method.GenericParameters.Length &&
+                        Enumerable.Range(0, slots.Length).All(i => body.Bounds[i].ToHashSet().SetEquals(
+                            method.Bounds[i].Select(bound => MlirClrType.ImportIndex(call.Resolve(MlirClrType.StorageName(bound)))))) &&
                         body.Parameters.Select(p => p.Type).SequenceEqual(method.Parameters.Select(p => call.Resolve(p.Type)))))
                         continue;
                     throw new CompilationException($"{type.Name} must implement the exact CLR signature of {contract.Name}.{method.Method}");

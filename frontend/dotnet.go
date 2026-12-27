@@ -171,7 +171,7 @@ func (b *irBuilder) dotnetInstance(t *checker.Type, decl *ast.Node, definition i
 				switch parent.Kind {
 				case ast.KindInterfaceDeclaration:
 					instance.contract = b.dotnetClasses[parent]
-				case ast.KindMethodSignature:
+				case ast.KindMethodSignature, ast.KindMethodDeclaration:
 					instance.member = b.dotnetImports[parent]
 				case ast.KindFunctionDeclaration:
 					instance.owner = b.symbol(parent.Name())

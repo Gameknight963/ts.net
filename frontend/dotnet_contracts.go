@@ -151,7 +151,7 @@ func (b *irBuilder) prepareDotnetContracts() {
 					panic("@dotnet class requires public fields and methods")
 				}
 				if n.Kind != ast.KindPropertyDeclaration {
-					if n.Body() == nil || generatorFunction(n) || ast.HasModifier(n, ast.ModifierFlagsAsync) || len(n.TypeParameters()) != 0 {
+					if n.Body() == nil || generatorFunction(n) || ast.HasModifier(n, ast.ModifierFlagsAsync) {
 						panic("@dotnet requires synchronous methods with bodies")
 					}
 					b.dotnetExports[n] = contract.owner
@@ -171,7 +171,7 @@ func (b *irBuilder) prepareDotnetContracts() {
 			}
 			b.dotnetImports[n] = next
 			next++
-			if n.Kind == ast.KindMethodSignature && len(n.TypeParameters()) > 0 {
+			if (n.Kind == ast.KindMethodSignature || n.Kind == ast.KindMethodDeclaration) && len(n.TypeParameters()) > 0 {
 				b.dotnetExports[n] = contract.owner
 				for _, parameter := range n.TypeParameters() {
 					if parameter.AsTypeParameterDeclaration().DefaultType != nil {

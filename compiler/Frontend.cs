@@ -357,7 +357,13 @@ internal static partial class CompilerFunctions
             c.DotnetReferences = members.ToArray();
         }
         c.DotnetClasses = instances.All();
-        if (c.DotnetMemberBodies.Count != 0) CheckImplementedContracts(c);
+        if (c.DotnetMemberBodies.Count != 0)
+        {
+            CheckImplementedContracts(c);
+            foreach ((int symbol, Tsnet.Mlir.MlirMethodExport method) in c.DotnetMemberBodies)
+                if (method.Bounds?.Any(row => row.Length > 0) == true)
+                    c.DotnetBounds.Add(symbol, method.Bounds);
+        }
         count = r.id();
         for (int i = 0; i < count; i++)
         {

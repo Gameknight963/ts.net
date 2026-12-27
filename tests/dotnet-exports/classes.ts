@@ -115,3 +115,22 @@ export class Registry {
 }
 
 seed = 30;
+
+/** @dotnet MyLib.IChooser */
+export interface Chooser<T> {
+    Pick<U>(first: U, second: U): U;
+    Keep<A, B extends Reading & TicketInfo>(value: T, left: A, right: B): B;
+}
+
+/** @dotnet MyLib.Choice */
+export class Choice implements Chooser<int> {
+    constructor(public UseFirst: boolean) {}
+    Pick<T>(first: T, second: T): T { return this.UseFirst ? first : second; }
+    Keep<X, Y extends TicketInfo & Reading>(value: int, left: X, right: Y): Y { return right; }
+    static Read<T extends Reading>(gauge: T): int { return gauge.Value; }
+}
+
+/** @dotnet MyLib.Totals */
+export function choose(key: Choice, gauge: Gauge): int {
+    return key.Pick<int>(Choice.Read(gauge), 13);
+}
