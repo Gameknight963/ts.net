@@ -1,5 +1,5 @@
 import { box, cast, type byte, type int, type float, type Vector, type RectangularArray } from "dotnet";
-import { List } from "dotnet:System.Collections.Generic";
+import { List, KeyValuePair_2 as KeyValuePair } from "dotnet:System.Collections.Generic";
 import { Object as ClrObject, DayOfWeek } from "dotnet:System";
 
 /** @dotnet Jobs.Objects */
@@ -26,6 +26,23 @@ export function describe(value: string | null): string {
     if (!copy) return "empty";
     copy = maybeText(copy, true);
     return copy ?? "other";
+}
+
+/** @dotnet Jobs.Objects */
+export function textItems(input: Vector<string | null>, other: Vector<string>): Vector<string | null> {
+    input[0] = null;
+    input[1] = input[0] ?? other[0];
+    return input;
+}
+
+/** @dotnet Jobs.Objects */
+export function textGroups(items: List<Vector<string | null> | null> | null): List<Vector<string | null> | null> | null {
+    return items;
+}
+
+/** @dotnet Jobs.Objects */
+export function textPair(pair: KeyValuePair<int, string | null>): KeyValuePair<int, string | null> {
+    return pair;
 }
 
 /** @dotnet Jobs.Objects */

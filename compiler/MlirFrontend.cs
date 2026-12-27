@@ -2098,7 +2098,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             }
             if (value.Type == type) return value;
             int targetIndex = MlirClrType.ImportIndex(type);
-            if (type == "!tsnet.string" && value.Type == "!tsnet.null" && C.DotnetNullable.Contains(node.symbol)) return NullString();
+            if (type == "!tsnet.string" && value.Type == "!tsnet.null" && C.IsNullableReference(node.symbol)) return NullString();
             if (targetIndex > 0 && value.Type == "!tsnet.null") return MissingRecord(type);
             if (value.Type == "!tsnet.null" && MlirClrType.IsArray(type))
                 return MissingRecord(type) with { ClrArray = true };
@@ -3789,7 +3789,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     Value value = Read(n);
                     if (MlirClrType.IsArray(C.DotnetTypes.GetValueOrDefault(n.symbol)))
                         return value with { ClrArray = true };
-                    if (value.Type == "!tsnet.string" && C.DotnetNullable.Contains(n.symbol))
+                    if (value.Type == "!tsnet.string" && C.IsNullableReference(n.symbol))
                         return value with { NullableString = true };
                     if (C.DotnetTypes.GetValueOrDefault(n.symbol) == "i32")
                         return ExplicitInteger(value, C.DotnetExactSignatures.GetValueOrDefault(n.symbol));
@@ -4669,7 +4669,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             var result = Unpack(CallFunctionBody(callee, arguments.ToArray(), discardResult));
             if (MlirClrType.IsArray(C.DotnetTypes.GetValueOrDefault(callee.symbol)))
                 return result with { ClrArray = true };
-            if (result.Type == "!tsnet.string" && C.DotnetNullable.Contains(callee.symbol))
+            if (result.Type == "!tsnet.string" && C.IsNullableReference(callee.symbol))
                 return result with { NullableString = true };
             if (result.Type == "i32" && C.DotnetTypes.ContainsKey(callee.symbol)) return ExplicitInteger(result, C.DotnetExactSignatures.GetValueOrDefault(callee.symbol));
             if (result.Type != "!tsnet.value") return result;

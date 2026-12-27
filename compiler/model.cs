@@ -150,7 +150,8 @@ internal sealed class Compiler
     internal readonly Dictionary<int, string> DotnetExactSignatures = [];
     internal readonly Dictionary<int, System.Reflection.ParameterAttributes> DotnetDirections = [];
     internal readonly Dictionary<int, int> DotnetOwners = [];
-    internal readonly HashSet<int> DotnetNullable = [];
+    internal bool IsNullableReference(int symbol) => DotnetNullability.GetValueOrDefault(symbol) is [2, ..];
+    internal readonly Dictionary<int, byte[]> DotnetNullability = [];
     internal readonly Dictionary<int, string[]> DotnetAttributes = [];
     internal readonly Dictionary<int, int[]> DotnetTupleNames = [];
     internal readonly Dictionary<int, Tsnet.Mlir.MlirMethodExport> DotnetMemberBodies = [];

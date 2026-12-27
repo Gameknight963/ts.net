@@ -13,6 +13,7 @@ public sealed record MlirFieldExport(string Type, FieldAttributes Attributes)
 public sealed record MlirClrType(string Assembly, string Namespace, string Name, int BaseType = 0,
     bool IsInterface = false, int[]? Interfaces = null, string? EnumUnderlying = null, bool IsSealed = false, bool IsStruct = false, bool IsUnmanaged = false, int Definition = 0, string[]? TypeArguments = null, string? DeclarationName = null)
 {
+    public IReadOnlyDictionary<int, byte[]>? ParentNullability { get; init; }
     public string? DeclarationNamespace { get; init; }
     public string ImportNamespace => DeclarationNamespace ?? Namespace;
     public GenericParameterAttributes[]? ParameterAttributes { get; init; }

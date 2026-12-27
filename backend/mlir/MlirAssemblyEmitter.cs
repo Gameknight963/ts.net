@@ -18,7 +18,11 @@ public sealed record MlirExternalBinding(string Assembly, string Namespace, stri
 }
 public sealed record MlirConstantExport(string Namespace, string Type, string Name, string Signature, object Value);
 public sealed record MlirExportParameter(string Name, string Type, object? Default = null,
-    System.Reflection.ParameterAttributes Direction = System.Reflection.ParameterAttributes.None, bool ParamArray = false, string? RequiredInAssembly = null, bool Nullable = false);
+    System.Reflection.ParameterAttributes Direction = System.Reflection.ParameterAttributes.None, bool ParamArray = false, string? RequiredInAssembly = null,
+    byte[]? Nullability = null)
+{
+    public bool Nullable => Nullability is [2, ..] && MlirClrType.SupportsNullAnnotation(Type);
+}
 public sealed record MlirMethodExport(string Namespace, string Type, string Method, MlirExportParameter[] Parameters,
     string Result, string[] GenericParameters, bool Extension = false, int[][]? Bounds = null, bool ReadOnlyReturn = false)
 {
@@ -30,7 +34,8 @@ public sealed record MlirMethodExport(string Namespace, string Type, string Meth
     public int DeclaringType { get; init; }
     public bool StaticMember { get; init; }
     public bool Override { get; init; }
-    public bool NullableReturn { get; init; }
+    public bool NullableReturn => ReturnNullability is [2, ..] && MlirClrType.SupportsNullAnnotation(Result);
+    public byte[]? ReturnNullability { get; init; }
     public bool SetsRequiredMembers { get; init; }
     public MlirCustomAttribute[]? CustomAttributes { get; init; }
     public IReadOnlyDictionary<int, string?[]>? TupleNames { get; init; }
@@ -352,7 +357,7 @@ internal static partial class MlirAssemblyEmitter
         if (noDynamic)
             functions = ValidateTypedCode(functions, byName, bindings, useRuntimeEntry, classLayouts, classListBases, importedTypes, exports);
         var stopFlow = noDynamic && optimizeStops ? FindStopFlow(functions, entryFunction, bindings) : null;
-        using Plan plan = new(assemblyName, importedTypes);
+        using Plan plan = new(assemblyName);
         int obj = plan.Ref("System.Runtime", "System", "Object");
         int number = plan.Ref("System.Runtime", "System", "Double");
         int boolean = plan.Ref("System.Runtime", "System", "Boolean");
@@ -3156,8 +3161,7 @@ internal static partial class MlirAssemblyEmitter
             writer.Write(15); writer.Write(method); Text(file); writer.Write(location.Line); writer.Write(location.Column);
             lastSources[method] = location;
         }
-        readonly IReadOnlyList<MlirClrType>? clrTypes;
-        public Plan(string name, IReadOnlyList<MlirClrType>? types) { clrTypes = types; writer = new(stream, Encoding.UTF8, true); writer.Write(0x314c4954); Text(name); }
+        public Plan(string name) { writer = new(stream, Encoding.UTF8, true); writer.Write(0x314c4954); Text(name); }
         void Text(string text) { byte[] bytes = Utf8.GetBytes(text); writer.Write(bytes.Length); writer.Write(bytes); }
         int Command(int code) { int id = next++; writer.Write(code); writer.Write(id); return id; }
         public int Ref(string assembly, string ns, string name, bool valueType = false) { int id = Command(valueType ? 16 : 1); Text(assembly); Text(ns); Text(name); return id; }
@@ -3404,12 +3408,16 @@ internal static partial class MlirAssemblyEmitter
             writer.Write(32); writer.Write(method);
         }
         int nullableConstructor, nullableFlagsConstructor;
-        void ReferenceAnnotation(int method, int position, string signature, bool nullable)
+        void ReferenceAnnotation(int method, int position, string signature, byte[]? flags)
         {
-            if (!MlirClrType.SupportsNullAnnotation(signature)) return;
-            List<byte> flags = [];
-            Append(signature, nullable ? (byte)2 : (byte)1);
-            if (flags.Count == 1)
+            if (signature == "void") return;
+            if (flags == null)
+            {
+                if (!MlirClrType.SupportsNullAnnotation(signature)) return;
+                flags = [1];
+            }
+            if (flags.Length == 0) return;
+            if (flags.Length == 1)
             {
                 if (nullableConstructor == 0)
                     nullableConstructor = Method(6, AttributeType(), ".ctor", -1, [-20], flags: 1);
@@ -3418,36 +3426,17 @@ internal static partial class MlirAssemblyEmitter
             }
             if (nullableFlagsConstructor == 0)
                 nullableFlagsConstructor = Method(6, AttributeType(), ".ctor", -1, [-13], flags: 1);
-            byte[] blob = new byte[8 + flags.Count];
+            byte[] blob = new byte[8 + flags.Length];
             blob[0] = 1;
-            System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(blob.AsSpan(2), flags.Count);
+            System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(blob.AsSpan(2), flags.Length);
             flags.CopyTo(blob, 6);
             CustomAttribute(method, nullableFlagsConstructor, position, blob);
 
             int AttributeType() => Ref("System.Runtime", "System.Runtime.CompilerServices", "NullableAttribute");
-
-            void Append(string type, byte state)
-            {
-                // Each array layer has a flag, independent of its rank.
-                if (MlirClrType.IsArray(type))
-                {
-                    flags.Add(state);
-                    int rank = Math.Max(1, MlirClrType.RectangularRank(type));
-                    Append(MlirClrType.ArrayElementSignature(type[(7 + 2 * rank)..^1]), 1);
-                    return;
-                }
-                int index = MlirClrType.ImportIndex(type);
-                if (index != 0 || type == "!tsnet.string" || MlirClrType.IsGenericSlot(type))
-                    flags.Add(state);
-                int definition = Math.Max(index, MlirClrType.StructIndex(type));
-                if (definition == 0 || clrTypes?[definition - 1].TypeArguments is not string[] arguments) return;
-                if (index == 0) flags.Add(0);
-                foreach (string argument in arguments) Append(argument, 1);
-            }
         }
         public void ParameterMetadata(int method, MlirMethodExport signature)
         {
-            ReferenceAnnotation(method, 0, signature.Result, signature.NullableReturn);
+            ReferenceAnnotation(method, 0, signature.Result, signature.ReturnNullability);
             if (signature.ReadOnlyReturn)
             {
                 RequiredReturnModifier(method, Ref("System.Runtime", "System.Runtime.InteropServices", "InAttribute"));
@@ -3457,7 +3446,7 @@ internal static partial class MlirAssemblyEmitter
             for (int i = 0; i < signature.Parameters.Length; i++)
             {
                 MlirExportParameter parameter = signature.Parameters[i];
-                ReferenceAnnotation(method, i + 1, parameter.Type, parameter.Nullable);
+                ReferenceAnnotation(method, i + 1, parameter.Type, parameter.Nullability);
                 if (parameter.Direction != System.Reflection.ParameterAttributes.None)
                     ParameterDirection(method, i + 1, parameter.Direction);
                 ParameterName(method, i + 1, parameter.Name);

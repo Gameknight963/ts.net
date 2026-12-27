@@ -20,7 +20,7 @@ internal sealed partial class MlirCapturePlan
             bool directCapture = CapturedNullableStringForEach.TryGetValue(local.symbol, out var callback);
             if (binding is not { IsParameter: false, IsVar: false, Scope: > 0 } ||
                 local is not { kind: NodeKind.Variable, constant: false, left: not 0, fourth: 0 } ||
-                c.DotnetNullable.Contains(local.symbol) || local.type == 0 || get_type(local.type, c) is not { kind: TypeKind.Any, flags: TypeFlags.NullableString } ||
+                c.IsNullableReference(local.symbol) || local.type == 0 || get_type(local.type, c) is not { kind: TypeKind.Any, flags: TypeFlags.NullableString } ||
                 !NullableWrite(local.left) || incoming[local.left] != 1 ||
                 Captured.Contains(local.symbol) || BindingAlreadyTyped(local.symbol)) continue;
 

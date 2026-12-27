@@ -16,6 +16,9 @@ public static class ObjectCalls
     public static int[] Empty() => [];
     public static string[,]? Matrix(string[,]? input) => input;
     public static int[][]? Rows(int[][]? input) => input;
+    public static string?[] TextItems() => [null, "value"];
+    public static Box<string?> TextBox() => new(null);
+    public static Box<string?[]?>? TextGroup() => new(TextItems());
     public static string? Text(string? value) => value;
     public static string? MissingText() => null;
     public static object? Pass(object? item) => item;
@@ -84,6 +87,30 @@ internal static class ObjectTests
                     throw new Exception("Incorrect array nullability");
             }
         }
+        MethodInfo textItems = api.GetMethod("textItems");
+        ParameterInfo[] inputs = textItems.GetParameters();
+        if (context.Create(inputs[0]).ElementType?.ReadState != NullabilityState.Nullable ||
+            context.Create(inputs[1]).ElementType?.ReadState != NullabilityState.NotNull ||
+            context.Create(textItems.ReturnParameter).ElementType?.ReadState != NullabilityState.Nullable)
+            throw new Exception("Shared array types lost distinct annotations");
+        string[] words = ["first", "second"];
+        Func<string[], string[], string[]> edit = textItems.CreateDelegate<Func<string[], string[], string[]>>();
+        if (edit(words, ["fallback"]) != words || words[0] != null || words[1] != "fallback")
+            throw new Exception("Incorrect nullable element mutation");
+        MethodInfo textGroups = api.GetMethod("textGroups");
+        Func<List<string[]>, List<string[]>> groups = textGroups.CreateDelegate<Func<List<string[]>, List<string[]>>>();
+        List<string[]> original = [null, words];
+        NullabilityInfo group = context.Create(textGroups.ReturnParameter);
+        if (groups(original) != original || group.ReadState != NullabilityState.Nullable ||
+            group.GenericTypeArguments[0].ReadState != NullabilityState.Nullable ||
+            group.GenericTypeArguments[0].ElementType?.ReadState != NullabilityState.Nullable)
+            throw new Exception("Incorrect nested reference annotations");
+        MethodInfo textPair = api.GetMethod("textPair");
+        Func<KeyValuePair<int, string>, KeyValuePair<int, string>> pair =
+            textPair.CreateDelegate<Func<KeyValuePair<int, string>, KeyValuePair<int, string>>>();
+        if (pair(new(1, null)).Value != null ||
+            context.Create(textPair.ReturnParameter).GenericTypeArguments[1].ReadState != NullabilityState.Nullable)
+            throw new Exception("Incorrect generic struct annotations");
         MethodInfo maybeText = api.GetMethod("maybeText");
         MethodInfo describe = api.GetMethod("describe");
         Func<string, bool, string> produce = maybeText.CreateDelegate<Func<string, bool, string>>();

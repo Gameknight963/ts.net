@@ -289,7 +289,8 @@ internal sealed partial class MlirFrontend
                 Source.DotnetGenerics.GetValueOrDefault(symbol, []).Select(Text).ToArray(), extension,
                 Source.DotnetBounds.GetValueOrDefault(symbol),
                 Source.DotnetDirections.GetValueOrDefault(symbol) == System.Reflection.ParameterAttributes.In)
-                { NullableReturn = Source.DotnetNullable.Contains(symbol), TupleNames = TupleNames(function), CustomAttributes = Attributes(function) });
+                { ReturnNullability = Source.DotnetNullability.GetValueOrDefault(symbol),
+                    TupleNames = TupleNames(function), CustomAttributes = Attributes(function) });
         }
         return exports;
 
@@ -332,7 +333,8 @@ internal sealed partial class MlirFrontend
 
         MlirExportParameter[] ParametersOf(Node function) => SourceParameters(function).Select(parameter =>
             new MlirExportParameter(Text(parameter.name), SignatureType(parameter.symbol), DefaultValue(parameter),
-                Source.DotnetDirections.GetValueOrDefault(parameter.symbol), Nullable: Source.DotnetNullable.Contains(parameter.symbol))).ToArray();
+                Source.DotnetDirections.GetValueOrDefault(parameter.symbol),
+                Nullability: Source.DotnetNullability.GetValueOrDefault(parameter.symbol))).ToArray();
 
         string SignatureType(int symbol) => Source.DotnetExactSignatures.GetValueOrDefault(symbol, Source.DotnetTypes[symbol]);
 
@@ -482,8 +484,12 @@ internal sealed partial class MlirFrontend
             Value array = reference.Receiver;
             if (!reference.Numeric) return ExplicitInteger(VectorLength(array));
             Value index = ToInt32(NumericValue(reference.Key, node));
-            return ReadElement(LoadFixedArrayItem(array, index, array.Type[9..^1]));
+            Value item = ReadElement(LoadFixedArrayItem(array, index, array.Type[9..^1]));
+            return item.Type == "!tsnet.string" && IsNullableString(node) ? item with { NullableString = true } : item;
         }
+
+        bool IsNullableString(Node node) => node.type != 0 &&
+            get_type(node.type, C) is { kind: TypeKind.Null } or { flags: TypeFlags.NullableString };
 
         Value ReadElement(Value value)
         {
@@ -908,7 +914,7 @@ internal sealed partial class MlirFrontend
             }
             Value returned = Call(symbol, result, inputs);
             if (MlirClrType.IsArray(result)) returned = returned with { ClrArray = true };
-            if (result == "!tsnet.string" && call.Definition.NullableReturn)
+            if (result == "!tsnet.string" && (call.Definition.NullableReturn || IsNullableString(node)))
                 returned = returned with { NullableString = true };
             if (call.Definition.ReadOnlyReturn) readOnlyResults.Add(returned.Name);
             if (initializer != 0)

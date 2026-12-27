@@ -285,7 +285,7 @@ internal static partial class CompilerFunctions
     }
 
     static MlirClrType ReadContract(IrReader reader, MlirClrType[] types, int index,
-        Func<int, string> resolve, List<DotnetReference> members, Dictionary<int, MlirMethodExport> bodies,
+        Func<int, string> resolve, Func<int, int, byte[]> signatureFlags, List<DotnetReference> members, Dictionary<int, MlirMethodExport> bodies,
         Dictionary<int, (int Symbol, int Call, bool Forward)> constructors)
     {
         MlirClrType contract = types[index];
@@ -319,17 +319,19 @@ internal static partial class CompilerFunctions
         bool isStatic = false;
         MethodAttributes access = MethodAttributes.Public;
         Dictionary<string, MlirFieldExport> staticFields = [];
-        bool readOnlyReturn = false, nullableReturn = false;
+        bool readOnlyReturn = false;
+        byte[] returnFlags = null;
         int count = reader.id();
         for (int i = 0; i < count; i++)
         {
             string name = reader.Name();
             if (!DotnetReference.Identifier(name) && (contract.IsInterface || name is not (".ctor" or "<Initialize>")))
                 throw new CompilationException($"Invalid CLR {category} member {contract.Name}.{name}");
-            string resultType = resolve(reader.id());
+            int resultId = reader.id();
+            string resultType = resolve(resultId);
             int resultMode = reader.id();
-            nullableReturn = resultMode == 5;
             (string type, ParameterAttributes resultDirection) = ParameterMode(resultType, resultMode, types);
+            returnFlags = signatureFlags(resultId, resultMode);
             readOnlyReturn = resultDirection == ParameterAttributes.In;
             if (resultDirection == ParameterAttributes.Out) throw new CompilationException("Cannot return a CLR out reference");
             int symbol = reader.id();
@@ -385,13 +387,14 @@ internal static partial class CompilerFunctions
             for (int j = 0; j < parameters.Length; j++)
             {
                 string parameter = reader.Name();
-                string parameterType = resolve(reader.id());
+                int parameterId = reader.id();
+                string parameterType = resolve(parameterId);
                 int mode = reader.id();
                 (string input, ParameterAttributes direction) = ParameterMode(parameterType, mode, types);
                 bool requiresModifier = direction == ParameterAttributes.In && !isStatic && name != ".ctor" &&
                     access is MethodAttributes.Public or MethodAttributes.Family;
                 parameters[j] = new(parameter, input, Direction: direction, ParamArray: paramArray && j == parameters.Length - 1,
-                    RequiredInAssembly: requiresModifier ? "System.Runtime" : null, Nullable: mode == 5);
+                    RequiredInAssembly: requiresModifier ? "System.Runtime" : null, Nullability: signatureFlags(parameterId, mode));
             }
             if (property is 3 or 4)
             {
@@ -478,7 +481,7 @@ internal static partial class CompilerFunctions
                 throw new CompilationException($"Duplicate CLR {category} member {contract.Name}.{name}");
             MlirMethodExport signature = new(contract.Namespace, contract.Name, name, parameters, result, generics ?? [], Bounds: bounds, ReadOnlyReturn: readOnlyReturn)
                 {
-                    NullableReturn = nullableReturn, Access = access, EventName = eventName, Operator = operatorAlias != null,
+                    ReturnNullability = returnFlags, Access = access, EventName = eventName, Operator = operatorAlias != null,
                     Accessor = indexer || kind is ClrMember.Getter or ClrMember.Setter,
                     DeclaringType = symbol == 0 ? 0 : index + 1, StaticMember = isStatic
                 };

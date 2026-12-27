@@ -13,6 +13,7 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
     string DeclarationOwner { get; init; }
     string DeclarationNamespace { get; init; }
     string[] DeclaringArguments { get; init; }
+    string[] DeclaringNames { get; init; }
     internal string ConversionName { get; init; }
     internal MlirMethodExport TypeFromHandle { get; init; }
     internal ClrObjectConversion ObjectConversion { get; init; }
@@ -752,7 +753,8 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
                 foreach (DotnetReference member in groups[MlirClrType.StorageName(definition)])
                 {
                     if (member.Member == ClrMember.Method)
-                        contracts.Add(member with { DeclaringArguments = types[contract - 1].TypeArguments });
+                        contracts.Add(member with { DeclaringArguments = types[contract - 1].TypeArguments,
+                            DeclaringNames = ParentArgumentNames(types[i], contract, types) });
                     else if (member.Member == ClrMember.Getter) contractProperties.Add(member.Method.Method[4..]);
                 }
                 foreach (int inherited in types[contract - 1].Interfaces ?? []) pending.Push(inherited);
@@ -882,6 +884,11 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
                 continue;
             }
             string parameters = TypeParameters(type, types);
+            string ParentArguments(int id)
+            {
+                string[] names = ParentArgumentNames(type, id, types);
+                return names == null ? TypeArguments(types[id - 1], types) : "<" + string.Join(", ", names) + ">";
+            }
             string baseClass = null;
             List<string> interfaces = [];
             List<int> bases = [];
@@ -942,7 +949,7 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
                     baseName = "__tsnetBase" + index;
                     yield return $"import {{ {parentLeaf} as {baseName} }} from \"dotnet:{parentModule}\";";
                 }
-                baseName += TypeArguments(parent, types);
+                baseName += ParentArguments(type.BaseType);
                 string[] hidden = HiddenProperties(bases);
                 if (hidden.Length == 0) baseClass = baseName;
                 else interfaces.Add($"Omit<{baseName}, {string.Join(" | ", hidden)}>");
@@ -961,7 +968,7 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
                 (string contractModule, string contractLeaf) = ImportName(contract);
                 if (contractModule == module) alias = contractLeaf;
                 else yield return $"import {{ {contractLeaf} as {alias} }} from \"dotnet:{contractModule}\";";
-                alias += TypeArguments(contract, types);
+                alias += ParentArguments(id);
                 string[] hidden = HiddenProperties(MlirClrType.Hierarchy(types, id, true));
                 interfaces.Add(hidden.Length == 0 ? alias : $"Omit<{alias}, {string.Join(" | ", hidden)}>");
             }
@@ -1222,7 +1229,9 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
             bool writable = members.Any(m => m.Indexer && m.Method.Method == "set_Item" &&
                 m.Method.Parameters is [MlirExportParameter key, MlirExportParameter value] &&
                 group.Any(g => g.Method.Parameters[0].Type == key.Type && g.Method.Result == value.Type));
-            yield return (writable ? "" : "readonly ") + $"[index: {group.Key}]: {TypeName(group.First().Method.Result, types, group.First().DeclaringArguments)};";
+            DotnetReference getter = group.First();
+            string item = AnnotatedName(getter.Method.Result, types, getter.DeclaringArguments, getter.Method.ReturnNullability, getter.DeclaringNames);
+            yield return (writable ? "" : "readonly ") + $"[index: {group.Key}]: {item}{(getter.Method.NullableReturn ? " | null" : "")};";
         }
     }
 
@@ -1272,20 +1281,22 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
             if (receiverSyntax) parameter = parameter with { Name = "arg" + position };
             if (RestElement == null || position != Method.Parameters.Length - 1)
             {
-                string input = Named(OverloadParameters?[position] ?? TypeName(parameter.Type, types, DeclaringArguments), position + 1);
+                string input = Named(OverloadParameters?[position] ?? AnnotatedName(parameter.Type, types, DeclaringArguments, parameter.Nullability, DeclaringNames), position + 1);
                 if (parameter.Nullable) input += " | null";
                 if (ImplicitArguments?.TryGetValue(position, out DotnetReference[] operators) == true)
                     input += " | " + string.Join(" | ", operators.Select(m => TypeName(m.Method.Parameters[0].Type, types)).Distinct());
                 return $"{parameter.Name}: {input}";
             }
-            string element = OverloadParameters?[position] ?? TypeName(RestElement, types, DeclaringArguments);
+            byte[] flags = parameter.Nullability is { Length: > 1 } annotation ? annotation[1..] : parameter.Nullability;
+            string element = OverloadParameters?[position] ?? AnnotatedName(RestElement, types, DeclaringArguments, flags, DeclaringNames);
+            if (flags is [2, ..] && MlirClrType.SupportsNullAnnotation(RestElement)) element = $"({element} | null)";
             string rest = RequireRestArgument ? $"{element}, ...{element}[]" : $"...{element}[]";
             if (initializer != null)
                 return $"...{parameter.Name}: [{rest}, {initializer}]" + (RequiredNames.Count == 0 ? $" | [{rest}]" : "");
             return RequireRestArgument ? $"...{parameter.Name}: [{rest}]" : $"...{parameter.Name}: {element}[]";
         }
         string returnType = Method.ReadOnlyReturn && MlirClrType.ReferenceElement(Method.Result) is string element
-            ? $"import(\"dotnet\").In<{TypeName(element, types, DeclaringArguments)}>" : TypeName(Method.Result, types, DeclaringArguments);
+            ? $"import(\"dotnet\").In<{TypeName(element, types, DeclaringArguments)}>" : AnnotatedName(Method.Result, types, DeclaringArguments, Method.ReturnNullability, DeclaringNames);
         returnType = Named(returnType, 0);
         if (Method.NullableReturn) returnType += " | null";
         string result = ": " + returnType;
@@ -1306,10 +1317,36 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
 
     }
 
-    static string TypeName(string type, MlirClrType[] types, string[] arguments = null)
+    static string[] ParentArgumentNames(MlirClrType owner, int id, MlirClrType[] types)
+    {
+        byte[] flags = owner.ParentNullability?.GetValueOrDefault(id);
+        if (flags == null || !flags.Contains((byte)2)) return null;
+        int offset = 1;
+        byte Next() => flags.Length == 1 ? flags[0] : offset < flags.Length ? flags[offset++] : (byte)0;
+        return types[id - 1].TypeArguments?.Select(input => TypeName(input, types, next: Next)).ToArray();
+    }
+
+    static string AnnotatedName(string type, MlirClrType[] types, string[] arguments, byte[] flags, string[] names)
+    {
+        if (flags == null || !flags.Contains((byte)2)) return TypeName(type, types, arguments, names: names);
+        int offset = 0;
+        byte Next() => flags.Length == 1 ? flags[0] : offset < flags.Length ? flags[offset++] : (byte)0;
+        return TypeName(type, types, arguments, Next, names, outer: true);
+    }
+
+    static string TypeName(string type, MlirClrType[] types, string[] arguments = null, Func<byte> next = null, string[] names = null, bool outer = false)
     {
         type = MlirClrType.ArrayElementSignature(type);
-        return type switch
+        bool nullable = false;
+        if (next != null)
+        {
+            if (MlirClrType.SupportsNullAnnotation(type) || MlirClrType.IsGenericSlot(type))
+                nullable = next() == 2 && !outer && !MlirClrType.IsGenericSlot(type);
+            else if (MlirClrType.StructIndex(type) is > 0 and int id &&
+                types[id - 1].TypeArguments != null && types[id - 1] is not { Namespace: "System", Name: "Nullable`1" })
+                _ = next();
+        }
+        string display = type switch
         {
             _ when MlirClrType.PointerElement(type) is string pointee => $"import(\"dotnet\").Ptr<{TypeName(pointee, types, arguments)}>",
             _ when MlirClrType.ReferenceElement(type) is string element => $"import(\"dotnet\").Ref<{TypeName(element, types, arguments)}>",
@@ -1319,25 +1356,27 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
             "byte" or "sbyte" or "short" or "ushort" or "char" or "float" or "uint" or "nint" or "nuint" => $"import(\"dotnet\").{type}",
             "f64" => "number", "i1" => "boolean", "!tsnet.string" => "string", "void" => "void",
             _ when MlirClrType.RectangularRank(type) is > 1 and int rank =>
-                $"import(\"dotnet\").RectangularArray<{TypeName(type[(7 + 2 * rank)..^1], types, arguments)}, {rank}>",
-            _ when type.StartsWith("memref<?x", StringComparison.Ordinal) => $"import(\"dotnet\").Vector<{TypeName(type[9..^1], types, arguments)}>",
+                $"import(\"dotnet\").RectangularArray<{TypeName(type[(7 + 2 * rank)..^1], types, arguments, next, names)}, {rank}>",
+            _ when type.StartsWith("memref<?x", StringComparison.Ordinal) => $"import(\"dotnet\").Vector<{TypeName(type[9..^1], types, arguments, next, names)}>",
             _ when MlirClrType.EnumIndex(type, out int e) => ClassName(types[e - 1]),
-            _ when MlirClrType.StructIndex(type) is > 0 and int value => ClassName(types[value - 1], types, arguments),
-            _ when MlirClrType.ImportIndex(type) is > 0 and int index => ClassName(types[index - 1], types, arguments),
+            _ when MlirClrType.StructIndex(type) is > 0 and int value => ClassName(types[value - 1], types, arguments, next, names),
+            _ when MlirClrType.ImportIndex(type) is > 0 and int index => ClassName(types[index - 1], types, arguments, next, names),
             _ when type.StartsWith("!clr.t", StringComparison.Ordinal) =>
-                arguments == null ? "TClass" + type[6..] : TypeName(arguments[int.Parse(type.AsSpan(6))], types),
+                arguments == null ? "TClass" + type[6..] :
+                    names?[int.Parse(type.AsSpan(6))] ?? TypeName(arguments[int.Parse(type.AsSpan(6))], types),
             _ => "T" + type[6..]
         };
+        return nullable ? display + " | null" : display;
     }
 
-    static string TypeArguments(MlirClrType type, MlirClrType[] types, string[] arguments = null) =>
+    static string TypeArguments(MlirClrType type, MlirClrType[] types, string[] arguments = null, Func<byte> next = null, string[] names = null) =>
         type.TypeArguments == null ? "" :
-            "<" + string.Join(", ", type.TypeArguments.Select(t => TypeName(t, types, arguments))) + ">";
+            "<" + string.Join(", ", type.TypeArguments.Select(t => TypeName(t, types, arguments, next, names))) + ">";
 
-    static string ClassName(MlirClrType type, MlirClrType[] types = null, string[] arguments = null)
+    static string ClassName(MlirClrType type, MlirClrType[] types = null, string[] arguments = null, Func<byte> next = null, string[] names = null)
     {
         (string module, string leaf) = ImportName(type);
-        leaf += TypeArguments(type, types, arguments);
+        leaf += TypeArguments(type, types, arguments, next, names);
         return $"import(\"dotnet:{module}\").{leaf}";
     }
 
@@ -1610,11 +1649,23 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
             if (classType != null && !types[typeId - 1].IsEnum)
             {
                 int index = typeId - 1;
-                int[] interfaces = type.GetInterfaceImplementations()
-                    .Select(i => ParentId(reader.GetInterfaceImplementation(i).Interface)).Where(id => id != 0).Distinct().ToArray();
+                int baseId = types[index].IsStruct ? 0 : ParentId(type.BaseType);
+                Dictionary<int, byte[]> parentFlags = null;
+                if (baseId != 0 && Nullability(type.GetCustomAttributes(), context: false) is byte[] baseFlags)
+                    (parentFlags ??= [])[baseId] = baseFlags;
+                List<int> interfaces = [];
+                foreach (InterfaceImplementationHandle entry in type.GetInterfaceImplementations())
+                {
+                    InterfaceImplementation contract = reader.GetInterfaceImplementation(entry);
+                    int parent = ParentId(contract.Interface);
+                    if (parent == 0 || interfaces.Contains(parent)) continue;
+                    interfaces.Add(parent);
+                    if (Nullability(contract.GetCustomAttributes(), context: false) is byte[] flags)
+                        (parentFlags ??= [])[parent] = flags;
+                }
                 GenericParameterAttributes[] attributes = type.GetGenericParameters()
                     .Select(p => reader.GetGenericParameter(p).Attributes).ToArray();
-                types[index] = types[index] with { BaseType = types[index].IsStruct ? 0 : ParentId(type.BaseType), IsInterface = isInterface,
+                types[index] = types[index] with { BaseType = baseId, ParentNullability = parentFlags, IsInterface = isInterface,
                     // A library can directly derive from System.Exception even
                     // when the framework declarations were not requested.
                     IsAttributeRoot = space == "System" && owner == "Attribute" && FrameworkAssembly(identity) ||
@@ -1628,7 +1679,7 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
                         (reader.GetMethodDefinition(id).Attributes & MethodAttributes.Abstract) != 0) : 0,
                     ParameterAttributes = attributes.Any(value => value != GenericParameterAttributes.None) ? attributes : null,
                     IsAbstract = (type.Attributes & TypeAttributes.Abstract) != 0,
-                    IsSealed = (type.Attributes & TypeAttributes.Sealed) != 0, Interfaces = interfaces };
+                    IsSealed = (type.Attributes & TypeAttributes.Sealed) != 0, Interfaces = interfaces.ToArray() };
             }
             // Literal fields have no storage. Read the Constant table even for
             // owners such as Int32 whose instances we cannot import.
@@ -1700,7 +1751,7 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
             for (TypeDefinitionHandle current = handle; !current.IsNil && typeContext == null;)
             {
                 TypeDefinition enclosing = reader.GetTypeDefinition(current);
-                typeContext = Nullability(enclosing.GetCustomAttributes(), context: true);
+                typeContext = Nullability(enclosing.GetCustomAttributes(), context: true)?[0];
                 current = enclosing.GetDeclaringType();
             }
             foreach (MethodDefinitionHandle id in type.GetMethods())
@@ -1775,12 +1826,12 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
                         RequiredInAssembly: requiredIn));
                 }
                 if (parameters.Count != count || signature.RemainingBytes != 0) continue;
-                byte? context = Nullability(method.GetCustomAttributes(), context: true) ?? typeContext;
-                bool nullableResult = context == 2 && MlirClrType.SupportsNullAnnotation(result);
-                if (context == 2)
+                byte[] context = Nullability(method.GetCustomAttributes(), context: true) ??
+                    (typeContext.HasValue ? [typeContext.Value] : null);
+                byte[] resultFlags = context;
+                if (context != null)
                     for (int i = 0; i < count; i++)
-                        if (MlirClrType.SupportsNullAnnotation(parameters[i].Type))
-                            parameters[i] = parameters[i] with { Nullable = true };
+                        parameters[i] = parameters[i] with { Nullability = context };
                 Dictionary<int, string[]> tupleNames = null;
                 // Param rows are optional. Sequence zero describes the return
                 // value, and a compiler can omit names at any position.
@@ -1789,11 +1840,10 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
                     Parameter parameter = reader.GetParameter(parameterHandle);
                     int position = parameter.SequenceNumber - 1;
                     if (position >= count) continue;
-                    if (MlirClrType.SupportsNullAnnotation(position < 0 ? result : parameters[position].Type) &&
-                        Nullability(parameter.GetCustomAttributes(), context: false) is byte state)
+                    if (Nullability(parameter.GetCustomAttributes(), context: false) is byte[] flags)
                     {
-                        if (position < 0) nullableResult = state == 2;
-                        else parameters[position] = parameters[position] with { Nullable = state == 2 };
+                        if (position < 0) resultFlags = flags;
+                        else parameters[position] = parameters[position] with { Nullability = flags };
                     }
                     if (MlirClrType.StructIndex(position < 0 ? result : parameters[position].Type) != 0 &&
                         TupleNames(parameter.GetCustomAttributes()) is string[] labels)
@@ -1819,7 +1869,7 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
                     Enumerable.Range(0, arity).Select(i => "T" + i).ToArray(), extension, bounds?.Select(bound => bound.Bases).ToArray(), ReadOnlyReturn: readOnly != null)
                         {
                             Access = family ? MethodAttributes.Family : MethodAttributes.Public,
-                            TupleNames = tupleNames, NullableReturn = nullableResult,
+                            TupleNames = tupleNames, ReturnNullability = resultFlags,
                             EventName = eventMethods.GetValueOrDefault(id),
                             Operator = (method.Attributes & MethodAttributes.SpecialName) != 0 && name.StartsWith("op_", StringComparison.Ordinal)
                         }, member,
@@ -1956,7 +2006,7 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
             return null;
         }
 
-        byte? Nullability(CustomAttributeHandleCollection attributes, bool context)
+        byte[] Nullability(CustomAttributeHandleCollection attributes, bool context)
         {
             string name = context ? "NullableContextAttribute" : "NullableAttribute";
             foreach (CustomAttributeHandle attr in attributes)
@@ -1968,11 +2018,11 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
                 if (blob.ReadUInt16() != 1) throw new BadImageFormatException("Invalid " + name);
                 if (!context && blob.RemainingBytes != 3)
                 {
-                    // In the array overload the first flag describes the outer reference.
                     int flags = blob.ReadInt32();
                     if (flags < 1 || flags != blob.RemainingBytes - 2) throw new BadImageFormatException("Invalid " + name);
+                    return blob.ReadBytes(flags);
                 }
-                return blob.ReadByte();
+                return [blob.ReadByte()];
             }
             return null;
         }

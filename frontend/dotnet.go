@@ -171,12 +171,17 @@ func (b *irBuilder) dotnetInstance(t *checker.Type, decl *ast.Node, definition i
 	kinds := make([]int, len(args))
 	instance := dotnetArrayType{element: definition}
 	for i, arg := range args {
+		original := arg
+		arg = nonNullClass(arg)
 		kinds[i] = numericAlias(arg.Alias().Symbol())
 		if kinds[i] == 0 {
 			kinds[i] = b.clrGenericArgument(arg)
 		}
 		if kinds[i] == 0 {
 			panic("unsupported CLR type argument")
+		}
+		if original != arg {
+			kinds[i] |= dotnetNullableArgument
 		}
 		// !0 and !!0 may occur in the same signature with different constraints.
 		if kinds[i] >= dotnetGeneric && kinds[i] < dotnetClass {
@@ -998,6 +1003,9 @@ const (
 	dotnetClass    = 1 << 16
 	dotnetLocal    = 1 << 23
 	dotnetArray    = 1 << 24
+	// Only serialized array elements and generic arguments carry this bit.
+	// The CLR type identity ignores it, but each signature keeps its annotation.
+	dotnetNullableArgument = 1 << 29
 )
 
 type dotnetArrayType struct{ rank, element, owner, contract, member int }
@@ -1034,14 +1042,18 @@ func (b *irBuilder) vectorType(t *checker.Type, depth int) int {
 		if depth >= 127 {
 			panic("recursive or excessively nested CLR vector")
 		}
-		element := b.vectorType(args[0], depth+1)
+		item := nonNullClass(args[0])
+		element := b.vectorType(item, depth+1)
 		if element == 0 {
-			element = numericAlias(args[0].Alias().Symbol())
+			element = numericAlias(item.Alias().Symbol())
 		}
 		if element == 0 {
-			element = b.clrArgument(args[0])
+			element = b.clrArgument(item)
 		}
 		if element >= dotnetInt && element <= dotnetString || element >= dotnetByte && element <= dotnetNUInt || element >= dotnetGeneric && element != dotnetClass {
+			if item != args[0] {
+				element |= dotnetNullableArgument
+			}
 			if decl.Name().Text() == "RectangularArray" {
 				if args[1].IsNumberLiteral() {
 					rank := args[1].AsLiteralType().Value().(jsnum.Number)

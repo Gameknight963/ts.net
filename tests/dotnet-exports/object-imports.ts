@@ -1,4 +1,4 @@
-import { ObjectCalls } from "dotnet:Example";
+import { ObjectCalls, Box } from "dotnet:Example";
 import type { Object as ClrObject } from "dotnet:System";
 import { box, cast, type int, type Vector } from "dotnet";
 
@@ -17,6 +17,13 @@ const first: Vector<int> | null = ObjectCalls.Items();
 const next: Vector<int> = first ?? ObjectCalls.MakeItems();
 console.log(first === null, ObjectCalls.Items(next) === next, next[0], ObjectCalls.Calls);
 console.log(ObjectCalls.Rows(null) === null, ObjectCalls.Matrix(null) === null, ObjectCalls.Items(null) !== undefined);
+const texts: Vector<string | null> = ObjectCalls.TextItems();
+console.log(texts[0] === null, texts[1] ?? "none", texts[0] ?? "fallback");
+texts[1] = null;
+const textBox: Box<string | null> = ObjectCalls.TextBox();
+console.log(texts[1] === null, textBox.Value ?? "missing", textBox.Value === null);
+const group: Box<Vector<string | null> | null> | null = ObjectCalls.TextGroup();
+console.log(group!.Value![0] === null);
 const pair: Vector<ClrObject> = ObjectCalls.Pair(value, box<string>("hello"));
 console.log(ObjectCalls.Same(value, ObjectCalls.Echo(pair[0])), ObjectCalls.Same(value, box<int>(42)),
     ObjectCalls.Kind(pair[0]), cast<int>(pair[0]), cast<string>(pair[1]));

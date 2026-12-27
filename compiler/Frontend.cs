@@ -307,13 +307,33 @@ internal static partial class CompilerFunctions
             c.DotnetReferences = references.ToArray();
         }
         // Array elements and constructed arguments precede their containing type.
-        List<(string Type, int Depth)> arrays = [];
+        const int nullableArgument = 1 << 29;
+        List<(string Type, int Depth, byte[] Flags)> arrays = [];
+        byte[] ArgumentFlags(int id, bool nullable)
+        {
+            string type = ClrType(id);
+            if (nullable && !MlirClrType.SupportsNullAnnotation(type))
+                throw new CompilationException("Nullable CLR elements require a reference type or System.Nullable<T>");
+            if (id >= firstArray)
+            {
+                byte[] nested = arrays[id - firstArray].Flags;
+                if (!nullable) return nested;
+                byte[] copy = (byte[])nested.Clone();
+                copy[0] = 2;
+                return copy;
+            }
+            return MlirClrType.SupportsNullAnnotation(type) || MlirClrType.IsGenericSlot(type)
+                ? [nullable ? (byte)2 : (byte)1] : [];
+        }
+        byte[] SignatureFlags(int id, int mode) =>
+            mode == 5 || id >= firstArray && mode == 0 ? ArgumentFlags(id, mode == 5) : null;
         DotnetTypeInstances instances = new(c.DotnetClasses);
         List<(string Signature, int Caller, int Contract, int Member)> constructions = [];
         count = r.id();
         for (int i = 0; i < count; i++)
         {
-            int rank = r.id(), element = r.id();
+            int rank = r.id(), encoded = r.id();
+            int element = encoded & ~nullableArgument;
             if (rank == 0)
             {
                 int definition = element >= firstLocal ? importedCount + element - firstLocal + 1 : element - 65536;
@@ -323,16 +343,24 @@ internal static partial class CompilerFunctions
                     c.DotnetClasses[definition - 1].Arity != arity)
                     throw new CompilationException("Invalid CLR generic type");
                 int nesting = 1;
+                MlirClrType generic = c.DotnetClasses[definition - 1];
+                List<byte> flags = [];
+                if (generic is not { Namespace: "System", Name: "Nullable`1" })
+                    flags.Add(generic.IsStruct ? (byte)0 : (byte)1);
                 string[] arguments = new string[arity];
                 for (int j = 0; j < arity; j++)
                 {
-                    int argument = r.id();
+                    int raw = r.id();
+                    int argument = raw & ~nullableArgument;
                     arguments[j] = ClrType(argument);
+                    byte[] nested = ArgumentFlags(argument, raw != argument);
+                    if (flags.Count + nested.Length > 65535) throw new CompilationException("Excessively large CLR signature");
+                    flags.AddRange(nested);
                     if (argument >= firstArray) nesting = Math.Max(nesting, arrays[argument - firstArray].Depth + 1);
                 }
                 if (nesting > 127) throw new CompilationException("Excessively nested CLR type");
                 string instance = instances.Construct(definition, arguments);
-                arrays.Add((instance, nesting));
+                arrays.Add((instance, nesting, flags.ToArray()));
                 constructions.Add((instance, caller, contract, member));
                 continue;
             }
@@ -343,7 +371,7 @@ internal static partial class CompilerFunctions
                 Tsnet.Mlir.MlirClrType.ImportIndex(type) == 0 && Tsnet.Mlir.MlirClrType.StructIndex(type) == 0 &&
                 !Tsnet.Mlir.MlirClrType.EnumIndex(type, out _))
                 throw new CompilationException("Invalid CLR array type");
-            arrays.Add((Tsnet.Mlir.MlirClrType.Rectangular(type, rank), depth));
+            arrays.Add((Tsnet.Mlir.MlirClrType.Rectangular(type, rank), depth, [1, .. ArgumentFlags(element, encoded != element)]));
         }
         Dictionary<int, (int Symbol, int Call, bool Forward)> constructors = [];
         Dictionary<int, string[]> annotations = [];
@@ -358,7 +386,7 @@ internal static partial class CompilerFunctions
                 int index = importedCount + enumCount + i;
                 string[] tags = r.Attributes();
                 if (tags.Length > 0) annotations.Add(index, tags);
-                c.DotnetClasses[index] = ReadContract(r, signatures, index, ClrType, members, c.DotnetMemberBodies, constructors);
+                c.DotnetClasses[index] = ReadContract(r, signatures, index, ClrType, SignatureFlags, members, c.DotnetMemberBodies, constructors);
             }
             c.DotnetReferences = members.ToArray();
         }
@@ -391,10 +419,11 @@ internal static partial class CompilerFunctions
         for (int i = 0; i < count; i++)
         {
             int symbol = r.id();
-            string signature = ClrType(r.id());
+            int bindingType = r.id();
+            string signature = ClrType(bindingType);
             int mode = r.id();
             (string type, System.Reflection.ParameterAttributes direction) = ParameterMode(signature, mode, c.DotnetClasses);
-            if (mode == 5) c.DotnetNullable.Add(symbol);
+            if (SignatureFlags(bindingType, mode) is byte[] flags) c.DotnetNullability.Add(symbol, flags);
             if (direction != System.Reflection.ParameterAttributes.None) c.DotnetDirections.Add(symbol, direction);
             int owner = r.id();
             string[] attributes = r.Attributes();
