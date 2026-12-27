@@ -1,6 +1,8 @@
-﻿using System;
+using System;
 using System.Reflection;
 using System.Reflection.Emit;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace Example;
 
@@ -8,6 +10,12 @@ internal static class TypeTokenTests
 {
     public static void Check(Assembly library)
     {
+        Type player = library.GetType("Framework.Player", true);
+        if ((player.Attributes & (TypeAttributes)0x2000) == 0 ||
+            player.GetConstructor(Type.EmptyTypes).GetCustomAttribute<JsonConstructorAttribute>() == null ||
+            JsonSerializer.Serialize(Activator.CreateInstance(player), player, new JsonSerializerOptions { IncludeFields = true }) != "{\"username\":\"user\"}")
+            throw new Exception("Incorrect serialization attributes on the class, constructor or field");
+
         Type tokens = library.GetType("Jobs.Tokens", true);
         Type lookup = library.GetType("Jobs.Lookup`1", true).MakeGenericType(typeof(int));
         Type Call(string name) => tokens.GetMethod(name).CreateDelegate<Func<Type>>()();

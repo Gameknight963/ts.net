@@ -153,6 +153,7 @@ internal sealed class Compiler
     internal bool IsNullableReference(int symbol) => DotnetNullability.GetValueOrDefault(symbol) is [2, ..];
     internal readonly Dictionary<int, byte[]> DotnetNullability = [];
     internal readonly Dictionary<int, string[]> DotnetAttributes = [];
+    internal readonly Dictionary<int, string[]> DotnetReturnAttributes = [];
     internal readonly Dictionary<int, string[]> DotnetTupleNames = [];
     internal readonly Dictionary<int, Tsnet.Mlir.MlirMethodExport> DotnetMemberBodies = [];
     internal readonly Dictionary<int, int[]> DotnetGenerics = [];

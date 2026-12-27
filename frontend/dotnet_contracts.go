@@ -68,8 +68,8 @@ func (b *irBuilder) contractType(n *ast.Node) int {
 }
 
 // A parameter property declares two CLR targets. FieldOffset describes only the field.
-func splitParameterAttributes(n *ast.Node) (parameter, field []string) {
-	for _, tag := range dotnetTags(n, "dotnetAttribute") {
+func (b *irBuilder) splitParameterAttributes(n *ast.Node) (parameter, field []string) {
+	for _, tag := range b.attributeTags(n) {
 		name, _, _ := strings.Cut(tag, "(")
 		if ast.IsParameterPropertyDeclaration(n, n.Parent) && strings.TrimSpace(name) == "System.Runtime.InteropServices.FieldOffsetAttribute" {
 			field = append(field, tag)
@@ -204,7 +204,7 @@ func (b *irBuilder) prepareDotnetContracts() {
 			if class && b.dotnetDisposeAlias(n) {
 				continue
 			}
-			if len(dotnetTags(n, "dotnetAttribute")) > 0 && (!class || n.Kind != ast.KindPropertyDeclaration &&
+			if len(b.attributeTags(n)) > 0 && (!class || n.Kind != ast.KindPropertyDeclaration &&
 				(n.Kind != ast.KindMethodDeclaration && n.Kind != ast.KindConstructor || n.Body() == nil)) {
 				panic("@dotnetAttribute requires a concrete CLR method or constructor, or a CLR field")
 			}
@@ -306,7 +306,7 @@ func (b *irBuilder) prepareDotnetContracts() {
 				if member.result == dotnetVoid {
 					panic("void CLR property")
 				}
-				member.fieldTags = dotnetTags(n, "dotnetAttribute")
+				member.fieldTags = b.attributeTags(n)
 				member.property = true
 				member.writable = !ast.HasModifier(n, ast.ModifierFlagsReadonly)
 				if member.writable || class {
@@ -344,7 +344,7 @@ func (b *irBuilder) prepareDotnetContracts() {
 					}
 					b.dotnetImports[p] = next
 					next += 2
-					_, fieldTags := splitParameterAttributes(p)
+					_, fieldTags := b.splitParameterAttributes(p)
 					contract.members = append(contract.members, dotnetContractMember{
 						fieldTags: fieldTags, name: p.Name().Text(), access: dotnetAccess(p), property: true, writable: !ast.HasModifier(p, ast.ModifierFlagsReadonly),
 						result: member.parameters[i].kind, resultMode: member.parameters[i].mode, tupleNames: member.parameters[i].tupleNames,
@@ -410,6 +410,9 @@ func (b *irBuilder) prepareDotnetContracts() {
 					contract.members = append(contract.members, ctor)
 					next++
 				}
+			}
+			if attrs := b.dotnetAnnotations[contract.node]; attrs != nil && len(attrs.constructor) > 0 && len(contract.members) > contract.ctor+1 {
+				panic("ambiguous overloaded CLR constructor target")
 			}
 			if len(contract.members) == contract.ctor {
 				next++
@@ -485,7 +488,9 @@ func (b *irBuilder) lowerDotnetBodies(last int) {
 			symbol := len(b.symbols)
 			member.symbol = symbol
 			if n.Kind != ast.KindClassDeclaration {
-				b.dotnetAttributes[symbol] = dotnetTags(n, "dotnetAttribute")
+				b.bindMethodAttributes(n, symbol)
+			} else if attrs := b.dotnetAnnotations[n]; member.name == ".ctor" && attrs != nil {
+				b.dotnetAttributes[symbol] = attrs.constructor
 			}
 			b.dotnetTypes[symbol] = dotnetBindingType{kind: member.result, mode: member.resultMode}
 			b.dotnetOwners[symbol] = b.text(contract.owner)

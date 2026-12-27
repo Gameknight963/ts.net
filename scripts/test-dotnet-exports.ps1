@@ -353,7 +353,31 @@ export function leak(input: Window): Window {
     } finally { $ErrorActionPreference = 'Stop' }
     if (!$LASTEXITCODE -or $diagnostic -notmatch 'local or out parameter') { throw "Unexpected ref struct escape result: $diagnostic" }
 
+    Set-Content "$root/decorators.ts" @'
+import { attribute as metadata, target } from "dotnet";
+import { STAThreadAttribute } from "dotnet:System";
+metadata(target.entryPoint, STAThreadAttribute());
+function attribute(value: string): void { console.log(value); }
+function ObsoleteAttribute(): (value: unknown) => void {
+    return (value: unknown): void => { attribute("decorated"); };
+}
+@ObsoleteAttribute()
+class Ordinary {}
+attribute("called");
+'@
+    dotnet $compiler -r "$framework/System.Runtime.dll" "$root/decorators.ts" "$root/default/Decorators.dll"
+    if ($LASTEXITCODE) { throw 'CLR and runtime decorators should compile together' }
+    $result = (& dotnet exec --runtimeconfig $runtime "$root/default/Decorators.dll") -join '|'
+    if ($LASTEXITCODE -or $result -cne 'decorated|called') { throw "Ordinary decorators or calls were erased: $result" }
+
     $invalidFramework = @{
+        'import { attribute, target } from "dotnet"; import { ObsoleteAttribute } from "dotnet:System"; export function run(id: string): void {} attribute(target.parameter(run, "missing"), ObsoleteAttribute());' = 'unknown CLR parameter'
+        'import { attribute } from "dotnet"; import { ObsoleteAttribute } from "dotnet:System"; export class C { f(a: string): void; f(a: number): void; f(a: unknown): void {} } attribute(C.prototype.f, ObsoleteAttribute());' = 'ambiguous CLR attribute target'
+        'import { attribute } from "dotnet"; import { SerializableAttribute } from "dotnet:System"; export function run(): void {} attribute(run, SerializableAttribute());' = 'cannot be applied to Method'
+        'import { attribute } from "dotnet"; import { ObsoleteAttribute } from "dotnet:System"; @ObsoleteAttribute() export class C {} attribute(C, ObsoleteAttribute("twice"));' = 'Duplicate attribute'
+        'import { ObsoleteAttribute } from "dotnet:System"; function replace(value: unknown): void {} @replace @ObsoleteAttribute() export class C {}' = 'runtime decorators'
+        'import { attribute } from "dotnet"; import { ObsoleteAttribute } from "dotnet:System"; attribute(ObsoleteAttribute, ObsoleteAttribute());' = 'ambiguous CLR attribute target|exported declaration'
+        'import { attribute } from "dotnet"; import { ObsoleteAttribute } from "dotnet:System"; export class C { f():void {} } attribute(new C().f, ObsoleteAttribute());' = 'Class.prototype.member'
         'import { attribute, target } from "dotnet"; import { STAThreadAttribute } from "dotnet:System"; attribute(target.assembly, STAThreadAttribute());' = 'cannot be applied to Assembly'
         'import { attribute, target } from "dotnet"; import { STAThreadAttribute as STA } from "dotnet:System"; attribute(target.entryPoint, STA()); attribute(target.entryPoint, STA());' = 'Duplicate attribute'
         'import { STAThreadAttribute } from "dotnet:System"; STAThreadAttribute();' = 'top-level attribute directive'

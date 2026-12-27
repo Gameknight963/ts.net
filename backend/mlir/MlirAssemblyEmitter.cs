@@ -727,6 +727,7 @@ internal static partial class MlirAssemblyEmitter
                     definition.IsStruct ? plan.Ref("System.Runtime", "System", "ValueType") : definition.IsInterface ? 0 : obj;
                 int attributes = (definition.IsInterface ? 0xa0 : definition.IsStruct ? (definition.ExplicitLayout ? 0x110 : 0x108) : definition.IsEnum || definition.IsDelegate ? 0x100 : 0) | (enclosing == 0 ? 1 : 2);
                 if (definition.BaseType != 0) parent = ImportedType(definition.BaseType, Kind.ImportedClass);
+                if (definition.Serializable) attributes |= 0x2000;
                 if (definition.IsClosure) attributes = 0x100; // internal sealed
                 int type = plan.DefineType(importedHandles[i + 1], name, parent, flags: attributes);
                 if (definition.IsStruct || definition.IsEnum) plan.ValueType(type);

@@ -1398,7 +1398,10 @@ func (b *irBuilder) prepareDotnetExports(files []*ast.SourceFile) {
 	for _, file := range files {
 		for _, n := range file.Statements.Nodes {
 			owners := dotnetDirectives(n)
-			if len(dotnetTags(n, "dotnetAttribute")) > 0 && (len(owners) == 0 ||
+			if len(owners) == 0 && b.dotnetAnnotations[n] != nil {
+				owners = []string{""}
+			}
+			if len(b.attributeTags(n)) > 0 && (len(owners) == 0 ||
 				n.Kind != ast.KindClassDeclaration && n.Kind != ast.KindInterfaceDeclaration && n.Kind != ast.KindFunctionDeclaration) {
 				panic("@dotnetAttribute requires an exported CLR function, class or interface")
 			}

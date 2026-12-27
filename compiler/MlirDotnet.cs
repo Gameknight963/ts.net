@@ -311,8 +311,11 @@ internal sealed partial class MlirFrontend
 
         MlirCustomAttribute[] Attributes(Node function, int receiverCount = 0, bool constructor = false)
         {
-            if (Source.DotnetAttributes.Count == 0) return null;
+            if (Source.DotnetAttributes.Count == 0 && Source.DotnetReturnAttributes.Count == 0) return null;
             List<MlirCustomAttribute> attributes = [];
+            if (Source.DotnetReturnAttributes.TryGetValue(function.symbol, out string[] resultTags))
+                foreach (MlirCustomAttribute attribute in DotnetReference.BindAttributes(Source, resultTags, AttributeTargets.ReturnValue))
+                    attributes.Add(attribute with { Position = 0 });
             int position = 0;
             foreach (Node slot in SourceParameters(function).Skip(receiverCount).Prepend(function))
             {

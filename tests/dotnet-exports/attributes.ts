@@ -1,12 +1,35 @@
 import { typeOf, type int, type Ref, attribute as apply, target as destination } from "dotnet";
-import { STAThreadAttribute, CLSCompliantAttribute, ObsoleteAttribute as Old } from "dotnet:System";
+import { Attribute, STAThreadAttribute, CLSCompliantAttribute, ObsoleteAttribute as Old } from "dotnet:System";
+import { GetCustomAttribute } from "dotnet:System.Reflection.CustomAttributeExtensions";
+import { MaybeNullAttribute } from "dotnet:System.Diagnostics.CodeAnalysis";
+import { type DetailsAttribute, LabelAttribute, Label, DeferredAttribute, ArgumentAttribute } from "dotnet:Example";
 
 apply(destination.entryPoint, STAThreadAttribute());
 apply(destination.assembly, CLSCompliantAttribute(true));
 apply(destination.module, CLSCompliantAttribute(false));
-import { Attribute } from "dotnet:System";
-import { GetCustomAttribute } from "dotnet:System.Reflection.CustomAttributeExtensions";
-import type { DetailsAttribute, LabelAttribute } from "dotnet:Example";
+
+export interface IPlayer {
+    Find(id: string): string;
+}
+
+export class Player {
+    constructor() {}
+
+    @LabelAttribute("decorated", -1, true)
+    Find(id: string): string { return id; }
+    static Read(): string { return "static"; }
+}
+
+export function main(): string { return new Player().Find(new Label().Render<string>("separate class")); }
+
+apply(main, Old("main"));
+apply(typeOf<IPlayer>(), Old("interface"));
+apply(Player, DeferredAttribute());
+apply(destination.constructor(Player), LabelAttribute("new", 0, true));
+apply(Player.prototype.Find, LabelAttribute("direct", 1, false));
+apply(Player.Read, Old("static"));
+apply(destination.parameter(Player.prototype.Find, "id"), ArgumentAttribute("identifier"));
+apply(destination.returnValue(Player.prototype.Find), MaybeNullAttribute());
 
 /** @dotnet Jobs.TagAttribute */
 export class TagAttribute extends Attribute {

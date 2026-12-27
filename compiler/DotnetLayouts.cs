@@ -21,9 +21,21 @@ internal sealed partial record DotnetReference
         IReadOnlyDictionary<string, MlirFieldExport> fields = BindFields(type.DeclaredFields, false);
         if (type.ExplicitLayout && !type.IsUnmanaged && fields != null)
             CheckReferenceLayout(type.Name, fields, source.DotnetClasses);
+        MlirCustomAttribute[] attributes = BindAttributes(source, tags, target);
+        if (attributes != null)
+        {
+            // Serializable is represented by a TypeDef flag, not a CustomAttribute row.
+            foreach (MlirCustomAttribute attribute in attributes)
+            {
+                MlirClrType marker = source.DotnetClasses[attribute.Type - 1];
+                if (marker.Namespace != "System" || marker.Name != "SerializableAttribute" || !FrameworkAssembly(marker.Assembly)) continue;
+                type = type with { Serializable = true };
+                attributes = attributes.Where(item => item != attribute).ToArray();
+            }
+        }
         return type with
         {
-            CustomAttributes = BindAttributes(source, tags, target),
+            CustomAttributes = attributes,
             DeclaredFields = fields,
             StaticFields = BindFields(type.StaticFields, true)
         };

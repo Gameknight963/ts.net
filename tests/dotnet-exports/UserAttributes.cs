@@ -62,6 +62,19 @@ public static class AttributeTests
             assembly.GetCustomAttribute<CLSCompliantAttribute>()?.IsCompliant != true ||
             assembly.ManifestModule.GetCustomAttribute<CLSCompliantAttribute>()?.IsCompliant != false)
             throw new Exception("Incorrect entry point, assembly or module attributes");
+        Type player = assembly.GetType("RefVectors.Player", true);
+        MethodInfo find = player.GetMethod("Find");
+        MethodInfo main = assembly.GetType("RefVectors.Attributes", true).GetMethod("main");
+        if (main.GetCustomAttribute<ObsoleteAttribute>()?.Message != "main" ||
+            main.CreateDelegate<Func<string>>()() != "label=separate class" ||
+            assembly.GetType("RefVectors.IPlayer", true).GetCustomAttribute<ObsoleteAttribute>()?.Message != "interface" ||
+            !player.IsDefined(typeof(DeferredAttribute), false) ||
+            player.GetConstructor(Type.EmptyTypes).GetCustomAttribute<LabelAttribute>()?.Name != "new" ||
+            player.GetMethod("Read").GetCustomAttribute<ObsoleteAttribute>()?.Message != "static" ||
+            !find.GetCustomAttributes<LabelAttribute>().Select(label => label.Name).Order().SequenceEqual(["decorated", "direct"]) ||
+            find.GetParameters()[0].GetCustomAttribute<ArgumentAttribute>()?.Text != "identifier" ||
+            !find.ReturnParameter.IsDefined(typeof(System.Diagnostics.CodeAnalysis.MaybeNullAttribute), false))
+            throw new Exception("Incorrect CLR attribute target");
         Type service = assembly.GetType("Jobs.Service", true);
         if (service.GetField("Number").GetCustomAttribute<ChoiceAttribute>()?.Selected != "int" ||
             service.GetField("<Ratio>k__BackingField", BindingFlags.Static | BindingFlags.NonPublic)

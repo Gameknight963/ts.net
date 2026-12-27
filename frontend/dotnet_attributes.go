@@ -94,11 +94,62 @@ func (b *irBuilder) targetMember(n *ast.Node) string {
 	return ""
 }
 
+type dotnetAnnotations struct {
+	direct, result, constructor []string
+}
+
+func (b *irBuilder) attributesFor(n *ast.Node) *dotnetAnnotations {
+	if b.dotnetAnnotations[n] == nil {
+		b.dotnetAnnotations[n] = &dotnetAnnotations{}
+	}
+	return b.dotnetAnnotations[n]
+}
+
+func (b *irBuilder) collectAttributeDecorators(class *ast.Node) {
+	runtime := false
+	collect := func(n *ast.Node) {
+		for _, decorator := range n.Decorators() {
+			annotation := b.attributeAnnotation(decorator.Expression())
+			if annotation == "" {
+				runtime = true
+				continue
+			}
+			if class.Name() == nil || !ast.HasModifier(class, ast.ModifierFlagsExport) {
+				panic("CLR attributes require an exported named class")
+			}
+			b.attributesFor(class)
+			attrs := b.attributesFor(n)
+			attrs.direct = append(attrs.direct, annotation)
+		}
+	}
+	collect(class)
+	for _, member := range class.Members() {
+		collect(member)
+		if member.Kind == ast.KindMethodDeclaration || member.Kind == ast.KindConstructor || member.Kind == ast.KindSetAccessor {
+			for _, parameter := range member.Parameters() {
+				collect(parameter)
+			}
+		}
+	}
+	if runtime && (b.dotnetAnnotations[class] != nil || len(dotnetDirectives(class)) != 0) {
+		panic("runtime decorators cannot replace exported CLR classes or members")
+	}
+}
+
+func (b *irBuilder) bindMethodAttributes(n *ast.Node, symbol int) {
+	b.dotnetAttributes[symbol] = b.attributeTags(n)
+	if attrs := b.dotnetAnnotations[n]; attrs != nil && len(attrs.result) != 0 {
+		b.dotnetReturnAttributes[symbol] = attrs.result
+	}
+}
+
 func (b *irBuilder) prepareAttributes(files []*ast.SourceFile) {
 	if b.dotnetImports == nil {
 		return
 	}
 	b.dotnetGlobalAttributes = map[string][]string{}
+	b.dotnetAnnotations = map[*ast.Node]*dotnetAnnotations{}
+	b.dotnetReturnAttributes = map[int][]string{}
 	for _, file := range files {
 		for _, n := range file.Statements.Nodes {
 			if n.Kind != ast.KindExpressionStatement || !dotnetHelper(b.attributeCall(n.Expression()), "attribute") {
@@ -116,9 +167,147 @@ func (b *irBuilder) prepareAttributes(files []*ast.SourceFile) {
 			case "assembly", "module", "entryPoint":
 				b.dotnetGlobalAttributes[kind] = append(b.dotnetGlobalAttributes[kind], annotation)
 			default:
-				panic("expected a CLR attribute target")
+				b.applyAttribute(args[0], annotation)
 			}
 			b.typeOnlyAssignments[n] = true
 		}
 	}
+	for _, file := range files {
+		for _, n := range file.Statements.Nodes {
+			if n.Kind == ast.KindClassDeclaration {
+				b.collectAttributeDecorators(n)
+			}
+		}
+	}
+}
+
+// Resolve declarations, never evaluate the expression used to name a target.
+func (b *irBuilder) attributeTarget(n *ast.Node) *ast.Node {
+	if n.Kind == ast.KindCallExpression {
+		if decl := b.attributeCall(n); decl != nil && b.dotnetImports[decl] != 0 &&
+			decl.Kind == ast.KindFunctionDeclaration && decl.Name().Text() == "typeOf" &&
+			b.dotnetProviders[b.dotnetImports[decl]] == "dotnet" && len(n.TypeArguments()) == 1 {
+			typ := b.c.GetTypeFromTypeNode(n.TypeArguments()[0])
+			if typ != nil && typ.Symbol() != nil && len(typ.Symbol().Declarations) == 1 {
+				declaration := typ.Symbol().Declarations[0]
+				if declaration.Kind == ast.KindInterfaceDeclaration || declaration.Kind == ast.KindClassDeclaration {
+					return declaration
+				}
+			}
+			panic("typeOf requires one declared CLR class or interface as an attribute target")
+		}
+		if b.targetMember(n.Expression()) == "constructor" {
+			args := n.AsCallExpression().Arguments.Nodes
+			if len(args) != 1 {
+				panic("expected a class in target.constructor")
+			}
+			class := b.attributeTarget(args[0])
+			if class.Kind != ast.KindClassDeclaration {
+				panic("expected a class in target.constructor")
+			}
+			var ctor *ast.Node
+			for _, member := range class.Members() {
+				if member.Kind != ast.KindConstructor {
+					continue
+				}
+				if ctor != nil {
+					panic("ambiguous overloaded CLR constructor target")
+				}
+				ctor = member
+			}
+			if ctor == nil {
+				// An implicit constructor shares its syntax node with the class.
+				return class
+			}
+			return ctor
+		}
+	}
+	if n.Kind != ast.KindIdentifier && n.Kind != ast.KindPropertyAccessExpression {
+		panic("expected a direct CLR attribute target")
+	}
+	symbol := b.attributeSymbol(n)
+	if symbol == nil || len(symbol.Declarations) != 1 {
+		panic("ambiguous CLR attribute target; name one declaration without overloads")
+	}
+	declaration := symbol.Declarations[0]
+	if n.Kind == ast.KindIdentifier {
+		if declaration.Kind == ast.KindFunctionDeclaration || declaration.Kind == ast.KindClassDeclaration {
+			return declaration
+		}
+	} else if declaration.Kind == ast.KindMethodDeclaration || declaration.Kind == ast.KindPropertyDeclaration {
+		owner := n.Expression()
+		if !ast.HasModifier(declaration, ast.ModifierFlagsStatic) {
+			if owner.Kind != ast.KindPropertyAccessExpression || owner.Name().Text() != "prototype" {
+				panic("use Class.prototype.member for instance attribute targets")
+			}
+			owner = owner.Expression()
+		}
+		if owner.Kind == ast.KindIdentifier && b.directDotnetName(owner, declaration.Parent) {
+			return declaration
+		}
+	}
+	panic("expected a direct CLR declaration or member as an attribute target")
+}
+
+func (b *irBuilder) applyAttribute(target *ast.Node, annotation string) {
+	kind := ""
+	var args []*ast.Node
+	if target.Kind == ast.KindCallExpression {
+		kind = b.targetMember(target.Expression())
+		args = target.AsCallExpression().Arguments.Nodes
+		if kind == "parameter" || kind == "returnValue" {
+			if len(args) == 0 {
+				panic("expected a CLR method")
+			}
+			target = args[0]
+		}
+	}
+	declaration := b.attributeTarget(target)
+	owner := declaration
+	for owner.Parent != nil && owner.Parent.Kind != ast.KindSourceFile {
+		owner = owner.Parent
+	}
+	if ast.GetSourceFileOfNode(owner).IsDeclarationFile || !ast.HasModifier(owner, ast.ModifierFlagsExport) ||
+		owner.Kind != ast.KindFunctionDeclaration && owner.Kind != ast.KindClassDeclaration && owner.Kind != ast.KindInterfaceDeclaration {
+		panic("CLR attribute targets must belong to an exported declaration in this compilation")
+	}
+	b.attributesFor(owner)
+	switch kind {
+	case "parameter":
+		if len(args) != 2 || args[1].Kind != ast.KindStringLiteral ||
+			declaration.Kind != ast.KindMethodDeclaration && declaration.Kind != ast.KindFunctionDeclaration && declaration.Kind != ast.KindConstructor {
+			panic("target.parameter requires a method and literal parameter name")
+		}
+		for _, p := range declaration.Parameters() {
+			if p.Name().Kind == ast.KindIdentifier && p.Name().Text() == args[1].Text() {
+				metadata := b.attributesFor(p)
+				metadata.direct = append(metadata.direct, annotation)
+				return
+			}
+		}
+		panic("unknown CLR parameter " + args[1].Text())
+	case "returnValue":
+		if declaration.Kind != ast.KindMethodDeclaration && declaration.Kind != ast.KindFunctionDeclaration {
+			panic("target.returnValue requires a CLR method")
+		}
+		metadata := b.attributesFor(declaration)
+		metadata.result = append(metadata.result, annotation)
+		return
+	case "constructor":
+		if declaration.Kind == ast.KindClassDeclaration {
+			metadata := b.attributesFor(declaration)
+			metadata.constructor = append(metadata.constructor, annotation)
+			return
+		}
+	}
+	metadata := b.attributesFor(declaration)
+	metadata.direct = append(metadata.direct, annotation)
+}
+
+func (b *irBuilder) attributeTags(n *ast.Node) []string {
+	tags := dotnetTags(n, "dotnetAttribute")
+	if attrs := b.dotnetAnnotations[n]; attrs != nil {
+		tags = append(tags, attrs.direct...)
+	}
+	return tags
 }

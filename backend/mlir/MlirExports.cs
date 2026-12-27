@@ -51,6 +51,7 @@ public sealed record MlirClrType(string Assembly, string Namespace, string Name,
         StructIndex(signature) is > 0 and int id && types[id - 1].IsByRefLike;
     public bool IsReadOnlyStruct { get; init; }
     public bool ExplicitLayout { get; init; }
+    public bool Serializable { get; init; }
     public ushort PackingSize { get; init; }
     public uint Size { get; init; }
     public bool IsClosure { get; init; }

@@ -1,4 +1,6 @@
-import { typeOf, type int, type byte, type Vector } from "dotnet";
+import { attribute, target, typeOf, type int, type byte, type Vector } from "dotnet";
+import { SerializableAttribute } from "dotnet:System";
+import { JsonConstructorAttribute, JsonPropertyNameAttribute } from "dotnet:System.Text.Json.Serialization";
 import { Type, ValueTuple_2 as Pair } from "dotnet:System";
 
 /** @dotnet Jobs.Tokens */
@@ -27,6 +29,13 @@ export class Lookup<T> {
         return typeOf<Pair<T, U>>();
     }
 }
+
+@SerializableAttribute()
+export class Player {
+    @JsonPropertyNameAttribute("username")
+    name: string = "user";
+}
+attribute(target.constructor(Player), JsonConstructorAttribute());
 
 /** @dotnet Jobs.Tokens */
 export function local(): Type {

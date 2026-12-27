@@ -985,7 +985,7 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
                 }
                 return hidden.ToArray();
             }
-            if (!type.IsAbstract && type.Arity == 0 && bases.Any(id => types[id - 1].IsAttributeRoot))
+            if (!type.IsAbstract && type.Arity == 0 && (type.IsAttributeRoot || bases.Any(id => types[id - 1].IsAttributeRoot)))
             {
                 foreach (DotnetReference ctor in members[owner])
                 {
