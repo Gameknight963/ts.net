@@ -371,6 +371,12 @@ attribute("called");
     if ($LASTEXITCODE -or $result -cne 'decorated|called') { throw "Ordinary decorators or calls were erased: $result" }
 
     $invalidFramework = @{
+        'import { ValueTask } from "dotnet:System.Threading.Tasks";
+/** @dotnet */
+export async function bad(value: ValueTask): Promise<void> { value.then((): void => {}); }' = 'Use await on a CLR task'
+        'import { Exception } from "dotnet:System";
+/** @dotnet */
+export async function bad(value: Exception): Promise<void> { await using lease = value; }' = 'TS2851'
         'import type { Ref, int } from "dotnet";
 /** @dotnet */
 export async function bad(value: Ref<int>): Promise<int> { return value.value; }' = 'reference or pointer parameters'

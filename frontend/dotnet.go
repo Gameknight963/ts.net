@@ -561,6 +561,15 @@ func (b *irBuilder) lowerDotnetCall(n *ast.Node) int {
 	if b.dotnetFactories[decl] != "" || dotnetHelper(decl, "attribute") {
 		panic("CLR attributes require a decorator or top-level attribute directive")
 	}
+	if target := n.Expression(); target.Kind == ast.KindPropertyAccessExpression && target.Name().Text() == "then" {
+		if property := b.c.GetSymbolAtLocation(target.Name()); property != nil {
+			for _, member := range property.Declarations {
+				if b.dotnetClasses[member.Parent] != 0 && len(dotnetTags(member, "tsnetAwait")) != 0 {
+					panic("Use await on a CLR task instead of calling its TypeScript then signature")
+				}
+			}
+		}
+	}
 	if decl.Kind == ast.KindFunctionType && decl.Parent.Kind == ast.KindPropertyDeclaration &&
 		b.dotnetClasses[decl.Parent.Parent] != 0 && len(dotnetTags(decl.Parent, "tsnetAwait")) != 0 {
 		panic("Use await on a CLR task instead of calling its TypeScript then signature")

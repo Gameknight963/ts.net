@@ -91,8 +91,32 @@ export function makeCounters(start: int): Func<Func<int>> {
     });
 }
 
+/** @dotnet Jobs.Api */
+export async function useAsync(resource: IAsyncDisposable, input: ResultTask<int>): Promise<int> {
+    await using lease: IAsyncDisposable = resource;
+    return await input;
+}
+
+/** @dotnet Jobs.Api */
+export async function failUsing(resource: IAsyncDisposable, error: Exception): Promise<void> {
+    await using lease: IAsyncDisposable = resource;
+    throw error;
+}
+
+/** @dotnet Jobs.Api */
+export async function usePair(first: IAsyncDisposable, second: IAsyncDisposable): Promise<void> {
+    await using a: IAsyncDisposable = first;
+    await using b: IAsyncDisposable = second;
+}
+
+/** @dotnet Jobs.Api */
+export async function acquirePair(first: IAsyncDisposable, open: Func<IAsyncDisposable>): Promise<void> {
+    await using a: IAsyncDisposable = first, b: IAsyncDisposable = open.Invoke();
+}
+
 /** @dotnet Jobs.AsyncOwner */
 export class AsyncOwner implements IAsyncDisposable {
+    readonly [Symbol.asyncDispose] = this.DisposeAsync;
     Closed: boolean = false;
     DisposeAsync(): ValueTask {
         this.Closed = true;

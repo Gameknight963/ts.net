@@ -124,14 +124,19 @@ func (a taskExport) statements(b *irBuilder, n *ast.Node, statements []*ast.Node
 		}
 		last = id
 	}
-	if b.hasUsingDeclarations(statements) {
-		panic("managed async cleanup requires an async disposal scope")
-	}
 	for i, statement := range statements {
 		var binding, expression *ast.Node
 		switch statement.Kind {
 		case ast.KindVariableStatement:
-			list := statement.AsVariableStatement().DeclarationList.AsVariableDeclarationList().Declarations.Nodes
+			declarations := statement.AsVariableStatement().DeclarationList
+			list := declarations.AsVariableDeclarationList().Declarations.Nodes
+			if ast.GetCombinedNodeFlags(declarations)&ast.NodeFlagsUsing != 0 {
+				if ast.GetCombinedNodeFlags(declarations)&ast.NodeFlagsAwaitUsing != ast.NodeFlagsAwaitUsing {
+					panic("expected await using for a managed async resource")
+				}
+				appendNode(a.resources(b, statement, list, statements[i+1:]))
+				return block
+			}
 			if len(list) == 1 {
 				binding = list[0]
 				expression = binding.Initializer()
@@ -148,7 +153,7 @@ func (a taskExport) statements(b *irBuilder, n *ast.Node, statements []*ast.Node
 		}
 		if expression != nil && expression.Kind == ast.KindAwaitExpression {
 			input, task := b.taskInput(expression)
-			next := a.continuation(b, expression, binding, input, statements[i+1:])
+			next := a.continuation(b, expression, binding, input, func() int { return a.statements(b, expression, statements[i+1:]) })
 			method := "Then"
 			if a.result == 0 {
 				method = "ThenVoid"
@@ -238,7 +243,30 @@ func (b *irBuilder) taskInput(await *ast.Node) (int, int) {
 	panic("expected a CLR Task or ValueTask in managed await")
 }
 
-func (a taskExport) continuation(b *irBuilder, n, binding *ast.Node, input int, statements []*ast.Node) int {
+func (a taskExport) resources(b *irBuilder, n *ast.Node, resources, rest []*ast.Node) int {
+	if len(resources) == 0 {
+		return a.statements(b, n, rest)
+	}
+	decl := resources[0]
+	if decl.Name().Kind != ast.KindIdentifier || expressionHasAwait(decl.Initializer()) {
+		panic("await using requires an identifier and a separate acquisition")
+	}
+	if b.c.GetPropertyOfType(b.c.GetTypeAtLocation(decl.Name()), "__tsnetValueType") != nil {
+		panic("await using requires a shared IAsyncDisposable reference")
+	}
+	previous := b.managedUsing
+	b.managedUsing = decl
+	binding := b.lower(decl)
+	b.managedUsing = previous
+	body := a.continuation(b, n, nil, 0, func() int { return a.resources(b, n, resources[1:], rest) })
+	ret := a.invoke(b, decl, "Using", 0, b.resourceReference(decl, binding), body)
+	b.nodes[binding-1].next = ret
+	block := b.node(12, n, "{")
+	b.nodes[block-1].name, b.nodes[block-1].children = b.text("scope"), binding
+	return block
+}
+
+func (a taskExport) continuation(b *irBuilder, n, binding *ast.Node, input int, lowerBody func() int) int {
 	typ := b.typ(b.c.GetAnyType())
 	function := b.node(19, n, "async continuation")
 	name := b.text("async continuation")
@@ -272,7 +300,7 @@ func (a taskExport) continuation(b *irBuilder, n, binding *ast.Node, input int, 
 		}
 		delegate = b.taskInstantiation(b.taskClass("System", "Func"), a.task)
 	}
-	body := a.statements(b, n, statements)
+	body := lowerBody()
 	b.nodes[function-1].left = body
 	id := b.dotnetCallNode(n, "(", dotnetCall{local: symbol, delegateType: delegate})
 	b.nodes[id-1].typ = typ

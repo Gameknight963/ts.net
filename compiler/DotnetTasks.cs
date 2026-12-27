@@ -31,7 +31,12 @@ internal sealed partial record DotnetReference
                 hasResult ? [new("value", "!clr.m0")] : [], result, names), ClrMember.Static);
 
         List<MlirExportParameter> parameters = [];
-        if (operation == "Fail")
+        if (operation == "Using")
+        {
+            parameters.Add(new("resource", MlirClrType.StorageName(Definition("System", "IAsyncDisposable"))));
+            parameters.Add(new("body", instances.Construct(Definition("System", "Func`1"), [result])));
+        }
+        else if (operation == "Fail")
             parameters.Add(new("error", MlirClrType.StorageName(Definition("System", "Exception"))));
         else
         {

@@ -51,24 +51,30 @@ func (b *irBuilder) isWellKnownSymbol(n *ast.Node, name string) bool {
 	return true
 }
 
-// A readonly [Symbol.dispose] = this.Dispose alias exposes one method to
-// both TypeScript and IDisposable without a second member in CLR metadata.
+// Disposal aliases expose one method to TypeScript and .NET without a
+// second member in CLR metadata.
 func (b *irBuilder) dotnetDisposeAlias(n *ast.Node) bool {
 	if n.Kind != ast.KindPropertyDeclaration || n.Name().Kind != ast.KindComputedPropertyName ||
-		!ast.HasModifier(n, ast.ModifierFlagsReadonly) || ast.HasModifier(n, ast.ModifierFlagsStatic) ||
-		!b.isWellKnownSymbol(n.Name().Expression(), "dispose") {
+		!ast.HasModifier(n, ast.ModifierFlagsReadonly) || ast.HasModifier(n, ast.ModifierFlagsStatic) {
+		return false
+	}
+	async := b.isWellKnownSymbol(n.Name().Expression(), "asyncDispose")
+	methodName := "Dispose"
+	if async {
+		methodName = "DisposeAsync"
+	} else if !b.isWellKnownSymbol(n.Name().Expression(), "dispose") {
 		return false
 	}
 	init := n.Initializer()
-	if init == nil || init.Kind != ast.KindPropertyAccessExpression || init.Expression().Kind != ast.KindThisKeyword || init.Name().Text() != "Dispose" {
+	if init == nil || init.Kind != ast.KindPropertyAccessExpression || init.Expression().Kind != ast.KindThisKeyword || init.Name().Text() != methodName {
 		return false
 	}
 	for _, signature := range b.c.GetSignaturesOfType(b.c.GetTypeAtLocation(init), checker.SignatureKindCall) {
 		method := signature.Declaration()
 		if method != nil && method.Kind == ast.KindMethodDeclaration && len(method.Parameters()) == 0 &&
-			len(method.TypeParameters()) == 0 && method.Type() != nil && method.Type().Kind == ast.KindVoidKeyword &&
+			len(method.TypeParameters()) == 0 && method.Type() != nil && (async || method.Type().Kind == ast.KindVoidKeyword) &&
 			!ast.HasModifier(method, ast.ModifierFlagsStatic|ast.ModifierFlagsPrivate|ast.ModifierFlagsProtected) {
-			return true
+			return !async || b.dotnetClassType(b.c.GetTypeFromTypeNode(method.Type())) == b.taskClass(taskNamespace, "ValueTask")
 		}
 	}
 	return false

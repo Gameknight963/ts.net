@@ -881,6 +881,8 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
     public static IEnumerable<string> Declarations(DotnetReference[] references, MlirClrType[] types, DotnetForwarders library = null)
     {
         ILookup<string, DotnetReference> statics = references.Where(r => r.Member == ClrMember.Static).ToLookup(r => r.Owner);
+        int asyncDisposable = Array.FindIndex(types, t => t.IsInterface && t.Namespace == "System" &&
+            t.Name == "IAsyncDisposable" && FrameworkAssembly(t.Assembly)) + 1;
         int disposable = Array.FindIndex(types, t => t.IsInterface && t.Namespace == "System" &&
             t.Name == "IDisposable" && FrameworkAssembly(t.Assembly)) + 1;
         ILookup<string, DotnetReference> members = references.Where(r => r.Member != ClrMember.Static).ToLookup(r => r.Owner);
@@ -1053,6 +1055,8 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
                 m.Method.Access == MethodAttributes.Public && m.Method.Parameters.Length == 0 &&
                 m.Method.GenericParameters.Length == 0 && m.Method.Result == "void"))
                 dispose = "this";
+            bool asyncDisposal = asyncDisposable > 0 && MlirClrType.CanUpcast(types, index + 1, asyncDisposable);
+            const string disposeAsync = "readonly [Symbol.asyncDispose]: () => PromiseLike<void>;";
             string disposal = dispose == null ? null : $"readonly [Symbol.dispose]: {dispose}[\"Dispose\"];";
             if (type.IsInterface)
             {
@@ -1066,6 +1070,7 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
                 }
                 yield return $"export interface {leaf}{parameters}{contracts} {{";
                 if (disposal != null) yield return disposal;
+                if (asyncDisposal) yield return disposeAsync;
                 if (type.Namespace == "System.Collections.Generic" && type.Name == "IEnumerable`1" && FrameworkAssembly(type.Assembly))
                     yield return $"[Symbol.iterator](this: {leaf}<TClass0>): IterableIterator<TClass0>;";
                 // A TypeScript class must be able to implement the interface.
@@ -1080,6 +1085,7 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
             yield return $"export class {leaf}{parameters}{heritage} {{";
             yield return $"private __tsnetBrand{index}: never;";
             if (disposal != null) yield return disposal;
+            if (asyncDisposal) yield return disposeAsync;
             // A declaration-only then signature lets the TypeScript checker
             // infer the type produced by await. CLR awaits use GetAwaiter.
             if (type.Namespace == "System.Threading.Tasks" && FrameworkAssembly(type.Assembly) &&
@@ -1088,7 +1094,8 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
                 string awaited = type.Name == "Task" ? "this extends { readonly Result: infer T } ? T : void" :
                     type.Name == "ValueTask" ? "void" : "TClass0";
                 yield return "/** @tsnetAwait */";
-                yield return $"readonly then: (onfulfilled: (value: {awaited}) => unknown) => void;";
+                yield return type.Name == "ValueTask" ? "readonly then: PromiseLike<void>[\"then\"];" :
+                    $"readonly then: (onfulfilled: (value: {awaited}) => unknown) => void;";
             }
             if (type.IsStruct) yield return "readonly __tsnetValueType: never;";
             DotnetReference invoke = members[owner].FirstOrDefault(m => m.DelegateInvoke && m.Defaults == null);

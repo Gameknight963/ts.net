@@ -27,6 +27,42 @@ public static class ManagedAwait
         await next().ConfigureAwait(false);
     }
 
+    public static async Task<T> Using<T>(IAsyncDisposable resource, Func<Task<T>> body)
+    {
+        Exception failure = null;
+        try { return await body(); }
+        catch (Exception error) { failure = error; throw; }
+        finally { await Dispose(resource, failure); }
+    }
+
+    public static async Task Using(IAsyncDisposable resource, Func<Task> body)
+    {
+        Exception failure = null;
+        try { await body(); }
+        catch (Exception error) { failure = error; throw; }
+        finally { await Dispose(resource, failure); }
+    }
+
+    static async Task Dispose(IAsyncDisposable resource, Exception failure)
+    {
+        try
+        {
+            Task pending = resource == null ? Task.CompletedTask : resource.DisposeAsync().AsTask();
+            await pending.ConfigureAwait(Suspend);
+        }
+        catch (Exception error) when (failure != null)
+        {
+            throw new SuppressedError(error, failure);
+        }
+    }
+
+    public sealed class SuppressedError(Exception error, Exception suppressed)
+        : Exception("An error was suppressed during disposal.", error)
+    {
+        public Exception Error => InnerException;
+        public Exception Suppressed => suppressed;
+    }
+
     public static Task<T> Fail<T>(Exception error)
     {
         if (error is not OperationCanceledException canceled) return Task.FromException<T>(error);

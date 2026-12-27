@@ -13,7 +13,14 @@ public static class TaskTests
     private sealed class Deferred : IAsyncDisposable
     {
         public readonly TaskCompletionSource Completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        public ValueTask DisposeAsync() => new(Completion.Task);
+        public readonly TaskCompletionSource Started = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public int Calls;
+        public ValueTask DisposeAsync()
+        {
+            Calls++;
+            Started.TrySetResult();
+            return new(Completion.Task);
+        }
     }
 
     private sealed class Pump : SynchronizationContext
@@ -25,6 +32,61 @@ public static class TaskTests
             Callback = callback;
             State = state;
         }
+    }
+
+    static async Task CheckUsing(Type api, Type helper)
+    {
+        Func<IAsyncDisposable, Task<int>, Task<int>> use = api.GetMethod("useAsync")
+            .CreateDelegate<Func<IAsyncDisposable, Task<int>, Task<int>>>();
+        Func<IAsyncDisposable, Exception, Task> fail = api.GetMethod("failUsing")
+            .CreateDelegate<Func<IAsyncDisposable, Exception, Task>>();
+        Func<IAsyncDisposable, IAsyncDisposable, Task> pair = api.GetMethod("usePair")
+            .CreateDelegate<Func<IAsyncDisposable, IAsyncDisposable, Task>>();
+        Func<IAsyncDisposable, Func<IAsyncDisposable>, Task> acquire = api.GetMethod("acquirePair")
+            .CreateDelegate<Func<IAsyncDisposable, Func<IAsyncDisposable>, Task>>();
+        RequireCall(use.Method, helper, "Using");
+        TimeSpan timeout = TimeSpan.FromSeconds(5);
+        Deferred lease = new();
+        TaskCompletionSource<int> input = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task<int> pending = use(lease, input.Task);
+        if (lease.Calls != 0 || pending.IsCompleted) throw new Exception("Cleaned up before body completed");
+        input.SetResult(42);
+        await lease.Started.Task.WaitAsync(timeout);
+        if (pending.IsCompleted) throw new Exception("Did not await disposal");
+        lease.Completion.SetResult();
+        if (await pending.WaitAsync(timeout) != 42 || lease.Calls != 1) throw new Exception("Async resource result");
+        if (await use(null, Task.FromResult(21)).WaitAsync(timeout) != 21) throw new Exception("Null resource");
+
+        Deferred first = new();
+        Deferred second = new();
+        Task both = pair(first, second);
+        await second.Started.Task.WaitAsync(timeout);
+        if (first.Calls != 0) throw new Exception("Overlapping disposal");
+        second.Completion.SetResult();
+        await first.Started.Task.WaitAsync(timeout);
+        first.Completion.SetResult();
+        await both.WaitAsync(timeout);
+        if (first.Calls != 1 || second.Calls != 1) throw new Exception("Disposed more than once");
+
+        Failure error = new("body");
+        Deferred acquired = new();
+        acquired.Completion.SetResult();
+        try { await acquire(acquired, () => throw error).WaitAsync(timeout); throw new Exception("Missing failure"); }
+        catch (Failure caught) when (ReferenceEquals(caught, error) && acquired.Calls == 1) { }
+
+        Deferred broken = new();
+        Failure disposal = new("disposal");
+        broken.Completion.SetException(disposal);
+        try { await fail(broken, error).WaitAsync(timeout); throw new Exception("Missing combined errors"); }
+        catch (Exception combined) when (combined.GetType() == helper.GetNestedType("SuppressedError") &&
+            ReferenceEquals(combined.InnerException, disposal) &&
+            ReferenceEquals(combined.GetType().GetProperty("Suppressed").GetValue(combined), error)) { }
+
+        Deferred canceled = new();
+        CancellationToken token = new(true);
+        canceled.Completion.SetCanceled(token);
+        try { await use(canceled, Task.FromResult(1)).WaitAsync(timeout); throw new Exception("Missing cancellation"); }
+        catch (OperationCanceledException caught) when (caught.CancellationToken == token) { }
     }
 
     static async Task CheckAsyncExports(Type api)
@@ -39,6 +101,7 @@ public static class TaskTests
         Func<IAsyncDisposable, Task> dispose = api.GetMethod("disposeAsync").CreateDelegate<Func<IAsyncDisposable, Task>>();
         Func<Exception, Task<int>> fail = api.GetMethod("throwAsync").CreateDelegate<Func<Exception, Task<int>>>();
         Type helper = Assembly.LoadFrom(Path.Combine(Path.GetDirectoryName(api.Assembly.Location), "Tsnet.Runtime.dll")).GetType("ManagedAwait", true);
+        await CheckUsing(api, helper);
         RequireCall(add.Method, helper, "Then");
         RequireCall(read.Method, typeof(ValueTask<int>), "AsTask");
         RequireCall(read.Method, helper, "Wait");
