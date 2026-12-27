@@ -197,11 +197,20 @@ func (b *irBuilder) dotnetIndexer(n *ast.Node, write bool) int {
 	if b.dotnetClassType(receiver) == 0 {
 		return 0
 	}
-	index := b.c.GetIndexInfoOfType(receiver, b.c.GetNumberType())
-	if index == nil || index.Declaration() == nil || b.dotnetClasses[index.Declaration().Parent] == 0 {
+	argument := b.c.GetTypeAtLocation(expr.ArgumentExpression)
+	if !numericType(argument) {
 		return 0
 	}
-	if b.c.GetTypeAtLocation(expr.ArgumentExpression).Flags()&checker.TypeFlagsNumberLike == 0 {
+	var index *checker.IndexInfo
+	for _, candidate := range b.c.GetIndexInfosOfType(receiver) {
+		if numericType(candidate.KeyType()) && b.c.IsTypeAssignableTo(argument, candidate.KeyType()) {
+			if index != nil {
+				panic("ambiguous CLR indexer result: specify an explicit numeric key type or call get_Item")
+			}
+			index = candidate
+		}
+	}
+	if index == nil || index.Declaration() == nil || b.dotnetClasses[index.Declaration().Parent] == 0 {
 		return 0
 	}
 	if expr.QuestionDotToken != nil || write && index.IsReadonly() {
@@ -217,7 +226,7 @@ func (b *irBuilder) dotnetIndexer(n *ast.Node, write bool) int {
 			continue
 		}
 		key := b.c.GetTypeFromTypeNode(member.Parameters()[0].Type())
-		if key.Flags()&checker.TypeFlagsNumberLike != 0 {
+		if numericType(key) && b.c.IsTypeAssignableTo(argument, key) {
 			return b.dotnetImports[member]
 		}
 	}
@@ -273,7 +282,7 @@ func (b *irBuilder) clrArgument(t *checker.Type) int {
 				}
 			}
 		}
-	case t.Flags()&checker.TypeFlagsNumberLike != 0:
+	case numericType(t):
 		return dotnetDouble
 	case t.Flags()&checker.TypeFlagsBooleanLike != 0:
 		return dotnetBoolean
@@ -315,6 +324,10 @@ func (b *irBuilder) numericAnnotation(n *ast.Node) int {
 	if symbol != nil && symbol.Flags&ast.SymbolFlagsAlias != 0 {
 		symbol = b.c.GetAliasedSymbol(symbol)
 	}
+	return numericAlias(symbol)
+}
+
+func numericAlias(symbol *ast.Symbol) int {
 	if symbol == nil || len(symbol.Declarations) != 1 {
 		return 0
 	}
@@ -346,6 +359,9 @@ func (b *irBuilder) recordDotnetBinding(n *ast.Node, symbol int, exported bool) 
 	}
 	typ := n.Type()
 	kind := b.numericAnnotation(typ)
+	if kind == 0 && !exported && typ == nil && n.Kind == ast.KindVariableDeclaration && n.Name() != nil {
+		kind = numericAlias(b.c.GetTypeAtLocation(n.Name()).Alias().Symbol())
+	}
 	if len(b.dotnetClasses) != 0 && kind == 0 {
 		if n.Kind == ast.KindFunctionDeclaration {
 			kind = b.dotnetClassType(b.c.GetReturnTypeOfSignature(b.c.GetSignatureFromDeclaration(n)))

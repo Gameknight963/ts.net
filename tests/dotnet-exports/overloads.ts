@@ -1,5 +1,5 @@
 import type { int, double, byte, short } from "dotnet";
-import { Access, Narrow, Numeric, PartialIndex, Settings } from "dotnet:Example";
+import { Access, MixedIndex, Narrow, Numeric, PartialIndex, Settings } from "dotnet:Example";
 import { select } from "dotnet:MyLib.Numbers";
 
 const key: int = 1;
@@ -22,3 +22,17 @@ const partial: PartialIndex = new PartialIndex();
 partial[floating] = 5;
 console.log(partial[key], ++partial[floating]);
 console.log(Numeric.Series("a", key, key, key), Numeric.Series("b", key, floating), Numeric.Series("c", 1));
+// Intentionally omit the annotation to exercise the inferred CLR return type.
+const inferred = select(key);
+const picked: string = Numeric.Pick(inferred);
+const ordinary: boolean = Numeric.Pick(1);
+const inherited: string = first.Inspect(key);
+const direct: boolean = first.Inspect(floating);
+console.log(picked, ordinary, inherited, direct);
+console.log(Numeric.Pick(1 as short), Numeric.Pick(select(key)), Numeric.Pick(select(floating)));
+const mixed: MixedIndex = new MixedIndex();
+mixed[key] = "updated";
+mixed[floating] = true;
+const name: string = mixed[key];
+const flag: boolean = mixed[floating];
+console.log(name, flag, mixed.get_Item(1));

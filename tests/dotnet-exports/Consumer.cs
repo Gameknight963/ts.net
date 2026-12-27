@@ -52,6 +52,7 @@ namespace Example
     public class NumericBase
     {
         public string Which(int value) => "int";
+        public string Inspect(int value) => "base";
     }
 
     public sealed class PartialIndex
@@ -59,6 +60,14 @@ namespace Example
         private int stored;
         public int this[int key] => 19;
         public int this[double key] { get => stored; set => stored = value; }
+    }
+
+    public sealed class MixedIndex
+    {
+        private string text = "first";
+        private bool flag;
+        public string this[int key] { get => text; set => text = value; }
+        public bool this[double key] { get => flag; set => flag = value; }
     }
 
     public sealed class Numeric : NumericBase
@@ -70,6 +79,9 @@ namespace Example
         public int this[int index] { get => integral; set => integral = value; }
         public int this[double index] { get => floating; set => floating = value; }
         public string Which(double value) => "double";
+        public bool Inspect(double value) => value > 0;
+        public static string Pick(int value) => "integer";
+        public static bool Pick(double value) => value > 0;
         public static int Mixed(int a, double b) => 1;
         public static int Mixed(double a, int b) => 2;
         public static string Series(string prefix, params int[] values) => prefix + "i" + values.Length;

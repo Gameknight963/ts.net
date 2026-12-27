@@ -13,6 +13,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
     string DeclarationOwner { get; init; }
     internal string RestElement { get; init; }
     bool RequireRestArgument { get; init; }
+    string[] OverloadParameters { get; init; }
 
     public static DotnetReference[] Read(IEnumerable<string> paths, out MlirClrType[] classes)
     {
@@ -23,17 +24,11 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
             .Where(g => g.Count() == 1).Select(g => g.Single()).ToArray();
         Dictionary<MlirClrType, int> ids = new();
         for (int i = 0; i < classes.Length; i++) ids.Add(classes[i] with { EnumUnderlying = null }, i + 1);
-        // Preserve distinct numeric signatures when the return type seen by
-        // TypeScript agrees. The CLR call is selected after reading annotations.
         MlirClrType[] definitions = classes;
         DotnetReference[] methods = files.SelectMany(path => Methods(path, ids, definitions))
             .GroupBy(m => (m.Owner, m.Member, m.ExactSignature))
             .Select(group => group.Any(m => m.Defaults == null) ? group.Where(m => m.Defaults == null) : group)
             .Where(group => group.Count() == 1).Select(group => group.Single())
-            .GroupBy(m => (m.Owner, m.Member, m.Signature))
-            .Where(group => group.Count() == 1 || group.Select(m => Numeric(m.Method.Result)
-                    ? "number" : m.Method.Result).Distinct().Count() == 1)
-            .SelectMany(group => group)
             .OrderBy(m => MlirClrType.ImportIndex(m.ClassType))
             // Later ambient module declarations have priority. Class overloads
             // within a single declaration are resolved in source order.
@@ -47,7 +42,56 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
             if (group.Count() < 2) continue;
             foreach (int index in group) methods[index] = methods[index] with { RequireRestArgument = true };
         }
-        return IncludeInheritedOverloads(methods, definitions).ToArray();
+        DotnetReference[] declarations = IncludeInheritedOverloads(methods, definitions)
+            .GroupBy(m => (m.Owner, m.Member, m.Signature)).SelectMany(DeclareOverloads).ToArray();
+        // Different value types put the setters into separate overload groups.
+        // They still have to use the same key constraints as their getters.
+        Dictionary<(string, string), string> keys = [];
+        foreach (DotnetReference getter in declarations)
+            if (getter.Indexer && getter.Method.Method == "get_Item" && getter.OverloadParameters is [string key])
+                keys[(getter.Owner, getter.Method.Parameters[0].Type)] = key;
+        for (int i = 0; i < declarations.Length; i++)
+        {
+            DotnetReference setter = declarations[i];
+            if (setter.Indexer && setter.Method.Method == "set_Item" && setter.Method.Parameters.Length == 2 &&
+                keys.TryGetValue((setter.Owner, setter.Method.Parameters[0].Type), out string key))
+                declarations[i] = setter with { OverloadParameters = [key, null] };
+        }
+        return declarations;
+    }
+
+    // Ordinary number accepts all numeric annotations. When a call's result
+    // depends on the choice, also give the TypeScript checker enough information
+    // to select the exact overload before checking the surrounding expression.
+    static IEnumerable<DotnetReference> DeclareOverloads(IEnumerable<DotnetReference> group)
+    {
+        DotnetReference[] methods = group.ToArray();
+        if (methods.Length == 1 || methods.All(m => m.Method.Result == methods[0].Method.Result))
+            return methods;
+        int count = methods[0].VisibleParameters.Count();
+        string[][] parameters = methods.Select(m => m.VisibleParameters.Select(p =>
+            m.RestElement != null && p == m.Method.Parameters[^1] ? m.RestElement : p.Type).ToArray()).ToArray();
+        string[][] declarations = methods.Select(_ => new string[count]).ToArray();
+        int[] priority = new int[methods.Length];
+        for (int p = 0; p < count; p++)
+        {
+            string[] choices = parameters.Select(types => types[p]).Distinct().ToArray();
+            if (choices.Length < 2 || !choices.All(Numeric)) continue;
+            for (int i = 0; i < methods.Length; i++)
+            {
+                string target = parameters[i][p];
+                if (target == "f64") priority[i]++;
+                IEnumerable<string> excluded = NumericTypes.Where(input => !Converts(input, target) ||
+                    choices.Any(other => other != target && Converts(input, other) && Converts(other, target)));
+                declarations[i][p] = $"import(\"dotnet\").Overload<{Alias(target)}, {string.Join(" | ", excluded.Select(Alias))}>";
+            }
+        }
+        // Later declarations win across merged ambient modules.
+        return Enumerable.Range(0, methods.Length)
+            .OrderBy(i => methods[i].Member == ClrMember.Static ? priority[i] : -priority[i])
+            .Select(i => methods[i] with { OverloadParameters = declarations[i] });
+
+        static string Alias(string type) => type switch { "i32" => "\"int\"", "f64" => "\"double\"", _ => $"\"{type}\"" };
     }
 
     IEnumerable<MlirExportParameter> VisibleParameters => Method.Parameters.Take(Method.Parameters.Length - (Defaults?.Length ?? 0));
@@ -57,7 +101,11 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
     MethodSignature Signature => SignatureOf(VisibleParameters);
     MethodSignature ExactSignature => new(Method.Method, Method.GenericParameters.Length,
         string.Join(",", VisibleParameters.Select(p => p.Type)));
-    static bool Numeric(string type) => type is "byte" or "sbyte" or "short" or "ushort" or "i32" or "f64";
+    static readonly string[] NumericTypes = ["byte", "sbyte", "short", "ushort", "i32", "f64"];
+    static bool Numeric(string type) => NumericTypes.Contains(type);
+    static bool Converts(string from, string to) => from == to ||
+        to == "f64" && Numeric(from) || to == "i32" && from is "byte" or "sbyte" or "short" or "ushort" ||
+        to == "short" && from is "byte" or "sbyte" || to == "ushort" && from == "byte";
 
     internal static void ResolveOverloads(Compiler compiler, Dictionary<int, string> assertions)
     {
@@ -140,15 +188,15 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                 string signatures = string.Join(", ", candidates.Select(i => $"({methods[i].ExactSignature.Inputs})"));
                 throw new CompilationException($"No unique CLR overload for {method.Owner}.{method.Method.Method} in {method.Assembly}: {signatures}. Specify numeric types explicitly.");
             }
+            string result = methods[selected].Method.Result;
+            if (method.Method.Result != result && !(Numeric(method.Method.Result) && Numeric(result)))
+                throw new CompilationException($"TypeScript and CLR overload results differ for {method.Owner}.{method.Method.Method}. Specify the argument type explicitly.");
             compiler.DotnetCalls[id] = (selected + 1, local, arguments);
         }
     }
 
     static int SelectNumeric(DotnetReference[] methods, int[] candidates, List<string> arguments)
     {
-        static bool Converts(string from, string to) => from == to ||
-            to == "f64" && Numeric(from) || to == "i32" && from is "byte" or "sbyte" or "short" or "ushort" ||
-            to == "short" && from is "byte" or "sbyte" || to == "ushort" && from == "byte";
         string Parameter(int candidate, int position)
         {
             DotnetReference method = methods[candidate];
@@ -345,7 +393,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                 yield return $"export interface {leaf}{contracts} {{";
                 yield return $"readonly __tsnetBrand{index}: never;";
                 foreach (DotnetReference member in members[owner]) yield return member.Declaration(types);
-                if (NumericIndex(members[owner], types) is string indexer) yield return indexer;
+                foreach (string indexer in NumericIndices(members[owner], types)) yield return indexer;
                 yield return "} }";
                 continue;
             }
@@ -354,7 +402,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
             yield return $"private __tsnetBrand{index}: never;";
             if (!members[owner].Any(m => m.Member == ClrMember.Constructor)) yield return "protected constructor();";
             foreach (DotnetReference member in members[owner]) yield return (member.StaticAccessor ? "static " : "") + member.Declaration(types);
-            if (NumericIndex(members[owner], types) is string indexSignature) yield return indexSignature;
+            foreach (string indexSignature in NumericIndices(members[owner], types)) yield return indexSignature;
             foreach (string name in statics[owner].Select(s => s.Method.Method).Distinct())
             {
                 IEnumerable<string> overloads = bases.Prepend(owner).Where(b => statics[b].Any(m => m.Method.Method == name))
@@ -388,29 +436,30 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
         return split < 0 ? (type.Namespace, type.Name) : (Qualify(type.Namespace, type.Name[..split]), type.Name[(split + 1)..]);
     }
 
-    static string NumericIndex(IEnumerable<DotnetReference> members, MlirClrType[] types)
+    static IEnumerable<string> NumericIndices(IEnumerable<DotnetReference> members, MlirClrType[] types)
     {
         // String index signatures would also constrain every named member.
         // Keep those and multi-argument indexers available as accessor methods.
-        DotnetReference getter = members.FirstOrDefault(m => m.Indexer && m.Method.Method == "get_Item" &&
-            m.Method.Parameters is [{ Type: "i32" or "f64" }]);
-        if (getter == null) return null;
-        bool writable = members.Any(m => m.Indexer && m.Method.Method == "set_Item" &&
-            m.Method.Parameters is [MlirExportParameter key, MlirExportParameter value] &&
-            members.Any(g => g.Indexer && g.Method.Method == "get_Item" && g.Method.Parameters.Length == 1 &&
-                g.Method.Parameters[0].Type == key.Type && Numeric(key.Type) && g.Method.Result == value.Type));
-        return (writable ? "" : "readonly ") + $"[index: number]: {TypeName(getter.Method.Result, types)};";
+        DotnetReference[] getters = members.Where(m => m.Indexer && m.Method.Method == "get_Item" &&
+            m.Method.Parameters.Length == 1 && Numeric(m.Method.Parameters[0].Type)).ToArray();
+        foreach (IGrouping<string, DotnetReference> group in getters.GroupBy(g => g.OverloadParameters?[0] ?? "number"))
+        {
+            bool writable = members.Any(m => m.Indexer && m.Method.Method == "set_Item" &&
+                m.Method.Parameters is [MlirExportParameter key, MlirExportParameter value] &&
+                group.Any(g => g.Method.Parameters[0].Type == key.Type && g.Method.Result == value.Type));
+            yield return (writable ? "" : "readonly ") + $"[index: {group.Key}]: {TypeName(group.First().Method.Result, types)};";
+        }
     }
 
     string Declaration(MlirClrType[] types)
     {
         string generics = Method.GenericParameters.Length == 0 ? "" : "<" + string.Join(", ", Method.GenericParameters) + ">";
         string parameters = string.Join(", ", VisibleParameters.Select(Parameter));
-        string Parameter(MlirExportParameter parameter)
+        string Parameter(MlirExportParameter parameter, int position)
         {
             if (RestElement == null || parameter != Method.Parameters[^1])
-                return $"{parameter.Name}: {TypeName(parameter.Type, types)}";
-            string element = TypeName(RestElement, types);
+                return $"{parameter.Name}: {OverloadParameters?[position] ?? TypeName(parameter.Type, types)}";
+            string element = OverloadParameters?[position] ?? TypeName(RestElement, types);
             return RequireRestArgument ? $"...{parameter.Name}: [{element}, ...{element}[]]" : $"...{parameter.Name}: {element}[]";
         }
         string result = ": " + TypeName(Method.Result, types);

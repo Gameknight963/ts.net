@@ -74,7 +74,7 @@ try {
         dotnet $compiler @options -r "$output/Lib.dll" -r "$output/Consumer.dll" --emit-mlir "$output/Overloads.mlir" "$source/overloads.ts" "$output/Overloads.dll"
         if ($LASTEXITCODE) { throw "Numeric overload compilation failed in $mode" }
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/Overloads.dll") -join "`n"
-        if ($LASTEXITCODE -or $actual -cne "$expected`n11 21 21 11`n21 41`n11 21`n1 2`n1 2`nint double`n1 0 0 1`n3 7`n19 6`nai3 bd2 cd1") {
+        if ($LASTEXITCODE -or $actual -cne "$expected`n11 21 21 11`n21 41`n11 21`n1 2`n1 2`nint double`n1 0 0 1`n3 7`n19 6`nai3 bd2 cd1`ninteger true base true`ninteger integer true`nupdated true true") {
             throw "Unexpected numeric overloads in ${mode}: $actual"
         }
         foreach ($name in 'state', 'state-cycle') {
@@ -133,6 +133,10 @@ try {
     }
 
     $editor = "$root/refs.d.ts"
+    dotnet $compiler --emit-reference-types "$root/overloads.d.ts" -r "$client/Consumer.dll" -r "$client/Lib.dll"
+    if ($LASTEXITCODE) { throw 'Failed to emit overloaded declarations' }
+    tsc.cmd --noEmit --strict --target es2022 --module commonjs frontend/dotnet.d.ts "$root/overloads.d.ts" "$source/overloads.ts"
+    if ($LASTEXITCODE) { throw 'The editor and compiler disagree on numeric overload results' }
     Set-Content "$root/editor.ts" 'const value: number = 42;'
     dotnet $compiler --emit-reference-types $editor -r "$client/Consumer.dll" "$root/editor.ts" "$root/Editor.dll"
     if ($LASTEXITCODE) { throw 'Failed to emit reference declarations' }
@@ -167,6 +171,9 @@ try {
         'import { NamedPolicy, Policy } from "dotnet:Example"; const p: Policy = new NamedPolicy();' = 'TS2741'
         'import { Batch } from "dotnet:Example"; Batch.Kind();' = 'TS2555'
         'import { Numeric } from "dotnet:Example"; Numeric.Series("empty");' = 'TS2555'
+        'import { Numeric } from "dotnet:Example"; import type { int } from "dotnet"; const bad: boolean = Numeric.Pick(1 as int);' = 'TS2322'
+        'import { MixedIndex } from "dotnet:Example"; new MixedIndex()[1];' = 'ambiguous CLR indexer result'
+        'import { MixedIndex } from "dotnet:Example"; import type { int } from "dotnet"; new MixedIndex()[1 as int] = true;' = 'TS2322'
         'import { Batch } from "dotnet:Example"; Batch.First(1);' = 'TS2345'
         'import { Wide } from "dotnet:Example"; console.log(Wide.Zero);' = 'TS2305'
         'import { Settings } from "dotnet:Example"; Settings.Ambiguous(1);' = 'No unique CLR overload'
