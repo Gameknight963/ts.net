@@ -184,9 +184,9 @@ internal static partial class MlirAssemblyEmitter
             return new(Kind.Array, type.Shape[0], Kind.Array, Nested: new(element));
         if (element.Kind is Kind.Int32 or Kind.UInt8 or Kind.Int8 or Kind.UInt16 or Kind.Int16)
             return new(Kind.Array, type.Shape[0], element.Kind);
-        if (element.Kind == Kind.ImportedClass && type.Shape[0] == -1)
-            return new(Kind.Array, Element: Kind.ImportedClass, Parameter: element.Parameter);
-        if (element.Kind is Kind.RecordListResult or Kind.ImportedClass && type.Shape[0] == 1)
+        if (element.Kind == Kind.ImportedClass)
+            return new(Kind.Array, type.Shape[0], Kind.ImportedClass, Parameter: element.Parameter);
+        if (element.Kind == Kind.RecordListResult && type.Shape[0] == 1)
             return new(Kind.Array, 1, element.Kind, element.Layout, Parameter: element.Parameter);
         if (element.Kind is not (Kind.Double or Kind.Boolean or Kind.String or Kind.Value or Kind.Null or Kind.PrimitiveValue or Kind.ClrRecord or Kind.ClrRecordList or Kind.ClrRecordMap or Kind.ClrNumericRecordMap or Kind.ClrOrderedRecordMap or Kind.ClrList or Kind.ClrDelegate or
             Kind.ClrNumberDelegateList or Kind.ClrNumberUnaryDelegate or Kind.ClrNumberPromise or Kind.ClrNumberResolver or Kind.ClrNumberPromiseList or Kind.ClrStringArrayList or
@@ -1749,6 +1749,10 @@ internal static partial class MlirAssemblyEmitter
                             } else Ins(0x20, checked((int)Result().Length));
                             Ins(0x8d, Result().Element switch
                             {
+                                Kind.UInt8 => plan.Ref("System.Runtime", "System", "Byte"),
+                                Kind.Int8 => plan.Ref("System.Runtime", "System", "SByte"),
+                                Kind.Int16 => plan.Ref("System.Runtime", "System", "Int16"),
+                                Kind.UInt16 => plan.Ref("System.Runtime", "System", "UInt16"),
                                 Kind.Int32 => plan.Ref("System.Runtime", "System", "Int32"),
                                 Kind.ImportedClass => ImportedType(Result().Parameter, false),
                                 Kind.Array when Result().Item().Rank > 1 => IlType(Result().Item()),

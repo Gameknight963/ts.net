@@ -13,6 +13,11 @@ const alias: Vector<int> = Exported.bump(numbers);
 const fractions: Vector<number> = Vectors.Fractions();
 const flags: Vector<boolean> = Vectors.Flags();
 const labels: Vector<string> = Vectors.Labels();
+const small: byte = 2;
+const large: int = 3;
+console.log(Vectors.Total(), Vectors.Total(255, 257), Vectors.SelectWidth(small, small),
+    Vectors.SelectWidth(small, large), Vectors.SelectWidth(fractions));
+console.log(Vectors.ReadAll(Vectors.Meters()[0], Vectors.Meters()[0]));
 let index: int = 0;
 alias[index++] += 3;
 Exported.assign(fractions, flags, labels);
@@ -28,3 +33,4 @@ const matrices: Vector<RectangularArray<int, 2>> = Vectors.Matrices();
 const cells: RectangularArray<Vector<int>, 2> = Vectors.Cells();
 const original: Vector<int> = Exported.exchange(matrices, cells);
 console.log(matrices[0].Get(1, 2), cells.Get(0, 1)[0], original[1]);
+console.log(Vectors.Rows(numbers, numbers), numbers[0]);

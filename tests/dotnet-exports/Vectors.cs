@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 
 namespace Example;
 
@@ -19,6 +20,12 @@ public sealed class VectorReader : BaseReader
 
 public static class Vectors
 {
+    public static int Total(params byte[] values) => values.Sum(value => (int)value);
+    public static int SelectWidth(params byte[] values) => 8;
+    public static int SelectWidth(params int[] values) => 32;
+    public static int SelectWidth(double[] values) => 64;
+    public static int Rows(params int[][] rows) => ++rows[0][0] + rows[1].Length;
+    public static int ReadAll(params Meter[] meters) => meters.Sum(meter => meter.Value);
     public static byte[] Bytes() => [255];
     public static sbyte[] Signed() => [-128];
     public static short[] Shorts() => [32767];

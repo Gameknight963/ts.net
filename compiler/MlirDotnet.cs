@@ -182,10 +182,16 @@ internal sealed partial class MlirFrontend
             Value offset = Instruction($"arith.index_cast {index.Name} : i32 to index", "index");
             string element = array.Type[9..^1];
             Value item = ClrArgument(value, MlirClrType.ArrayElementSignature(element), node);
+            StoreVectorElement(array, offset, item);
+            return item.Type == "i32" ? ExplicitInteger(item) : item;
+        }
+
+        void StoreVectorElement(Value array, Value offset, Value item)
+        {
+            string element = array.Type[9..^1];
             Value stored = item.Type == element ? item :
                 Instruction($"builtin.unrealized_conversion_cast {item.Name} : i32 to {element}", element);
             Line($"memref.store {stored.Name}, {array.Name}[{offset.Name}] : {array.Type}");
-            return item.Type == "i32" ? ExplicitInteger(item) : item;
         }
 
         Value ClrConstant(object literal) => literal switch
@@ -291,7 +297,7 @@ internal sealed partial class MlirFrontend
                     for (int j = 0; j < values.Count; j++)
                     {
                         Value index = Instruction($"arith.constant {j} : index", "index");
-                        Line($"memref.store {values[j].Name}, {array.Name}[{index.Name}] : {type}");
+                        StoreVectorElement(array, index, values[j]);
                     }
                     inputs[i] = array;
                     break;

@@ -236,7 +236,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                 List<string> actual = [];
                 for (; child != 0; child = Get(child).next)
                 {
-                    if (method.Initializers != null && actual.Count == method.VisibleParameters.Count()) break;
+                    if (method.Initializers != null && Get(child) is { kind: NodeKind.Object, next: 0 }) break;
                     actual.Add(Argument(child));
                 }
                 selected = SelectNumeric(methods, candidates, actual);
@@ -271,10 +271,10 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
             positions.All(p => Converts(Parameter(c, p), Parameter(other, p)))), -1);
     }
     MethodSignature SignatureOf(IEnumerable<MlirExportParameter> parameters) => new(Method.Method, Method.GenericParameters.Length,
-        string.Join(",", parameters.Select(p => MlirClrType.StackType(p.Type) switch
-        {
-            "i32" => "f64", "memref<?xi32>" when RestElement != null => "memref<?xf64>", _ => p.Type
-        })));
+        string.Join(",", parameters.Select((p, index) =>
+            RestElement != null && index == Method.Parameters.Length - 1
+                ? "params:" + (Numeric(RestElement) ? "f64" : RestElement)
+                : MlirClrType.StackType(p.Type) == "i32" ? "f64" : p.Type)));
 
     // TypeScript replaces the whole overload set when a subclass declares
     // one method with the same name. Retain the other base signatures.
@@ -800,10 +800,10 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                         IsVector(signature) &&
                         HasParamArray(method, count))
                     {
-                        signature.ReadSignatureTypeCode();
-                        rest = ReadType(ref signature, arity);
-                        if (rest is not ("i32" or "f64" or "i1" or "!tsnet.string")) break;
-                        parameters.Add(new("args", $"memref<?x{rest}>"));
+                        string vector = ReadType(ref signature, arity);
+                        if (vector == null) break;
+                        rest = MlirClrType.ArrayElementSignature(vector[9..^1]);
+                        parameters.Add(new("args", vector));
                         continue;
                     }
                     string input = ReadType(ref signature, arity);
