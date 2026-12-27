@@ -325,6 +325,7 @@ internal static partial class CompilerFunctions
         {
             1 => "i32", 2 => "f64", 3 => "i1", 4 => "!tsnet.string", 5 => "void",
             6 => "byte", 7 => "sbyte", 8 => "short", 9 => "ushort", 10 => "char", 11 => "float", 12 => "uint",
+            >= 17 and <= 20 => Tsnet.Mlir.MlirClrType.Reference(ClrType(kind - 16)),
             >= firstArray when kind - firstArray < arrays.Count => arrays[kind - firstArray].Type,
             >= firstArray => throw new CompilationException("Invalid CLR array reference"),
             int index when index > 65536 && index - 65536 <= c.DotnetClasses.Length =>

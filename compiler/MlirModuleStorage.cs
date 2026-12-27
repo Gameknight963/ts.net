@@ -91,6 +91,7 @@ internal sealed partial class MlirCapturePlan
             var kind = get_type(node.type, compiler).kind;
             bool literalConstant = node.constant && scalar_class_literal(node.left, kind, compiler);
             string imported = compiler.DotnetTypes.GetValueOrDefault(node.symbol);
+            if (MlirClrType.ReferenceElement(imported) != null) return;
             if (declaration.IsVar ? MlirClrType.ImportIndex(imported) == 0 : node.fourth != 0) return;
             string type = MlirClrType.ImportIndex(imported) > 0 ? imported :
                 ErrorBindings.Contains(node.symbol) ? ErrorStorage :

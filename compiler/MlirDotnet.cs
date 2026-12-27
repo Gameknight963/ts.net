@@ -187,6 +187,29 @@ internal sealed partial class MlirFrontend
             type?.StartsWith("memref<?x", StringComparison.Ordinal) == true && MlirClrType.RectangularRank(type) == 0 &&
             (MlirClrType.ArrayClassIndex(type) > 0 || MlirClrType.ArrayElementSignature(type[9..^1]) != type[9..^1]);
 
+        bool IsManagedReference(int symbol) => MlirClrType.ReferenceElement(C.DotnetTypes.GetValueOrDefault(symbol)) != null;
+
+        Value ManagedReference(Node node)
+        {
+            if (Captured(node.symbol)) throw Error(node, "Cannot capture a CLR reference");
+            string prefix = parameterSymbols.Contains(node.symbol) ? "%a" : "%s";
+            return new(prefix + node.symbol, C.DotnetTypes[node.symbol]);
+        }
+
+        void InitializeReference(Node binding)
+        {
+            WriteReference(ManagedReference(binding), Expression(binding.left), binding);
+            initialized.Add(binding.symbol);
+        }
+
+        Value WriteReference(Value reference, Value value, Node node)
+        {
+            string element = MlirClrType.ReferenceElement(reference.Type);
+            Value item = ClrArgument(value, element, node);
+            Line($"memref.store {item.Name}, {reference.Name}[%zero_index] : {reference.Type}");
+            return element == "i32" ? ExplicitInteger(item) : item;
+        }
+
         Value ReadVector(Reference reference, Node node)
         {
             Value array = reference.Receiver;
@@ -266,6 +289,7 @@ internal sealed partial class MlirFrontend
             "i1" => Truthy(value, node),
             "!tsnet.string" => StringValue(value, node),
             _ when value.Type == type => value,
+            _ when MlirClrType.ReferenceElement(type) != null => throw Error(node, "Pass a CLR reference with the exact element type"),
             _ when MlirClrType.ImportIndex(type) != 0 || MlirClrType.ArrayClassIndex(type) > 0 => Convert(value, type, node),
             _ => throw Error(node, "Unsupported CLR conversion to " + type)
         };

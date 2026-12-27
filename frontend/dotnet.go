@@ -511,6 +511,7 @@ const (
 	dotnetChar    = 10
 	dotnetFloat   = 11
 	dotnetUInt    = 12
+	dotnetRef     = 16
 	dotnetGeneric = 32
 	dotnetClass   = 1 << 16
 	dotnetArray   = 1 << 24
@@ -618,6 +619,32 @@ func numericAlias(symbol *ast.Symbol) int {
 	return 0
 }
 
+func (b *irBuilder) refType(t *checker.Type) int {
+	if t == nil || t.ObjectFlags()&checker.ObjectFlagsReference == 0 || t.Symbol() == nil {
+		return 0
+	}
+	for _, decl := range t.Symbol().Declarations {
+		if decl.Kind != ast.KindInterfaceDeclaration || decl.Name().Text() != "Ref" ||
+			decl.Parent.Kind != ast.KindModuleBlock || decl.Parent.Parent.Kind != ast.KindModuleDeclaration ||
+			decl.Parent.Parent.Name().Text() != "dotnet" {
+			continue
+		}
+		args := b.c.GetTypeArguments(t)
+		if len(args) != 2 {
+			break
+		}
+		kind := numericAlias(args[0].Alias().Symbol())
+		if kind == 0 {
+			kind = b.clrArgument(args[0])
+		}
+		if kind < dotnetInt || kind > dotnetString {
+			panic("unsupported CLR ref element")
+		}
+		return dotnetRef + kind
+	}
+	return 0
+}
+
 func (b *irBuilder) recordDotnetBinding(n *ast.Node, symbol int, exported bool) {
 	if symbol == 0 {
 		return
@@ -634,7 +661,13 @@ func (b *irBuilder) recordDotnetBinding(n *ast.Node, symbol int, exported bool) 
 		} else if n.Name() != nil {
 			checked = b.c.GetTypeAtLocation(n.Name())
 		}
-		kind = b.dotnetClassType(checked)
+		kind = b.refType(checked)
+		if kind != 0 && n.Kind == ast.KindFunctionDeclaration {
+			panic("cannot return a CLR ref local")
+		}
+		if kind == 0 {
+			kind = b.dotnetClassType(checked)
+		}
 		if kind == 0 && n.Kind == ast.KindVariableDeclaration && checked != nil && checked.Flags()&checker.TypeFlagsTypeParameter != 0 {
 			for parent := n.Parent; parent != nil; parent = parent.Parent {
 				if ast.IsFunctionLike(parent) {

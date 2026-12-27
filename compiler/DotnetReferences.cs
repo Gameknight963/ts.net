@@ -671,6 +671,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
         type = MlirClrType.ArrayElementSignature(type);
         return type switch
         {
+            _ when MlirClrType.ReferenceElement(type) is string element => $"import(\"dotnet\").Ref<{TypeName(element, types)}>",
             "!tsnet.null" => "null",
             "i32" => "import(\"dotnet\").int",
             "byte" or "sbyte" or "short" or "ushort" or "char" or "float" or "uint" => $"import(\"dotnet\").{type}",
@@ -862,8 +863,18 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                         parameters.Add(new("args", vector));
                         continue;
                     }
+                    BlobReader peek = signature;
+                    bool byReference = peek.ReadSignatureTypeCode() == SignatureTypeCode.ByReference;
+                    if (byReference) signature = peek;
                     string input = ReadType(ref signature, arity);
                     if (input is null or "void") break;
+                    if (byReference)
+                    {
+                        if (input is not ("i32" or "f64" or "i1" or "!tsnet.string") ||
+                            method.GetParameters().Select(reader.GetParameter).Any(p => p.SequenceNumber == i + 1 &&
+                                (p.Attributes & (ParameterAttributes.In | ParameterAttributes.Out)) != 0)) break;
+                        input = MlirClrType.Reference(input);
+                    }
                     parameters.Add(new("arg" + i, input));
                 }
                 if (parameters.Count != count || signature.RemainingBytes != 0) continue;

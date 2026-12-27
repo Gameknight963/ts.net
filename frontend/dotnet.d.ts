@@ -24,6 +24,12 @@ declare module "dotnet" {
     export type float = Numeric<"float">;
     export type uint = Numeric<"uint">;
 
+    const refKind: unique symbol;
+    export interface Ref<T, K extends ElementKind<T> = ElementKind<T>> {
+        readonly [refKind]?: K;
+        value: T;
+    }
+
     const vectorKind: unique symbol;
     type ElementKind<T> =
         Keys["byte"] extends keyof T ? "byte" : Keys["sbyte"] extends keyof T ? "sbyte" :

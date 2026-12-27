@@ -14,6 +14,12 @@ public sealed record MlirClrType(string Assembly, string Namespace, string Name,
     const string MethodStorage = "!tsnet.clr_class<\"" + MethodPrefix;
     internal const string EnumPrefix = "enum:";
     const string EnumStorage = "!tsnet.clr_class<\"" + EnumPrefix;
+    const string ReferenceSuffix = ", \"tsnet.byref\">";
+    public static string Reference(string element) => $"memref<1x{element}{ReferenceSuffix}";
+    public static string? ReferenceElement(string? type) =>
+        type != null && type.StartsWith("memref<1x", StringComparison.Ordinal) && type.EndsWith(ReferenceSuffix, StringComparison.Ordinal)
+            ? type[9..^ReferenceSuffix.Length] : null;
+
     public static string ParameterSlot(int index) => $"memref<1x{MethodStorage}{index}\">>";
     public static string ArrayElementSignature(string element) => element switch
     {
@@ -196,6 +202,8 @@ internal static partial class MlirAssemblyEmitter
 
     static Storage ClrStorage(string type) => type switch
     {
+        _ when MlirClrType.ReferenceElement(type) is string element =>
+            new(Kind.ManagedReference, Element: ClrStorage(element).Kind),
         "i32" => new(Kind.Int32), "f64" => new(Kind.Double), "float" => new(Kind.Single), "i1" => new(Kind.Boolean),
         "byte" => new(Kind.UInt8), "ushort" => new(Kind.UInt16), "char" => new(Kind.Char), "uint" => new(Kind.UInt32), "sbyte" => new(Kind.Int8), "short" => new(Kind.Int16),
         "ui32" or "i16" or "ui8" or "si8" or "ui16" or "si16" => ClrStorage(MlirClrType.ArrayElementSignature(type)),

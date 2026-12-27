@@ -1281,6 +1281,12 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         Reference PropertyReference(Node node, Value? capturedReceiver = null, bool deferLengthCheck = false)
         {
             var receiver = capturedReceiver ?? Expression(node.left);
+            if (MlirClrType.ReferenceElement(receiver.Type) != null)
+            {
+                if (node.kind != NodeKind.Property || owner.Text(node.name) != "value")
+                    throw Error(node, "A CLR reference exposes only its value");
+                return new(receiver, default, false);
+            }
             if (IsTypedArray(receiver.Type) || IsClrVector(receiver.Type)) return TypedArrayReference(receiver, node, deferLengthCheck);
             if (receiver.Type == StringOrByteViewStorage && node.kind == NodeKind.Property &&
                 node.fourth == 0 && owner.Text(node.name) == "length") return new(receiver, default, false);
@@ -1336,6 +1342,11 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         }
         Value PropertyRead(Reference reference, Node node)
         {
+            if (MlirClrType.ReferenceElement(reference.Receiver.Type) is string element)
+            {
+                Value item = Instruction($"memref.load {reference.Receiver.Name}[%zero_index] : {reference.Receiver.Type}", element);
+                return element == "i32" ? ExplicitInteger(item) : item;
+            }
             if (IsClrVector(reference.Receiver.Type)) return ReadVector(reference, node);
             if (IsTypedArray(reference.Receiver.Type)) return TypedArrayRead(reference, node);
             if (reference.Receiver.Type == StringOrByteViewStorage)
@@ -1856,7 +1867,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         old = Call("__tsnet_numeric_value", "!tsnet.value", Convert(old, "!tsnet.value", node));
                         value = Call("__tsnet_numeric_step", "!tsnet.value", old, Integer(op == "++" ? 1 : -1));
                     }
-                    if (IsClrVector(reference.Receiver.Type)) value = WriteVector(reference, value, node);
+                    if (MlirClrType.ReferenceElement(reference.Receiver.Type) != null) value = WriteReference(reference.Receiver, value, node);
+                    else if (IsClrVector(reference.Receiver.Type)) value = WriteVector(reference, value, node);
                     else PropertyStore(reference, value, node);
                     return node.constant ? value : old;
                 }
@@ -1870,6 +1882,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         }
         Value StorePropertyResult(Reference reference, Value value, Node target, Node node)
         {
+            if (MlirClrType.ReferenceElement(reference.Receiver.Type) != null) return WriteReference(reference.Receiver, value, node);
             if (IsClrVector(reference.Receiver.Type)) return WriteVector(reference, value, node);
             if (owner.StorageType(target) == "!tsnet.string" &&
                 (value.Addition != null || get_type(node.type, C).kind == TypeKind.String))
@@ -2500,6 +2513,12 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             }
             foreach (var slot in slots)
             {
+                if (IsManagedReference(slot.Key))
+                {
+                    if (!parameterSymbols.Contains(slot.Key))
+                        Line($"%s{slot.Key} = \"tsnet.local\"() : () -> {C.DotnetTypes[slot.Key]}");
+                    continue;
+                }
                 if (IsClrTypeParameter(slot.Key))
                 {
                     Line($"%s{slot.Key} = \"tsnet.local\"() : () -> {GenericSlot(slot.Key)}");
@@ -2546,6 +2565,11 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 }
                 foreach (var p in owner.Parameters(fn))
                 {
+                    if (IsManagedReference(p.symbol))
+                    {
+                        initialized.Add(p.symbol);
+                        continue;
+                    }
                     if (owner.captures.EmptyOptionParameters.Contains(p.symbol)) continue;
                     using var parameterSource = AtSource(p.left != 0 ? N(p.left) : p);
                     var argument = Unpack(new($"%a{p.symbol}", owner.ParameterType(p)));
@@ -2702,6 +2726,11 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         }
         Value Read(Node node)
         {
+            if (IsManagedReference(node.symbol))
+            {
+                Ready(node);
+                return ManagedReference(node);
+            }
             if (IsImportedClass(node.symbol) && Captured(node.symbol)) throw Error(node, "Unsupported captured CLR instance");
             if (owner.captures.IsOmittedOptionBinding(node.symbol)) return Undefined();
             if (owner.captures.EmptyOptionParameters.Contains(node.symbol) || owner.captures.EmptyOptionLocals.Contains(node.symbol))
@@ -2812,6 +2841,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         Value Store(int symbol, Value value, bool initialize = false)
         {
             Node binding = Binding(symbol);
+            if (IsManagedReference(symbol)) throw Error(binding, "Cannot rebind a CLR reference");
             if (IsClrTypeParameter(symbol))
             {
                 if (Captured(symbol)) throw Error(binding, "Cannot capture an open CLR type parameter");
@@ -4651,6 +4681,11 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 }
                 case NodeKind.Variable:
                 {
+                    if (IsManagedReference(n.symbol))
+                    {
+                        InitializeReference(n);
+                        break;
+                    }
                     if (owner.captures.PlainClasses.NullishOptionInitializers.TryGetValue(id, out int nullishBase))
                     {
                         DiscardExpression(nullishBase);

@@ -90,6 +90,12 @@ try {
             $ErrorActionPreference = 'Stop'
         }
         if ($LASTEXITCODE -ne 1 -or $early -notmatch 'before initialization') { throw "Invalid cycle result in ${mode}: $early" }
+        dotnet $compiler @options -r "$output/Consumer.dll" -r "$output/Lib.dll" --emit-mlir "$output/ManagedRefs.mlir" "$source/reference-imports.ts" "$output/ManagedRefs.dll"
+        if ($LASTEXITCODE) { throw "Managed reference compilation failed in $mode" }
+        $actual = (& dotnet exec --runtimeconfig $runtime "$output/ManagedRefs.dll") -join "`n"
+        if ($LASTEXITCODE -or $actual -cne "10 10`n11 11 12`n$expected`n24 24`n2.5 true ok!`n5 false ok!!") {
+            throw "Incorrect managed references in ${mode}: $actual"
+        }
         dotnet $compiler @options -r "$output/Consumer.dll" -r "$output/Lib.dll" --emit-mlir "$output/Vectors.mlir" "$source/vector-imports.ts" "$output/Vectors.dll"
         if ($LASTEXITCODE) { throw "Vector compilation failed in $mode" }
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/Vectors.dll") -join "`n"
@@ -152,7 +158,7 @@ try {
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/Framework.dll") -join "`n"
         if ($LASTEXITCODE -or $actual -cne "one/three`n0`ntrue`none`ntrue`nfalse") { throw "Unexpected framework calls in ${mode}: $actual" }
     }
-    foreach ($name in 'state', 'state-cycle', 'Overloads', 'Volatile', 'Initializers', 'Extensions', 'Callers', 'Vectors', 'RefVectors') {
+    foreach ($name in 'state', 'state-cycle', 'Overloads', 'Volatile', 'Initializers', 'Extensions', 'Callers', 'Vectors', 'ManagedRefs', 'RefVectors') {
         if ((Get-FileHash "$root/default/$name.mlir").Hash -ne (Get-FileHash "$root/typed/$name.mlir").Hash) {
             throw "Default and --no-dynamic module initialization differ for $name"
         }
@@ -260,6 +266,10 @@ try {
         'import { Wide } from "dotnet:Example"; console.log(Wide.Zero);' = 'TS2305'
         'import { Settings } from "dotnet:Example"; Settings.Ambiguous(1);' = 'No unique CLR overload'
         'import { ReadOnlyTable } from "dotnet:Example"; /** @dotnet */ export function bad<T extends ReadOnlyTable>(x:T):void { x[0]="bad"; }' = 'TS2542'
+        'import { References } from "dotnet:Example"; import type { Ref } from "dotnet"; const x: Ref<number> = {value: 0}; References.Change(x,x);' = 'TS2345'
+        'import type { Ref, int } from "dotnet"; const x: Ref<int> = {value: 1}; const y: Ref<int> = x;' = 'const binding initialized'
+        'import type { Ref, int } from "dotnet"; const x: Ref<int> = {value: 1}; function read(): number { return x.value; } console.log(read());' = 'Cannot capture a CLR reference'
+        'import type { Ref, int } from "dotnet"; function escape(x: Ref<int>): Ref<int> { return x; }' = 'cannot return a CLR ref'
         'import { Library } from "dotnet:Example"; const invalid: string = Library.Absent;' = 'TS2322'
         'import { ReadOnlyTable } from "dotnet:Example"; new ReadOnlyTable()[0] = "bad";' = 'TS2542'
         'import { Hidden } from "dotnet:Example.Library"; new Hidden();' = 'TS2305'
