@@ -23,7 +23,9 @@ public sealed record MlirMethodExport(string Namespace, string Type, string Meth
     string Result, string[] GenericParameters, bool Extension = false, int[][]? Bounds = null, bool ReadOnlyReturn = false)
 {
     public bool Accessor { get; init; }
-    public int InstanceType { get; init; }
+    public int DeclaringType { get; init; }
+    public bool StaticMember { get; init; }
+    public int InstanceType => StaticMember ? 0 : DeclaringType;
     public int ReceiverCount => InstanceType == 0 ? 0 : 1;
 }
 public sealed class MlirStringRepresentationException(string message) : Exception(message);
@@ -792,8 +794,8 @@ internal static partial class MlirAssemblyEmitter
                 if (f.Source.Visibility is not ("public" or "private")) throw Unsupported("Nested symbol visibility");
                 if (exports != null && exports.TryGetValue(f.Name, out MlirMethodExport? exported))
                 {
-                    int owner = exported.InstanceType == 0 ? ExportOwner(exported.Namespace, exported.Type)
-                        : importedHandles[exported.InstanceType];
+                    int owner = exported.DeclaringType == 0 ? ExportOwner(exported.Namespace, exported.Type)
+                        : importedHandles[exported.DeclaringType];
                     int attributes = exported.InstanceType == 0 ? 0x96 : exported.Method == ".ctor" ? 0x1886 :
                         importedTypes![exported.InstanceType - 1].Interfaces is { Length: > 0 } ? 0x1e6 : 0x86;
                     if (exported.Accessor) attributes |= (int)System.Reflection.MethodAttributes.SpecialName;

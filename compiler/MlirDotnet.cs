@@ -105,6 +105,7 @@ internal sealed partial class MlirFrontend
         void Declare(string symbol, DotnetReference import, string target, string[] arguments, int receiverParameter = -1, int receiverType = 0)
         {
             if (clrBindings.ContainsKey(symbol)) return;
+            if (import is { LocalBody: > 0 }) target = FunctionName(functions[import.LocalBody]);
             MlirMethodExport method = import?.Method ?? clrExports[target];
             if (arguments.Length != method.GenericParameters.Length) throw new CompilationException("Incorrect CLR type argument count");
             MlirClrCall call = new(method, arguments, target, import?.Member ?? ClrMember.Static,

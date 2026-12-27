@@ -55,7 +55,7 @@ internal static partial class CompilerFunctions
             for (int i = 0; i < members.Length; i++)
             {
                 DotnetReference field = members[i];
-                if (field.ClassType != owner) continue;
+                if (field.ClassType != owner || field.StaticAccessor) continue;
                 if (field.Member == ClrMember.Method && (field.Method.Method.StartsWith("get_", StringComparison.Ordinal) ||
                     field.Method.Method.StartsWith("set_", StringComparison.Ordinal)) && properties.Contains(field.Method.Method[4..]))
                     throw new CompilationException($"CLR property accessor conflicts with {type.Name}.{field.Method.Method}");
@@ -96,7 +96,8 @@ internal static partial class CompilerFunctions
         HashSet<(string, int, string)> signatures = [];
         List<MlirMethodExport> methods = [];
         Dictionary<string, string> fields = [];
-        Dictionary<string, string> propertyTypes = [];
+        Dictionary<string, (string Type, bool Static)> propertyTypes = [];
+        bool isStatic = false;
         HashSet<string> readOnly = [];
         int count = reader.id();
         for (int i = 0; i < count; i++)
@@ -106,6 +107,7 @@ internal static partial class CompilerFunctions
                 throw new CompilationException($"Invalid CLR {category} member {contract.Name}.{name}");
             string type = resolve(reader.id());
             int symbol = reader.id();
+            isStatic = reader.id() != 0;
             // 1/2 describe a field or interface property. 3/4 carry a getter or setter body.
             int property = reader.id();
             if (!contract.IsInterface && property is 1 or 2)
@@ -137,12 +139,12 @@ internal static partial class CompilerFunctions
                 bool getter = property == 3;
                 if (getter && type == "void") throw new CompilationException($"Void getter {contract.Name}.{name}");
                 string storage = getter ? type : parameters[0].Type;
-                if (propertyTypes.TryGetValue(name, out string previous) && previous != storage)
+                if (propertyTypes.TryGetValue(name, out (string Type, bool Static) previous) && previous != (storage, isStatic))
                     throw new CompilationException($"CLR accessors for {contract.Name}.{name} must have the same type");
-                propertyTypes[name] = storage;
+                propertyTypes[name] = (storage, isStatic);
                 Add((getter ? "get_" : "set_") + name, parameters, type, getter ? ClrMember.Getter : ClrMember.Setter, symbol: symbol);
             }
-            else Add(name, parameters, type, name == ".ctor" ? ClrMember.Constructor : ClrMember.Method, generics, bounds, symbol);
+            else Add(name, parameters, type, name == ".ctor" ? ClrMember.Constructor : isStatic ? ClrMember.Static : ClrMember.Method, generics, bounds, symbol);
         }
         return contract with { Interfaces = parents.Distinct().ToArray(), InterfaceMethods = contract.IsInterface ? methods.ToArray() : null,
             AbstractMemberCount = contract.IsInterface ? methods.Count : 0,
@@ -154,10 +156,11 @@ internal static partial class CompilerFunctions
             if (!signatures.Add((name, generics?.Length ?? 0, inputs)))
                 throw new CompilationException($"Duplicate CLR {category} member {contract.Name}.{name}");
             MlirMethodExport signature = new(contract.Namespace, contract.Name, name, parameters, result, generics ?? [], Bounds: bounds)
-                { Accessor = kind is ClrMember.Getter or ClrMember.Setter, InstanceType = symbol == 0 ? 0 : index + 1 };
+                { Accessor = kind is ClrMember.Getter or ClrMember.Setter, DeclaringType = symbol == 0 ? 0 : index + 1, StaticMember = isStatic };
             if (symbol != 0) bodies.Add(symbol, signature);
             methods.Add(signature);
-            members.Add(new(contract.Assembly, signature, kind, owner) { AbstractMember = contract.IsInterface });
+            members.Add(new(contract.Assembly, signature, kind, owner, StaticAccessor: isStatic)
+                { AbstractMember = contract.IsInterface, LocalBody = isStatic ? symbol : 0 });
         }
     }
 }

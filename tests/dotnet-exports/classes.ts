@@ -86,3 +86,20 @@ export function adjustGauge(gauge: Gauge): int {
     select(gauge).Value += 3;
     return gauge.Value;
 }
+
+let current: int = 7;
+
+/** @dotnet MyLib.Sequence */
+export class Sequence {
+    constructor(public Value: int) {}
+    static get Current(): int { return current; }
+    static set Current(value: int) { current = value; }
+    static Create(): Sequence { return new Sequence(Sequence.Current++); }
+    Next(): Sequence { return Sequence.Create(); }
+}
+
+/** @dotnet MyLib.Totals */
+export function resetSequence(value: int): Sequence {
+    Sequence.Current = value;
+    return Sequence.Create();
+}

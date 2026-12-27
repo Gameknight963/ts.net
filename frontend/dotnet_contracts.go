@@ -16,6 +16,7 @@ type dotnetContract struct {
 type dotnetContractMember struct {
 	name               string
 	property, writable bool
+	static             bool
 	body               *ast.Node
 	symbol             int
 	result             int
@@ -140,14 +141,18 @@ func (b *irBuilder) prepareDotnetContracts() {
 		for _, n := range contract.node.Members() {
 			member := dotnetContractMember{}
 			if class {
-				if ast.HasModifier(n, ast.ModifierFlagsStatic|ast.ModifierFlagsPrivate|ast.ModifierFlagsProtected) ||
+				member.static = ast.HasModifier(n, ast.ModifierFlagsStatic)
+				if member.static && n.Kind == ast.KindPropertyDeclaration {
+					panic("static field initialization requires a CLR type initializer")
+				}
+				if ast.HasModifier(n, ast.ModifierFlagsPrivate|ast.ModifierFlagsProtected) ||
 					n.Kind != ast.KindConstructor && n.Kind != ast.KindPropertyDeclaration && n.Kind != ast.KindMethodDeclaration &&
 						n.Kind != ast.KindGetAccessor && n.Kind != ast.KindSetAccessor {
-					panic("@dotnet class requires public instance fields and methods")
+					panic("@dotnet class requires public fields and methods")
 				}
 				if n.Kind != ast.KindPropertyDeclaration {
 					if n.Body() == nil || generatorFunction(n) || ast.HasModifier(n, ast.ModifierFlagsAsync) || len(n.TypeParameters()) != 0 {
-						panic("@dotnet requires synchronous instance methods with bodies")
+						panic("@dotnet requires synchronous methods with bodies")
 					}
 					b.dotnetExports[n] = contract.owner
 					member.body = n
@@ -267,6 +272,11 @@ func (b *irBuilder) lowerDotnetBodies(last int) {
 			}
 			last = id
 
+			if member.static {
+				b.nodes[id-1].children = b.list(n.Parameters())
+				b.nodes[id-1].left = b.lower(n.Body())
+				continue
+			}
 			b.symbols = append(b.symbols, irSymbol{name: b.text("this"), typ: receiverType})
 			b.thisSymbol, b.thisScope = len(b.symbols), true
 			b.dotnetTypes[b.thisSymbol] = dotnetBindingType{kind: b.dotnetClasses[contract.node]}

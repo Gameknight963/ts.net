@@ -19,6 +19,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
     internal string InitOnlyAssembly { get; init; }
     internal string ReadOnlyReturnAssembly { get; init; }
     internal bool ReadOnlyField { get; init; }
+    internal int LocalBody { get; init; }
     internal bool AbstractMember { get; init; }
     internal bool ZeroInitialize { get; init; }
     bool SetsRequiredMembers { get; init; }

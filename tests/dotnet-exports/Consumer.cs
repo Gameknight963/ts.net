@@ -576,6 +576,14 @@ internal static class Consumer
             if (counter.Value != 0) throw new Exception("void export ignored early return");
             return;
         }
+        if (Sequence.Current != 7 || !typeof(Sequence).GetProperty("Current").GetMethod.IsStatic ||
+            !typeof(Sequence).GetProperty("Current").SetMethod.IsStatic || !typeof(Sequence).GetMethod("Create").IsStatic)
+            throw new Exception("Incorrect static member metadata or module initialization");
+        Sequence.Current = 10;
+        Sequence first = Sequence.Create();
+        if (first.Value != 10 || first.Next().Value != 11 || Sequence.Current != 12 ||
+            Totals.resetSequence(18).Value != 18 || Sequence.Current != 19)
+            throw new Exception("Static calls used inconsistent storage");
         object token = new();
         Example.Vectors.Check();
         Example.References.Check();

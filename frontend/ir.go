@@ -2355,6 +2355,7 @@ func exportIR(s *session) (result []byte, err error) {
 			putName(member.name)
 			put(member.result)
 			put(member.symbol)
+			put(boolInt(member.static))
 			if member.writable {
 				put(2)
 			} else if member.property {

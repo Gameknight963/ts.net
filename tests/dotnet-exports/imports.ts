@@ -54,3 +54,6 @@ reading.Value += 3;
 console.log(gauge.Value, reading.Changes, MyLib.Totals.adjustGauge(gauge), gauge.Changes);
 gauge.Reset = 4;
 console.log(reading.Value);
+MyLib.Sequence.Current = 47;
+const sequence: MyLib.Sequence = MyLib.Sequence.Create();
+console.log(sequence.Value, sequence.Next().Value, MyLib.Sequence.Current, MyLib.Totals.resetSequence(2).Value);

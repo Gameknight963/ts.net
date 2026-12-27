@@ -341,7 +341,13 @@ func (b *irBuilder) lowerDotnetCall(n *ast.Node) int {
 		if target.Kind != ast.KindPropertyAccessExpression {
 			panic("imported .NET methods must be called directly")
 		}
-		receiver = target.Expression()
+		if ast.HasModifier(decl, ast.ModifierFlagsStatic) && b.dotnetClasses[decl.Parent] >= dotnetLocal {
+			if !b.directDotnetName(target.Expression(), decl.Parent) {
+				panic("call static CLR methods through the declaring class")
+			}
+		} else {
+			receiver = target.Expression()
+		}
 	} else {
 		root := target
 		for root.Kind == ast.KindPropertyAccessExpression {
@@ -454,6 +460,12 @@ func (b *irBuilder) dotnetAccessor(property *ast.Node, kind ast.Kind) (int, *ast
 		literal := decl.Kind == ast.KindVariableDeclaration || decl.Kind == ast.KindEnumMember || decl.Kind == ast.KindPropertySignature
 		if decl.Kind == kind || literal && kind == ast.KindGetAccessor {
 			if literal || ast.HasModifier(decl, ast.ModifierFlagsStatic) {
+				if ast.HasModifier(decl, ast.ModifierFlagsStatic) && b.dotnetClasses[decl.Parent] >= dotnetLocal {
+					if !b.directDotnetName(property.Expression(), decl.Parent) {
+						panic("access static CLR properties through the declaring class")
+					}
+					return method, nil
+				}
 				if decl.Kind == ast.KindEnumMember && b.dotnetClasses[decl.Parent] >= dotnetLocal {
 					if !b.directDotnetName(property.Expression(), decl.Parent) {
 						panic("use the @dotnet enum name to read a member")

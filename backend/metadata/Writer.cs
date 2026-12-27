@@ -610,7 +610,9 @@ sealed class AssemblyPlan
                 foreach ((string name, int propertyType, int getter, int setter) in type.Properties)
                 {
                     BlobBuilder signature = new();
-                    new BlobEncoder(signature).PropertySignature(true).Parameters(0,
+                    MethodRow accessor = methodRows[getter != 0 ? getter : setter];
+                    bool instance = (accessor.Attributes & (int)MethodAttributes.Static) == 0;
+                    new BlobEncoder(signature).PropertySignature(instance).Parameters(0,
                         result => EncodeType(result.Type(), propertyType), _ => { });
                     PropertyDefinitionHandle property = metadata.AddProperty(PropertyAttributes.None,
                         metadata.GetOrAddString(name), metadata.GetOrAddBlob(signature));
