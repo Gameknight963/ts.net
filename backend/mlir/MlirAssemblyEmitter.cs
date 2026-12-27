@@ -44,7 +44,7 @@ internal static partial class MlirAssemblyEmitter
         ClrNumberArrayPromise, ClrNumberArrayDelegate, Uint32Array, Uint16Array, Int32Array, NumericArray, BitArray, StringArray, NumberStringArray, NumericMap, NumericSet, RegExp, RegExpArray, RegExpMatch, StringOrRegExp, StringOrByteView, PrimitiveValue, Void }
     sealed record NestedArray(Storage Type);
     readonly record struct Storage(Kind Kind, long Length = -1, Kind Element = Kind.Double, RecordLayout? Layout = null,
-        DelegateSignature? Signature = null, ListElement? List = null, int Parameter = 0, NestedArray? Nested = null)
+        DelegateSignature? Signature = null, ListElement? List = null, int Parameter = 0, NestedArray? Nested = null, int Rank = 1)
     {
         public Storage Item() => Nested?.Type ?? new(Element, Layout: Layout, Signature: Signature, List: List, Parameter: Parameter);
         public int IlType => Kind switch
@@ -167,6 +167,9 @@ internal static partial class MlirAssemblyEmitter
     }
     static Storage ArrayType(MlirType type)
     {
+        if (type.IdentityLayout && type.DefaultMemorySpace && type.Shape.Length > 1 &&
+            type.Shape.All(dim => dim == -1) && type.Element != null)
+            return RectangularStorage(Type(type.Element), type.Shape.Length);
         if (!type.IdentityLayout || !type.DefaultMemorySpace || type.Shape.Length != 1 ||
             type.Shape[0] < -1 || type.Shape[0] > int.MaxValue || type.Element == null)
             throw Unsupported("Unsupported memref shape, layout or memory space");
@@ -427,6 +430,7 @@ internal static partial class MlirAssemblyEmitter
             Kind.StringOrRegExp => stringOrRegExp != 0 ? stringOrRegExp : stringOrRegExp = plan.Ref("Tsnet.Runtime", "", "StringOrRegExp", valueType: true),
             Kind.StringOrByteView => stringOrByteView != 0 ? stringOrByteView : stringOrByteView = plan.Ref("Tsnet.Runtime", "", "StringOrByteView", valueType: true),
             Kind.PrimitiveValue => primitiveValue != 0 ? primitiveValue : primitiveValue = plan.Ref("Tsnet.Runtime", "", "PrimitiveValue", valueType: true),
+            Kind.Array when storage.Rank > 1 => plan.RectangularArray(IlType(storage.Item()), storage.Rank),
             Kind.Array when storage.Element == Kind.Int32 => plan.ArrayType(-6),
             Kind.Array when storage.Element == Kind.Array => plan.ArrayType(IlType(storage.Item())),
             Kind.Array when storage.Element == Kind.ImportedClass => plan.ArrayType(ImportedType(storage.Parameter, false)),
@@ -695,6 +699,7 @@ internal static partial class MlirAssemblyEmitter
                     ClrMember.Constructor => 0x73,
                     ClrMember.FieldGet => call.HasReceiver ? 0x7b : 0x7e,
                     ClrMember.FieldSet => call.HasReceiver ? 0x7d : 0x80,
+                    ClrMember.Method when MlirClrType.RectangularRank(call.Owner) > 0 && call.Definition.Method != "GetLength" => 0x28,
                     _ => call.HasReceiver ? 0x6f : 0x28
                 };
             }
@@ -1773,7 +1778,7 @@ internal static partial class MlirAssemblyEmitter
                         }
                         case "memref.dim":
                             Arity(2, 1); Expect(op.Results[0].Id, new(Kind.Index));
-                            if (f.Values[op.Operands[0]].Type.Kind != Kind.Array) throw Unsupported("memref.dim requires an array");
+                            if (f.Values[op.Operands[0]].Type is not { Kind: Kind.Array, Rank: 1 }) throw Unsupported("memref.dim requires a vector");
                             // A rank-one memref has only dimension zero. The index
                             // must be a constant zero; do not ignore its value.
                             var dimension = f.Source.Blocks.SelectMany(b => b.Operations).SingleOrDefault(o => o.Results.Any(r => r.Id == op.Operands[1]));
@@ -1802,7 +1807,7 @@ internal static partial class MlirAssemblyEmitter
                                 Ins(store ? 0x51 : 0x50);
                                 break;
                             }
-                            if (storage.Kind != Kind.Array) throw Unsupported("Expected array storage");
+                            if (storage.Kind != Kind.Array || storage.Rank != 1) throw Unsupported("Expected vector storage");
                             if (store) Expect(op.Operands[0], element); else Expect(op.Results[0].Id, element);
                             if (scalarLocals.Contains(array))
                             {
@@ -2644,6 +2649,14 @@ internal static partial class MlirAssemblyEmitter
         public int Ref(string assembly, string ns, string name, bool valueType = false) { int id = Command(valueType ? 16 : 1); Text(assembly); Text(ns); Text(name); return id; }
         public int ByReference(int type) { int id = Command(17); writer.Write(type); return id; }
         readonly Dictionary<int, int> arrayTypes = [];
+        readonly Dictionary<(int, int), int> rectangularTypes = [];
+        public int RectangularArray(int element, int rank)
+        {
+            if (rectangularTypes.TryGetValue((element, rank), out int type)) return type;
+            type = Command(34); writer.Write(element); writer.Write(rank);
+            rectangularTypes.Add((element, rank), type);
+            return type;
+        }
         public int ArrayType(int element)
         {
             if (arrayTypes.TryGetValue(element, out int type)) return type;

@@ -46,6 +46,7 @@ sealed class AssemblyPlan
     readonly Dictionary<int, int> byReferenceTypes = [];
     readonly Dictionary<int, (int Generic, int[] Arguments)> constructedTypes = [];
     readonly Dictionary<int, int> arrayTypes = [];
+    readonly Dictionary<int, int> arrayRanks = [];
     readonly List<TypeRow> types = [];
     readonly List<MethodRow> members = [];
     readonly List<(int Id, int Method, int[] Types)> specifications = [];
@@ -111,6 +112,10 @@ sealed class AssemblyPlan
                 case 21: constructedTypes.Add(id, (reader.ReadInt32(), [reader.ReadInt32()])); break;
                 case 23: constructedTypes.Add(id, (reader.ReadInt32(), Parameters(reader))); break;
                 case 22: arrayTypes.Add(id, reader.ReadInt32()); break;
+                case 34:
+                    arrayTypes.Add(id, reader.ReadInt32());
+                    arrayRanks.Add(id, reader.ReadInt32());
+                    break;
                 case 2:
                     var type = new TypeRow(id, reader.ReadInt32(), Text(reader), reader.ReadInt32());
                     types.Add(type); typeRows.Add(id, type); break;
@@ -200,7 +205,9 @@ sealed class AssemblyPlan
     {
         if (arrayTypes.TryGetValue(type, out int element))
         {
-            EncodeType(encoder.SZArray(), element);
+            if (arrayRanks.TryGetValue(type, out int rank))
+                encoder.Array(item => EncodeType(item, element), shape => shape.Shape(rank, [], [.. new int[rank]]));
+            else EncodeType(encoder.SZArray(), element);
             return;
         }
         if (constructedTypes.TryGetValue(type, out var instance))

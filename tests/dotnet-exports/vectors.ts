@@ -1,4 +1,4 @@
-import type { Vector, int } from "dotnet";
+import type { Vector, RectangularArray, int } from "dotnet";
 
 /** @dotnet Config.Vectors */
 export function bump(values: Vector<int>): Vector<int> {
@@ -30,4 +30,18 @@ export function replaceRow(grid: Vector<Vector<int>>, row: Vector<int>): Vector<
 /** @dotnet Config.Vectors */
 export function label(grid: Vector<Vector<string>>): string {
     return grid[1][0];
+}
+
+/** @dotnet Config.Vectors */
+export function copyLast(grid: RectangularArray<int, 2>): int {
+    const last: int = grid.GetLength(1) - 1;
+    const n: int = grid.Get(0, last);
+    grid.Set(1, 0, n + 1);
+    return grid.Get(1, 0);
+}
+
+/** @dotnet Config.Vectors */
+export function labels(grid: RectangularArray<string, 3>): RectangularArray<string, 3> {
+    grid.Set(0, 0, 1, grid.Get(0, 0, 0) + "!");
+    return grid;
 }

@@ -9,6 +9,7 @@ import (
 
 	"github.com/microsoft/typescript-go/internal/ast"
 	"github.com/microsoft/typescript-go/internal/checker"
+	"github.com/microsoft/typescript-go/internal/jsnum"
 	"github.com/microsoft/typescript-go/internal/scanner"
 )
 
@@ -33,10 +34,11 @@ func withDotnetDeclarations(files []string) []string {
 }
 
 type dotnetCall struct {
-	node, method, local int
-	arguments           []int
-	member, line        int
-	expressions         []int
+	arrayType, arrayMember int
+	node, method, local    int
+	arguments              []int
+	member, line           int
+	expressions            []int
 }
 
 // Namespace re-exports point back to the same overloads. The compiler sends
@@ -197,6 +199,21 @@ func (b *irBuilder) lowerDotnetCall(n *ast.Node) int {
 		return 0
 	}
 	decl := signature.Declaration()
+	if decl.Kind == ast.KindMethodSignature && decl.Parent.Kind == ast.KindInterfaceDeclaration &&
+		decl.Parent.Name().Text() == "RectangularArray" && decl.Parent.Parent.Kind == ast.KindModuleBlock &&
+		decl.Parent.Parent.Parent.Kind == ast.KindModuleDeclaration && decl.Parent.Parent.Parent.Name().Text() == "dotnet" {
+		target := n.Expression()
+		if target.Kind != ast.KindPropertyAccessExpression {
+			panic("CLR array methods must be called directly")
+		}
+		receiver := target.Expression()
+		array := b.vectorType(b.c.GetTypeAtLocation(receiver), 0)
+		if array&dotnetRectangular == 0 {
+			panic("unsupported CLR rectangular array")
+		}
+		return b.emitDotnetCall(n, dotnetCall{arrayType: array, arrayMember: b.text(decl.Name().Text())},
+			receiver, n.AsCallExpression().Arguments.Nodes)
+	}
 	call := dotnetCall{method: b.dotnetImports[decl]}
 	extensions := b.extensionCandidates(n.Expression(), decl)
 	if len(extensions) != 0 {
@@ -450,18 +467,19 @@ func (b *irBuilder) clrArgument(t *checker.Type) int {
 }
 
 const (
-	dotnetInt     = 1
-	dotnetDouble  = 2
-	dotnetBoolean = 3
-	dotnetString  = 4
-	dotnetVoid    = 5
-	dotnetByte    = 6
-	dotnetSByte   = 7
-	dotnetShort   = 8
-	dotnetUShort  = 9
-	dotnetGeneric = 10
-	dotnetClass   = 1 << 16
-	dotnetVector  = 1 << 24
+	dotnetInt         = 1
+	dotnetDouble      = 2
+	dotnetBoolean     = 3
+	dotnetString      = 4
+	dotnetVoid        = 5
+	dotnetByte        = 6
+	dotnetSByte       = 7
+	dotnetShort       = 8
+	dotnetUShort      = 9
+	dotnetGeneric     = 10
+	dotnetClass       = 1 << 16
+	dotnetRectangular = 1 << 23
+	dotnetVector      = 1 << 24
 )
 
 func (b *irBuilder) vectorType(t *checker.Type, depth int) int {
@@ -469,26 +487,38 @@ func (b *irBuilder) vectorType(t *checker.Type, depth int) int {
 		return 0
 	}
 	for _, decl := range t.Symbol().Declarations {
-		if decl.Kind != ast.KindInterfaceDeclaration || decl.Name().Text() != "Vector" ||
+		if decl.Kind != ast.KindInterfaceDeclaration || (decl.Name().Text() != "Vector" && decl.Name().Text() != "RectangularArray") ||
 			decl.Parent.Kind != ast.KindModuleBlock || decl.Parent.Parent.Kind != ast.KindModuleDeclaration ||
 			decl.Parent.Parent.Name().Text() != "dotnet" {
 			continue
 		}
 		args := b.c.GetTypeArguments(t)
-		if len(args) != 2 {
+		if len(args) < 2 {
 			return 0
 		}
 		if depth >= 127 {
 			panic("recursive or excessively nested CLR vector")
 		}
 		if nested := b.vectorType(args[0], depth+1); nested != 0 {
+			if nested&dotnetRectangular != 0 || decl.Name().Text() != "Vector" {
+				panic("mixed rectangular and jagged arrays are unsupported")
+			}
 			return dotnetVector + nested
 		}
 		element := numericAlias(args[0].Alias().Symbol())
 		if element == 0 {
 			element = b.clrArgument(args[0])
 		}
-		if element >= dotnetInt && element <= dotnetString || element > dotnetClass && element < dotnetVector {
+		if element >= dotnetInt && element <= dotnetString || element > dotnetClass && element < dotnetRectangular {
+			if decl.Name().Text() == "RectangularArray" {
+				if args[1].IsNumberLiteral() {
+					rank := args[1].AsLiteralType().Value().(jsnum.Number)
+					if rank >= 2 && rank <= 32 && jsnum.Number(int(rank)) == rank {
+						return int(rank)*dotnetVector + dotnetRectangular + element
+					}
+				}
+				panic("CLR rectangular array rank must be an integer from 2 to 32")
+			}
 			return dotnetVector + element
 		}
 	}

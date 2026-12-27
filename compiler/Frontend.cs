@@ -54,7 +54,7 @@ internal static partial class CompilerFunctions
             r = IrReader.create(NativeFrontend.Read(path.Decode(), experimentalDecorators, project, declarations, callerInfo));
         }
         finally { if (referenceTypes == null && declarations != null) File.Delete(declarations); }
-        if (r.integer() != 0x4152495b) { print("tsnetc: unsupported frontend IR version"); exit(1); }
+        if (r.integer() != 0x4152495c) { print("tsnetc: unsupported frontend IR version"); exit(1); }
         int count = r.id();
         for (int i = 0; i < count; i++) { r.text(c); }
         count = r.id(); c.next_type = (int)count; c.types = count == 0 ? 0 : 1;
@@ -240,11 +240,26 @@ internal static partial class CompilerFunctions
             if (type != c.DotnetTypes[symbol]) c.DotnetExactSignatures.Add(symbol, type);
             if (owner != 0) c.DotnetOwners.Add(symbol, owner);
         }
+        Dictionary<(int Array, int Member), int> arrayMethods = [];
+        List<DotnetReference> additional = [];
         count = r.id();
         for (int i = 0; i < count; i++)
         {
-            int node = r.id(), reference = r.id(), local = r.id(), arity = r.id();
-            if (reference > c.DotnetReferences.Length || (reference == 0) != (local != 0) ||
+            int node = r.id(), array = r.id(), method = array == 0 ? 0 : r.id();
+            int reference = r.id(), local = r.id(), arity = r.id();
+            if (array != 0)
+            {
+                if (reference != 0 || local != 0 || arity != 0) throw new CompilationException("Invalid CLR array call");
+                if (!arrayMethods.TryGetValue((array, method), out reference))
+                {
+                    string name = is_text(method, "Get", c) ? "Get" : is_text(method, "Set", c) ? "Set" :
+                        is_text(method, "GetLength", c) ? "GetLength" : throw new CompilationException("Unknown CLR array method");
+                    additional.Add(DotnetReference.ArrayMethod(ClrType(array), name));
+                    reference = c.DotnetReferences.Length + additional.Count;
+                    arrayMethods.Add((array, method), reference);
+                }
+            }
+            else if (reference > c.DotnetReferences.Length || (reference == 0) != (local != 0) ||
                 local != 0 && !c.DotnetGenerics.ContainsKey(local))
                 throw new CompilationException("Invalid CLR call");
             c.DotnetCalls.Add(node, (reference, local, Enumerable.Range(0, arity).Select(_ => ClrType(r.id())).ToArray()));
@@ -255,6 +270,7 @@ internal static partial class CompilerFunctions
                 c.DotnetCallers.Add(node, (member, line, Enumerable.Range(0, arguments).Select(_ => r.id()).ToArray()));
             }
         }
+        if (additional.Count != 0) c.DotnetReferences = [.. c.DotnetReferences, .. additional];
         Dictionary<int, string> assertions = [];
         count = r.id();
         for (int i = 0; i < count; i++)
@@ -280,10 +296,11 @@ internal static partial class CompilerFunctions
 
         string VectorType(int kind)
         {
-            int leaf = kind & 0xffffff;
+            int leaf = kind & 0x7fffff;
             string type = ClrType(leaf);
             if (leaf is not (>= 1 and <= 4) && Tsnet.Mlir.MlirClrType.ImportIndex(type) == 0)
                 throw new CompilationException("Invalid CLR vector element");
+            if ((kind & (1 << 23)) != 0) return Tsnet.Mlir.MlirClrType.Rectangular(type, kind >> 24);
             for (int depth = kind >> 24; depth > 0; depth--) type = $"memref<?x{type}>";
             return type;
         }

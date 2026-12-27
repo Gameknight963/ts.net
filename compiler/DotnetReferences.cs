@@ -19,6 +19,18 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
     internal HashSet<string> RequiredNames { get; init; }
     internal enum CallerKind { Line, File, Member, Expression }
     internal sealed record CallerInfo(CallerKind Kind, int Argument = -1, object Fallback = null);
+
+    internal static DotnetReference ArrayMethod(string array, string name)
+    {
+        int rank = MlirClrType.RectangularRank(array);
+        if (rank < 2) throw new CompilationException("Invalid CLR rectangular array");
+        string element = array[(7 + 2 * rank)..^1];
+        List<MlirExportParameter> parameters = [];
+        for (int i = 0; i < (name == "GetLength" ? 1 : rank); i++) parameters.Add(new("index" + i, "i32"));
+        if (name == "Set") parameters.Add(new("value", element));
+        string result = name == "Get" ? element : name == "Set" ? "void" : "i32";
+        return new("System.Runtime", new("", array, name, parameters.ToArray(), result, []), ClrMember.Method, array);
+    }
     bool RequireRestArgument { get; init; }
     string[] OverloadParameters { get; init; }
 
@@ -608,6 +620,8 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
             "i32" => "import(\"dotnet\").int",
             "byte" or "sbyte" or "short" or "ushort" => $"import(\"dotnet\").{type}",
             "f64" => "number", "i1" => "boolean", "!tsnet.string" => "string", "void" => "void",
+            _ when MlirClrType.RectangularRank(type) is > 1 and int rank =>
+                $"import(\"dotnet\").RectangularArray<{TypeName(type[(7 + 2 * rank)..^1], types)}, {rank}>",
             _ when type.StartsWith("memref<?x", StringComparison.Ordinal) => $"import(\"dotnet\").Vector<{TypeName(type[9..^1], types)}>",
             _ when MlirClrType.EnumIndex(type, out int e) => ClassName(types[e - 1]),
             _ when MlirClrType.ImportIndex(type) is > 0 and int index => ClassName(types[index - 1]),
@@ -1004,8 +1018,19 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
             };
         }
 
+        string ReadRectangular(ref BlobReader signature)
+        {
+            string vector = ReadVector(ref signature);
+            if (vector == null || vector.StartsWith("memref<?xmemref", StringComparison.Ordinal)) return null;
+            int rank = signature.ReadCompressedInteger();
+            if (rank is < 2 or > 32 || signature.ReadCompressedInteger() != 0 || signature.ReadCompressedInteger() != rank) return null;
+            for (int i = 0; i < rank; i++) if (signature.ReadCompressedSignedInteger() != 0) return null;
+            return MlirClrType.Rectangular(vector[9..^1], rank);
+        }
+
         string ReadType(ref BlobReader signature, int arity) => signature.ReadSignatureTypeCode() switch
         {
+            SignatureTypeCode.Array => ReadRectangular(ref signature),
             SignatureTypeCode.SZArray => ReadVector(ref signature),
             SignatureTypeCode.Double => "f64", SignatureTypeCode.Boolean => "i1",
             SignatureTypeCode.String => "!tsnet.string", SignatureTypeCode.Void => "void",

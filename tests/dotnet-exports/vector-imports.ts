@@ -1,4 +1,4 @@
-import type { int, Vector } from "dotnet";
+import type { int, Vector, RectangularArray } from "dotnet";
 import { Vectors } from "dotnet:Example";
 import { Vectors as Exported } from "dotnet:Config";
 
@@ -15,3 +15,6 @@ console.log(index, numbers[0], alias.length, fractions[0], flags[0], labels[0]);
 const grid: Vector<Vector<int>> = Vectors.Grid();
 const selected: Vector<int> = Exported.replaceRow(grid, numbers);
 console.log(grid[0][0], selected[0], grid[1].length);
+const matrix: RectangularArray<int, 2> = Vectors.Matrix();
+matrix.Set(0, 2, 20);
+console.log(matrix.GetLength(0), matrix.Get(0, 2), Exported.copyLast(matrix), Vectors.ReadMatrix(matrix));

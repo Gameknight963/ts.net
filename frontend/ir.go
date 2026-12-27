@@ -1380,7 +1380,7 @@ func (b *irBuilder) lower(n *ast.Node) int {
 			row.children = b.list(call.Arguments.Nodes)
 			break
 		}
-		if len(b.dotnetImports) != 0 || len(b.dotnetExports) != 0 {
+		if len(b.dotnetImports) != 0 || len(b.dotnetExports) != 0 || len(b.dotnetTypes) != 0 {
 			if id := b.lowerDotnetCall(n); id != 0 {
 				return id
 			}
@@ -2136,7 +2136,7 @@ func exportIR(s *session) (result []byte, err error) {
 	b.normalizeDynamicBindings()
 	var data bytes.Buffer
 	put := func(v int) { _ = binary.Write(&data, binary.LittleEndian, int32(v)) }
-	put(0x4152495b)
+	put(0x4152495c)
 	put(len(b.texts))
 	for _, text := range b.texts {
 		put(len(text))
@@ -2245,6 +2245,10 @@ func exportIR(s *session) (result []byte, err error) {
 	put(len(b.dotnetCalls))
 	for _, call := range b.dotnetCalls {
 		put(call.node)
+		put(call.arrayType)
+		if call.arrayType != 0 {
+			put(call.arrayMember)
+		}
 		put(call.method)
 		put(call.local)
 		put(len(call.arguments))

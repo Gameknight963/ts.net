@@ -21,6 +21,8 @@ public static class Vectors
 {
     public static int[] Numbers() => [1, 2, 3];
     public static int[][] Grid() => [[1], [2, 3]];
+    public static int[,] Matrix() => new int[,] { { 1, 2, 3 }, { 4, 5, 6 } };
+    public static int ReadMatrix(int[,] matrix) => matrix[1, 0];
     public static double[] Fractions() => [1.25, 2.5];
     public static string[] Labels() => ["one", "two"];
     public static bool[] Flags() => [false, true];
@@ -53,6 +55,15 @@ public static class Vectors
 
     public static void Check()
     {
+        int[,] matrix = Matrix();
+        if (Config.Vectors.copyLast(matrix) != 4 || matrix[1, 0] != 4)
+            throw new Exception("Incorrect rectangular array addressing");
+        string[,,] labels3D = new string[1, 1, 2];
+        labels3D[0, 0, 0] = "hi";
+        if (Config.Vectors.labels(labels3D) != labels3D || labels3D[0, 0, 1] != "hi!")
+            throw new Exception("Incorrect three-dimensional array mutation");
+        try { Config.Vectors.copyLast(new int[1, 3]); throw new Exception("Missing rectangular bounds check"); }
+        catch (IndexOutOfRangeException) { }
         int[][] grid = Grid();
         int[] row = [10];
         int[] selected = Config.Vectors.replaceRow(grid, row);

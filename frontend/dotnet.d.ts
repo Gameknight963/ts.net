@@ -24,6 +24,14 @@ declare module "dotnet" {
         readonly length: int;
         [index: number]: T;
     }
+    type Indices<Rank extends number, I extends int[] = []> =
+        I["length"] extends Rank ? I : I["length"] extends 32 ? never : Indices<Rank, [...I, int]>;
+    export interface RectangularArray<T, Rank extends number, K extends ElementKind<T> = ElementKind<T>> {
+        readonly [vectorKind]: [K, Rank];
+        Get(...indices: Indices<Rank>): T;
+        Set(...arguments_: [...Indices<Rank>, T]): void;
+        GetLength(dimension: int): int;
+    }
 
     const signature: unique symbol;
     export type Overload<K extends keyof Keys, Excluded extends keyof Keys> =

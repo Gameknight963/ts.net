@@ -2496,7 +2496,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     IsPrimitiveParameter(slot.Key) && !owner.captures.LocalArrowCells.ContainsKey(slot.Key) ||
                     owner.captures.NumberStringIterationBindings.Contains(slot.Key) ||
                     owner.captures.PrimitiveLocals.Contains(slot.Key) || owner.captures.PrimitiveIndexLocals.Contains(slot.Key)) continue;
-                if (IsClrVector(C.DotnetTypes.GetValueOrDefault(slot.Key)))
+                if (IsClrVector(C.DotnetTypes.GetValueOrDefault(slot.Key)) ||
+                    MlirClrType.RectangularRank(C.DotnetTypes.GetValueOrDefault(slot.Key)) > 0)
                 {
                     Line($"%s{slot.Key} = memref.alloca() : memref<1x{C.DotnetTypes[slot.Key]}>");
                     continue;

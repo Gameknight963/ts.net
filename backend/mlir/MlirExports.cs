@@ -10,6 +10,15 @@ public sealed record MlirClrType(string Assembly, string Namespace, string Name,
     internal const string ImportPrefix = "import:";
     const string Prefix = "!tsnet.clr_class<\"" + ImportPrefix;
     public static string StorageName(int index) => Prefix + index + "\">";
+    public static string Rectangular(string element, int rank) =>
+        $"memref<{string.Concat(Enumerable.Repeat("?x", rank))}{element}>";
+    public static int RectangularRank(string? type)
+    {
+        if (type == null || !type.StartsWith("memref<?x?x", StringComparison.Ordinal)) return 0;
+        int offset = 11;
+        while (type.AsSpan(offset).StartsWith("?x")) offset += 2;
+        return (offset - 7) / 2;
+    }
     public static int VectorClassIndex(string? type) => VectorClassIndex(type, out _);
     public static int VectorClassIndex(string? type, out int depth)
     {
@@ -77,7 +86,7 @@ internal static partial class MlirAssemblyEmitter
         from.Kind == Kind.Null && to.Kind is Kind.Value or Kind.Error ||
         from is { Length: -1, Nested: {} left } && to is { Length: -1, Nested: {} right } &&
         ValidReferenceConversion(left.Type, right.Type, types) ||
-        from is { Kind: Kind.Array, Length: -1, Element: Kind.ImportedClass } &&
+        from.Rank == to.Rank && from is { Kind: Kind.Array, Length: -1, Element: Kind.ImportedClass } &&
         to is { Kind: Kind.Array, Length: -1, Element: Kind.ImportedClass } &&
         MlirClrType.CanUpcast(types, from.Parameter, to.Parameter) ||
         from.Kind == Kind.ImportedClass && to.Kind == Kind.ImportedClass && MlirClrType.CanUpcast(types, from.Parameter, to.Parameter);
@@ -96,6 +105,8 @@ internal static partial class MlirAssemblyEmitter
         else
         {
             int owner = call.Owner == null ? plan.Ref(binding.Assembly, signature.Namespace, signature.Type) : ilType(ClrStorage(call.Owner));
+            if (MlirClrType.RectangularRank(call.Owner) > 0 && signature.Method == "GetLength")
+                owner = plan.Ref("System.Runtime", "System", "Array");
             if (call.Member is ClrMember.FieldGet or ClrMember.FieldSet)
                 return plan.FieldReference(owner, signature.Method,
                     ilType(ClrStorage(call.Member == ClrMember.FieldGet ? signature.Result : signature.Parameters[0].Type)),
@@ -110,6 +121,13 @@ internal static partial class MlirAssemblyEmitter
             plan.SpecializeMethod(method, call.Arguments.Select(t => ilType(ClrStorage(t))).ToArray());
     }
 
+    static Storage RectangularStorage(Storage element, int rank)
+    {
+        if (rank is < 2 or > 32 || element.Kind is not (Kind.Int32 or Kind.Boolean or Kind.Double or Kind.String or Kind.ImportedClass))
+            throw Unsupported("Unsupported CLR rectangular array");
+        return new(Kind.Array, Element: element.Kind, Parameter: element.Parameter, Rank: rank);
+    }
+
     static Storage ClrStorage(string type) => type switch
     {
         "i32" => new(Kind.Int32), "f64" => new(Kind.Double), "i1" => new(Kind.Boolean),
@@ -118,6 +136,7 @@ internal static partial class MlirAssemblyEmitter
         "memref<?xf64>" => new(Kind.Array, Element: Kind.Double),
         "memref<?xi1>" => new(Kind.Array, Element: Kind.Boolean),
         "memref<?x!tsnet.string>" => new(Kind.Array, Element: Kind.String),
+        _ when MlirClrType.RectangularRank(type) is > 1 and int rank => RectangularStorage(ClrStorage(type[(7 + 2 * rank)..^1]), rank),
         _ when type.StartsWith("memref<?xmemref<?x", StringComparison.Ordinal) =>
             new(Kind.Array, Element: Kind.Array, Nested: new(ClrStorage(type[9..^1]))),
         _ when MlirClrType.VectorClassIndex(type) is > 0 and int index =>
