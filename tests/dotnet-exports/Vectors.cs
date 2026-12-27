@@ -244,6 +244,11 @@ public static class Vectors
         Func<int> order = api.GetMethod("order").CreateDelegate<Func<int>>();
         if (add(39) != 42 || order() != 1242 || Receipt.Order != 1234)
             throw new Exception("Incorrect implicit operator or argument evaluation order");
+        Func<int> overloads = api.GetMethod("overloads").CreateDelegate<Func<int>>();
+        Type copy = api.Assembly.GetType("Config.CopyBill", true);
+        if (copy.GetConstructor([typeof(Receipt)]) == null || copy.GetConstructor([typeof(string)]) == null ||
+            copy.GetConstructor([typeof(int)]) != null || overloads() != 11 || Receipt.Order != 2345)
+            throw new Exception("Incorrect conversion through an overload or a forwarded constructor");
         byte[] addBody = add.Method.GetMethodBody().GetILAsByteArray();
         if (IlInstructions.Read(addBody).Where(i => i.Code == OpCodes.Call)
             .Count(i => add.Method.Module.ResolveMethod(BitConverter.ToInt32(addBody, i.Operand)).Name == "op_Implicit") != 3)

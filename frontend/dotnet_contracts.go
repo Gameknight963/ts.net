@@ -318,6 +318,11 @@ func (b *irBuilder) prepareDotnetContracts() {
 							break
 						}
 						typ := b.c.GetTypeOfSymbol(signature.Parameters()[i])
+						// Imported constructors list the actual CLR parameter first,
+						// followed by any implicit conversion sources.
+						if b.dotnetClasses[decl.Parent] < dotnetLocal && p.Type().Kind == ast.KindUnionType && p.AsParameterDeclaration().DotDotDotToken == nil {
+							typ = b.c.GetTypeFromTypeNode(p.Type().AsUnionTypeNode().Types.Nodes[0])
+						}
 						element := typ
 						if p.AsParameterDeclaration().DotDotDotToken != nil {
 							ctor.paramArray = true

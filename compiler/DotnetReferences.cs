@@ -163,20 +163,40 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
         if (operators.Count == 0) return;
         foreach (IGrouping<(string, ClrMember, string), int> group in Enumerable.Range(0, methods.Length)
             .GroupBy(i => (methods[i].Owner, methods[i].Member, methods[i].ExposedName)))
+        foreach (int index in group)
         {
-            if (group.Count() != 1) continue;
-            int index = group.First();
             DotnetReference method = methods[index];
-            if (method.Member is not (ClrMember.Method or ClrMember.Static) || method.Indexer || method.DelegateInvoke ||
-                method.Method.Extension || method.Method.GenericParameters.Length != 0 || method.RestElement != null ||
+            if (method.Member is not (ClrMember.Method or ClrMember.Static or ClrMember.Constructor) ||
+                method.Indexer || method.DelegateInvoke || method.Method.Extension || method.RestElement != null ||
                 method.Method.Method is "op_Implicit" or "op_Explicit" or "op_CheckedExplicit") continue;
             Dictionary<int, DotnetReference[]> inputs = null;
-            for (int i = 0; i < method.Method.Parameters.Length; i++)
+            int count = method.Method.Parameters.Length - (method.Defaults?.Length ?? 0);
+            for (int i = 0; i < count; i++)
             {
                 string type = method.Method.Parameters[i].Type;
-                if (operators.Contains(type)) (inputs ??= []).Add(i, operators[type].ToArray());
+                if (!operators.Contains(type)) continue;
+                DotnetReference[] allowed = operators[type].Where(op =>
+                    !group.Any(other => other != index && Competes(methods[other], i, op.Method.Parameters[0].Type))).ToArray();
+                if (allowed.Length != 0) (inputs ??= []).Add(i, allowed);
             }
             if (inputs != null) methods[index] = method with { ImplicitArguments = inputs };
+
+            // Keep an exact overload visible. TypeScript picks the first applicable
+            // signature, so widening one must not steal calls from another.
+            bool Competes(DotnetReference other, int position, string source)
+            {
+                int arity = other.Method.Parameters.Length - (other.Defaults?.Length ?? 0);
+                if (other.RestElement == null ? count != arity : count < arity - 1) return false;
+                string target = position < arity - 1 || other.RestElement == null
+                    ? other.Method.Parameters[position].Type : other.RestElement;
+                if (target == method.Method.Parameters[position].Type) return false;
+                return target.StartsWith("!clr.t", StringComparison.Ordinal) || target.StartsWith("!clr.m", StringComparison.Ordinal) ||
+                    Overlaps(target) || operators[target].Any(op => Overlaps(op.Method.Parameters[0].Type));
+
+                bool Overlaps(string input) => source == input || Numeric(source) && Numeric(input) ||
+                    MlirClrType.CanUpcast(types, MlirClrType.ImportIndex(source), MlirClrType.ImportIndex(input)) ||
+                    MlirClrType.CanUpcast(types, MlirClrType.ImportIndex(input), MlirClrType.ImportIndex(source));
+            }
         }
     }
 

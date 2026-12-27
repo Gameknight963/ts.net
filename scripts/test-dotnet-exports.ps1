@@ -579,6 +579,8 @@ import { FixedParent } from "dotnet:Example";
         'import { Money } from "dotnet:Example"; Money.op_Addition(new Money(1), "2");' = 'TS2345'
         'import { Money } from "dotnet:Example"; Money.op_Addition(new Money(1), 2.5);' = 'No exact implicit CLR conversion'
         'import { Money } from "dotnet:Example"; Money.op_Addition(new Money(1), 2147483648);' = 'No exact implicit CLR conversion'
+        'import { Receipt } from "dotnet:Example"; Receipt.Ambiguous(42);' = 'TS2769'
+        'import { Invoice } from "dotnet:Example"; new Invoice(1.5);' = 'No exact implicit CLR conversion'
         'import { Money, Receipt } from "dotnet:Example"; Receipt.AmountOnly(new Money(1));' = 'TS2739'
         'import { SourceUnit, TargetUnit } from "dotnet:Example"; TargetUnit.Read(new SourceUnit());' = 'Ambiguous implicit conversion'
         "import type { Ptr } from 'dotnet'; import type { Sample } from 'dotnet:Example';`n/** @dotnet */ export function bad(p: Ptr<Sample>): Sample { return p.value; }" = '--allow-unsafe'

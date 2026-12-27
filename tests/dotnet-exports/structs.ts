@@ -1,6 +1,6 @@
 import type { Ref, In, Vector, int } from "dotnet";
 import { op_ExplicitToSystem_Int32 } from "dotnet:Example.Money";
-import { Receipt, Money, Device, Reading, Dimensions, MeterValue, Library } from "dotnet:Example";
+import { Invoice, Receipt, Money, Device, Reading, Dimensions, MeterValue, Library } from "dotnet:Example";
 
 /** @dotnet Config.Meters */
 export function combine(a: Money, b: Money): Money {
@@ -31,6 +31,22 @@ export function order(): int {
     Receipt.Order = 0;
     const sum: int = Receipt.Read(Receipt.Next(1), Receipt.Next(3));
     return Receipt.Order + sum + Receipt.Exact(2);
+}
+
+/** @dotnet Config.Bill */
+export class Bill extends Invoice {}
+
+/** @dotnet Config.CopyBill */
+export class CopyBill extends Bill {}
+
+/** @dotnet Config.Meters */
+export function overloads(): int {
+    Receipt.Order = 0;
+    const first: Invoice = new Invoice(1);
+    const copy: CopyBill = new CopyBill(2);
+    const selected: int = Receipt.Select(3);
+    const tag: string = Receipt.Tag(4, "ok");
+    return first.Total + copy.Total + selected + Receipt.Select(tag);
 }
 
 /** @dotnet Config.Meters */

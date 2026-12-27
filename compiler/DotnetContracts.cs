@@ -259,6 +259,7 @@ internal static partial class CompilerFunctions
             bool setsRequired = target.SetsRequiredMembers || !derived.Forward && target.RequiredNames is { Count: > 0 };
             compiler.DotnetReferences[index] = compiler.DotnetReferences[index] with
             {
+                ImplicitArguments = derived.Forward ? target.ImplicitArguments : null,
                 Initializers = derived.Forward ? target.Initializers : null,
                 RequiredNames = derived.Forward ? target.RequiredNames : null,
                 SetsRequiredMembers = setsRequired

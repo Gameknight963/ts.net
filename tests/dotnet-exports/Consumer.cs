@@ -251,6 +251,13 @@ namespace Example
         public static int Read(TargetUnit input) => 1;
     }
 
+    public class Invoice
+    {
+        public Invoice(Receipt receipt) { Total = receipt.Value; }
+        public Invoice(string text) { Total = text.Length; }
+        public int Total { get; }
+    }
+
     public sealed class Receipt(int value)
     {
         public static int Order;
@@ -260,6 +267,11 @@ namespace Example
         public static int Read(Receipt first, Receipt second) => first.Value + second.Value;
         public static int Exact(Receipt value) => -1;
         public static int Exact(int value) => value;
+        public static int Ambiguous(Receipt value) => value.Value;
+        public static int Ambiguous(Money value) => value.Cents;
+        public static int Select(Receipt value) => value.Value;
+        public static int Select(string value) => value.Length;
+        public static T Tag<T>(Receipt value, T tag) => tag;
         public static int AmountOnly(Amount value) => value.Value;
     }
 

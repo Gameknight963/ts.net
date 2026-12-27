@@ -113,7 +113,7 @@ console.log(Exchange(address, replacement) === -5n, address.value === replacemen
 
 /** @dotnet Config.Scalars */
 export function plusOne(price: Decimal): Decimal {
-    return Decimal.op_Addition(price, Decimal.One);
+    return Decimal.op_Addition(price, 1 as int);
 }
 
 /** @dotnet Config.Scalars */
