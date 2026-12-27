@@ -8,6 +8,7 @@ internal sealed partial class MlirFrontend
 {
     readonly Dictionary<string, MlirExternalBinding> clrBindings = [];
     readonly Dictionary<int, string> clrTargets = [];
+    readonly Dictionary<int, string> clrReceiverSlots = [];
     readonly Dictionary<int, int> clrInitializers = [];
     readonly Dictionary<int, object> exportDefaults = [];
     static string NullSymbol(string type) => "__clr_null_" + MlirClrType.ImportIndex(type);
@@ -27,12 +28,26 @@ internal sealed partial class MlirFrontend
         {
             if (reference != 0 && Source.DotnetReferences[reference - 1].Literal != null) continue;
             string symbol = $"__clr_{reference}_{local}_" + string.Join("_", arguments.Select(ArgumentId));
-            clrTargets.Add(id, symbol);
             string target = local == 0 ? null : FunctionName(functions[local]);
             DotnetReference import = reference == 0 ? null : Source.DotnetReferences[reference - 1];
-            Declare(symbol, import, target, arguments);
-            if (import?.Initializers == null) continue;
             Node call = get_node(id, Source);
+            int parameter = -1;
+            if (import is { StaticAccessor: false, Member: ClrMember.Getter or ClrMember.Setter or ClrMember.Method } &&
+                MlirClrType.ImportIndex(import.ClassType) is > 0 and int ownerIndex && Source.DotnetClasses[ownerIndex - 1].IsInterface)
+            {
+                int receiver = call.kind == NodeKind.Update || call.kind == NodeKind.Assign && call.children == 0
+                    ? get_node(call.left, Source).children : call.children;
+                if (receiver != 0 && get_node(receiver, Source) is { kind: NodeKind.Name } input &&
+                    Source.DotnetTypes.TryGetValue(input.symbol, out string inputType) && inputType.StartsWith("!clr.m", StringComparison.Ordinal))
+                {
+                    parameter = int.Parse(inputType.AsSpan(6));
+                    symbol += "_receiver" + parameter;
+                    clrReceiverSlots[input.symbol] = MlirClrType.ParameterSlot(parameter);
+                }
+            }
+            clrTargets.Add(id, symbol);
+            Declare(symbol, import, target, arguments, parameter);
+            if (import?.Initializers == null) continue;
             int argument = call.children;
             int fixedCount = import.Method.Parameters.Length - (import.Defaults?.Length ?? 0) - (import.RestElement == null ? 0 : 1);
             for (int i = 0; i < fixedCount && argument != 0; i++) argument = get_node(argument, Source).next;
@@ -62,7 +77,7 @@ internal sealed partial class MlirFrontend
             clrInitializers.Add(id, argument);
         }
 
-        void Declare(string symbol, DotnetReference import, string target, string[] arguments)
+        void Declare(string symbol, DotnetReference import, string target, string[] arguments, int receiverParameter = -1)
         {
             if (clrBindings.ContainsKey(symbol)) return;
             MlirMethodExport method = import?.Method ?? clrExports[target];
@@ -79,7 +94,7 @@ internal sealed partial class MlirFrontend
             }
             if (arguments.Length != method.GenericParameters.Length) throw new CompilationException("Incorrect CLR type argument count");
             MlirClrCall call = new(method, arguments, target, import?.Member ?? ClrMember.Static,
-                import?.StaticAccessor == true ? null : import?.ClassType, import?.VolatileAssembly, import?.InitOnlyAssembly);
+                import?.StaticAccessor == true ? null : import?.ClassType, import?.VolatileAssembly, import?.InitOnlyAssembly, receiverParameter);
             clrBindings.Add(symbol, new(import?.Assembly ?? "", method.Namespace, method.Type, method.Method) { ClrCall = call });
             string inputs = string.Join(", ", call.Inputs());
             string result = call.Result == "void" ? "" : " -> " + call.Result;
@@ -245,6 +260,14 @@ internal sealed partial class MlirFrontend
             _ => throw Error(node, "Unsupported CLR conversion to " + type)
         };
 
+        Value ReceiverSlot(int id, string type)
+        {
+            Node name = N(id);
+            if (name.kind != NodeKind.Name || owner.clrReceiverSlots.GetValueOrDefault(name.symbol) != type)
+                throw Error(name, "Expected a generic receiver parameter");
+            return new($"%s{name.symbol}", type);
+        }
+
         Value UpdateClrMember(Node node, string setter)
         {
             if (!owner.clrTargets.TryGetValue(node.left, out string getter))
@@ -256,7 +279,8 @@ internal sealed partial class MlirFrontend
             List<Value> inputs = [];
             foreach (string type in read.SignatureInputs())
             {
-                inputs.Add(ClrArgument(Expression(child), type, node));
+                inputs.Add(inputs.Count == 0 && read.ReceiverParameter >= 0 ? ReceiverSlot(child, type) :
+                    ClrArgument(Expression(child), type, node));
                 child = N(child).next;
             }
             Value previous = Call(getter, read.Result, inputs.ToArray());
@@ -416,7 +440,7 @@ internal sealed partial class MlirFrontend
                     continue;
                 }
                 if (id == 0 || N(id).kind == NodeKind.Spread) throw Error(node, "CLR calls require positional arguments");
-                Value value = Expression(id);
+                Value value = i == 0 && call.ReceiverParameter >= 0 ? ReceiverSlot(id, type) : Expression(id);
                 assigned = value;
                 inputs[i++] = ClrArgument(value, type, node);
                 id = N(id).next;

@@ -167,6 +167,12 @@ namespace Example
         public string this[int key] => key == 0 ? "zero" : "other";
     }
 
+    public struct MeterValue : Contracts.IMeasurement
+    {
+        public int Value { get; set; }
+        int Contracts.IMeasurement.Read() => ++Value;
+    }
+
     public class Meter : Contracts.IMeasurement
     {
         public int Count;
@@ -242,6 +248,7 @@ namespace Example
         public static T Choose<T>(bool first, T a, T b) => first ? a : b;
         public static int Ambiguous(int value) => value;
         public static double Ambiguous(double value) => value;
+        public static T Keep<T>(T value, int ignored) => value;
         public static T Restricted<T>(T value) where T : struct => value;
         public static T Reference<T>(T value) where T : class => value;
         public static T Make<T>() where T : new() => new();

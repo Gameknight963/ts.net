@@ -2542,6 +2542,12 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     var argument = Unpack(new($"%a{p.symbol}", owner.ParameterType(p)));
                     if (owner.captures.RegexCallbackParameters.Contains(p.symbol))
                         argument = argument with { Defined = null };
+                    if (owner.clrReceiverSlots.TryGetValue(p.symbol, out string receiverSlot))
+                    {
+                        Line($"%s{p.symbol} = \"tsnet.local\"() : () -> {receiverSlot}");
+                        StoreVectorElement(new($"%s{p.symbol}", receiverSlot), new("%zero_index", "index"), argument);
+                        continue;
+                    }
                     if (IsClrTypeParameter(p.symbol) || owner.captures.PlainClasses.Receivers.ContainsKey(p.symbol) ||
                         owner.captures.StringOrRegExpParameters.Contains(p.symbol) ||
                         IsPrimitiveParameter(p.symbol) && !owner.captures.LocalArrowCells.ContainsKey(p.symbol))
@@ -2722,6 +2728,13 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 Ready(node);
                 var slot = LocalArrayReference(node);
                 return Instruction($"memref.load {slot.Name}[%zero_index] : {slot.Type}", owner.StorageType(node));
+            }
+            if (owner.clrReceiverSlots.TryGetValue(node.symbol, out string receiverSlot))
+            {
+                string element = receiverSlot[9..^1];
+                Value receiverValue = Instruction($"memref.load %s{node.symbol}[%zero_index] : {receiverSlot}", element);
+                string signature = MlirClrType.ArrayElementSignature(element);
+                return Instruction($"builtin.unrealized_conversion_cast {receiverValue.Name} : {element} to {signature}", signature);
             }
             if (packedValues.TryGetValue(node.symbol, out var packed)) return packed;
             if (owner.captures.FixedViewArrayBindings.ContainsKey(node.symbol))

@@ -203,12 +203,18 @@ internal static partial class MlirAssemblyEmitter
     {
         var slots = new HashSet<int>();
         var zeroIndices = new HashSet<int>();
+        HashSet<int> receiverSlots = [];
         var operations = Operations(blocks).ToArray();
         foreach (var op in operations)
         {
             if (op.Results.Length != 1) continue;
             var result = op.Results[0];
-            if ((op.Name == "tsnet.local" && Type(result.Type) is
+            if (op.Name == "tsnet.local" && Type(result.Type) is { Kind: Kind.Array, Length: 1, Element: Kind.MethodParameter })
+            {
+                slots.Add(result.Id);
+                receiverSlots.Add(result.Id);
+            }
+            else if ((op.Name == "tsnet.local" && Type(result.Type) is
                 { Kind: Kind.Array, Length: 1, Element: Kind.Double or Kind.Boolean or Kind.Int32 or Kind.String or Kind.RecordListResult or Kind.ImportedClass }) ||
                 (op.Name == "memref.alloca" && Type(result.Type) is { Kind: Kind.Array, Length: 1, Element: Kind.Array }))
                 slots.Add(result.Id);
@@ -222,6 +228,7 @@ internal static partial class MlirAssemblyEmitter
         {
             int slotOperand = op.Name switch
             {
+                "func.call" when op.Operands.Length > 0 && receiverSlots.Contains(op.Operands[0]) => 0,
                 "memref.load" when op.Operands.Length == 2 && zeroIndices.Contains(op.Operands[1]) => 0,
                 "memref.store" when op.Operands.Length == 3 && zeroIndices.Contains(op.Operands[2]) => 1,
                 _ => -1
@@ -261,6 +268,7 @@ internal static partial class MlirAssemblyEmitter
         public int Method, NextLocal, NextLabel;
         public int CallOpcode = 0x28;
         public bool VolatileField, PackArrayIndices;
+        public int ReceiverParameter = -1, ReceiverInterface;
     }
 
     internal static byte[] Emit(MlirModuleSnapshot module, string assemblyName,
@@ -721,6 +729,11 @@ internal static partial class MlirAssemblyEmitter
                 }
                 f.Method = BindClrCall(plan, binding, call, byName, IlType);
                 f.VolatileField = call.VolatileAssembly != null;
+                if (call.ReceiverParameter >= 0)
+                {
+                    f.ReceiverParameter = call.ReceiverParameter;
+                    f.ReceiverInterface = MlirClrType.ImportIndex(call.Owner);
+                }
                 f.CallOpcode = call.Member switch
                 {
                     ClrMember.Constructor => 0x73,
@@ -1212,6 +1225,8 @@ internal static partial class MlirAssemblyEmitter
                     return;
                 }
                 bool scalar = scalarLocals.Contains(value.Id);
+                if (local && storage.Element == Kind.MethodParameter && !scalar)
+                    throw Unsupported("A generic receiver slot cannot escape");
                 if (storage is { Kind: Kind.Array, Element: Kind.RecordListResult } && !scalar)
                     throw Unsupported("A record list result slot must be a scalar local");
                 if (storage is { Kind: Kind.Array, Length: 1, Element: Kind.ImportedClass } && !scalar)
@@ -1761,6 +1776,8 @@ internal static partial class MlirAssemblyEmitter
                             }
                             if (scalarLocals.Contains(op.Results[0].Id))
                             {
+                                // Generic receiver slots are populated directly from the parameter.
+                                if (Result().Element == Kind.MethodParameter) break;
                                 // Reset even when the allocation site runs repeatedly.
                                 if (Result().Element == Kind.RecordListResult)
                                 {
@@ -1985,6 +2002,19 @@ internal static partial class MlirAssemblyEmitter
                             } else if (classStorage.TryDefaultConstruction(callee, op, definitions, bindings, out int constructor, out int[] constructorArgs)) {
                                 foreach (int operand in constructorArgs) Load(operand);
                                 Ins(0x28, constructor);
+                            } else if (callee.ReceiverParameter >= 0) {
+                                int parameter = callee.ReceiverParameter;
+                                int receiver = op.Operands[0];
+                                int[][]? bounds = exports?.GetValueOrDefault(f.Name)?.Bounds;
+                                if (!scalarLocals.Contains(receiver) || callee.CallOpcode != 0x6f ||
+                                    bounds == null || parameter >= bounds.Length || importedTypes == null ||
+                                    callee.ReceiverInterface <= 0 || !importedTypes[callee.ReceiverInterface - 1].IsInterface ||
+                                    !bounds[parameter].Any(id => MlirClrType.CanUpcast(importedTypes, id, callee.ReceiverInterface)))
+                                    throw Unsupported("Invalid constrained interface receiver");
+                                Ins(0xfe0d, f.Values[receiver].Slot);
+                                for (int i = 1; i < op.Operands.Length; i++) Load(op.Operands[i]);
+                                Ins(0xfe16, AssemblyPlan.MethodParameter(parameter));
+                                Ins(0x6f, callee.Method);
                             } else if (callee.PackArrayIndices) {
                                 Load(op.Operands[0]);
                                 Ins(0x20, op.Operands.Length - 2);
@@ -2641,7 +2671,8 @@ internal static partial class MlirAssemblyEmitter
                     }
                     if (attrs.Count != 0) throw Unsupported($"Unsupported attributes on {op.Name}: {string.Join(", ", attrs.Keys)}");
                     if (op.Results.Length == 1 && op.Name is not ("tsnet.try_catch" or "tsnet.try_finally") &&
-                        !refOrigins.ContainsKey(op.Results[0].Id))
+                        !refOrigins.ContainsKey(op.Results[0].Id) &&
+                        !(op.Name == "tsnet.local" && Result().Element == Kind.MethodParameter))
                         Store(op.Results[0].Id);
                     if (stopFlow?.Calls.Contains(op) == true)
                     {

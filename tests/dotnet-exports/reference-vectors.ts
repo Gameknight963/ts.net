@@ -25,6 +25,19 @@ export function readInterface<T extends Meter>(input: T): number {
 export function area<T extends Shape>(input: T): number { return input.Area(); }
 
 /** @dotnet Config.Meters */
+export function advance<T extends IMeasurement>(input: T, other: T): T {
+    input.Value++;
+    other.Value = 100;
+    input.Read();
+    return input;
+}
+
+/** @dotnet Config.Meters */
+export function snapshot<T extends IMeasurement>(input: T): T {
+    return Library.Keep<T>(input, input.Read());
+}
+
+/** @dotnet Config.Meters */
 export function swapAccess(items: Vector<Access>, next: Access): Access {
     const old: Access = items[0];
     items[0] = next;

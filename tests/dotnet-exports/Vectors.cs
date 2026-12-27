@@ -79,6 +79,19 @@ public static class Vectors
         if (update(input) != input || input.Count != 3 || input.Value != 1 || readInterface(input) != 2 ||
             area(new Square(3)) != 9)
             throw new Exception("Generic member access lost the receiver or dispatched incorrectly");
+        System.Reflection.MethodInfo advance = api.GetMethod("advance");
+        Func<MeterValue, MeterValue, MeterValue> advanceValue = advance.MakeGenericMethod(typeof(MeterValue))
+            .CreateDelegate<Func<MeterValue, MeterValue, MeterValue>>();
+        Func<Meter, Meter, Meter> advanceReference = advance.MakeGenericMethod(typeof(Meter))
+            .CreateDelegate<Func<Meter, Meter, Meter>>();
+        Func<MeterValue, MeterValue> snapshot = api.GetMethod("snapshot").MakeGenericMethod(typeof(MeterValue))
+            .CreateDelegate<Func<MeterValue, MeterValue>>();
+        MeterValue original = new() { Value = 8 };
+        Meter left = new();
+        Meter right = new();
+        if (advanceValue(original, original).Value != 10 || original.Value != 8 || snapshot(original).Value != 8 ||
+            advanceReference(left, right) != left || left.Value != 1 || right.Value != 100)
+            throw new Exception("Constrained call changed value or receiver identity");
         Func<Access[], Access, Access> swap = api.GetMethod("swapAccess").CreateDelegate<Func<Access[], Access, Access>>();
         Access[] permissions = Permissions();
         if (swap(permissions, Access.All) != Access.Read || permissions[0] != Access.All)

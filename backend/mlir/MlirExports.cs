@@ -14,6 +14,7 @@ public sealed record MlirClrType(string Assembly, string Namespace, string Name,
     const string MethodStorage = "!tsnet.clr_class<\"" + MethodPrefix;
     internal const string EnumPrefix = "enum:";
     const string EnumStorage = "!tsnet.clr_class<\"" + EnumPrefix;
+    public static string ParameterSlot(int index) => $"memref<1x{MethodStorage}{index}\">>";
     public static string ArrayElementSignature(string element) => element switch
     {
         "ui8" => "byte", "si8" => "sbyte", "si16" => "short", "ui16" => "ushort",
@@ -101,14 +102,14 @@ public sealed record MlirClrType(string Assembly, string Namespace, string Name,
 }
 
 public sealed record MlirClrCall(MlirMethodExport Definition, string[] Arguments, string? Local,
-    ClrMember Member = ClrMember.Static, string? Owner = null, string? VolatileAssembly = null, string? InitOnlyAssembly = null)
+    ClrMember Member = ClrMember.Static, string? Owner = null, string? VolatileAssembly = null, string? InitOnlyAssembly = null, int ReceiverParameter = -1)
 {
     public bool HasReceiver => Owner != null && Member != ClrMember.Constructor;
     public string Result => Member == ClrMember.Constructor ? Owner! : MlirClrType.StackType(Resolve(Definition.Result));
     public IEnumerable<string> Inputs() => SignatureInputs().Select(MlirClrType.StackType);
     public IEnumerable<string> SignatureInputs()
     {
-        if (HasReceiver) yield return Owner!;
+        if (HasReceiver) yield return ReceiverParameter < 0 ? Owner! : MlirClrType.ParameterSlot(ReceiverParameter);
         foreach (MlirExportParameter p in Definition.Parameters) yield return Resolve(p.Type);
     }
     public string Resolve(string type)
@@ -189,6 +190,9 @@ internal static partial class MlirAssemblyEmitter
         "ui8" or "si8" or "ui16" or "si16" => ClrStorage(MlirClrType.ArrayElementSignature(type)),
         "memref<?xui8>" or "memref<?xsi8>" or "memref<?xui16>" or "memref<?xsi16>" =>
             new(Kind.Array, Element: ClrStorage(type[9..^1]).Kind),
+        _ when type.StartsWith("memref<1x", StringComparison.Ordinal) &&
+            MlirClrType.ArrayElementSignature(type[9..^1]) is string slot && slot.StartsWith("!clr.m", StringComparison.Ordinal) =>
+            new(Kind.Array, 1, Kind.MethodParameter, Parameter: ClrStorage(slot).Parameter),
         "memref<?xi32>" => new(Kind.Array, Element: Kind.Int32),
         "memref<?xf64>" => new(Kind.Array, Element: Kind.Double),
         "memref<?xi1>" => new(Kind.Array, Element: Kind.Boolean),
