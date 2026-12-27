@@ -22,6 +22,7 @@ public sealed record MlirExportParameter(string Name, string Type, object? Defau
 public sealed record MlirMethodExport(string Namespace, string Type, string Method, MlirExportParameter[] Parameters,
     string Result, string[] GenericParameters, bool Extension = false, int[][]? Bounds = null, bool ReadOnlyReturn = false)
 {
+    public System.Reflection.MethodAttributes Access { get; init; } = System.Reflection.MethodAttributes.Public;
     public bool Accessor { get; init; }
     public int DeclaringType { get; init; }
     public bool StaticMember { get; init; }
@@ -727,11 +728,10 @@ internal static partial class MlirAssemblyEmitter
                 if (contract.InterfaceMethods != null)
                     plan.InterfaceMethods(type, contract.InterfaceMethods, signature => IlType(ClrStorage(signature)));
                 if (contract.DeclaredFields != null)
-                    foreach ((string name, string signature) in contract.DeclaredFields)
+                    foreach ((string name, MlirFieldExport field) in contract.DeclaredFields)
                         if (contract.ImplementedProperties?.Contains(name) == true)
-                            plan.AutoProperty(type, name, IlType(ClrStorage(signature)), contract.ReadOnlyFields!.Contains(name));
-                        else plan.Field(type, IlType(ClrStorage(signature)), name,
-                            flags: contract.ReadOnlyFields!.Contains(name) ? 0x26 : 6);
+                            plan.AutoProperty(type, name, IlType(ClrStorage(field.Type)), field.ReadOnly);
+                        else plan.Field(type, IlType(ClrStorage(field.Type)), name, flags: (int)field.Attributes);
             }
         }
         if (constants != null)
@@ -799,8 +799,9 @@ internal static partial class MlirAssemblyEmitter
                 {
                     int owner = exported.DeclaringType == 0 ? ExportOwner(exported.Namespace, exported.Type)
                         : importedHandles[exported.DeclaringType];
-                    int attributes = exported.InstanceType == 0 ? 0x96 : exported.Method == ".ctor" ? 0x1886 :
-                        importedTypes![exported.InstanceType - 1].Interfaces is { Length: > 0 } ? 0x1e6 : 0x86;
+                    int attributes = (int)exported.Access | (exported.InstanceType == 0 ? 0x90 : exported.Method == ".ctor" ? 0x1880 :
+                        exported.Access == System.Reflection.MethodAttributes.Public &&
+                        importedTypes![exported.InstanceType - 1].Interfaces is { Length: > 0 } ? 0x1e0 : 0x80);
                     if (exported.Accessor) attributes |= (int)System.Reflection.MethodAttributes.SpecialName;
                     f.Method = plan.Method(5, owner, exported.Method, IlType(ClrStorage(exported.Result)),
                         exported.Parameters.Select(p => IlType(ClrStorage(p.Type))).ToArray(), flags: attributes);
@@ -915,9 +916,8 @@ internal static partial class MlirAssemblyEmitter
                 {
                     MlirClrType contract = importedTypes[i];
                     if (!contract.IsExportedType || contract.StaticFields == null) continue;
-                    foreach ((string name, string signature) in contract.StaticFields)
-                        plan.StaticProperty(importedHandles[i + 1], name, IlType(ClrStorage(signature)),
-                            contract.ReadOnlyStaticFields!.Contains(name), initialize);
+                    foreach ((string name, MlirFieldExport field) in contract.StaticFields)
+                        plan.StaticProperty(importedHandles[i + 1], name, IlType(ClrStorage(field.Type)), field, initialize);
                 }
             }
         }
@@ -3136,16 +3136,17 @@ internal static partial class MlirAssemblyEmitter
         }
         // A per-class .cctor could finish while another export is still
         // initializing the module. Guard every external access with the shared initializer.
-        public void StaticProperty(int owner, string name, int type, bool readOnly, int initialize)
+        public void StaticProperty(int owner, string name, int type, MlirFieldExport declaration, int initialize)
         {
-            int field = Field(owner, type, MlirClrType.BackingField(name), flags: 0x13);
-            const int accessor = 0x896; // public static hidebysig specialname
+            int field = Field(owner, type, MlirClrType.BackingField(name),
+                flags: declaration.Access == System.Reflection.FieldAttributes.Public ? 0x13 : 0x11);
+            int accessor = 0x890 | (int)declaration.Access; // static hidebysig specialname
             int getter = Method(5, owner, "get_" + name, type, [], flags: accessor);
             Instruction(getter, 0x28, initialize);
             Instruction(getter, 0x7e, field);
             Instruction(getter, 0x2a);
             int setter = 0;
-            if (!readOnly)
+            if (!declaration.ReadOnly)
             {
                 setter = Method(5, owner, "set_" + name, -1, [type], flags: accessor);
                 ParameterName(setter, 1, "value");

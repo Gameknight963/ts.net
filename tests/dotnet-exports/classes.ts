@@ -204,3 +204,21 @@ export class Frozen<T extends Reading> {
         return this.Item.Value;
     }
 }
+
+/** @dotnet MyLib.Wallet */
+export class Wallet {
+    private static opened: int = Wallet.Start();
+    private static Start(): int { return Registry.Initial - 8; }
+    private constructor(private balance: int) {}
+    static Open(initial: int): Wallet {
+        Wallet.opened++;
+        return new Wallet(initial);
+    }
+    static get Opened(): int { return Wallet.opened; }
+    private Increase(amount: int): void { this["balance"] += amount; }
+    protected Read(): int { return this.balance; }
+    get Value(): int { return this.Read(); }
+    private set Value(value: int) { this.balance = value; }
+    Add(amount: int): int { this.Increase(amount); return this.Value; }
+    Reset(): void { this.Value = 0; }
+}

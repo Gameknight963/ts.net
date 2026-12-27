@@ -88,7 +88,7 @@ try {
         dotnet $compiler @options --reference "$output/Lib.dll" -r "$output/Consumer.dll" --emit-mlir "$output/Imports.mlir" "$source/imports.ts" "$output/Imports.dll"
         if ($LASTEXITCODE) { throw "Import compilation failed: $mode" }
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/Imports.dll") -join "`n"
-        if ($LASTEXITCODE -or $actual -cne "$expected`n42`n27`n1.5`n-2147483648`nright`ntrue`ntext one`ninteger 42`ntext three`ninteger 8`n-5`n7`n16 -2 -1 true`n42 hello 65 -1 true 3.125`ntrue`n4 10 14`n14 test true`n27 28 ok`ntest true`n8 8 16`n19 19 7`nwest 7 9 10`nbefore after 12`n10 5`nb 2 13`n10 1 26 3`n8`n8 12 12`n47 48 49 2") {
+        if ($LASTEXITCODE -or $actual -cne "$expected`n42`n27`n1.5`n-2147483648`nright`ntrue`ntext one`ninteger 42`ntext three`ninteger 8`n-5`n7`n16 -2 -1 true`n42 hello 65 -1 true 3.125`ntrue`n4 10 14`n14 test true`n27 28 ok`ntest true`n8 8 16`n19 19 7`nwest 7 9 10`nbefore after 12`n10 5`n6 6 1`nb 2 13`n10 1 26 3`n8`n8 12 12`n47 48 49 2") {
             throw "Incorrect imported calls in ${mode}: $actual"
         }
         dotnet $compiler @options -r "$output/Lib.dll" -r "$output/Consumer.dll" --emit-mlir "$output/WideUse.mlir" "$source/wide-imports.ts" "$output/WideUse.dll"
@@ -282,14 +282,27 @@ import type { ManagedSample } from "dotnet:Example";
     } finally { $ErrorActionPreference = 'Stop' }
     if (!$LASTEXITCODE -or $diagnostic -notmatch 'non-nullable value type') { throw "Invalid nullable type accepted: $diagnostic" }
 
-    Set-Content "$root/readonly.ts" 'import { Position } from "dotnet:MyLib"; new Position(1, "east").Name = "west";'
-    try {
-        $ErrorActionPreference = 'Continue'
-        $diagnostic = (& dotnet $compiler -r "$client/Lib.dll" "$root/readonly.ts" "$root/Invalid.dll" 2>&1) -join "`n"
-    } finally { $ErrorActionPreference = 'Stop' }
-    if (!$LASTEXITCODE -or $diagnostic -notmatch 'TS2540') { throw "Unexpected readonly field result: $diagnostic" }
+    $invalidExports = @{
+        'new Position(1, "east").Name = "west";' = 'TS2540'
+        'new Wallet(1);' = 'TS2674'
+        'Wallet.Open(2).balance;' = 'TS2339'
+        'Wallet.Open(3).Value = 4;' = 'TS2540'
+        'Wallet.Open(3).Read();' = 'TS2339'
+    }
+    foreach ($entry in $invalidExports.GetEnumerator()) {
+        Set-Content "$root/invalid-export.ts" ('import { Position, Wallet } from "dotnet:MyLib"; ' + $entry.Key)
+        try {
+            $ErrorActionPreference = 'Continue'
+            $diagnostic = (& dotnet $compiler -r "$client/Lib.dll" "$root/invalid-export.ts" "$root/Invalid.dll" 2>&1) -join "`n"
+        } finally { $ErrorActionPreference = 'Stop' }
+        if (!$LASTEXITCODE -or $diagnostic -notmatch $entry.Value) { throw "Unexpected result for $($entry.Key): $diagnostic" }
+    }
 
     $invalid = @{
+        '/** @dotnet */ export class Hide { private Value:number=3; }
+/** @dotnet */ export function read(h:Hide):number{return h["Value"];}' = 'nonpublic CLR member'
+        '/** @dotnet */ export class Hide { get Value():number{return 1;} private set Value(n:number){} }
+/** @dotnet */ export function write(h:Hide):void{ h["Value"]++; }' = 'nonpublic CLR member'
         '/** @dotnet */ export interface Named { Name:string; }
 /** @dotnet */ export class Box<T extends Named> { constructor(public Item:T) {} }
 /** @dotnet */ export function bad():Box<string>{return new Box<string>("a");}' = 'TS2344'

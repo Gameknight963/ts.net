@@ -53,6 +53,8 @@ const textCell: MyLib.Cell<string> = new MyLib.Cell<string>("before");
 console.log(textCell.Replace("after"), textCell.Copy().Value, MyLib.Totals.cell(12).Value);
 const measured: MyLib.Measured<MyLib.Gauge> = new MyLib.Measured<MyLib.Gauge>(new MyLib.Gauge());
 console.log(measured.Set(5), measured.Item.Raw);
+const wallet: MyLib.Wallet = MyLib.Wallet.Open(4);
+console.log(wallet.Add(2), wallet.Value, MyLib.Wallet.Opened);
 const key: MyLib.Choice = new MyLib.Choice(false);
 console.log(key.Pick("a", "b"), MyLib.Choice.Read(gauge), MyLib.Totals.choose(key, gauge));
 const reading: MyLib.IReading = gauge;

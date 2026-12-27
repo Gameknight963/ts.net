@@ -60,6 +60,7 @@ type irBuilder struct {
 	dotnetEnums           []dotnetEnum
 	dotnetContracts       []dotnetContract
 	dotnetConstructor     *ast.Node
+	dotnetBodyClass       *ast.Node
 	dotnetAssignments     []int
 	dotnetCalls           []dotnetCall
 	dotnetCallerInfo      bool
@@ -920,10 +921,11 @@ func (b *irBuilder) lower(n *ast.Node) int {
 		row.left = b.lower(n.Expression())
 	case ast.KindClassDeclaration, ast.KindClassExpression:
 		if b.dotnetClasses[n] >= dotnetLocal {
-			block := b.node(12, n, "static fields")
-			b.dotnetInitializeFields(n, nil, block)
-			if b.nodes[block-1].children != 0 {
-				return block
+			contract := &b.dotnetContracts[b.dotnetClasses[n]-dotnetLocal-len(b.dotnetEnums)]
+			if contract.initializer != 0 {
+				call := b.dotnetCallNode(n, "(", dotnetCall{method: contract.initializer})
+				b.nodes[call-1].typ = b.typ(b.c.GetVoidType())
+				return b.expressionStatement(n, call)
 			}
 			return 0
 		}
@@ -1458,7 +1460,7 @@ func (b *irBuilder) lower(n *ast.Node) int {
 				index := left.AsElementAccessExpression()
 				return b.emitDotnetCall(n, dotnetCall{method: setter}, index.Expression, []*ast.Node{index.ArgumentExpression, expr.Right})
 			}
-			if len(b.dotnetClasses) != 0 && left.Kind == ast.KindPropertyAccessExpression {
+			if len(b.dotnetClasses) != 0 && dotnetNamedAccess(left) {
 				if setter, receiver := b.dotnetAccessor(left, ast.KindSetAccessor); setter != 0 {
 					return b.emitDotnetCall(n, dotnetCall{method: setter}, receiver, []*ast.Node{expr.Right})
 				}
@@ -2361,6 +2363,7 @@ func exportIR(s *session) (result []byte, err error) {
 			put(member.result)
 			put(member.symbol)
 			put(boolInt(member.static))
+			put(member.access)
 			if member.writable {
 				put(2)
 			} else if member.property {

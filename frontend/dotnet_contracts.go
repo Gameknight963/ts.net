@@ -6,17 +6,19 @@ import (
 )
 
 type dotnetContract struct {
-	node    *ast.Node
-	owner   string
-	parents []int
-	bounds  [][]int
-	members []dotnetContractMember
+	node        *ast.Node
+	owner       string
+	parents     []int
+	bounds      [][]int
+	members     []dotnetContractMember
+	initializer int
 }
 
 type dotnetContractMember struct {
 	name               string
 	property, writable bool
 	static             bool
+	access             int
 	body               *ast.Node
 	symbol             int
 	result             int
@@ -83,6 +85,17 @@ func (b *irBuilder) checkDotnetAssignments(files []*ast.SourceFile) {
 	}
 }
 
+// FieldAttributes and MethodAttributes use the same CLR access bits.
+func dotnetAccess(n *ast.Node) int {
+	if ast.HasModifier(n, ast.ModifierFlagsPrivate) {
+		return 1
+	}
+	if ast.HasModifier(n, ast.ModifierFlagsProtected) {
+		return 4
+	}
+	return 6
+}
+
 // Register all declarations before reading signatures so contracts may refer
 // to one another in either source order.
 func (b *irBuilder) prepareDotnetContracts() {
@@ -137,21 +150,23 @@ func (b *irBuilder) prepareDotnetContracts() {
 				}
 			}
 		}
-		constructor := false
+		constructor, staticFields := false, false
 		for _, n := range contract.node.Members() {
-			member := dotnetContractMember{}
+			member := dotnetContractMember{access: dotnetAccess(n)}
 			if class {
 				member.static = ast.HasModifier(n, ast.ModifierFlagsStatic)
 				if member.static && len(contract.node.TypeParameters()) != 0 {
 					panic("static members of generic classes require shared storage")
 				}
-				if member.static && n.Kind == ast.KindPropertyDeclaration && n.Initializer() == nil {
-					panic("exported static fields require an initializer")
+				if member.static && n.Kind == ast.KindPropertyDeclaration {
+					staticFields = true
+					if n.Initializer() == nil {
+						panic("exported static fields require an initializer")
+					}
 				}
-				if ast.HasModifier(n, ast.ModifierFlagsPrivate|ast.ModifierFlagsProtected) ||
-					n.Kind != ast.KindConstructor && n.Kind != ast.KindPropertyDeclaration && n.Kind != ast.KindMethodDeclaration &&
-						n.Kind != ast.KindGetAccessor && n.Kind != ast.KindSetAccessor {
-					panic("@dotnet class requires public fields and methods")
+				if n.Kind != ast.KindConstructor && n.Kind != ast.KindPropertyDeclaration && n.Kind != ast.KindMethodDeclaration &&
+					n.Kind != ast.KindGetAccessor && n.Kind != ast.KindSetAccessor {
+					panic("@dotnet class requires named fields and methods")
 				}
 				if n.Kind != ast.KindPropertyDeclaration {
 					if n.Body() == nil || generatorFunction(n) || ast.HasModifier(n, ast.ModifierFlagsAsync) {
@@ -218,22 +233,26 @@ func (b *irBuilder) prepareDotnetContracts() {
 					if !ast.IsParameterPropertyDeclaration(p, n) {
 						continue
 					}
-					if ast.HasModifier(p, ast.ModifierFlagsPrivate|ast.ModifierFlagsProtected) {
-						panic("expected a public CLR parameter property")
-					}
 					b.dotnetImports[p] = next
 					next += 2
 					contract.members = append(contract.members, dotnetContractMember{
-						name: p.Name().Text(), property: true, writable: !ast.HasModifier(p, ast.ModifierFlagsReadonly),
+						name: p.Name().Text(), access: dotnetAccess(p), property: true, writable: !ast.HasModifier(p, ast.ModifierFlagsReadonly),
 						result: member.parameters[i].kind,
 					})
 				}
 			}
 		}
+		if staticFields {
+			contract.initializer = next
+			next++
+			contract.members = append(contract.members, dotnetContractMember{
+				access: 3, static: true, name: "<Initialize>", result: dotnetVoid, body: contract.node,
+			})
+		}
 		if class && !constructor {
 			b.dotnetImports[contract.node] = next
 			next++
-			contract.members = append(contract.members, dotnetContractMember{name: ".ctor", result: dotnetVoid, body: contract.node})
+			contract.members = append(contract.members, dotnetContractMember{access: 6, name: ".ctor", result: dotnetVoid, body: contract.node})
 		}
 	}
 }
@@ -250,6 +269,7 @@ func (b *irBuilder) lowerDotnetBodies(last int) {
 		self := b.c.GetDeclaredTypeOfSymbol(contract.node.Symbol())
 		receiverType := b.typ(self)
 		receiverKind := b.dotnetInstance(self, contract.node, b.dotnetClasses[contract.node])
+		b.dotnetBodyClass = contract.node
 		for j := range contract.members {
 			member := &contract.members[j]
 			n := member.body
@@ -257,7 +277,7 @@ func (b *irBuilder) lowerDotnetBodies(last int) {
 				continue
 			}
 			result := b.typ(b.c.GetVoidType())
-			if member.name != ".ctor" && n.Kind != ast.KindSetAccessor {
+			if n.Kind != ast.KindClassDeclaration && member.name != ".ctor" && n.Kind != ast.KindSetAccessor {
 				result = b.functionResultType(n)
 			}
 			id := b.node(19, n, member.name)
@@ -278,6 +298,12 @@ func (b *irBuilder) lowerDotnetBodies(last int) {
 			last = id
 
 			if member.static {
+				if n.Kind == ast.KindClassDeclaration {
+					body := b.node(12, n, "static fields")
+					b.dotnetInitializeFields(n, nil, body)
+					b.nodes[id-1].left = body
+					continue
+				}
 				b.nodes[id-1].children = b.list(n.Parameters())
 				b.nodes[id-1].left = b.lower(n.Body())
 				continue
@@ -308,6 +334,7 @@ func (b *irBuilder) lowerDotnetBodies(last int) {
 			b.nodes[id-1].left = body
 			b.thisSymbol, b.thisScope = 0, false
 		}
+		b.dotnetBodyClass = nil
 	}
 }
 

@@ -1,3 +1,4 @@
+using System.Reflection;
 using Tsnet.Mlir;
 
 namespace Tsnet.Compiler;
@@ -37,16 +38,17 @@ internal static partial class CompilerFunctions
                     {
                         string name = method.Method[4..];
                         string storage = declaration.Member == ClrMember.Getter ? result : call.Resolve(method.Parameters[0].Type);
-                        if (!declaration.Indexer && type.DeclaredFields.GetValueOrDefault(name) == storage)
+                        if (!declaration.Indexer && type.DeclaredFields.TryGetValue(name, out MlirFieldExport field) &&
+                            field.Access == FieldAttributes.Public && field.Type == storage)
                         {
-                            if (type.ReadOnlyFields.Contains(name) && declaration.Member == ClrMember.Setter)
+                            if (field.ReadOnly && declaration.Member == ClrMember.Setter)
                                 throw new CompilationException($"Readonly field {type.Name}.{name} cannot implement writable property {contract.Name}.{name}");
                             properties.Add(name);
                             continue;
                         }
                     }
                     if (compiler.DotnetMemberBodies.Values.Any(body => body.InstanceType == index + 1 &&
-                        body.Accessor == (declaration.Member is ClrMember.Getter or ClrMember.Setter) &&
+                        body.Access == MethodAttributes.Public && body.Accessor == (declaration.Member is ClrMember.Getter or ClrMember.Setter) &&
                         body.Method == method.Method && body.Result == result && body.GenericParameters.Length == method.GenericParameters.Length &&
                         Enumerable.Range(0, slots.Length).All(i => body.Bounds[i].ToHashSet().SetEquals(
                             method.Bounds[i].Select(bound => MlirClrType.ImportIndex(call.Resolve(MlirClrType.StorageName(bound)))))) &&
@@ -66,7 +68,7 @@ internal static partial class CompilerFunctions
                     throw new CompilationException($"CLR property accessor conflicts with {type.Name}.{field.Method.Method}");
                 if (!properties.Contains(field.Method.Method)) continue;
                 bool getter = field.Member == ClrMember.FieldGet;
-                if (!getter && type.ReadOnlyFields.Contains(field.Method.Method))
+                if (!getter && type.DeclaredFields[field.Method.Method].ReadOnly)
                 {
                     members[i] = field with { Method = field.Method with { Method = MlirClrType.BackingField(field.Method.Method) } };
                     continue;
@@ -100,27 +102,31 @@ internal static partial class CompilerFunctions
 
         HashSet<(string, int, string)> signatures = [];
         List<MlirMethodExport> methods = [];
-        Dictionary<string, string> fields = [];
+        Dictionary<string, MlirFieldExport> fields = [];
         Dictionary<string, (string Type, bool Static)> propertyTypes = [];
         bool isStatic = false;
-        HashSet<string> readOnly = [];
-        Dictionary<string, string> staticFields = [];
-        HashSet<string> readOnlyStatic = [];
+        MethodAttributes access = MethodAttributes.Public;
+        Dictionary<string, MlirFieldExport> staticFields = [];
         int count = reader.id();
         for (int i = 0; i < count; i++)
         {
             string name = reader.Name();
-            if (!DotnetReference.Identifier(name) && (contract.IsInterface || name != ".ctor"))
+            if (!DotnetReference.Identifier(name) && (contract.IsInterface || name is not (".ctor" or "<Initialize>")))
                 throw new CompilationException($"Invalid CLR {category} member {contract.Name}.{name}");
             string type = resolve(reader.id());
             int symbol = reader.id();
             isStatic = reader.id() != 0;
+            access = (MethodAttributes)reader.id();
+            if (name == "<Initialize>" ? access != MethodAttributes.Assembly || !isStatic :
+                access is not (MethodAttributes.Public or MethodAttributes.Private or MethodAttributes.Family))
+                throw new CompilationException($"Invalid visibility on {contract.Name}.{name}");
             // 1/2 describe a field or interface property. 3/4 carry a getter or setter body.
             int property = reader.id();
             if (!contract.IsInterface && property is 1 or 2)
             {
-                (isStatic ? staticFields : fields).Add(name, type);
-                if (property == 1) (isStatic ? readOnlyStatic : readOnly).Add(name);
+                FieldAttributes attributes = (FieldAttributes)access;
+                if (property == 1) attributes |= FieldAttributes.InitOnly;
+                (isStatic ? staticFields : fields).Add(name, new(type, attributes));
                 string field = isStatic ? MlirClrType.BackingField(name) : name;
                 MlirMethodExport get = new(contract.Namespace, contract.Name, field, [], type, [])
                     { DeclaringType = index + 1, StaticMember = isStatic };
@@ -165,8 +171,8 @@ internal static partial class CompilerFunctions
         }
         return contract with { Interfaces = parents.Distinct().ToArray(), InterfaceMethods = contract.IsInterface ? methods.ToArray() : null,
             AbstractMemberCount = contract.IsInterface ? methods.Count : 0,
-            DeclaredFields = contract.IsInterface ? null : fields, ReadOnlyFields = readOnly, ParameterBounds = typeBounds,
-            StaticFields = staticFields, ReadOnlyStaticFields = readOnlyStatic };
+            DeclaredFields = contract.IsInterface ? null : fields, ParameterBounds = typeBounds,
+            StaticFields = staticFields };
 
         void Add(string name, MlirExportParameter[] parameters, string result, ClrMember kind, string[] generics = null, int[][] bounds = null, int symbol = 0)
         {
@@ -174,7 +180,7 @@ internal static partial class CompilerFunctions
             if (!signatures.Add((name, generics?.Length ?? 0, inputs)))
                 throw new CompilationException($"Duplicate CLR {category} member {contract.Name}.{name}");
             MlirMethodExport signature = new(contract.Namespace, contract.Name, name, parameters, result, generics ?? [], Bounds: bounds)
-                { Accessor = kind is ClrMember.Getter or ClrMember.Setter, DeclaringType = symbol == 0 ? 0 : index + 1, StaticMember = isStatic };
+                { Access = access, Accessor = kind is ClrMember.Getter or ClrMember.Setter, DeclaringType = symbol == 0 ? 0 : index + 1, StaticMember = isStatic };
             if (symbol != 0) bodies.Add(symbol, signature);
             methods.Add(signature);
             members.Add(new(contract.Assembly, signature, kind, owner, StaticAccessor: isStatic)

@@ -3,6 +3,11 @@ using System.Reflection;
 namespace Tsnet.Mlir;
 
 public enum ClrMember { Static, Constructor, Method, Getter, Setter, FieldGet, FieldSet, FieldAddress, ElementAddress }
+public sealed record MlirFieldExport(string Type, FieldAttributes Attributes)
+{
+    public bool ReadOnly => (Attributes & FieldAttributes.InitOnly) != 0;
+    public FieldAttributes Access => Attributes & FieldAttributes.FieldAccessMask;
+}
 public sealed record MlirClrType(string Assembly, string Namespace, string Name, int BaseType = 0,
     bool IsInterface = false, int[]? Interfaces = null, string? EnumUnderlying = null, bool IsSealed = false, bool IsStruct = false, bool IsUnmanaged = false, int Definition = 0, string[]? TypeArguments = null, string? DeclarationName = null)
 {
@@ -14,11 +19,9 @@ public sealed record MlirClrType(string Assembly, string Namespace, string Name,
     public IReadOnlyDictionary<string, object>? EnumMembers { get; init; }
     public MlirMethodExport[]? InterfaceMethods { get; init; }
     public string[]? TypeParameters { get; init; }
-    public IReadOnlyDictionary<string, string>? DeclaredFields { get; init; }
+    public IReadOnlyDictionary<string, MlirFieldExport>? DeclaredFields { get; init; }
     public IReadOnlySet<string>? ImplementedProperties { get; init; }
-    public IReadOnlyDictionary<string, string>? StaticFields { get; init; }
-    public IReadOnlySet<string>? ReadOnlyStaticFields { get; init; }
-    public IReadOnlySet<string>? ReadOnlyFields { get; init; }
+    public IReadOnlyDictionary<string, MlirFieldExport>? StaticFields { get; init; }
     public static string BackingField(string name) => $"<{name}>k__BackingField";
     public int AbstractMemberCount { get; init; }
     public bool IsExportedType => Definition == 0 && (EnumMembers != null || InterfaceMethods != null || DeclaredFields != null);

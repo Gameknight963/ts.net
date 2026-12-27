@@ -656,6 +656,15 @@ internal static class Consumer
         Cells<int> cells = new(values);
         if (cells.Replace(18) != 17 || values[0] != 18 || new Cells<string>(["hi"]).Replace("bye") != "hi")
             throw new Exception("Incorrect generic element access");
+        Wallet wallet = Wallet.Open(10);
+        const System.Reflection.BindingFlags hidden = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+        if (wallet.Add(3) != 13 || Wallet.Opened != 1 || typeof(Wallet).GetConstructors().Length != 0 ||
+            !typeof(Wallet).GetField("balance", hidden).IsPrivate || !typeof(Wallet).GetMethod("Increase", hidden).IsPrivate ||
+            !typeof(Wallet).GetMethod("Read", hidden).IsFamily || !typeof(Wallet).GetProperty("Value").SetMethod.IsPrivate ||
+            typeof(Wallet).GetProperty("opened") != null)
+            throw new Exception("Incorrect CLR member visibility");
+        wallet.Reset();
+        if (wallet.Value != 0) throw new Exception("Private setter failed");
         Choice key = new(false);
         IChooser<int> chooser = key;
         Example.ReadingTicket measurement = new() { Value = 41 };
