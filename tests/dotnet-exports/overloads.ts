@@ -1,5 +1,5 @@
 import type { int, double, byte, short } from "dotnet";
-import { Access, MixedIndex, Narrow, Numeric, PartialIndex, Settings } from "dotnet:Example";
+import { Access, MixedIndex, Narrow, Numeric, NumericBase, PartialIndex, Settings, Vectors } from "dotnet:Example";
 import { select } from "dotnet:MyLib.Numbers";
 
 const key: int = 1;
@@ -36,3 +36,10 @@ mixed[floating] = true;
 const name: string = mixed[key];
 const flag: boolean = mixed[floating];
 console.log(name, flag, mixed.get_Item(1));
+
+const found: NumericBase = first.Lookup("id");
+const separate: NumericBase = first.Lookup<NumericBase>("id");
+const plain: int = Numeric.Read("key");
+const generic: string = Numeric.Read<int>("key");
+console.log(found === first, separate !== first, plain, generic, Numeric.Mode("key"), Numeric.Mode<int>("key"));
+console.log(first.Count(Vectors.Numbers()), first.Count<int>(key, key, key));

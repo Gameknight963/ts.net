@@ -157,6 +157,7 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
         }
         DotnetReference[] declarations = IncludeInheritedOverloads(methods, classes)
             .GroupBy(m => (m.Owner, m.Member, m.Signature)).SelectMany(DeclareOverloads).ToArray();
+        PreferNonGenericOverloads(declarations);
         // Different value types put the setters into separate overload groups.
         // They still have to use the same key constraints as their getters.
         Dictionary<(string, string), string> keys = [];
@@ -358,6 +359,31 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
                 if (required.IsSubsetOf(setters.Keys))
                     yield return member with { Initializers = setters, RequiredNames = required };
             }
+        }
+    }
+
+    static void PreferNonGenericOverloads(DotnetReference[] declarations)
+    {
+        // A return type alone cannot supply a CLR type argument. Keep explicit
+        // generic calls available without letting them hide a positional match.
+        // TypeScript prefers later ambient module declarations but earlier class members.
+        IEnumerable<IEnumerable<int>> groups = Enumerable.Range(0, declarations.Length)
+            .Where(i => declarations[i].Member is ClrMember.Static or ClrMember.Method)
+            .GroupBy(i =>
+            {
+                DotnetReference member = declarations[i];
+                return (member.Owner, member.Member, member.ExactSignature with { Arity = 0 }, member.RestElement != null);
+            });
+        foreach (IEnumerable<int> group in groups)
+        {
+            if (group.Count() < 2 || !group.Any(i => declarations[i].Method.GenericParameters.Length > 0) ||
+                !group.Any(i => declarations[i].Method.GenericParameters.Length == 0)) continue;
+            bool module = declarations[group.First()].Member == ClrMember.Static;
+            DotnetReference[] ordered = group.Select(i => declarations[i])
+                .OrderBy(member => module ? member.Method.GenericParameters.Length == 0 : member.Method.GenericParameters.Length != 0)
+                .ToArray();
+            int next = 0;
+            foreach (int i in group) declarations[i] = ordered[next++];
         }
     }
 

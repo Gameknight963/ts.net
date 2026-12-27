@@ -345,6 +345,14 @@ namespace Example
         public Numeric(double value) { floating = (int)value; }
         public int this[int index] { get => integral; set => integral = value; }
         public int this[double index] { get => floating; set => floating = value; }
+        public T Lookup<T>(string key) where T : NumericBase, new() => new T();
+        public NumericBase Lookup(string key) => this;
+        public static int Read(string key) => 42;
+        public static string Read<T>(string key) => "generic";
+        public static int Mode<T>(string key) => 1;
+        public static int Mode(string key) => 2;
+        public int Count(int[] items) => items.Length;
+        public int Count<T>(params int[] items) => items.Length + 1;
         public string Which(double value) => "double";
         public bool Inspect(double value) => value > 0;
         public static string Pick(int value) => "integer";

@@ -109,7 +109,7 @@ try {
         dotnet $compiler @options -r "$output/Lib.dll" -r "$output/Consumer.dll" --emit-mlir "$output/Overloads.mlir" "$source/overloads.ts" "$output/Overloads.dll"
         if ($LASTEXITCODE) { throw "Numeric overload compilation failed in $mode" }
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/Overloads.dll") -join "`n"
-        if ($LASTEXITCODE -or $actual -cne "$expected`n11 21 21 11`n21 41`n11 21`n1 2`n1 2`nint double`n1 0 0 1`n3 7`n19 6`nai3 bd2 cd1`ninteger true base true`ninteger integer true`nupdated true true") {
+        if ($LASTEXITCODE -or $actual -cne "$expected`n11 21 21 11`n21 41`n11 21`n1 2`n1 2`nint double`n1 0 0 1`n3 7`n19 6`nai3 bd2 cd1`ninteger true base true`ninteger integer true`nupdated true true`ntrue true 42 generic 2 1`n3 4") {
             throw "Unexpected numeric overloads in ${mode}: $actual"
         }
         foreach ($name in 'state', 'state-cycle') {
