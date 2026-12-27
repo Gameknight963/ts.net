@@ -131,14 +131,14 @@ internal static class Program
                 if (backend != "mlir" || debug || noOptimize || noDynamic || experimentalDecorators ||
                     mlirOutput != null || mlirPipeline != null || project != null)
                     throw new CompilationException("Standalone --emit-reference-types accepts only assembly references");
-                string library = null;
+                DotnetForwarders library = null;
                 if (args.Length == 1)
                 {
                     string path = Path.GetFullPath(args[0]);
-                    library = System.Reflection.AssemblyName.GetAssemblyName(path).FullName;
+                    library = new(System.Reflection.AssemblyName.GetAssemblyName(path).FullName);
                     references.Add(path);
                 }
-                DotnetReference[] imports = DotnetReference.Read(references.Distinct(), out Tsnet.Mlir.MlirClrType[] classes);
+                DotnetReference[] imports = DotnetReference.Read(references.Distinct(), out Tsnet.Mlir.MlirClrType[] classes, library);
                 DotnetReference.WriteDeclarations(referenceTypes, imports, classes, library);
                 return 0;
             }

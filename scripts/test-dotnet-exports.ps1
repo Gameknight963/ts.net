@@ -64,6 +64,7 @@ try {
     if ($LASTEXITCODE) { throw 'Failed to locate the .NET reference assemblies' }
     $pack = $packs.Items.TargetingPack | Where-Object Identity -eq 'Microsoft.NETCore.App'
     $framework = "$($pack.Path)/ref/$($pack.TargetFramework)"
+    & "$PSScriptRoot/test-dotnet-forwarding.ps1" -Framework $framework
     # Checking all assemblies together catches inheritance conflicts that are
     # invisible when a base type or interface is in a different assembly.
     $frameworkReferences = foreach ($file in Get-ChildItem $framework -Filter '*.dll') {
