@@ -2237,7 +2237,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 // Captured var cells were initialized when their source scope
                 // was entered. A continuation must not reset that shared cell.
                 if (Captured(symbol) || parameterSymbols.Contains(symbol) || owner.captures.Enabled && owner.captures.RootFunctions.ContainsKey(symbol)) continue;
-                Store(symbol, Undefined(), initialize: true); initialized.Add(symbol);
+                if (!IsImportedClass(symbol)) Store(symbol, Undefined(), initialize: true);
+                initialized.Add(symbol);
             }
         }
         internal void EmitAdapter()
@@ -2646,8 +2647,11 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     .Concat(owner.captures.PlainClasses.ClassDeclarations.Values))
                     Line($"\"tsnet.static_reset\"() {{slot = \"{symbol}\"}} : () -> ()");
                 foreach (int symbol in owner.captures.StaticBindings.Keys)
-                    if (DeferredClrReference(symbol))
-                        Line($"\"tsnet.static_reset\"() {{slot = \"assigned_{symbol}\"}} : () -> ()");
+                {
+                    if (!DeferredClrReference(symbol)) continue;
+                    if (IsVar(Binding(symbol))) DeclareMissingClrReference(symbol);
+                    else Line($"\"tsnet.static_reset\"() {{slot = \"assigned_{symbol}\"}} : () -> ()");
+                }
                 InitializeVars();
                 HoistRawNumberStringArrays();
                 for (int id = C.statements; id != 0; id = N(id).next) Statement(id);
@@ -2764,7 +2768,13 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         bool IsImportedClass(int symbol) => MlirClrType.ImportIndex(C.DotnetTypes.GetValueOrDefault(symbol)) > 0;
 
         bool DeferredClrReference(int symbol) => IsImportedClass(symbol) &&
-            owner.captures.StaticBindings.ContainsKey(symbol) && MissingInitializer(Binding(symbol));
+            owner.captures.StaticBindings.ContainsKey(symbol) && (IsVar(Binding(symbol)) || MissingInitializer(Binding(symbol)));
+
+        void DeclareMissingClrReference(int symbol)
+        {
+            Value absent = Boolean(false);
+            Line($"\"tsnet.static_initialize\"({absent.Name}) {{slot = \"assigned_{symbol}\"}} : (i1) -> ()");
+        }
 
         int ClrUndefinedComparison(Node node)
         {
@@ -4642,11 +4652,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     }
                     if (!IsVar(n) && IsImportedClass(n.symbol) && MissingInitializer(n) && !Captured(n.symbol))
                     {
-                        if (DeferredClrReference(n.symbol))
-                        {
-                            Value absent = Boolean(false);
-                            Line($"\"tsnet.static_initialize\"({absent.Name}) {{slot = \"assigned_{n.symbol}\"}} : (i1) -> ()");
-                        }
+                        if (DeferredClrReference(n.symbol)) DeclareMissingClrReference(n.symbol);
                         initialized.Add(n.symbol);
                         break;
                     }

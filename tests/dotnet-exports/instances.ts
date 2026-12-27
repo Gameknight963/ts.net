@@ -134,3 +134,28 @@ function chooseMeter(useShared: boolean): Example.Meter {
     return selected;
 }
 console.log(chooseMeter(true) === later, chooseMeter(false) !== later, later.Value);
+
+function setEarly(): void {
+    hoisted = new Example.Meter();
+    hoisted.Value = 31;
+}
+function isMissing(): boolean { return hoisted === undefined; }
+function readEarly(): number { return hoisted.Value; }
+console.log(isMissing());
+setEarly();
+var hoisted: Example.Meter;
+console.log(isMissing(), readEarly());
+
+function beforeInitializer(): boolean { return initialized === undefined; }
+function makeMeter(): Example.Meter {
+    console.log(beforeInitializer());
+    return new Example.Meter();
+}
+var initialized: Example.Meter = makeMeter();
+function localMeter(input: Example.Meter): number {
+    var input: Example.Meter;
+    var second: Example.Meter;
+    second = input;
+    return second.Value;
+}
+console.log(beforeInitializer(), localMeter(later));

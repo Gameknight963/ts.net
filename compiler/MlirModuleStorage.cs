@@ -81,16 +81,17 @@ internal sealed partial class MlirCapturePlan
                 for (int child = node.children; child != 0; child = N(child).next) Select(child);
                 return;
             }
-            if (node.kind != NodeKind.Variable || node.left == 0 || node.fourth != 0 ||
+            if (node.kind != NodeKind.Variable || node.left == 0 ||
                 !Captured.Contains(node.symbol) && !ClosedModuleObject(id, node) ||
                 declarationCounts.GetValueOrDefault(node.symbol) != 1 ||
                 !Declarations.TryGetValue(id, out var declaration) || declaration.Scope != 0 ||
-                declaration.IsVar || declaration.IsParameter || declaration.Source.kind != NodeKind.Variable)
+                declaration.IsParameter || declaration.Source.kind != NodeKind.Variable)
                 return;
 
             var kind = get_type(node.type, compiler).kind;
             bool literalConstant = node.constant && scalar_class_literal(node.left, kind, compiler);
             string imported = compiler.DotnetTypes.GetValueOrDefault(node.symbol);
+            if (declaration.IsVar ? MlirClrType.ImportIndex(imported) == 0 : node.fourth != 0) return;
             string type = MlirClrType.ImportIndex(imported) > 0 ? imported :
                 ErrorBindings.Contains(node.symbol) ? ErrorStorage :
                 TextEncoderBindings.Contains(node.symbol) ? "i1" :
