@@ -156,7 +156,7 @@ try {
         dotnet $compiler @options @frameworkReferences --emit-mlir "$output/Framework.mlir" "$source/framework.ts" "$output/Framework.dll"
         if ($LASTEXITCODE) { throw "Framework compilation failed: $mode" }
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/Framework.dll") -join "`n"
-        if ($LASTEXITCODE -or $actual -cne "one/three`n0`ntrue`none`ntrue`nfalse") { throw "Unexpected framework calls in ${mode}: $actual" }
+        if ($LASTEXITCODE -or $actual -cne "one/three`n0`ntrue`none`ntrue`nfalse`ntrue 42 42`nfalse 0`ntrue 4294967295 0 0`n0 10") { throw "Unexpected framework calls in ${mode}: $actual" }
     }
     foreach ($name in 'state', 'state-cycle', 'Overloads', 'Volatile', 'Initializers', 'Extensions', 'Callers', 'Vectors', 'ManagedRefs', 'RefVectors') {
         if ((Get-FileHash "$root/default/$name.mlir").Hash -ne (Get-FileHash "$root/typed/$name.mlir").Hash) {
