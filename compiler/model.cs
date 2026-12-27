@@ -159,6 +159,7 @@ internal sealed class Compiler
     internal readonly HashSet<int> DotnetBaseCalls = [];
     internal readonly HashSet<int> DotnetForwardedBaseCalls = [];
     internal readonly Dictionary<int, string> DotnetReceiverTypes = [];
+    internal readonly Dictionary<int, string> DotnetDelegates = [];
     internal readonly Dictionary<int, (int Reference, int Local, string[] Arguments)> DotnetCalls = [];
     internal bool HasPendingArrayTests;
     internal readonly Dictionary<int, OwnedArrayFamily> ArrayParameterHints = [];

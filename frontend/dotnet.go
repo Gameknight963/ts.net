@@ -38,6 +38,7 @@ type dotnetCall struct {
 	node, method, local, owner int
 	direct                     bool
 	callerClass                int
+	delegateType               int
 	arguments                  []int
 	member, line               int
 	expressions                []int
@@ -121,9 +122,9 @@ func (b *irBuilder) prepareDotnetImports(s *session) {
 					if member.Kind == ast.KindIndexSignature {
 						continue // Alias for get_Item and set_Item, not another CLR member.
 					}
-					// An uninhabitable constructor prevents accidental construction
-					// without claiming that the CLR has a matching entry point.
-					if member.Kind == ast.KindConstructor && len(member.Parameters()) == 1 && member.Parameters()[0].Type().Kind == ast.KindNeverKeyword {
+					// A placeholder constructor and a method-group conversion
+					// have no corresponding constructor in the reference list.
+					if syntheticConstructor(member, ast.KindNeverKeyword) || syntheticConstructor(member, ast.KindFunctionType) {
 						continue
 					}
 					if member.Kind != ast.KindPropertyDeclaration && member.Kind != ast.KindPropertySignature {
@@ -297,6 +298,72 @@ func (b *irBuilder) dotnetBaseConstructor(n *ast.Node) int {
 	return b.emitDotnetCall(n, dotnetCall{method: method}, n.Expression(), n.AsCallExpression().Arguments.Nodes)
 }
 
+func syntheticConstructor(member *ast.Node, kind ast.Kind) bool {
+	return member.Kind == ast.KindConstructor && len(member.Parameters()) == 1 &&
+		member.Parameters()[0].Type() != nil && member.Parameters()[0].Type().Kind == kind
+}
+
+// Delegate construction binds a method to a receiver. Evaluating the method
+// expression as a JS property read would lose both its signature and target.
+func (b *irBuilder) bindDotnetDelegate(n, ctor *ast.Node) int {
+	args := n.AsNewExpression().Arguments
+	if !b.directDotnetName(n.Expression(), ctor.Parent) || args == nil || len(args.Nodes) != 1 {
+		panic("construct a CLR delegate with one method")
+	}
+	target := ast.SkipParentheses(args.Nodes[0])
+	signatures := b.c.GetSignaturesOfType(b.c.GetTypeAtLocation(target), checker.SignatureKindCall)
+	if len(signatures) != 1 || signatures[0].Declaration() == nil {
+		panic("expected an unambiguous CLR method for delegate construction")
+	}
+	decl := signatures[0].Declaration()
+	if len(decl.TypeParameters()) != 0 {
+		panic("expected a non-generic method for delegate construction")
+	}
+	call := dotnetCall{method: b.dotnetImports[decl], delegateType: b.dotnetClassType(b.c.GetTypeAtLocation(n))}
+	var receiver *ast.Node
+	switch decl.Kind {
+	case ast.KindMethodDeclaration, ast.KindMethodSignature:
+		if call.method == 0 || target.Kind != ast.KindPropertyAccessExpression || target.Expression().Kind == ast.KindSuperKeyword {
+			panic("bind a CLR method directly to its receiver")
+		}
+		b.checkDotnetAccess(decl, decl.Parent, target)
+		if ast.HasModifier(decl, ast.ModifierFlagsStatic) {
+			if !b.directDotnetName(target.Expression(), decl.Parent) {
+				panic("bind a static method through its declaring class")
+			}
+		} else {
+			receiver = target.Expression()
+			call.owner = b.dotnetReceiverType(receiver)
+		}
+	case ast.KindFunctionDeclaration:
+		if target.Kind != ast.KindIdentifier && target.Kind != ast.KindPropertyAccessExpression {
+			panic("bind a CLR function by name")
+		}
+		if call.method == 0 {
+			if _, ok := b.dotnetExports[decl]; !ok || !b.directDotnetName(target, decl) {
+				panic("expected an @dotnet function for delegate construction")
+			}
+			call.local = b.symbol(decl.Name())
+		} else {
+			root := target
+			for root.Kind == ast.KindPropertyAccessExpression {
+				root = root.Expression()
+			}
+			if root.Kind != ast.KindIdentifier || !b.dotnetBindings[b.c.GetSymbolAtLocation(root)] {
+				panic("bind a static method through its import")
+			}
+		}
+	default:
+		panic("expected a CLR method for delegate construction")
+	}
+	id := b.dotnetCallNode(n, "(", call)
+	if receiver != nil {
+		b.nodes[id-1].children = b.lower(receiver)
+	}
+	b.nodes[id-1].typ = b.typ(b.c.GetTypeAtLocation(n))
+	return id
+}
+
 func (b *irBuilder) lowerDotnetCall(n *ast.Node) int {
 	if n.Kind == ast.KindNewExpression && len(b.dotnetContracts) != 0 {
 		if t := b.c.GetTypeAtLocation(n); t != nil && t.Symbol() != nil {
@@ -321,6 +388,9 @@ func (b *irBuilder) lowerDotnetCall(n *ast.Node) int {
 		return 0
 	}
 	decl := signature.Declaration()
+	if n.Kind == ast.KindNewExpression && syntheticConstructor(decl, ast.KindFunctionType) && b.dotnetClasses[decl.Parent] != 0 {
+		return b.bindDotnetDelegate(n, decl)
+	}
 	if decl.Kind == ast.KindMethodSignature && decl.Parent.Kind == ast.KindInterfaceDeclaration &&
 		decl.Parent.Name().Text() == "RectangularArray" && decl.Parent.Parent.Kind == ast.KindModuleBlock &&
 		decl.Parent.Parent.Parent.Kind == ast.KindModuleDeclaration && decl.Parent.Parent.Parent.Name().Text() == "dotnet" {

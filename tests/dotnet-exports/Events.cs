@@ -5,6 +5,21 @@ namespace Example;
 public delegate void Handler(int value);
 public delegate TResult Mapper<T, TResult>(T value);
 
+public class Receiver
+{
+    public int Calls;
+    public int Total;
+    public Receiver Self() { Calls++; return this; }
+    public virtual void Add(int value) => Total += value;
+    public string Format(int value) => "formatted=" + (Total + value);
+    public void Wrong(double value) => Total += (int)value;
+}
+
+public sealed class Twice : Receiver
+{
+    public override void Add(int value) => Total += value * 2;
+}
+
 public sealed class Signal
 {
     public event Handler Changed;
@@ -19,6 +34,20 @@ public sealed class Signal
         Func<Signal, Handler, Handler> wire = api.GetMethod("wire").CreateDelegate<Func<Signal, Handler, Handler>>();
         Func<Mapper<int, string>, int, string> convert = api.GetMethod("convert").CreateDelegate<Func<Mapper<int, string>, int, string>>();
         Signal signal = new();
+        Func<Receiver, Handler> bind = api.GetMethod("bind").CreateDelegate<Func<Receiver, Handler>>();
+        Func<Receiver, Mapper<int, string>> map = api.GetMethod("map").CreateDelegate<Func<Receiver, Mapper<int, string>>>();
+        Func<Mapper<int, int>> multiplier = api.GetMethod("multiplier").CreateDelegate<Func<Mapper<int, int>>>();
+        Func<Signal, int> listen = api.GetMethod("listen").CreateDelegate<Func<Signal, int>>();
+        Receiver sink = new Twice();
+        Handler bound = bind(sink);
+        bound(5);
+        bound(6);
+        if (!ReferenceEquals(bound.Target, sink) || sink.Calls != 1 || sink.Total != 22 ||
+            bound.Method.DeclaringType != typeof(Twice) || map(sink)(2) != "formatted=24")
+            throw new Exception("Incorrect CLR delegate receiver or virtual dispatch");
+        Mapper<int, int> scale = multiplier();
+        if (scale.Target != null || scale(7) != 21 || listen(signal) != 7)
+            throw new Exception("Incorrect static delegate or subscription removal");
         Handler handler = signal.Capture();
         Handler result = wire(signal, handler);
         signal.Fire(10);

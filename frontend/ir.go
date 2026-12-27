@@ -2450,6 +2450,7 @@ func exportIR(s *session) (result []byte, err error) {
 		put(call.method)
 		put(boolInt(call.direct))
 		put(call.callerClass)
+		put(call.delegateType)
 		put(call.owner)
 		put(call.local)
 		put(len(call.arguments))

@@ -522,6 +522,8 @@ internal static class Consumer
             Type api = System.Reflection.Assembly.LoadFrom(args[1]).GetType("Config.Scalars", true);
             Func<int, Func<int, string>, Action<string>, string> format =
                 api.GetMethod("format").CreateDelegate<Func<int, Func<int, string>, Action<string>, string>>();
+            Func<Func<int, int>> doubling = api.GetMethod("doubling").CreateDelegate<Func<Func<int, int>>>();
+            if (doubling()(21) != 42) throw new Exception("Incorrect Func construction");
             string observed = "";
             if (format(42, value => "x" + value, text => observed += text) != "x42" || observed != "x42")
                 throw new Exception("Incorrect Func or Action callback");

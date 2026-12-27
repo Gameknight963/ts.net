@@ -11,6 +11,14 @@ import { StringCollection, StringEnumerator } from "dotnet:System.Collections.Sp
 import { MemoryStream } from "dotnet:System.IO";
 
 /** @dotnet Config.Scalars */
+export function doubleValue(value: int): int { return value * 2; }
+
+/** @dotnet Config.Scalars */
+export function doubling(): Func<int, int> {
+    return new Func<int, int>(doubleValue);
+}
+
+/** @dotnet Config.Scalars */
 export function format(value: int, render: Func<int, string>, report: Action<string>): string {
     const text: string = render.Invoke(value);
     report.Invoke(text);

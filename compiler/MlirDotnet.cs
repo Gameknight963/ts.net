@@ -77,9 +77,11 @@ internal sealed partial class MlirFrontend
                     }
                 }
             }
+            string delegateType = Source.DotnetDelegates.GetValueOrDefault(id);
+            if (delegateType != null) symbol += "_delegate" + MlirClrType.ImportIndex(delegateType);
             if (receiverType != 0) symbol += "_type" + receiverType;
             clrTargets.Add(id, symbol);
-            Declare(symbol, import, target, arguments, parameter, receiverType);
+            Declare(symbol, import, target, arguments, parameter, receiverType, delegateType);
             if (import?.Initializers == null || Source.DotnetForwardedBaseCalls.Contains(id)) continue;
             int argument = import.Member == ClrMember.Base ? get_node(call.children, Source).next : call.children;
             int fixedCount = import.Method.Parameters.Length - (import.Defaults?.Length ?? 0) - (import.RestElement == null ? 0 : 1);
@@ -112,7 +114,7 @@ internal sealed partial class MlirFrontend
 
         Source.DotnetClasses = instances.All();
 
-        void Declare(string symbol, DotnetReference import, string target, string[] arguments, string receiverParameter = null, int receiverType = 0)
+        void Declare(string symbol, DotnetReference import, string target, string[] arguments, string receiverParameter = null, int receiverType = 0, string delegateType = null)
         {
             if (clrBindings.ContainsKey(symbol)) return;
             if (import is { LocalBody: > 0 }) target = FunctionName(functions[import.LocalBody]);
@@ -128,6 +130,27 @@ internal sealed partial class MlirFrontend
                 call = call with { Owner = instance.OwnerName(owner), TypeArguments = instance.TypeArguments };
             }
             call = instances.Bind(call);
+            if (delegateType != null)
+            {
+                int index = MlirClrType.ImportIndex(delegateType);
+                if (index == 0 || call.StructReceiver || receiverParameter != null ||
+                    call.Member is not (ClrMember.Static or ClrMember.Method) || import?.Defaults != null)
+                    throw new CompilationException("Expected a CLR static or instance method for delegate construction");
+                MlirClrType type = Source.DotnetClasses[index - 1];
+                string owner = MlirClrType.StorageName(type.Definition == 0 ? index : type.Definition);
+                DotnetReference invoke = Source.DotnetReferences.FirstOrDefault(m =>
+                    m.DelegateInvoke && m.ClassType == owner && m.Defaults == null);
+                if (invoke == null) throw new CompilationException($"Missing Invoke signature for {type.Name}");
+                MlirClrCall expected = instances.Bind(new(invoke.Method, [], null, TypeArguments: type.TypeArguments));
+                if (call.Resolve(method.Result) != expected.Resolve(invoke.Method.Result) ||
+                    method.ReadOnlyReturn != invoke.Method.ReadOnlyReturn ||
+                    !method.Parameters.Select(p => (call.Resolve(p.Type), p.Direction)).SequenceEqual(
+                        invoke.Method.Parameters.Select(p => (expected.Resolve(p.Type), p.Direction))))
+                    throw new CompilationException($"Method {method.Method} must match the CLR signature of {type.Name}.Invoke");
+                bool virtualTarget = call.HasReceiver && (import.Virtual ||
+                    method.InstanceType != 0 && method.Access != System.Reflection.MethodAttributes.Private);
+                call = call with { BoundDelegate = delegateType, VirtualTarget = virtualTarget };
+            }
             if (import?.Defaults is object[] defaults)
             {
                 for (int i = 0; i < defaults.Length; i++)
@@ -691,6 +714,12 @@ internal sealed partial class MlirFrontend
             int reference = C.DotnetCalls[callId].Reference;
             DotnetReference import = reference == 0 ? null : C.DotnetReferences[reference - 1];
             DotnetReference.CheckBounds(C, function?.symbol ?? 0, import, call);
+            if (call.BoundDelegate != null)
+            {
+                if (!call.HasReceiver) return Call(symbol, call.Result);
+                Value receiver = ClrArgument(Expression(node.children), call.Owner, node);
+                return Call(symbol, call.Result, receiver);
+            }
             object[] defaults = import?.Defaults;
             Value[] inputs = new Value[call.Definition.Parameters.Length + (call.HasReceiver ? 1 : 0)];
             int supplied = inputs.Length - (defaults?.Length ?? 0);

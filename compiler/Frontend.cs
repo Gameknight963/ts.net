@@ -426,6 +426,8 @@ internal static partial class CompilerFunctions
             if (r.id() != 0) c.DotnetBaseCalls.Add(node);
             int callerClass = r.id();
             if (callerClass != 0) callerClasses.Add(node, MlirClrType.ImportIndex(ClrType(callerClass)));
+            int delegateType = r.id();
+            if (delegateType != 0) c.DotnetDelegates.Add(node, ClrType(delegateType));
             int receiver = r.id(), local = r.id(), arity = r.id();
             if (receiver != 0)
             {
@@ -448,7 +450,7 @@ internal static partial class CompilerFunctions
                 }
             }
             else if (reference > c.DotnetReferences.Length || (reference == 0) != (local != 0) ||
-                local != 0 && !c.DotnetGenerics.ContainsKey(local))
+                local != 0 && !(delegateType != 0 ? c.DotnetOwners.ContainsKey(local) : c.DotnetGenerics.ContainsKey(local)))
                 throw new CompilationException("Invalid CLR call");
             if (reference > 0 && reference <= c.DotnetReferences.Length && c.DotnetReferences[reference - 1].Literal is DBNull)
             {

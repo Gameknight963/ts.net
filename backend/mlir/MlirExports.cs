@@ -217,14 +217,16 @@ public sealed record MlirClrType(string Assembly, string Namespace, string Name,
 public sealed record MlirClrCall(MlirMethodExport Definition, string[] Arguments, string? Local,
     ClrMember Member = ClrMember.Static, string? Owner = null, string? VolatileAssembly = null, string? InitOnlyAssembly = null, string? ReceiverParameter = null, string? ReadOnlyReturnAssembly = null, bool ZeroInitialize = false, string? PointerReceiver = null, string[]? TypeArguments = null)
 {
+    public string? BoundDelegate { get; init; }
+    public bool VirtualTarget { get; init; }
     public bool HasReceiver => Owner != null && Member != ClrMember.Constructor;
     public bool StructReceiver => HasReceiver && MlirClrType.StructIndex(Owner) > 0;
-    public string Result => Member switch
+    public string Result => BoundDelegate ?? (Member switch
     {
         ClrMember.Constructor => Owner!,
         ClrMember.FieldAddress or ClrMember.ElementAddress => MlirClrType.Reference(Resolve(Definition.Result)),
         _ => MlirClrType.StackType(Resolve(Definition.Result))
-    };
+    });
     public IEnumerable<string> Inputs()
     {
         bool receiver = ReceiverParameter != null;
@@ -240,6 +242,7 @@ public sealed record MlirClrCall(MlirMethodExport Definition, string[] Arguments
     {
         if (HasReceiver) yield return StructReceiver ? PointerReceiver ?? MlirClrType.Reference(Owner!) :
             ReceiverParameter == null ? Owner! : MlirClrType.Reference(ReceiverParameter);
+        if (BoundDelegate != null) yield break;
         foreach (MlirExportParameter p in Definition.Parameters) yield return Resolve(p.Type);
     }
     public IReadOnlyDictionary<string, string>? ResolvedTypes { get; init; }

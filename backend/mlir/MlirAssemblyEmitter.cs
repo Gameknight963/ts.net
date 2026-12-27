@@ -2193,6 +2193,17 @@ internal static partial class MlirAssemblyEmitter
                             if (op.Results.Length != 0) Expect(op.Results[0].Id, callee.Output);
                             if (callee.Source.Blocks.IsEmpty && bindings != null && bindings.TryGetValue(callee.Name, out MlirExternalBinding? intrinsic))
                             {
+                                if (intrinsic.ClrCall is { BoundDelegate: not null } group)
+                                {
+                                    if (callee.Output.Kind != Kind.ImportedClass || group.StructReceiver)
+                                        throw Unsupported("Invalid CLR delegate construction");
+                                    if (group.HasReceiver) Load(op.Operands[0]);
+                                    else Ins(0x14); // ldnull
+                                    if (group.VirtualTarget) Ins(0x25); // dup
+                                    Ins(group.VirtualTarget ? 0xfe07 : 0xfe06, callee.Method);
+                                    Ins(0x73, DelegateConstructor(IlType(callee.Output)));
+                                    break;
+                                }
                                 if (intrinsic.ClrCall?.ZeroInitialize == true)
                                 {
                                     int slot = f.Values[op.Results[0].Id].Slot;

@@ -353,6 +353,7 @@ sealed class AssemblyPlan
                 case 0xfe16: break; // constrained.
                 case 0xfe13: break; // volatile. modifies the next field access
                 case 0x25: pop = 1; push = 2; break;
+                case 0xfe07: pop = 1; push = 1; break; // ldvirtftn
                 case 0x7a: case 0x26: case 0x39: case 0x3a: case 0x80: case 0xfe0b: case 0xfe0e: pop = 1; break;
                 case 0x58:
                 case 0x59:
@@ -501,6 +502,7 @@ sealed class AssemblyPlan
                 case 0xa4:
                 case 0xa5:
                 case 0xfe06:
+                case 0xfe07:
                 case 0xfe1c:
                 case 0xfe15:
                 case 0xfe16:

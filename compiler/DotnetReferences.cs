@@ -20,6 +20,8 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
     internal string ReadOnlyReturnAssembly { get; init; }
     internal bool ReadOnlyField { get; init; }
     internal int LocalBody { get; init; }
+    internal bool DelegateInvoke { get; init; }
+    internal bool Virtual { get; init; }
     internal bool ReusesSlot { get; init; }
     internal bool Overridable { get; init; }
     internal bool DeclaredHere => DeclarationOwner == null && Defaults == null;
@@ -355,6 +357,11 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
             if (reference == 0 || compiler.DotnetForwardedBaseCalls.Contains(id)) continue;
             DotnetReference method = methods[reference - 1];
             Node node = Get(id);
+            if (compiler.DotnetDelegates.ContainsKey(id))
+            {
+                if (!Accessible(id, method)) throw Inaccessible(method);
+                continue;
+            }
             bool update = method.Indexer && node.kind is NodeKind.Assign or NodeKind.Update;
             bool assignment = method.Indexer && method.Method.Method == "set_Item" &&
                 CompilerFunctions.is_text(CompilerFunctions.get_token(node.token, compiler).text, "=", compiler) &&
@@ -802,7 +809,9 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
             yield return $"export class {leaf}{parameters}{heritage} {{";
             yield return $"private __tsnetBrand{index}: never;";
             if (type.IsStruct) yield return "readonly __tsnetValueType: never;";
-            if (!members[owner].Any(m => m.Member == ClrMember.Constructor)) yield return "protected constructor(unavailable: never);";
+            DotnetReference invoke = members[owner].FirstOrDefault(m => m.DelegateInvoke && m.Defaults == null);
+            if (invoke != null) yield return invoke.Declaration(types, delegateConstructor: true);
+            else if (!members[owner].Any(m => m.Member == ClrMember.Constructor)) yield return "protected constructor(unavailable: never);";
             // TypeScript requires uniform visibility for overloads. The compiler
             // checks each candidate's real accessibility before selecting one.
             HashSet<string> publicMethods = members[owner].Where(m => m.Member is ClrMember.Method or ClrMember.Constructor &&
@@ -1009,7 +1018,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
         }
     }
 
-    string Declaration(MlirClrType[] types, bool receiverSyntax = false)
+    string Declaration(MlirClrType[] types, bool receiverSyntax = false, bool delegateConstructor = false)
     {
         string generics = Method.GenericParameters.Length == 0 ? "" : "<" + string.Join(", ", Method.GenericParameters.Select(Generic)) + ">";
         string Generic(string name, int index)
@@ -1048,9 +1057,11 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                 return $"...{parameter.Name}: [{rest}, {initializer}]" + (RequiredNames.Count == 0 ? $" | [{rest}]" : "");
             return RequireRestArgument ? $"...{parameter.Name}: [{rest}]" : $"...{parameter.Name}: {element}[]";
         }
-        string result = Method.ReadOnlyReturn && MlirClrType.ReferenceElement(Method.Result) is string element
-            ? $": import(\"dotnet\").In<{TypeName(element, types, DeclaringArguments)}>" : ": " + TypeName(Method.Result, types, DeclaringArguments);
+        string returnType = Method.ReadOnlyReturn && MlirClrType.ReferenceElement(Method.Result) is string element
+            ? $"import(\"dotnet\").In<{TypeName(element, types, DeclaringArguments)}>" : TypeName(Method.Result, types, DeclaringArguments);
+        string result = ": " + returnType;
         string name = Member is ClrMember.Getter or ClrMember.Setter ? Method.Method[4..] : ExposedName;
+        if (delegateConstructor) return $"constructor(callback: ({parameters}) => {returnType});";
         if (receiverSyntax) return $"{name}{generics}({parameters}){result};";
         return Member switch
         {
@@ -1467,6 +1478,8 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                         { Access = family ? MethodAttributes.Family : MethodAttributes.Public }, member,
                     member == ClrMember.Static ? null : classType, !instance && member != ClrMember.Static, Indexer: indexer)
                     {
+                        DelegateInvoke = isDelegate,
+                        Virtual = (method.Attributes & MethodAttributes.Virtual) != 0,
                         Overridable = (method.Attributes & (MethodAttributes.Virtual | MethodAttributes.Final)) == MethodAttributes.Virtual,
                         ReusesSlot = (method.Attributes & (MethodAttributes.Virtual | MethodAttributes.NewSlot)) == MethodAttributes.Virtual,
                         AbstractMember = (method.Attributes & MethodAttributes.Abstract) != 0,

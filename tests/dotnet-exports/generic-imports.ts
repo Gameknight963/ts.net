@@ -3,7 +3,7 @@ import type { Container, Shape } from "dotnet:Contracts";
 import { BookShelf, Shelf, Folder, IFolder, IReader_1 as IReader, TwoReaders, Box, IBox, Inventory, Stock, Pair_2 as Pair } from "dotnet:Example";
 import { IProducer, ISink, Producer, Sink, Shapes, Unit, ValueBox } from "dotnet:Example";
 import { Projection, Empty, Factory, RefHolder, ValueHolder } from "dotnet:Example";
-import { Signal, Handler } from "dotnet:Example";
+import { Signal, Handler, Twice } from "dotnet:Example";
 import { Signals, Boxes, Child, Priority, Forwarded, Fixed, Counted, Result, Inherited, NamedChild, ListChild, Sequence, ExplicitList, Worker, Alias, UseCode } from "dotnet:Config";
 
 const shelf: BookShelf = new BookShelf();
@@ -97,3 +97,6 @@ signal.Fire(10);
 result.Invoke(1);
 console.log(result === callback, signal.Total, Signals.convert(signal.Format(), 7));
 console.log(Signals.read(callback), signal.Total);
+const sink: Twice = new Twice();
+Signals.bind(sink).Invoke(6);
+console.log(sink.Calls, sink.Total, Signals.map(sink).Invoke(4), Signals.multiplier().Invoke(7), Signals.listen(new Signal()));

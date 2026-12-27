@@ -1,5 +1,5 @@
 import type { int } from "dotnet";
-import { Report, ReportExtensions, Broadcast, Handler, Mapper, Signal } from "dotnet:Example";
+import { Receiver, Report, ReportExtensions, Broadcast, Handler, Mapper, Signal } from "dotnet:Example";
 
 /** @dotnet Config.Signals */
 export function wire(signal: Signal, callback: Handler): Handler {
@@ -32,4 +32,41 @@ export function read(callback: Handler): int {
     const report: Report = new Report();
     const child: ReportChild = new ReportChild();
     return report.Read() + report.Read(callback) + child.BaseValue() + Report.Default();
+}
+
+/** @dotnet Config.Accumulator */
+export class Accumulator {
+    public Total: int = 0;
+    Add(value: int): void { this.Total += value; }
+}
+
+/** @dotnet Config.Signals */
+export function bind(sink: Receiver): Handler {
+    return new Handler(sink.Self().Add);
+}
+
+/** @dotnet Config.Signals */
+export function map(sink: Receiver): Mapper<int, string> {
+    return new Mapper<int, string>(sink.Format);
+}
+
+/** @dotnet Config.Signals */
+export function triple(value: int): int { return value * 3; }
+
+/** @dotnet Config.Signals */
+export function multiplier(): Mapper<int, int> {
+    return new Mapper<int, int>(triple);
+}
+
+/** @dotnet Config.Signals */
+export function listen(signal: Signal): int {
+    const original: Accumulator = new Accumulator();
+    let current: Accumulator = original;
+    const handler: Handler = new Handler(current.Add);
+    current = new Accumulator();
+    signal.add_Changed(handler);
+    signal.Fire(7);
+    signal.remove_Changed(new Handler(original.Add));
+    signal.Fire(10);
+    return original.Total + current.Total;
 }
