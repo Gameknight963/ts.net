@@ -445,7 +445,7 @@ internal sealed partial class MlirPlainClasses
         }
         bool ReadAfterDeclaration(int declaration, int read) =>
             captures.BindingPrecedes(declaration, read, incoming, c) ||
-            captures.IsLocalArrowReader(N(read).symbol, N(ReturnOwner(read)).symbol) ||
+            ReturnOwner(read) is > 0 and int reader && captures.IsLocalArrowReader(N(read).symbol, N(reader).symbol) ||
             (visitorReaders.TryGetValue(N(read).symbol, out var readers) && readers.Contains(ReturnOwner(read)));
 
         bool IsMutableRecordLocal(RecordBinding binding) => binding.Lexical is

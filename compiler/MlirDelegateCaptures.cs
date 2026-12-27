@@ -54,7 +54,12 @@ internal sealed partial class MlirCapturePlan
             if (c.DotnetOwners.GetValueOrDefault(owner, -1) == 0 || SeparateBodyVars.Contains(outer)) continue;
             int body = NodeAt(outer).left;
             int scope = outer;
-            if (!binding.IsParameter)
+            // A for-of binding is initialized by the loop on entry to each body.
+            bool iteration = !binding.IsParameter && binding.Scope != 0 && NodeAt(binding.Scope).kind == NodeKind.ForOf &&
+                (NodeAt(binding.Scope).left == id || NodeAt(binding.Scope).left == Parents.at(id) &&
+                    NodeAt(Parents.at(id)).kind == NodeKind.Block);
+            if (iteration) body = scope = binding.Scope;
+            else if (!binding.IsParameter)
             {
                 if (binding.Source.left == 0 || NodeAt(binding.Source.left).kind == NodeKind.Undefined) continue;
                 if (Parents.at(id) != body)
@@ -80,6 +85,7 @@ internal sealed partial class MlirCapturePlan
             {
                 int statement = creation;
                 while (statement != 0 && Parents.at(statement) != body) statement = Parents.at(statement);
+                if (iteration) return statement == NodeAt(scope).fourth;
                 for (int next = NodeAt(id).next; next != 0; next = NodeAt(next).next)
                     if (next == statement) return true;
                 return false;

@@ -134,7 +134,7 @@ try {
         dotnet $compiler @options -r "$output/Consumer.dll" -r "$output/Lib.dll" --emit-mlir "$output/Vectors.mlir" "$source/vector-imports.ts" "$output/Vectors.dll"
         if ($LASTEXITCODE) { throw "Vector compilation failed in $mode" }
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/Vectors.dll") -join "`n"
-        if ($LASTEXITCODE -or $actual -cne "$expected`n16777216 0 16777216 16777216 0.5`n16777216 16777216 16777216 16777216`nfloat double 1.25 33554432`n-Infinity`n16777216 16777216 16777216`n3 4294967295 4294967295 2147483647`ntrue 0 -4294967295 4294967294 4294967294 2147483647`nunsigned signed 2147483648 2147483648`n4294967295 0 4294967295`n65535 55296 57343 char ushort 55296`n55297 55297 65535`n255 -128 0 0 127 -32768 65535`n0 256 8 32 64`n24`nint double true`n1 5 3 3.75 true one!`n5 6 2`n2 20 21 21`n20 10 30`n9 6`n12992`nx/y 1 3`n11 32 10 9`n42 6 true`n6 42 0 3 3`n6 42 1`n12 2 ok 6 18 18 7") {
+        if ($LASTEXITCODE -or $actual -cne "$expected`n16777216 0 16777216 16777216 0.5`n16777216 16777216 16777216 16777216`nfloat double 1.25 33554432`n-Infinity`n16777216 16777216 16777216`n3 4294967295 4294967295 2147483647`ntrue 0 -4294967295 4294967294 4294967294 2147483647`nunsigned signed 2147483648 2147483648`n4294967295 0 4294967295`n65535 55296 57343 char ushort 55296`n55297 55297 65535`n255 -128 0 0 127 -32768 65535`n0 256 8 32 64`n24`nint double true`n1 5 3 3.75 true one!`n5 6 2`n2 20 21 21`n20 10 30`n9 6`n12992`nx/y 1 3`n11 32 10 9`n42 6 true`n6 42 0 3 3`n6 42 1`n12 2 ok 6 18 18 7`n6 2 1 15995`na/b 1 1 0`n4 12`n5 4") {
             throw "Incorrect .NET vectors in ${mode}: $actual"
         }
         dotnet $compiler @options -r "$output/Consumer.dll" "$source/uncaught.ts" "$output/Uncaught.dll"
@@ -867,6 +867,7 @@ import { FixedParent } from "dotnet:Example";
         'import { Shape } from "dotnet:Contracts"; new Shape();' = 'TS2674'
         'import { IValue } from "dotnet:Contracts"; const value: IValue = { Value: 3 };' = 'does not implement CLR interface IValue'
         'import { Square, Unit } from "dotnet:Example"; const wrong: Unit = new Square(2);' = 'TS2741'
+        'import { Batch, Vectors } from "dotnet:Example"; new Batch().Score(0, ...Vectors.Labels());' = 'TS2345'
         'import { ICounts } from "dotnet:Example"; ICounts.Limit = 2;' = 'TS2540'
         'import { ICounts } from "dotnet:Example"; function bad(x: ICounts): number { return x.Count; }' = 'TS2339'
         'import { Counter } from "dotnet:Example"; new Counter().Changed = false;' = 'TS2540'

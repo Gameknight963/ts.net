@@ -72,6 +72,31 @@ public static class SequenceTests
     {
         Type api = library.GetType("Jobs.Sequences", true);
         CheckCallbacks(api);
+        Func<int[], int[], int> scan = api.GetMethod("scan").CreateDelegate<Func<int[], int[], int>>();
+        if (scan([3, -2, 5, 0, 90], [12]) != 8 || scan([], [4]) != 0)
+            throw new Exception("Vector iteration must retain the original array");
+        byte[] scanBody = scan.Method.GetMethodBody().GetILAsByteArray();
+        HashSet<OpCode> ops = [];
+        foreach ((OpCode op, int offset) in IlInstructions.Read(scanBody)) ops.Add(op);
+        if (!ops.Contains(OpCodes.Ldlen) || !(ops.Contains(OpCodes.Ldelem_I4) || ops.Contains(OpCodes.Ldelem)) ||
+            ops.Contains(OpCodes.Box) || ops.Contains(OpCodes.Callvirt))
+            throw new Exception("Expected indexed vector iteration");
+        Func<IDisposable[], int> releaseVector = api.GetMethod("releaseVector").CreateDelegate<Func<IDisposable[], int>>();
+        Lease.Order = 0;
+        if (releaseVector([new Lease(3), new Lease(1), new Lease(2)]) != 2 || Lease.Order != 31)
+            throw new Exception("Vector iteration must dispose the current item on break");
+        Lease.Order = 0;
+        try { releaseVector([new Lease(1), new Lease(9), new Lease(2)]); throw new Exception("Break swallowed cleanup failure"); }
+        catch (Failure error) when (error.Message == "cleanup" && Lease.Order == 19) { }
+        Func<string[], string, string> head = api.GetMethod("firstVector").MakeGenericMethod(typeof(string))
+            .CreateDelegate<Func<string[], string, string>>();
+        Func<string[], string> text = api.GetMethod("text").CreateDelegate<Func<string[], string>>();
+        if (head(["a", "b"], "z") != "a" || head([], "z") != "z" || text(["a", null, "", "b"]) != "a!b")
+            throw new Exception("Incorrect generic or nullable vector elements");
+        Func<int[], List<Func<int>>> vectorCallbacks = api.GetMethod("vectorCallbacks").CreateDelegate<Func<int[], List<Func<int>>>>();
+        List<Func<int>> actions = vectorCallbacks([3, 7]);
+        if (actions[0]() != 4 || actions[1]() != 8 || actions[0]() != 5)
+            throw new Exception("Vector callbacks must retain separate iteration variables");
         Func<IEnumerable<int>, int> sum = api.GetMethod("sum").CreateDelegate<Func<IEnumerable<int>, int>>();
         Func<IEnumerable<int>, int> first = api.GetMethod("first").CreateDelegate<Func<IEnumerable<int>, int>>();
         Func<IEnumerable<string>, string, string> pick = api.GetMethod("pick").MakeGenericMethod(typeof(string))

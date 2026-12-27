@@ -319,6 +319,12 @@ func (b *irBuilder) lowerUsingFor(n *ast.Node) int {
 }
 
 func (b *irBuilder) lowerUsingIteration(n *ast.Node, binding int) int {
+	loop := n.AsForInOrOfStatement()
+	if ast.GetCombinedNodeFlags(loop.Initializer)&ast.NodeFlagsAwaitUsing != ast.NodeFlagsAwaitUsing &&
+		b.vectorType(b.c.GetTypeAtLocation(loop.Expression), 0) != 0 {
+		decl := loop.Initializer.AsVariableDeclarationList().Declarations.Nodes[0]
+		return b.disposeIteration(decl, binding, b.lower(loop.Statement))
+	}
 	previous := b.usingStack
 	b.usingStack = b.newUsingStack()
 	defer func() { b.usingStack = previous }()

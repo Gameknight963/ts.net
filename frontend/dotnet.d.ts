@@ -72,6 +72,7 @@ declare module "dotnet" {
         T extends number ? {} extends Record<T, unknown> ? "double" : ["enum", T] : T;
     export interface Vector<T, K extends ElementKind<T> = ElementKind<T>> {
         readonly [vectorKind]: K;
+        [Symbol.iterator](): IterableIterator<T>;
         readonly length: int;
         [index: number]: T;
     }

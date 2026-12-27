@@ -1,6 +1,48 @@
 import { Func, IDisposable } from "dotnet:System";
 import { IEnumerable, List, Dictionary } from "dotnet:System.Collections.Generic";
-import type { int } from "dotnet";
+import type { int, Vector } from "dotnet";
+
+/** @dotnet Jobs.Sequences */
+export function scan(items: Vector<int>, other: Vector<int>): int {
+    let total: int = 0;
+    for (const value of items) {
+        items = other;
+        if (value < 0) continue;
+        if (value === 0) break;
+        total += value;
+    }
+    return total;
+}
+
+/** @dotnet Jobs.Sequences */
+export function firstVector<T>(items: Vector<T>, fallback: T): T {
+    for (const item of items) return item;
+    return fallback;
+}
+
+/** @dotnet Jobs.Sequences */
+export function text(items: Vector<string | null>): string {
+    let result: string = "";
+    for (const item of items) result += item ?? "!";
+    return result;
+}
+
+/** @dotnet Jobs.Sequences */
+export function releaseVector(items: Vector<IDisposable>): int {
+    let count: int = 0;
+    for (using item of items) {
+        count++;
+        if (count === 2) break;
+    }
+    return count;
+}
+
+/** @dotnet Jobs.Sequences */
+export function vectorCallbacks(items: Vector<int>): List<Func<int>> {
+    const result: List<Func<int>> = new List<Func<int>>();
+    for (let item of items) result.Add(new Func<int>((): int => ++item));
+    return result;
+}
 
 /** @dotnet Jobs.Sequences */
 export function sum(items: IEnumerable<int>): int {

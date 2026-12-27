@@ -115,15 +115,7 @@ func (b *irBuilder) dotnetForOf(n *ast.Node) int {
 	body := b.lower(s.Statement)
 	b.endControl()
 	if flags&ast.NodeFlagsUsing != 0 {
-		cleanup := b.dotnetDisposer(decl.Name())
-		if cleanup.method == 0 {
-			panic("expected a CLR disposable iteration variable")
-		}
-		release := b.disposeResource(decl, item, cleanup, b.c.GetTypeAtLocation(decl.Name()))
-		wrapped := b.node(51, decl, "try")
-		region := b.usingBlock(decl, body)
-		b.nodes[wrapped-1].left, b.nodes[wrapped-1].third = region, release
-		body = wrapped
+		body = b.disposeIteration(decl, item, body)
 	}
 	b.nodes[item-1].next = body
 	scope := b.usingBlock(n, item)
@@ -134,4 +126,16 @@ func (b *irBuilder) dotnetForOf(n *ast.Node) int {
 	b.nodes[protected-1].left, b.nodes[protected-1].third = region, cleanup
 	b.nodes[binding-1].next = protected
 	return b.usingBlock(n, binding)
+}
+
+func (b *irBuilder) disposeIteration(decl *ast.Node, item, body int) int {
+	cleanup := b.dotnetDisposer(decl.Name())
+	if cleanup.method == 0 {
+		panic("expected a CLR disposable iteration variable")
+	}
+	release := b.disposeResource(decl, item, cleanup, b.c.GetTypeAtLocation(decl.Name()))
+	wrapped := b.node(51, decl, "try")
+	region := b.usingBlock(decl, body)
+	b.nodes[wrapped-1].left, b.nodes[wrapped-1].third = region, release
+	return wrapped
 }

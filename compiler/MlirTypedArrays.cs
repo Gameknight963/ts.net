@@ -837,7 +837,7 @@ internal sealed partial class MlirFrontend
 
     sealed partial class Body
     {
-        void EmitTypedArrayForOf(int id, Node loop, Node target, Value array, bool ownKeys)
+        void EmitTypedArrayForOf(int id, Node loop, Node target, Value array, Action<Value> bind, bool vector, bool ownKeys)
         {
             bool records = owner.captures.PlainClasses.RecordListIterations.Contains(id);
             bool mixed = owner.captures.NumberStringIterations.Contains(id);
@@ -847,7 +847,7 @@ internal sealed partial class MlirFrontend
             if (strings)
                 array = Call("__tsnet_require_string_array_iterable", StringArrayStorage, array);
             if (records) Effect("__tsnet_require_iterable_value", Not(RecordsEqual(array, MissingRecord(array.Type))));
-            bool integerIndex = records || rows || strings || rawMixed;
+            bool integerIndex = vector || records || rows || strings || rawMixed;
             string indexType = integerIndex ? "i32" : "f64";
             string check = Label(), body = Label(), step = Label(), done = Label();
             string index = "%v" + nextValue++;
@@ -855,7 +855,7 @@ internal sealed partial class MlirFrontend
             Jump($"{check}({zero.Name} : {indexType})");
             Mark($"{check}({index}: {indexType})");
             // Array iteration observes growth after it has started.
-            var length = records ? ClrListSize(array) : array.Type switch
+            Value length = vector ? VectorLength(array) : records ? ClrListSize(array) : array.Type switch
             {
                 MlirCapturePlan.StringRowListStorage => ClrListSize(array),
                 StringArrayStorage => Call("__tsnet_string_array_iteration_length", "i32", array),
@@ -868,7 +868,8 @@ internal sealed partial class MlirFrontend
             Line($"cf.cond_br {more.Name}, ^{body}, ^{done}");
             Mark(body);
             string element = records ? owner.StorageType(target) : StringArrayStorage;
-            var value = rawMixed ? RawNumberStringArrayRead(array, index)
+            Value value = vector ? VectorItem(array, new(index, "i32"), target)
+                : rawMixed ? RawNumberStringArrayRead(array, index)
                 : mixed ? Call("__tsnet_number_string_read_iteration", PrimitiveValueStorage, array, new(index, "f64"))
                 : records || rows
                 ? Instruction($"\"tsnet.clr_list_read\"({array.Name}, {index}) : ({array.Type}, i32) -> {element}", element)
@@ -876,9 +877,12 @@ internal sealed partial class MlirFrontend
                 : TypedArrayRead(new(array, new(index, "f64"), true), loop);
             // A private snapshot of own keys contains a string at every index.
             if (ownKeys) value = value with { Defined = null };
-            if (mixed) packedValues.Add(target.symbol, value);
-            else Store(target.symbol, value, initialize: !IsVar(target));
-            initialized.Add(target.symbol);
+            if (mixed)
+            {
+                packedValues.Add(target.symbol, value);
+                initialized.Add(target.symbol);
+            }
+            else bind(value);
             loops.Add(id, (done, step));
             Statement(loop.fourth);
             if (mixed) packedValues.Remove(target.symbol);

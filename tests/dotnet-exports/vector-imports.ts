@@ -1,6 +1,6 @@
 import type { int, Vector, RectangularArray, byte, sbyte, short, ushort, char, float, uint } from "dotnet";
 import { identity, first, replaceSecond } from "dotnet:MyLib.Generic";
-import { HighBit, Batch, Vectors, Meter, Library, Item, Access, DerivedMeter } from "dotnet:Example";
+import { HighBit, Batch, Vectors, Accumulator, Meter, Library, Item, Access, DerivedMeter } from "dotnet:Example";
 import { Vectors as Exported } from "dotnet:Config";
 
 const singles: Vector<float> = Vectors.Singles();
@@ -79,3 +79,24 @@ generated.Value = 18;
 console.log(Library.Restricted<int>(12), Library.Restricted<Access>(Access.Write), Library.Reference("ok"),
     Library.Reference(numbers)[0], Library.Measure(generated), Library.AsMeter(generated).Value,
     Library.Make<Item>().Rank);
+
+const live: Vector<int> = Vectors.Collect<int>(1, 2);
+let sum: int = 0;
+for (const x of live) {
+    sum += x;
+    live[1] = 5;
+}
+console.log(sum, Vectors.Change(...live), live[0], new Batch().Score(0, ...live, live[0] = 9, ...live));
+const text: Vector<string> = Vectors.Collect<string>("a", "b");
+console.log(new Batch(...text).Names, Vectors.Total(...collected), Vectors.Change(...collected), collected[0]);
+console.log(new Batch().Score(4, ...Vectors.Collect<int>()), Vectors.ReadAll(...Vectors.Meters()));
+
+const start: Accumulator = new Accumulator();
+start.Sum = 4;
+const counters: Vector<Accumulator> = Vectors.Collect<Accumulator>(start);
+let total: int = 0;
+for (let item of counters) {
+    item.Sum++;
+    total += item.Sum;
+}
+console.log(total, counters[0].Sum);

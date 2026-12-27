@@ -3282,7 +3282,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             bool byteRecord = keys && owner.captures.ByteRecordKeyLoops.Contains(id);
             if (tupleMap) iterable = TupleMapKeys(iterable);
             if (byteRecord) iterable = Call("__tsnet_byte_record_for_in_keys", StringArrayStorage, iterable);
-            if ((!keys || tupleMap || byteRecord) && !lexical && target.kind == NodeKind.Variable &&
+            bool vector = !keys && IsVectorValue(iterable);
+            if (vector || (!keys || tupleMap || byteRecord) && !lexical && target.kind == NodeKind.Variable &&
                 (owner.captures.PlainClasses.RecordListIterations.Contains(id) ||
                  owner.captures.NumberStringIterations.Contains(id) ||
                  iterable.Type == NumericArrayStorage && owner.StorageType(target) == "f64" ||
@@ -3293,7 +3294,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     owner.StorageType(target) == "f64" &&
                     owner.captures.SupportsTypedArrayIteration(id, node, TypeKind.Number, C)))
             {
-                EmitTypedArrayForOf(id, node, target, iterable, ownKeys: tupleMap || byteRecord);
+                EmitTypedArrayForOf(id, node, target, iterable, Bind, vector, ownKeys: tupleMap || byteRecord);
                 (environment, environmentSlot, initialized) = previous;
                 return;
             }
@@ -3306,8 +3307,15 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 var more = Call("__tsnet_iteration_next", "i1", state);
                 Line($"cf.cond_br {more.Name}, ^{body}, ^{exhausted}");
                 Mark(body);
+                Bind(Call("__tsnet_iteration_value", "!tsnet.value", state));
+                Statement(node.fourth);
+                if (!terminated) Jump(next);
+                Mark(exhausted);
+            }
+            void Bind(Value value)
+            {
+                EnterDelegateScope(id);
                 if (lexical) { environment = Call("__tsnet_frame_clone", "!tsnet.value", headFrame); environmentSlot = null; }
-                var value = Call("__tsnet_iteration_value", "!tsnet.value", state);
                 if (target.kind == NodeKind.Destructure) BindingPattern(binding, value);
                 else if (target.kind is NodeKind.Variable or NodeKind.Name)
                 {
@@ -3315,9 +3323,6 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     initialized.Add(target.symbol);
                 }
                 else PropertyStore(PropertyReference(target), Convert(value, owner.StorageType(target), target), target);
-                Statement(node.fourth);
-                if (!terminated) Jump(next);
-                Mark(exhausted);
             }
             try
             {
@@ -3988,7 +3993,10 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         left.NullableString ? Not(NonNullString(left)) :
                         Paired(left.Type) ? Not(Defined(left)) :
                         Call("__tsnet_nullish", "i1", Convert(left, "!tsnet.value", n));
-                    return Merge(isNullish, () => Expression(n.right), () => left with { NullableString = false }, n);
+                    // Reaching the left arm of ?? proves that the value is present,
+                    // even when the local also carries an undefined flag in debug builds.
+                    return Merge(isNullish, () => Expression(n.right), () => left with
+                        { NullableString = false, Defined = null, Missing = false }, n);
                 }
                 case NodeKind.Unary:
                 {

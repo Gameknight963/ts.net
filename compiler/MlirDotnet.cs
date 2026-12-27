@@ -479,6 +479,14 @@ internal sealed partial class MlirFrontend
             Value array = reference.Receiver;
             if (!reference.Numeric) return ExplicitInteger(VectorLength(array));
             Value index = ToInt32(NumericValue(reference.Key, node));
+            return VectorItem(array, index, node);
+        }
+
+        static bool IsVectorValue(Value value) =>
+            value.ClrArray && MlirClrType.IsArray(value.Type) && MlirClrType.RectangularRank(value.Type) == 0;
+
+        Value VectorItem(Value array, Value index, Node node)
+        {
             Value item = ReadElement(LoadFixedArrayItem(array, index, array.Type[9..^1]));
             return item.Type == "!tsnet.string" && IsNullableString(node) ? item with { NullableString = true } : item;
         }
@@ -758,15 +766,16 @@ internal sealed partial class MlirFrontend
                 // Finish reading each spread before evaluating the next argument.
                 Value array = Expression(source.left);
                 bool strings = array.Type == StringArrayStorage;
-                if (!IsTypedArray(array.Type) || array.Type == RegExpArrayStorage)
+                bool vector = IsVectorValue(array);
+                if (!vector && (!IsTypedArray(array.Type) || array.Type == RegExpArrayStorage))
                     throw Error(source, "Expected a typed array in a CLR params spread");
                 if (strings) array = Call("__tsnet_require_string_array_iterable", StringArrayStorage, array);
-                Value length = ToInt32(TypedArrayRead(new(array, default, false), source));
+                Value length = vector ? VectorLength(array) : ToInt32(TypedArrayRead(new(array, default, false), source));
                 Value count = Offset(length);
                 Value snapshot = Instruction($"memref.alloc({count.Name}) : {type}", type);
                 Copy(length, snapshot, Integer(0), index =>
                 {
-                    Value value = strings
+                    Value value = vector ? VectorItem(array, index, source) : strings
                         ? Unpack(Call("__tsnet_read_string_array_iteration", "!tsnet.optional_string", array, index))
                         : TypedArrayRead(new(array, FromInt32(index, false), true), source);
                     return ClrArgument(value, element, source);
