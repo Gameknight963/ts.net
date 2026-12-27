@@ -1,6 +1,7 @@
 import type { int as Int32 } from "dotnet";
 import "./defaults";
 import "./enums";
+import "./constants";
 import "./vectors";
 import "./references";
 import "./wide-integers";

@@ -10,6 +10,8 @@ internal sealed partial class MlirFrontend
     readonly Dictionary<int, string> clrTargets = [];
     readonly Dictionary<int, int> clrInitializers = [];
     readonly Dictionary<int, object> exportDefaults = [];
+    readonly Dictionary<int, Node> constantDeclarations = [];
+    readonly List<MlirConstantExport> clrConstants = [];
     static string NullSymbol(string type) => "__clr_null_" + MlirClrType.ImportIndex(type);
     IReadOnlyDictionary<string, MlirMethodExport> clrExports;
 
@@ -171,7 +173,8 @@ internal sealed partial class MlirFrontend
         Dictionary<string, MlirMethodExport> exports = new(StringComparer.Ordinal);
         foreach ((int symbol, int owner) in Source.DotnetOwners)
         {
-            if (!functions.TryGetValue(symbol, out Node function))
+            bool constant = constantDeclarations.TryGetValue(symbol, out Node function);
+            if (!constant && !functions.TryGetValue(symbol, out function))
                 throw new CompilationException("An @dotnet export was removed during compilation");
             string name = Text(function.name);
             string qualified = Text(owner);
@@ -188,10 +191,16 @@ internal sealed partial class MlirFrontend
             int separator = qualified.LastIndexOf('.');
             string space = separator < 0 ? "" : qualified[..separator];
             string type = qualified[(separator + 1)..];
-            if (!ValidIdentifier(name) || (separator >= 0 && !space.Split('.').All(ValidIdentifier)) ||
-                !type.Split('+').All(ValidIdentifier) || (useFileName && type.Contains('+')) ||
+            if (!DotnetReference.Identifier(name) || (separator >= 0 && !space.Split('.').All(DotnetReference.Identifier)) ||
+                !type.Split('+').All(DotnetReference.Identifier) || (useFileName && type.Contains('+')) ||
                 (space.Length == 0 && (type == "Program" || type.StartsWith("Program+", StringComparison.Ordinal))))
                 throw Error(function, $"Invalid CLR name '{qualified}.{name}'. Specify @dotnet Namespace.Class");
+            if (constant)
+            {
+                if (extension) throw Error(function, "Only CLR methods can be extensions");
+                clrConstants.Add(new(space, type, name, SignatureType(symbol), ScalarLiteral(function, field: true)));
+                continue;
+            }
             MlirExportParameter[] inputs = SourceParameters(function).Select(parameter =>
                 new MlirExportParameter(Text(parameter.name), SignatureType(parameter.symbol), DefaultValue(parameter),
                     Source.DotnetDirections.GetValueOrDefault(parameter.symbol))).ToArray();
@@ -211,6 +220,13 @@ internal sealed partial class MlirFrontend
         object DefaultValue(Node parameter)
         {
             if (parameter.left == 0) return null;
+            object value = ScalarLiteral(parameter, field: false);
+            exportDefaults.Add(parameter.symbol, value);
+            return value;
+        }
+
+        object ScalarLiteral(Node parameter, bool field)
+        {
             Node literal = get_node(parameter.left, Source);
             string type = SignatureType(parameter.symbol);
             object value;
@@ -220,8 +236,14 @@ internal sealed partial class MlirFrontend
                 if (Source.DotnetCalls.TryGetValue(parameter.left, out (int Reference, int Local, string[] Arguments) call) &&
                     call.Reference > 0 && Source.DotnetReferences[call.Reference - 1].Literal is object member)
                 {
-                    exportDefaults.Add(parameter.symbol, member);
-                    return member;
+                    return type switch
+                    {
+                        "byte" => checked((byte)(int)member),
+                        "sbyte" => checked((sbyte)(int)member),
+                        "short" => checked((short)(int)member),
+                        "ushort" => checked((ushort)(int)member),
+                        _ => member
+                    };
                 }
             }
             if (literal.kind == NodeKind.String && type == "!tsnet.string") value = Text(get_token(literal.token, Source).text);
@@ -232,7 +254,7 @@ internal sealed partial class MlirFrontend
             {
                 bool negative = literal.kind == NodeKind.Unary && Op(literal) == "-";
                 if (negative) literal = get_node(literal.left, Source);
-                if (literal.kind != NodeKind.Number) throw Error(parameter, "CLR defaults require scalar literals");
+                if (literal.kind != NodeKind.Number) throw Error(parameter, "CLR constants and defaults require scalar literals");
                 double n = number(get_token(literal.token, Source).text, Source);
                 if (negative) n = -n;
                 if (type is not ("f64" or "float") && !double.IsInteger(n)) throw Error(parameter, "CLR integer default must be integral");
@@ -247,15 +269,12 @@ internal sealed partial class MlirFrontend
                     "ushort" when n is >= ushort.MinValue and <= ushort.MaxValue => (ushort)n,
                     "byte" when n is >= byte.MinValue and <= byte.MaxValue => (byte)n,
                     "sbyte" when n is >= sbyte.MinValue and <= sbyte.MaxValue => (sbyte)n,
-                    _ => throw Error(parameter, "Default is outside the CLR parameter range")
+                    _ => throw Error(parameter, field
+                        ? "Constant is outside the CLR field range" : "Default is outside the CLR parameter range")
                 };
             }
-            exportDefaults.Add(parameter.symbol, value);
             return value;
         }
-
-        static bool ValidIdentifier(string name) => name.Length != 0 && !char.IsDigit(name[0]) &&
-            name.All(c => c == '_' || char.IsLetterOrDigit(c));
     }
 
     readonly Dictionary<(string Type, PointerOperation Operation), string> pointerSymbols = [];

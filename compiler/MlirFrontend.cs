@@ -100,7 +100,9 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         if (captures.Enabled) adapters.UnionWith(captures.RootFunctions.Keys);
         for (int id = 1; id <= compiler.node_store.count(); id++)
         {
-            var node = get_node(id, compiler);
+            Node node = get_node(id, compiler);
+            if (node.kind == NodeKind.Variable && node.constant && compiler.DotnetOwners.ContainsKey(node.symbol))
+                constantDeclarations.Add(node.symbol, node);
             if (node.kind == NodeKind.FunctionValue && !captures.PlainClasses.Methods.Contains(node.symbol) &&
                 !captures.InlinedPrivateArrowFunctions.Contains(node.symbol) &&
                 !captures.ModuleArrowBindings.ContainsKey(node.symbol) &&
@@ -1097,7 +1099,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             foreach ((string name, MlirExternalBinding binding) in frontend.clrBindings) bindings[name] = binding;
             return (lowered, session.CompileAssembly(lowered, assemblyName, bindings, frontend.clrExports,
                 pipeline: candidatePipeline, allowUnregisteredDialects: compiler.DotnetGenerics.Count != 0 || compiler.DotnetClasses.Length != 0,
-                entryFunction: "__tsnet_body", useRuntimeEntry: !typed, noDynamic: typed, debug: debug, importedTypes: compiler.DotnetClasses));
+                entryFunction: "__tsnet_body", useRuntimeEntry: !typed, noDynamic: typed, debug: debug, importedTypes: compiler.DotnetClasses,
+                constants: frontend.clrConstants));
 
             void CheckMethodVariants(MlirCapturePlan plan)
             {

@@ -47,6 +47,15 @@ try {
         throw 'Enum-only declarations missing or incorrect'
     }
 
+    Set-Content "$root/units.ts" '/** @dotnet */ export const Hours = 24 as const, Minutes = 60;'
+    dotnet $compiler --no-dynamic "$root/units.ts" "$root/Units.dll"
+    if ($LASTEXITCODE) { throw 'Constant-only library compilation failed' }
+    Set-Content "$root/use-units.ts" 'import { Hours, Minutes } from "dotnet:Units.Units"; console.log(Hours * Minutes);'
+    dotnet $compiler --no-dynamic -r "$root/Units.dll" "$root/use-units.ts" "$root/default/Clock.dll"
+    if ($LASTEXITCODE) { throw 'Constant-only consumer compilation failed' }
+    $actual = & dotnet exec --runtimeconfig $runtime "$root/default/Clock.dll"
+    if ($LASTEXITCODE -or $actual -cne '1440') { throw "Incorrect imported constants: $actual" }
+
     # Compile the C# client once and swap the referenced assembly without recompiling.
     dotnet build $source -c Release -v:q -m:1 -p:UseSharedCompilation=false "-p:LibraryDirectory=$root/default"
     if ($LASTEXITCODE) { throw 'C# consumer build failed' }
@@ -79,7 +88,7 @@ try {
         dotnet $compiler @options --reference "$output/Lib.dll" -r "$output/Consumer.dll" --emit-mlir "$output/Imports.mlir" "$source/imports.ts" "$output/Imports.dll"
         if ($LASTEXITCODE) { throw "Import compilation failed: $mode" }
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/Imports.dll") -join "`n"
-        if ($LASTEXITCODE -or $actual -cne "$expected`n42`n27`n1.5`n-2147483648`nright`ntrue`ntext one`ninteger 42`ntext three`ninteger 8`n-5`n7`n16 -2 -1 true") {
+        if ($LASTEXITCODE -or $actual -cne "$expected`n42`n27`n1.5`n-2147483648`nright`ntrue`ntext one`ninteger 42`ntext three`ninteger 8`n-5`n7`n16 -2 -1 true`n42 hello 65 -1 true 3.125`ntrue") {
             throw "Incorrect imported calls in ${mode}: $actual"
         }
         dotnet $compiler @options -r "$output/Lib.dll" -r "$output/Consumer.dll" --emit-mlir "$output/WideUse.mlir" "$source/wide-imports.ts" "$output/WideUse.dll"
@@ -274,13 +283,20 @@ import type { ManagedSample } from "dotnet:Example";
     if (!$LASTEXITCODE -or $diagnostic -notmatch 'non-nullable value type') { throw "Invalid nullable type accepted: $diagnostic" }
 
     $invalid = @{
+        '/** @dotnet Lib.C */ export let mutable: number = 1;' = 'exported const'
+        '/** @dotnet Lib.C */ export const unknown: number = Math.random();' = 'require scalar literals'
+        'import type { byte } from "dotnet";
+        /** @dotnet Lib.C */ export const large: byte = 256;' = 'outside the CLR field range'
+        '/** @dotnet Lib.C */ export const Child: number = 1;
+        /** @dotnet Lib.C+Child */ export function run(): number { return 1; }' = 'conflicts with an @dotnet member'
+        '/** @dotnet Lib.C extension */ export const value: number = 3;' = 'Only CLR methods can be extensions'
         '/** @dotnet */ export enum Invalid { Name = "string" }' = 'enum members must be constants'
         '/** @dotnet */ export enum Invalid { Fraction = 0.25 }' = 'enum members must be constants'
         '/** @dotnet */ export enum Invalid { Negative = -1, TooLarge = 0xffffffff }' = 'enum members must be constants'
         '/** @dotnet */ export enum Invalid { Computed = Math.random() }' = 'enum members must be constants'
         '/** @dotnet */ export enum Invalid { value__ }' = 'Invalid CLR enum member'
         '/** @dotnet Lib.Tools+run */ export enum Status { Ok }
-        /** @dotnet Lib.Tools */ export function run(): number { return 0; }' = 'conflicts with an @dotnet method'
+        /** @dotnet Lib.Tools */ export function run(): number { return 0; }' = 'conflicts with an @dotnet member'
         'import { Projection, Box } from "dotnet:Example"; import type { int } from "dotnet"; const bad: Projection<Box<int>, number> = new Projection<Box<int>, number>(); bad.Get(new Box<int>(1));' = 'IBox<number>'
         'import { Drawing, Box } from "dotnet:Example"; const bad: Drawing<Box<string>> = new Drawing<Box<string>>();' = 'TS2739'
         'import { Projection, IBox } from "dotnet:Example"; import type { int } from "dotnet";
@@ -430,7 +446,7 @@ import type { ManagedSample } from "dotnet:Example";
         '/** @dotnet Lib.A++B */ export function f(): number { return 1; }' = 'Invalid CLR name'
         '/** @dotnet Lib+A.B */ export function f(): number { return 1; }' = 'Invalid CLR name'
         '/** @dotnet Program+B */ export function f(): number { return 1; }' = 'Invalid CLR name'
-        "/** @dotnet Lib.A+B */ export function f(): number { return 1; }`n/** @dotnet Lib.A */ export function B(): number { return 2; }" = 'conflicts with an @dotnet method'
+        "/** @dotnet Lib.A+B */ export function f(): number { return 1; }`n/** @dotnet Lib.A */ export function B(): number { return 2; }" = 'conflicts with an @dotnet member'
     }
     Set-Content "$root/duplicate.ts" @'
 /** @dotnet Shared.Math */

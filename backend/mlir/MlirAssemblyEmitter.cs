@@ -16,6 +16,7 @@ public sealed record MlirExternalBinding(string Assembly, string Namespace, stri
     internal int DivisionOpcode => this == Int32Division ? 0x5b : this == UInt32Division ? 0x5c :
         this == Int32Remainder ? 0x5d : this == UInt32Remainder ? 0x5e : 0;
 }
+public sealed record MlirConstantExport(string Namespace, string Type, string Name, string Signature, object Value);
 public sealed record MlirExportParameter(string Name, string Type, object? Default = null,
     System.Reflection.ParameterAttributes Direction = System.Reflection.ParameterAttributes.None);
 public sealed record MlirMethodExport(string Namespace, string Type, string Method, MlirExportParameter[] Parameters,
@@ -297,7 +298,7 @@ internal static partial class MlirAssemblyEmitter
     internal static byte[] Emit(MlirModuleSnapshot module, string assemblyName,
         IReadOnlyDictionary<string, MlirExternalBinding>? bindings, string? entryFunction, bool useRuntimeEntry, bool noDynamic,
         bool optimizeStops = false, bool debug = false, IReadOnlyDictionary<string, MlirMethodExport>? exports = null,
-        IReadOnlyList<MlirClrType>? importedTypes = null)
+        IReadOnlyList<MlirClrType>? importedTypes = null, IReadOnlyList<MlirConstantExport>? constants = null)
     {
         if (module.Version != 3 || module.IndexBits != 64 || IntPtr.Size != 8)
             throw Unsupported("Requires snapshot version 3 and the 64-bit index target");
@@ -679,7 +680,7 @@ internal static partial class MlirAssemblyEmitter
             }
             return enclosing;
         }
-        if (exports != null) ValidateExports(exports, byName, importedTypes);
+        if (exports != null) ValidateExports(exports, byName, importedTypes, constants);
         if (importedTypes != null)
         {
             for (int i = 0; i < importedTypes.Count; i++)
@@ -699,6 +700,14 @@ internal static partial class MlirAssemblyEmitter
                 enumTypes.Add(type);
                 importedHandles.Add(i + 1, type);
                 plan.EnumFields(type, IlType(ClrStorage(definition.EnumUnderlying!)), definition.EnumMembers);
+            }
+        }
+        if (constants != null)
+        {
+            foreach (MlirConstantExport field in constants)
+            {
+                int owner = ExportOwner(field.Namespace, field.Type);
+                plan.LiteralField(owner, IlType(ClrStorage(field.Signature)), field.Name, field.Value);
             }
         }
         var staticFlags = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -3023,13 +3032,15 @@ internal static partial class MlirAssemblyEmitter
             const System.Reflection.FieldAttributes visible = System.Reflection.FieldAttributes.Public;
             Field(owner, underlying, "value__", (int)(visible | System.Reflection.FieldAttributes.SpecialName |
                 System.Reflection.FieldAttributes.RTSpecialName));
-            foreach ((string name, object value) in members)
-            {
-                int field = Field(owner, owner, name, (int)(visible | System.Reflection.FieldAttributes.Static |
-                    System.Reflection.FieldAttributes.Literal | System.Reflection.FieldAttributes.HasDefault));
-                writer.Write(37); writer.Write(field);
-                Constant(value);
-            }
+            foreach ((string name, object value) in members) LiteralField(owner, owner, name, value);
+        }
+        public void LiteralField(int owner, int type, string name, object value)
+        {
+            int field = Field(owner, type, name, (int)(System.Reflection.FieldAttributes.Public |
+                System.Reflection.FieldAttributes.Static | System.Reflection.FieldAttributes.Literal |
+                System.Reflection.FieldAttributes.HasDefault));
+            writer.Write(37); writer.Write(field);
+            Constant(value);
         }
         public void ParameterDefault(int method, int index, object value)
         {

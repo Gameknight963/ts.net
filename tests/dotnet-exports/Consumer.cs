@@ -566,6 +566,29 @@ internal static class Consumer
             !container.GetMethod("keep").IsDefined(marker, false) ||
             container.GetMethod("select", [typeof(int)]).IsDefined(marker, false))
             throw new Exception("Incorrect extension attributes");
+        const int limit = MyLib.Numbers.Limit + 1;
+        const ulong flag = MyLib.Numbers.Flag;
+        const char letter = MyLib.Numbers.Letter;
+        const MyLib.Mode mode = MyLib.Numbers.DefaultMode;
+        CheckLiteral("Limit", limit - 1);
+        CheckLiteral("Flag", flag);
+        CheckLiteral("Letter", letter);
+        CheckLiteral("Size", byte.MaxValue);
+        CheckLiteral("Minimum", short.MinValue);
+        CheckLiteral("Scale", 1.25f);
+        CheckLiteral("Name", "hello");
+        CheckLiteral("Enabled", true);
+        if (limit != 43 || flag != ulong.MaxValue || letter != 'A' || mode != MyLib.Mode.Warm ||
+            MyLib.Numbers.Math.Pi != 3.125 || container.GetField("DefaultMode").FieldType != typeof(MyLib.Mode))
+            throw new Exception("Incorrect exported constant");
+
+        void CheckLiteral<T>(string name, T expected)
+        {
+            System.Reflection.FieldInfo field = container.GetField(name);
+            if (!field.IsLiteral || field.FieldType != typeof(T) || !Equals(field.GetRawConstantValue(), expected))
+                throw new Exception("Incorrect literal field " + name);
+        }
+
         Func<MyLib.Mode, MyLib.Mode> echoMode = Controls.echo;
         if (Enum.GetUnderlyingType(typeof(MyLib.Mode)) != typeof(int) ||
             Enum.GetUnderlyingType(typeof(Controls.Bits)) != typeof(uint) ||

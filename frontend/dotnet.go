@@ -830,6 +830,17 @@ func (b *irBuilder) recordDotnetBinding(n *ast.Node, symbol int, exported bool) 
 		_, exported = b.dotnetExports[fn]
 	}
 	if exported && kind == 0 {
+		if typ == nil && n.Kind == ast.KindVariableDeclaration {
+			flags := b.c.GetTypeAtLocation(n.Name()).Flags()
+			switch {
+			case flags&checker.TypeFlagsNumberLike != 0:
+				kind = dotnetDouble
+			case flags&checker.TypeFlagsStringLike != 0:
+				kind = dotnetString
+			case flags&checker.TypeFlagsBooleanLike != 0:
+				kind = dotnetBoolean
+			}
+		}
 		if typ != nil {
 			switch typ.Kind {
 			case ast.KindNumberKeyword:
@@ -899,6 +910,23 @@ func (b *irBuilder) prepareDotnetExports(files []*ast.SourceFile) {
 						continue
 					}
 					owner := strings.TrimSpace(file.Text()[tag.TagName().End():tag.End()])
+					if n.Kind == ast.KindVariableStatement {
+						if _, found := b.dotnetExports[n]; found {
+							panic("duplicate @dotnet directive")
+						}
+						list := n.AsVariableStatement().DeclarationList
+						if !ast.HasModifier(n, ast.ModifierFlagsExport) || ast.HasAmbientModifier(n) ||
+							ast.GetCombinedNodeFlags(list)&ast.NodeFlagsConst == 0 {
+							panic("@dotnet requires an exported const with an initializer")
+						}
+						for _, variable := range list.AsVariableDeclarationList().Declarations.Nodes {
+							if variable.Name().Kind != ast.KindIdentifier || variable.Initializer() == nil {
+								panic("@dotnet requires named constants with initializers")
+							}
+						}
+						b.dotnetExports[n] = owner
+						continue
+					}
 					if n.Kind == ast.KindEnumDeclaration {
 						b.exportEnum(n, owner)
 						continue

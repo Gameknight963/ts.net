@@ -1634,6 +1634,11 @@ func (b *irBuilder) lower(n *ast.Node) int {
 				panic("expected a CLR reference initializer")
 			}
 		}
+		if initializer != nil && ast.IsConstAssertion(initializer) && n.Kind == ast.KindVariableDeclaration {
+			if _, exported := b.dotnetExports[n.Parent.Parent]; exported {
+				initializer = initializer.Expression()
+			}
+		}
 		row.left = b.lower(initializer)
 		row.typ = b.typ(checkedType)
 		if n.Kind == ast.KindVariableDeclaration && !pattern && ast.GetCombinedNodeFlags(n)&ast.NodeFlagsConst != 0 &&
@@ -1973,7 +1978,12 @@ func (b *irBuilder) lower(n *ast.Node) int {
 		row.typ = b.typ(b.c.GetUndefinedType())
 	}
 	if n.Kind == ast.KindVariableDeclaration || n.Kind == ast.KindParameter {
-		b.recordDotnetBinding(n, row.symbol, false)
+		owner, exported := b.dotnetExports[n.Parent.Parent]
+		exported = exported && n.Kind == ast.KindVariableDeclaration && n.Parent.Parent.Kind == ast.KindVariableStatement
+		b.recordDotnetBinding(n, row.symbol, exported)
+		if exported {
+			b.dotnetOwners[row.symbol] = b.text(owner)
+		}
 	}
 	b.registerUsingBinding(n, &row)
 	b.contextualObject(n, &row)

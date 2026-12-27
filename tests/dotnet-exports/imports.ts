@@ -1,4 +1,5 @@
 import type { int } from "dotnet";
+import { Limit as Max, Flag, Name, Letter, DefaultMode } from "dotnet:MyLib.Numbers";
 import { add as sum } from "dotnet:Lib.Math";
 import { cube } from "dotnet:MyLib.Calc+Arithmetic+More";
 import { identity, pick, second } from "dotnet:MyLib.Generic";
@@ -29,3 +30,5 @@ function shadow(Console: number): number { return Console + 1; }
 console.log(shadow(6));
 const mode: MyLib.Mode = MyLib.Controls.echo(MyLib.Mode.Alias);
 console.log(mode, MyLib.Controls.echo(), MyLib.Controls.warm(), MyLib.Controls.bit() === MyLib.Controls.Bits.Top);
+console.log(Max, Name, Letter, DefaultMode, MyLib.Numbers.Enabled, MyLib.Numbers.Math.Pi);
+console.log(Flag === 18446744073709551615n);

@@ -363,7 +363,7 @@ internal static partial class MlirAssemblyEmitter
     };
 
     static void ValidateExports(IReadOnlyDictionary<string, MlirMethodExport> exports, Dictionary<string, Function> functions,
-        IReadOnlyList<MlirClrType>? types)
+        IReadOnlyList<MlirClrType>? types, IReadOnlyList<MlirConstantExport>? constants)
     {
         HashSet<(string, string, string)> names = [];
         HashSet<(string, string, string, int, string)> signatures = [];
@@ -379,6 +379,13 @@ internal static partial class MlirAssemblyEmitter
                 !function.Inputs.SequenceEqual(export.Parameters.Select(parameter => ClrStorage(MlirClrType.StackType(parameter.Type)))))
                 throw Unsupported($"@dotnet export {name} requires a standalone method without hidden parameters");
         }
+        if (constants != null)
+        {
+            foreach (MlirConstantExport field in constants)
+                if (!names.Add((field.Namespace, field.Type, field.Name)))
+                    throw Unsupported($"Duplicate @dotnet export {field.Type}.{field.Name}");
+            foreach (MlirConstantExport field in constants) CheckNested(field.Namespace, field.Type);
+        }
         foreach (MlirMethodExport export in exports.Values) CheckNested(export.Namespace, export.Type);
         if (types != null)
             foreach (MlirClrType type in types)
@@ -391,7 +398,7 @@ internal static partial class MlirAssemblyEmitter
             {
                 string owner = string.Join("+", parts, 0, i);
                 if (names.Contains((space, owner, parts[i])))
-                    throw Unsupported($"Nested type {owner}+{parts[i]} conflicts with an @dotnet method");
+                    throw Unsupported($"Nested type {owner}+{parts[i]} conflicts with an @dotnet member");
             }
         }
     }
