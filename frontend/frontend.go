@@ -85,10 +85,10 @@ func loadProject(path string, legacy bool, project string) (*session, string, in
 		var diagnostics []*ast.Diagnostic
 		config, diagnostics = tsoptions.GetParsedCommandLineOfConfigFile(project, nil, nil, host, nil)
 		if len(diagnostics) != 0 {
-			return nil, diagnosticReport(diagnostics), compilerFailure
+			return nil, diagnosticReport(nil, diagnostics), compilerFailure
 		}
 		if len(config.Errors) != 0 {
-			return nil, diagnosticReport(config.Errors), compilerFailure
+			return nil, diagnosticReport(nil, config.Errors), compilerFailure
 		}
 		options = config.CompilerOptions()
 	}
@@ -114,19 +114,20 @@ func loadProject(path string, legacy bool, project string) (*session, string, in
 	diagnostics = append(diagnostics, program.GetGlobalDiagnostics(ctx)...)
 	diagnostics = append(diagnostics, program.GetSemanticDiagnostics(ctx, nil)...)
 	if len(diagnostics) != 0 {
-		return nil, diagnosticReport(diagnostics), compilerFailure
+		return nil, diagnosticReport(program, diagnostics), compilerFailure
 	}
 	return &session{program: program, file: file, legacyDecorators: options.ExperimentalDecorators.IsTrue()}, encode(map[string]any{
 		"file": absolute, "sourceFiles": len(program.GetSourceFiles()), "diagnostics": []any{},
 	}), ok
 }
 
-func diagnosticReport(diagnostics []*ast.Diagnostic) string {
+func diagnosticReport(program *compiler.Program, diagnostics []*ast.Diagnostic) string {
 	type diagnostic struct {
-		Code       int32  `json:"code"`
-		File       string `json:"file,omitempty"`
-		ByteOffset int    `json:"byteOffset"`
-		Message    string `json:"message"`
+		CLR        []clrLookup `json:"clr,omitempty"`
+		Code       int32       `json:"code"`
+		File       string      `json:"file,omitempty"`
+		ByteOffset int         `json:"byteOffset"`
+		Message    string      `json:"message"`
 	}
 	entries := make([]diagnostic, 0, len(diagnostics))
 	var formatted strings.Builder
@@ -142,7 +143,7 @@ func diagnosticReport(diagnostics []*ast.Diagnostic) string {
 		diagnosticwriter.WriteFormatDiagnostic(&formatted, diagnosticwriter.WrapASTDiagnostic(item), format)
 		var message strings.Builder
 		diagnosticwriter.WriteFlattenedASTDiagnosticMessage(&message, item, "\n", locale.Default)
-		entry := diagnostic{Code: item.Code(), ByteOffset: item.Pos(), Message: message.String()}
+		entry := diagnostic{CLR: diagnosticLookups(program, item), Code: item.Code(), ByteOffset: item.Pos(), Message: message.String()}
 		if item.File() != nil {
 			entry.File = item.File().FileName()
 		}

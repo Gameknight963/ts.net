@@ -21,7 +21,7 @@ not count as CLR interop.
 | Library initialization | - | Tested | The first export call or executable entry runs the bundled module body once in dependency order. [State](tests/dotnet-exports/state.ts) tests concurrent callers, reentry and shared mutations across export classes. [A cycle](tests/dotnet-exports/state-cycle.ts) reads an uninitialized binding and the CLR caches the failure as TypeInitializationException. |
 | MSBuild and Visual Studio | Tested | Tested | .esproj builds resolve C# ProjectReference outputs, DLL HintPaths and adjacent managed dependencies. C# can reference an .esproj with `ReferenceOutputAssembly="true"`. `test-esproj.ps1` checks design-time declaration refresh from existing DLLs, missing dependencies and reference removal. |
 | NuGet and deployment | Tested | Tested | `test-esproj.ps1` checks direct and transitive PackageReference dependencies, ref and lib selection, clean, and ASP.NET Core FrameworkReference resolution. C# and TypeScript package consumers run against installed shared frameworks. Unknown frameworks produce NETSDK1073. |
-| Diagnostics | Partial | Partial | Explain omitted members and ambiguous signatures with the assembly, member and unsupported type. |
+| Diagnostics | Partial | Partial | [Import tests](tests/dotnet-exports/ImportDiagnostics.cs) check named, renamed, namespace and instance access. Diagnostics keep the TypeScript location and identify the assembly, signature and unsupported return, parameter or field type. Ambiguous defaults list the competing overloads. Cover other omitted member forms and export diagnostics. |
 
 ## Types and storage
 

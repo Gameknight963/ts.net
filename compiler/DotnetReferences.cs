@@ -55,7 +55,7 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
     bool RequireRestArgument { get; init; }
     string[] OverloadParameters { get; init; }
 
-    public static DotnetReference[] Read(IReadOnlyDictionary<string, string> paths, out MlirClrType[] classes, DotnetForwarders forwarders = null)
+    public static DotnetReference[] Read(IReadOnlyDictionary<string, string> paths, out MlirClrType[] classes, DotnetForwarders forwarders = null, ImportDiagnostics diagnostics = null)
     {
         forwarders ??= new();
         // Aliases belong to TypeScript declarations only. Signature decoding
@@ -111,7 +111,7 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
         DotnetTypeInstances instances = new(definitions);
         Dictionary<int, HashSet<string>> requirements = [];
         List<(string Scalar, int Contract)> implementations = [];
-        DotnetReference[] members = files.SelectMany(path => Methods(path, ids, definitions, requirements, instances, implementations, forwarders, objectId)).ToArray();
+        DotnetReference[] members = files.SelectMany(path => Methods(path, ids, definitions, requirements, instances, implementations, forwarders, objectId, diagnostics, aliases)).ToArray();
         Dictionary<string, string> owners = [];
         void Register(string name, string assembly)
         {
@@ -155,7 +155,12 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
         DotnetReference[] methods = WithInitializers(members, classes, requirements)
             .GroupBy(m => (m.Owner, m.Member, m.ExactSignature))
             .Select(group => group.Any(m => m.Defaults == null) ? group.Where(m => m.Defaults == null) : group)
-            .Where(group => group.Count() == 1).Select(group => group.Single())
+            .Where(group =>
+            {
+                if (group.Count() == 1) return true;
+                diagnostics?.Ambiguous(group);
+                return false;
+            }).Select(group => group.Single())
             .OrderBy(m => MlirClrType.ImportIndex(m.ClassType))
             // Later ambient module declarations have priority. Class overloads
             // within a single declaration are resolved in source order.
@@ -1617,7 +1622,7 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
 
     static IEnumerable<DotnetReference> Methods(string path, Dictionary<MlirClrType, int> ids, MlirClrType[] types,
         Dictionary<int, HashSet<string>> requirements, DotnetTypeInstances instances,
-        List<(string Scalar, int Contract)> implementations, DotnetForwarders forwarders, int objectId)
+        List<(string Scalar, int Contract)> implementations, DotnetForwarders forwarders, int objectId, ImportDiagnostics diagnostics, Dictionary<string, string> aliases)
     {
         using FileStream stream = File.OpenRead(path);
         using PEReader pe = new(stream);
@@ -1628,6 +1633,11 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
             TypeDefinition type = reader.GetTypeDefinition(handle);
             if (!PublicType(reader, type, out string space, out string owner)) continue;
             int typeId = ClassId(handle);
+            void Omit(EntityHandle token, string name, string reason)
+            {
+                string module = aliases.TryGetValue(identity, out string prefix) ? Qualify(prefix, space) : space;
+                diagnostics?.Omit(path, token, typeId, Qualify(module, owner), name, reason);
+            }
             string classType = typeId == 0 ? null : types[typeId - 1].OwnerName(typeId);
             bool isInterface = (type.Attributes & TypeAttributes.Interface) != 0;
             bool genericOwner = type.GetGenericParameters().Count != 0;
@@ -1745,7 +1755,11 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
                     if (!Identifier(fieldName) || blob.ReadSignatureHeader().Kind != SignatureKind.Field) continue;
                     string volatileAssembly = ReadModifier(ref blob, "IsVolatile");
                     string fieldType = ReadType(ref blob, 0);
-                    if (fieldType == null || blob.RemainingBytes != 0) continue;
+                    if (fieldType == null || blob.RemainingBytes != 0)
+                    {
+                        Omit(fieldId, fieldName, "an unsupported field type");
+                        continue;
+                    }
                     byte[] flags = Nullability(field.GetCustomAttributes(), context: false) ?? defaultFlags;
                     yield return new DotnetReference(identity, new(space, owner, fieldName, [], fieldType, [])
                         { Access = fieldAccess, ReturnNullability = flags }, ClrMember.FieldGet, classType, shared)
@@ -1774,7 +1788,11 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
                 bool family = instance && !isInterface && (access is MethodAttributes.Family or MethodAttributes.FamORAssem ||
                     abstractType && access == MethodAttributes.Public && reader.StringComparer.Equals(method.Name, ".ctor"));
                 if (access != MethodAttributes.Public && !family) continue;
-                if (!instance && (genericOwner || isInterface && accessors.ContainsKey(id))) continue;
+                if (!instance && (genericOwner || isInterface && accessors.ContainsKey(id)))
+                {
+                    Omit(id, reader.GetString(method.Name), genericOwner ? "a static member on a generic type" : "a static interface accessor");
+                    continue;
+                }
                 if (instance && classType == null) continue;
                 string name = reader.GetString(method.Name);
                 ClrMember member = instance ? ClrMember.Method : ClrMember.Static;
@@ -1784,7 +1802,13 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
                 else if ((method.Attributes & MethodAttributes.SpecialName) != 0 && !eventMethods.ContainsKey(id) &&
                     (instance || !name.StartsWith("op_", StringComparison.Ordinal)) ||
                     !instance && (method.Attributes & MethodAttributes.Abstract) != 0) continue;
-                if (member != ClrMember.Constructor && !Identifier(name) || !ReadBounds(method, out GenericBound[] bounds)) continue;
+                if (member != ClrMember.Constructor && !Identifier(name)) continue;
+                string sourceName = member is ClrMember.Getter or ClrMember.Setter ? name[4..] : name;
+                if (!ReadBounds(method, out GenericBound[] bounds))
+                {
+                    Omit(id, sourceName, "an unsupported generic constraint");
+                    continue;
+                }
                 BlobReader signature = reader.GetBlobReader(method.Signature);
                 SignatureHeader header = signature.ReadSignatureHeader();
                 if (header.CallingConvention != SignatureCallingConvention.Default || header.IsInstance != instance) continue;
@@ -1801,7 +1825,11 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
                 if (returnsReference) signature = returnType;
                 else if (readOnly != null) continue;
                 string result = ReadType(ref signature, arity);
-                if (result == null || returnsReference && (result == "void" || MlirClrType.PointerElement(result) != null)) continue;
+                if (result == null || returnsReference && (result == "void" || MlirClrType.PointerElement(result) != null))
+                {
+                    Omit(id, sourceName, "an unsupported return type");
+                    continue;
+                }
                 if (returnsReference) result = MlirClrType.Reference(result);
                 List<MlirExportParameter> parameters = [];
                 string rest = null;
@@ -1828,7 +1856,12 @@ internal sealed partial record DotnetReference(string Assembly, MlirMethodExport
                     parameters.Add(new("arg" + i, input, Direction: requiredIn == null ? ParameterAttributes.None : ParameterAttributes.In,
                         RequiredInAssembly: requiredIn));
                 }
-                if (parameters.Count != count || signature.RemainingBytes != 0) continue;
+                if (parameters.Count != count || signature.RemainingBytes != 0)
+                {
+                    Omit(id, sourceName, parameters.Count == count ? "an unsupported signature" :
+                        $"an unsupported type at parameter {parameters.Count + 1}");
+                    continue;
+                }
                 byte[] context = Nullability(method.GetCustomAttributes(), context: true) ?? defaultFlags;
                 byte[] resultFlags = context;
                 if (context != null)

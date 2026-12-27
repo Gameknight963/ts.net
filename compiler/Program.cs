@@ -5,7 +5,7 @@ namespace Tsnet.Compiler;
 internal static class NativeFrontend
 {
     internal static byte[] Read(string path, bool experimentalDecorators = false, string project = null, string declarations = null,
-        bool callerInfo = false)
+        bool callerInfo = false, Compiler compiler = null)
     {
         string executable = Path.Combine(AppContext.BaseDirectory, OperatingSystem.IsWindows() ? "tsnet-frontend.exe" : "tsnet-frontend");
         var start = new System.Diagnostics.ProcessStartInfo(executable)
@@ -27,10 +27,10 @@ internal static class NativeFrontend
         process.StandardOutput.BaseStream.CopyTo(data);
         process.WaitForExit();
         string report = errors.GetAwaiter().GetResult();
-        if (process.ExitCode != 0) throw FrontendFailure(report.Trim());
+        if (process.ExitCode != 0) throw FrontendFailure(report.Trim(), compiler);
         return data.ToArray();
     }
-    static Exception FrontendFailure(string report)
+    static Exception FrontendFailure(string report, Compiler compiler)
     {
         try
         {
@@ -39,7 +39,8 @@ internal static class NativeFrontend
             foreach (string key in new[] { "formatted", "error" })
                 if (document.RootElement.TryGetProperty(key, out JsonElement value) && value.ValueKind == JsonValueKind.String &&
                     value.GetString() is string text && !string.IsNullOrWhiteSpace(text))
-                    return key == "formatted" ? new TypeScriptDiagnosticsException(text.TrimEnd()) : new CompilationException(text.TrimEnd());
+                    return key == "formatted" ? new TypeScriptDiagnosticsException(text.TrimEnd() +
+                        compiler?.ImportErrors.Explain(document.RootElement, compiler.DotnetClasses)) : new CompilationException(text.TrimEnd());
         }
         catch (JsonException) { }
         return new CompilationException(report);
@@ -195,7 +196,7 @@ internal static class Program
             if (references.Keys.Any(path => path.Equals(Path.GetFullPath(args[1]), StringComparison.OrdinalIgnoreCase) ||
                 mlirOutput != null && path.Equals(Path.GetFullPath(mlirOutput), StringComparison.OrdinalIgnoreCase)))
                 throw new CompilationException("Output must differ from referenced assemblies");
-            compiler.DotnetReferences = DotnetReference.Read(references, out compiler.DotnetClasses);
+            compiler.DotnetReferences = DotnetReference.Read(references, out compiler.DotnetClasses, diagnostics: compiler.ImportErrors);
             if (referenceTypes != null) DotnetReference.WriteDeclarations(referenceTypes, compiler.DotnetReferences, compiler.DotnetClasses);
             CompilerFunctions.import_frontend(args[0], compiler, experimentalDecorators, project, referenceTypes, Path.GetFileNameWithoutExtension(args[1]));
             if (!allowUnsafe)

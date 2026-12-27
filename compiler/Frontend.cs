@@ -79,7 +79,7 @@ internal static partial class CompilerFunctions
                 File.WriteAllLines(declarations, DotnetReference.Declarations(c.DotnetReferences, c.DotnetClasses));
             }
             bool callerInfo = c.DotnetReferences.Any(m => m.Defaults?.Any(d => d is DotnetReference.CallerInfo) == true);
-            r = IrReader.create(NativeFrontend.Read(path.Decode(), experimentalDecorators, project, declarations, callerInfo));
+            r = IrReader.create(NativeFrontend.Read(path.Decode(), experimentalDecorators, project, declarations, callerInfo, c));
         }
         finally { if (referenceTypes == null && declarations != null) File.Delete(declarations); }
         if (r.integer() != 0x4152496a) { print("tsnetc: unsupported frontend IR version"); exit(1); }
