@@ -118,3 +118,19 @@ export function advance(value: Small): Small { return value + 1; }
 console.log(advance(Small.Max));
 console.log(Settings.Minimum());
 console.log(Settings.Number(Small.Max));
+
+function setLater(): void { later = new Example.Meter(); }
+function missing(): boolean { return later === undefined; }
+try { setLater(); } catch { console.log("early write"); }
+let later: Example.Meter;
+console.log(missing());
+later = new Example.Meter();
+console.log(missing());
+function chooseMeter(useShared: boolean): Example.Meter {
+    let selected: Example.Meter;
+    if (useShared) selected = later;
+    else selected = new Example.Meter();
+    selected.Value++;
+    return selected;
+}
+console.log(chooseMeter(true) === later, chooseMeter(false) !== later, later.Value);

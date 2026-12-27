@@ -2645,6 +2645,9 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     .Concat(owner.captures.PlainClasses.Instances.Keys)
                     .Concat(owner.captures.PlainClasses.ClassDeclarations.Values))
                     Line($"\"tsnet.static_reset\"() {{slot = \"{symbol}\"}} : () -> ()");
+                foreach (int symbol in owner.captures.StaticBindings.Keys)
+                    if (DeferredClrReference(symbol))
+                        Line($"\"tsnet.static_reset\"() {{slot = \"assigned_{symbol}\"}} : () -> ()");
                 InitializeVars();
                 HoistRawNumberStringArrays();
                 for (int id = C.statements; id != 0; id = N(id).next) Statement(id);
@@ -2760,6 +2763,18 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         bool IsClrTypeParameter(int symbol) => C.DotnetTypes.GetValueOrDefault(symbol)?.StartsWith("!clr.m", StringComparison.Ordinal) == true;
         bool IsImportedClass(int symbol) => MlirClrType.ImportIndex(C.DotnetTypes.GetValueOrDefault(symbol)) > 0;
 
+        bool DeferredClrReference(int symbol) => IsImportedClass(symbol) &&
+            owner.captures.StaticBindings.ContainsKey(symbol) && MissingInitializer(Binding(symbol));
+
+        int ClrUndefinedComparison(Node node)
+        {
+            if (owner.Op(node) is not ("===" or "!==")) return 0;
+            Node left = N(node.left), right = N(node.right);
+            if (left.kind == NodeKind.Undefined) (left, right) = (right, left);
+            return left.kind == NodeKind.Name && right.kind == NodeKind.Undefined && right.left == 0 &&
+                IsImportedClass(left.symbol) ? left.symbol : 0;
+        }
+
         Value Store(int symbol, Value value, bool initialize = false)
         {
             if (IsClrTypeParameter(symbol)) throw new CompilationException("Reassigning a generic @dotnet parameter is unsupported");
@@ -2831,6 +2846,14 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             {
                 if (staticType == "!tsnet.string" && value.Defined != null)
                     value = ProveString(value, Defined(value));
+                if (DeferredClrReference(symbol))
+                {
+                    // The presence bit checks declaration order, while the reference
+                    // slot remains uninitialized until its first assignment.
+                    Value present = Boolean(true);
+                    Line($"\"tsnet.static_write\"({present.Name}) {{slot = \"assigned_{symbol}\"}} : (i1) -> ()");
+                    initialize = true;
+                }
                 var stored = staticType == type ? value : Pack(value);
                 string operation = initialize ? "static_initialize" : "static_write";
                 Line($"\"tsnet.{operation}\"({stored.Name}) {{slot = \"{symbol}\"}} : ({staticType}) -> ()");
@@ -3281,7 +3304,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 : Unpack(Call("__tsnet_uint8_read", "!tsnet.number", reference.Receiver, index));
         }
         bool EagerBinary(Node node, int id) => node.kind == NodeKind.Binary && owner.Op(node) is not ("&&" or "||") &&
-            !PrimitiveTypeofTest(node) &&
+            ClrUndefinedComparison(node) == 0 && !PrimitiveTypeofTest(node) &&
             !owner.captures.ScheduledCallbackTypeTests.ContainsKey(id) &&
             !owner.captures.PlainClasses.ListTrueComparisons.ContainsKey(id) &&
             !owner.captures.PlainClasses.ListReferenceComparisons.Contains(id) &&
@@ -3804,6 +3827,18 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 case NodeKind.Binary:
                 {
                     string op = owner.Op(n);
+                    if (ClrUndefinedComparison(n) is > 0 and int symbol)
+                    {
+                        Value assigned;
+                        if (DeferredClrReference(symbol))
+                            assigned = Instruction($"\"tsnet.static_read\"() {{slot = \"assigned_{symbol}\"}} : () -> i1", "i1");
+                        else
+                        {
+                            _ = Read(N(n.left).kind == NodeKind.Name ? N(n.left) : N(n.right));
+                            assigned = Boolean(true);
+                        }
+                        return op == "!==" ? assigned : Not(assigned);
+                    }
                     if (owner.captures.OwnedArrayPresenceComparisons.TryGetValue(id, out var arrayPresence))
                     {
                         var present = OwnedArrayPresent(Expression(arrayPresence.Operand));
@@ -4603,6 +4638,16 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     {
                         var instance = Expression(n.left);
                         Line($"\"tsnet.static_initialize\"({instance.Name}) {{slot = \"{n.symbol}\"}} : ({instance.Type}) -> ()");
+                        break;
+                    }
+                    if (!IsVar(n) && IsImportedClass(n.symbol) && MissingInitializer(n) && !Captured(n.symbol))
+                    {
+                        if (DeferredClrReference(n.symbol))
+                        {
+                            Value absent = Boolean(false);
+                            Line($"\"tsnet.static_initialize\"({absent.Name}) {{slot = \"assigned_{n.symbol}\"}} : (i1) -> ()");
+                        }
+                        initialized.Add(n.symbol);
                         break;
                     }
                     if (owner.captures.UninitializedOwnedArrays.Contains(n.symbol))

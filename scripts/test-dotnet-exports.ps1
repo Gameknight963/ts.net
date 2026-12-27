@@ -128,7 +128,8 @@ try {
             '12','12','13','20','-2147483648','true','true','1.25','-8','10.5','14','-14','hello!','10','14',
             '4','1','1','5','10','6','14','12','zero','true','3','-1','2',
             'a/b/c','123','4','true','2.5','one','many','string','number',
-            '255','0','255','0','-1','-128','255','255','0','32767','0','-32768','255') -join "`n"
+            '255','0','255','0','-1','-128','255','255','0','32767','0','-32768','255',
+            'early write','true','false','true true 1') -join "`n"
         if ($LASTEXITCODE -or $actual -cne $expectedInstances -or $managedInstances -cne $expectedInstances) {
             throw "Incorrect instance calls in ${mode}: $actual"
         }
@@ -196,6 +197,7 @@ try {
     }
 
     $invalid = @{
+        'import { Meter } from "dotnet:Example"; let item: Meter; console.log(item.Value);' = 'TS2454'
         'import { Vectors } from "dotnet:Example"; import type { Vector } from "dotnet"; const wrong: Vector<number> = Vectors.Permissions();' = 'TS2322'
         'import { Vectors, Access } from "dotnet:Example"; import type { Vector } from "dotnet"; const wrong: Vector<Access> = Vectors.Fractions();' = 'TS2322'
         'import { Vectors, Small } from "dotnet:Example"; import type { Vector } from "dotnet"; const wrong: Vector<Small> = Vectors.Permissions();' = 'TS2322'
