@@ -614,7 +614,8 @@ sealed class AssemblyPlan
                         result => EncodeType(result.Type(), propertyType), _ => { });
                     PropertyDefinitionHandle property = metadata.AddProperty(PropertyAttributes.None,
                         metadata.GetOrAddString(name), metadata.GetOrAddBlob(signature));
-                    metadata.AddMethodSemantics(property, MethodSemanticsAttributes.Getter, (MethodDefinitionHandle)Handle(getter));
+                    if (getter != 0)
+                        metadata.AddMethodSemantics(property, MethodSemanticsAttributes.Getter, (MethodDefinitionHandle)Handle(getter));
                     if (setter != 0)
                         metadata.AddMethodSemantics(property, MethodSemanticsAttributes.Setter, (MethodDefinitionHandle)Handle(setter));
                 }

@@ -42,7 +42,8 @@ internal static partial class CompilerFunctions
                             continue;
                         }
                     }
-                    else if (compiler.DotnetMemberBodies.Values.Any(body => body.InstanceType == index + 1 &&
+                    if (compiler.DotnetMemberBodies.Values.Any(body => body.InstanceType == index + 1 &&
+                        body.Accessor == (declaration.Member is ClrMember.Getter or ClrMember.Setter) &&
                         body.Method == method.Method && body.Result == result && body.GenericParameters.Length == method.GenericParameters.Length &&
                         body.Parameters.Select(p => p.Type).SequenceEqual(method.Parameters.Select(p => call.Resolve(p.Type)))))
                         continue;
@@ -79,6 +80,7 @@ internal static partial class CompilerFunctions
     {
         MlirClrType contract = types[index];
         string owner = contract.OwnerName(index + 1);
+        string category = contract.IsInterface ? "interface" : "class";
         string[][] typeBounds = new string[contract.Arity][];
         for (int i = 0; i < typeBounds.Length; i++)
             typeBounds[i] = ReadGenericBounds(reader, types, resolve).Select(MlirClrType.StorageName).ToArray();
@@ -94,17 +96,19 @@ internal static partial class CompilerFunctions
         HashSet<(string, int, string)> signatures = [];
         List<MlirMethodExport> methods = [];
         Dictionary<string, string> fields = [];
+        Dictionary<string, string> propertyTypes = [];
         HashSet<string> readOnly = [];
         int count = reader.id();
         for (int i = 0; i < count; i++)
         {
             string name = reader.Name();
             if (!DotnetReference.Identifier(name) && (contract.IsInterface || name != ".ctor"))
-                throw new CompilationException($"Invalid CLR interface member {contract.Name}.{name}");
+                throw new CompilationException($"Invalid CLR {category} member {contract.Name}.{name}");
             string type = resolve(reader.id());
             int symbol = reader.id();
+            // 1/2 describe a field or interface property. 3/4 carry a getter or setter body.
             int property = reader.id();
-            if (!contract.IsInterface && property != 0)
+            if (!contract.IsInterface && property is 1 or 2)
             {
                 fields.Add(name, type);
                 if (property == 1) readOnly.Add(name);
@@ -112,7 +116,7 @@ internal static partial class CompilerFunctions
                 members.Add(new(contract.Assembly, new(contract.Namespace, contract.Name, name, [new("value", type)], "void", []), ClrMember.FieldSet, owner));
                 continue;
             }
-            if (property != 0)
+            if (property is 1 or 2)
             {
                 Add("get_" + name, [], type, ClrMember.Getter);
                 if (property == 2) Add("set_" + name, [new("value", type)], "void", ClrMember.Setter);
@@ -128,7 +132,17 @@ internal static partial class CompilerFunctions
             MlirExportParameter[] parameters = new MlirExportParameter[reader.id()];
             for (int j = 0; j < parameters.Length; j++)
                 parameters[j] = new(reader.Name(), resolve(reader.id()));
-            Add(name, parameters, type, name == ".ctor" ? ClrMember.Constructor : ClrMember.Method, generics, bounds, symbol);
+            if (property is 3 or 4)
+            {
+                bool getter = property == 3;
+                if (getter && type == "void") throw new CompilationException($"Void getter {contract.Name}.{name}");
+                string storage = getter ? type : parameters[0].Type;
+                if (propertyTypes.TryGetValue(name, out string previous) && previous != storage)
+                    throw new CompilationException($"CLR accessors for {contract.Name}.{name} must have the same type");
+                propertyTypes[name] = storage;
+                Add((getter ? "get_" : "set_") + name, parameters, type, getter ? ClrMember.Getter : ClrMember.Setter, symbol: symbol);
+            }
+            else Add(name, parameters, type, name == ".ctor" ? ClrMember.Constructor : ClrMember.Method, generics, bounds, symbol);
         }
         return contract with { Interfaces = parents.Distinct().ToArray(), InterfaceMethods = contract.IsInterface ? methods.ToArray() : null,
             AbstractMemberCount = contract.IsInterface ? methods.Count : 0,
@@ -138,7 +152,7 @@ internal static partial class CompilerFunctions
         {
             string inputs = string.Join("|", parameters.Select(p => p.Type));
             if (!signatures.Add((name, generics?.Length ?? 0, inputs)))
-                throw new CompilationException($"Duplicate CLR interface member {contract.Name}.{name}");
+                throw new CompilationException($"Duplicate CLR {category} member {contract.Name}.{name}");
             MlirMethodExport signature = new(contract.Namespace, contract.Name, name, parameters, result, generics ?? [], Bounds: bounds)
                 { Accessor = kind is ClrMember.Getter or ClrMember.Setter, InstanceType = symbol == 0 ? 0 : index + 1 };
             if (symbol != 0) bodies.Add(symbol, signature);

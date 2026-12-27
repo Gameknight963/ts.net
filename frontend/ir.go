@@ -2360,7 +2360,14 @@ func exportIR(s *session) (result []byte, err error) {
 			} else if member.property {
 				put(1)
 			} else {
-				put(0)
+				switch {
+				case member.body != nil && member.body.Kind == ast.KindGetAccessor:
+					put(3)
+				case member.body != nil && member.body.Kind == ast.KindSetAccessor:
+					put(4)
+				default:
+					put(0)
+				}
 				put(len(member.generics))
 				for i, name := range member.generics {
 					putName(name)

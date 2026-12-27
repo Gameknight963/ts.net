@@ -30,7 +30,7 @@ type dotnetParameter struct {
 
 func (b *irBuilder) contractType(n *ast.Node) int {
 	if n == nil {
-		panic("@dotnet interface members require explicit types")
+		panic("@dotnet members require explicit types")
 	}
 	if n.Kind == ast.KindVoidKeyword {
 		return dotnetVoid
@@ -40,7 +40,7 @@ func (b *irBuilder) contractType(n *ast.Node) int {
 	}
 	kind := b.clrGenericArgument(b.c.GetTypeFromTypeNode(n))
 	if kind == 0 {
-		panic("unsupported @dotnet interface member type")
+		panic("unsupported @dotnet member type")
 	}
 	return kind
 }
@@ -141,7 +141,8 @@ func (b *irBuilder) prepareDotnetContracts() {
 			member := dotnetContractMember{}
 			if class {
 				if ast.HasModifier(n, ast.ModifierFlagsStatic|ast.ModifierFlagsPrivate|ast.ModifierFlagsProtected) ||
-					n.Kind != ast.KindConstructor && n.Kind != ast.KindPropertyDeclaration && n.Kind != ast.KindMethodDeclaration {
+					n.Kind != ast.KindConstructor && n.Kind != ast.KindPropertyDeclaration && n.Kind != ast.KindMethodDeclaration &&
+						n.Kind != ast.KindGetAccessor && n.Kind != ast.KindSetAccessor {
 					panic("@dotnet class requires public instance fields and methods")
 				}
 				if n.Kind != ast.KindPropertyDeclaration {
@@ -159,7 +160,7 @@ func (b *irBuilder) prepareDotnetContracts() {
 			} else {
 				if !class && n.Kind != ast.KindMethodSignature && n.Kind != ast.KindPropertySignature ||
 					n.Name().Kind != ast.KindIdentifier || n.QuestionToken() != nil {
-					panic("@dotnet interfaces require named, required properties or methods")
+					panic("@dotnet members need a name and cannot be optional")
 				}
 				member.name = n.Name().Text()
 			}
@@ -175,7 +176,9 @@ func (b *irBuilder) prepareDotnetContracts() {
 					member.bounds = append(member.bounds, b.genericBounds(parameter))
 				}
 			}
-			if n.Kind != ast.KindConstructor {
+			if n.Kind == ast.KindSetAccessor {
+				member.result = dotnetVoid
+			} else if n.Kind != ast.KindConstructor {
 				member.result = b.contractType(n.Type())
 			}
 			if n.Kind == ast.KindPropertySignature || n.Kind == ast.KindPropertyDeclaration {
@@ -244,7 +247,7 @@ func (b *irBuilder) lowerDotnetBodies(last int) {
 				continue
 			}
 			result := b.typ(b.c.GetVoidType())
-			if member.name != ".ctor" {
+			if member.name != ".ctor" && n.Kind != ast.KindSetAccessor {
 				result = b.functionResultType(n)
 			}
 			id := b.node(19, n, member.name)

@@ -62,3 +62,27 @@ export class Ticket implements TicketInfo {
     readonly Id: int = ++serial;
     readonly Next: int = this.Id + 1;
 }
+
+/** @dotnet MyLib.IReading */
+export interface Reading {
+    Value: int;
+    readonly Changes: int;
+}
+
+/** @dotnet MyLib.Gauge */
+export class Gauge implements Reading {
+    Raw: int = 1;
+    Writes: int = 0;
+    set Value(value: int) { this.Raw = value; this.Writes++; }
+    get Value(): int { return this.Raw * 2; }
+    get Changes(): int { return this.Writes; }
+    set Reset(value: int) { this.Raw = value; }
+}
+
+function select(gauge: Gauge): Gauge { gauge.Writes++; return gauge; }
+
+/** @dotnet MyLib.Totals */
+export function adjustGauge(gauge: Gauge): int {
+    select(gauge).Value += 3;
+    return gauge.Value;
+}

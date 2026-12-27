@@ -621,6 +621,16 @@ internal static class Consumer
                 throw new Exception("Incorrect literal field " + name);
         }
 
+        Gauge gauge = new();
+        IReading reading = gauge;
+        if (Totals.adjustGauge(gauge) != 10 || gauge.Raw != 5 || reading.Changes != 2)
+            throw new Exception("Compound property update evaluated the receiver or setter incorrectly");
+        reading.Value = 8;
+        if (gauge.Value != 16 || gauge.Changes != 3 || typeof(Gauge).GetProperty("Reset").CanRead ||
+            typeof(Gauge).GetProperty("Changes").CanWrite || !typeof(Gauge).GetProperty("Value").SetMethod.IsSpecialName)
+            throw new Exception("Incorrect CLR property accessors");
+        gauge.Reset = 1;
+        if (reading.Value != 2) throw new Exception("Setter-only property did not run");
         Ticket firstTicket = new();
         Ticket secondTicket = new();
         ITicket ticket = firstTicket;

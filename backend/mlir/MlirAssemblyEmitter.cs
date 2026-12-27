@@ -739,6 +739,7 @@ internal static partial class MlirAssemblyEmitter
         }
         var staticFlags = new Dictionary<string, int>(StringComparer.Ordinal);
         var staticValues = new Dictionary<string, (Storage Type, int Field)>(StringComparer.Ordinal);
+        Dictionary<(int Owner, string Name), (int Type, int Getter, int Setter)> accessors = [];
         int checkInitialized = 0;
         int checkStaticInitialized = 0;
         var classStorage = new ClassStorageEmitter(plan, program, jsRuntime, text);
@@ -795,8 +796,18 @@ internal static partial class MlirAssemblyEmitter
                         : importedHandles[exported.InstanceType];
                     int attributes = exported.InstanceType == 0 ? 0x96 : exported.Method == ".ctor" ? 0x1886 :
                         importedTypes![exported.InstanceType - 1].Interfaces is { Length: > 0 } ? 0x1e6 : 0x86;
+                    if (exported.Accessor) attributes |= (int)System.Reflection.MethodAttributes.SpecialName;
                     f.Method = plan.Method(5, owner, exported.Method, IlType(ClrStorage(exported.Result)),
                         exported.Parameters.Select(p => IlType(ClrStorage(p.Type))).ToArray(), flags: attributes);
+                    if (exported.Accessor)
+                    {
+                        (int Owner, string Name) key = (owner, exported.Method[4..]);
+                        (int Type, int Getter, int Setter) pair = accessors.GetValueOrDefault(key);
+                        if (exported.Result == "void")
+                            accessors[key] = (IlType(ClrStorage(exported.Parameters[0].Type)), pair.Getter, f.Method);
+                        else
+                            accessors[key] = (IlType(ClrStorage(exported.Result)), f.Method, pair.Setter);
+                    }
                     if (exported.Extension) plan.ExtensionMethod(f.Method);
                     for (int i = 0; i < exported.GenericParameters.Length; i++)
                         plan.GenericParameter(f.Method, exported.GenericParameters[i],
@@ -826,6 +837,9 @@ internal static partial class MlirAssemblyEmitter
                         f.Source.Visibility == "private" ? (exports != null || numericCallbackAdapters.Contains(f.Name) ? 0x93 : 0x91) : 0x96);
             }
         }
+        foreach (((int owner, string name), (int type, int getter, int setter)) in accessors)
+            plan.Property(owner, name, type, getter, setter);
+
         // Local MethodSpecs require their target MethodDef to have an ID first.
         foreach (Function f in functions)
             if (f.Source.Blocks.IsEmpty && bindings![f.Name] is { ClrCall: {} call } binding)
@@ -3093,7 +3107,7 @@ internal static partial class MlirAssemblyEmitter
                 Property(owner, name, result, getter, setters.GetValueOrDefault(name));
             }
         }
-        void Property(int owner, string name, int type, int getter, int setter)
+        public void Property(int owner, string name, int type, int getter, int setter)
         {
             writer.Write(38); writer.Write(owner); Text(name); writer.Write(type);
             writer.Write(getter); writer.Write(setter);
