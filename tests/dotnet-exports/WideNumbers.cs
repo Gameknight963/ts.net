@@ -12,6 +12,8 @@ public static class WideNumbers
     public static void Clear(ref Wide value) => value = Wide.Zero;
     public static Wide Accept(Wide value) => value;
     public static WideMask Mask(WideMask value) => value;
+    public static long Default(long value = Precise) => value;
+    public static ulong DefaultUnsigned(ulong value = Maximum) => value;
     public static long Echo(long value) => value;
     public static ulong Unsigned(ulong value) => value;
 
@@ -22,6 +24,10 @@ public static class WideNumbers
 
     internal static void Check()
     {
+        ParameterInfo[] parameters = typeof(Config.Wide).GetMethod("bounds").GetParameters();
+        if (!Config.Wide.bounds() || Config.Wide.bounds(high: 0) || !Config.Wide.localBounds() ||
+            !Equals(parameters[0].DefaultValue, long.MinValue) || !Equals(parameters[1].DefaultValue, Maximum))
+            throw new Exception("Incorrect 64-bit parameter defaults");
         if (Config.Wide.increment(Precise) != Precise + 1 || Config.Wide.increment(long.MaxValue) != long.MinValue ||
             Config.Wide.minimum() != long.MinValue || Config.Wide.signed(0, -1) != -Precise ||
             Config.Wide.negate(Precise) != -Precise || Config.Wide.mask(-1) != 253 ||

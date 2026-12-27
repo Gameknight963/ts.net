@@ -1,6 +1,16 @@
 import type { long, ulong, int, Vector, RectangularArray } from "dotnet";
 
 /** @dotnet Config.Wide */
+export function bounds(low: long = -9223372036854775808n, high: ulong = 0xffff_ffff_ffff_ffffn): boolean {
+    return low === -9223372036854775808n && high === 18446744073709551615n;
+}
+
+/** @dotnet Config.Wide */
+export function localBounds(): boolean {
+    return bounds() && !bounds(0n) && !bounds(undefined, 0n);
+}
+
+/** @dotnet Config.Wide */
 export function increment(value: long): long {
     return value + 1n;
 }

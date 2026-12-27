@@ -156,6 +156,8 @@ internal sealed partial class MlirFrontend
             object value;
             if (literal.kind == NodeKind.String && type == "!tsnet.string") value = Text(get_token(literal.token, Source).text);
             else if (literal.kind == NodeKind.Boolean && type == "i1") value = Op(literal) == "true";
+            else if (TryWideLiteralBits(parameter.left, type, out long bits))
+                value = type == "ui64" ? (object)unchecked((ulong)bits) : bits;
             else
             {
                 bool negative = literal.kind == NodeKind.Unary && Op(literal) == "-";

@@ -2922,6 +2922,8 @@ internal static partial class MlirAssemblyEmitter
             writer.Write((byte)System.Type.GetTypeCode(value.GetType()));
             switch (value)
             {
+                case long i: writer.Write(i); break;
+                case ulong i: writer.Write(i); break;
                 case uint i: writer.Write(i); break;
                 case int i: writer.Write(i); break;
                 case short i: writer.Write(i); break;

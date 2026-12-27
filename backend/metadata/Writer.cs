@@ -179,6 +179,8 @@ sealed class AssemblyPlan
                     int slot = reader.ReadInt32();
                     object value = (TypeCode)reader.ReadByte() switch
                     {
+                        TypeCode.Int64 => reader.ReadInt64(),
+                        TypeCode.UInt64 => reader.ReadUInt64(),
                         TypeCode.Int32 => reader.ReadInt32(),
                         TypeCode.UInt32 => reader.ReadUInt32(),
                         TypeCode.Int16 => reader.ReadInt16(),

@@ -10,6 +10,7 @@ console.log(Wide.divide(high, 2n) === 9223372036854775807n, Wide.high(high), Wid
 console.log(Wide.shift(high, 63n) === 0n, Wide.mask(-1n) === 253n);
 console.log(WideNumbers.Echo(9007199254740993n) === WideNumbers.Precise);
 console.log(WideNumbers.Unsigned(high) === WideNumbers.Maximum, Wide.overflow() === 0n);
+console.log(Wide.bounds(), WideNumbers.Default() === precise, WideNumbers.DefaultUnsigned() === high);
 const values: Vector<ulong> = WideNumbers.Values(high, 7n);
 const alias: Vector<ulong> = WideNumbers.Same<ulong>(values);
 console.log(Wide.bump(alias, 0) === 0n, values[0] === 0n, values[1] === 7n);
