@@ -161,6 +161,32 @@ func importsExtension(file *ast.SourceFile, provider string, name string) bool {
 	return false
 }
 
+// Two interfaces may contribute the same extension signature to a class.
+// The checker has already picked an overload, but only file imports determine
+// which static method with that signature is available.
+func (b *irBuilder) extensionCandidates(target, selected *ast.Node) []int {
+	ids := b.dotnetExtensions[selected]
+	if len(ids) == 0 || target.Kind != ast.KindPropertyAccessExpression {
+		return ids
+	}
+	receiver := b.c.GetTypeAtLocation(target.Expression())
+	for _, signature := range b.c.GetSignaturesOfType(b.c.GetTypeAtLocation(target), checker.SignatureKindCall) {
+		other := signature.Declaration()
+		if other == selected || len(b.dotnetExtensions[other]) == 0 ||
+			len(other.Parameters()) != len(selected.Parameters()) || len(other.TypeParameters()) != len(selected.TypeParameters()) ||
+			b.c.GetTypeFromTypeNode(other.Type()) != b.c.GetTypeFromTypeNode(selected.Type()) ||
+			!b.c.IsTypeAssignableTo(receiver, b.c.GetTypeFromTypeNode(other.Parameters()[0].Type())) {
+			continue
+		}
+		if slices.EqualFunc(other.Parameters()[1:], selected.Parameters()[1:], func(left, right *ast.Node) bool {
+			return b.c.GetTypeFromTypeNode(left.Type()) == b.c.GetTypeFromTypeNode(right.Type())
+		}) {
+			ids = append(slices.Clone(ids), b.dotnetExtensions[other]...)
+		}
+	}
+	return ids
+}
+
 func (b *irBuilder) lowerDotnetCall(n *ast.Node) int {
 	signature := b.c.GetResolvedSignature(n)
 	if signature == nil || signature.Declaration() == nil {
@@ -168,11 +194,11 @@ func (b *irBuilder) lowerDotnetCall(n *ast.Node) int {
 	}
 	decl := signature.Declaration()
 	call := dotnetCall{method: b.dotnetImports[decl]}
-	extensions := b.dotnetExtensions[decl]
+	extensions := b.extensionCandidates(n.Expression(), decl)
 	if len(extensions) != 0 {
 		for _, id := range extensions {
 			if importsExtension(ast.GetSourceFileOfNode(n), b.dotnetProviders[id], decl.Name().Text()) {
-				if call.method != 0 {
+				if call.method != 0 && call.method != id {
 					panic("ambiguous .NET extension method: use a static call")
 				}
 				call.method = id

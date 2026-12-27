@@ -354,6 +354,8 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
     {
         ILookup<string, DotnetReference> statics = references.Where(r => r.Member == ClrMember.Static).ToLookup(r => r.Owner);
         ILookup<string, DotnetReference> members = references.Where(r => r.Member != ClrMember.Static).ToLookup(r => r.Owner);
+        HashSet<int> extended = references.Where(r => r.Method.Extension)
+            .Select(r => MlirClrType.ImportIndex(r.Method.Parameters[0].Type)).Where(id => id > 0).ToHashSet();
         Dictionary<string, MlirClrType> classes = types.ToDictionary(t => Qualify(t.Namespace, t.Name));
         HashSet<string> owners = new(StringComparer.Ordinal);
         // Retain the original type indices for signatures and inherited members.
@@ -432,6 +434,14 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                 }
             }
             string contracts = interfaces.Count == 0 ? "" : " extends " + string.Join(", ", interfaces);
+            // TypeScript compares members of separate bases for exact equality.
+            // An intersection keeps each extension's own 'this' parameter.
+            if (interfaces.Count > 1 && extended.Any(id => MlirClrType.CanUpcast(types, index + 1, id)))
+            {
+                string alias = $"__tsnetContracts{index}";
+                yield return $"type {alias} = {string.Join(" & ", interfaces)};";
+                contracts = " extends " + alias;
+            }
             if (type.IsInterface)
             {
                 yield return $"export interface {leaf}{contracts} {{";

@@ -93,7 +93,7 @@ try {
         dotnet $compiler @options -r "$output/Consumer.dll" --emit-mlir "$output/Extensions.mlir" "$source/extensions.ts" "$output/Extensions.dll"
         if ($LASTEXITCODE) { throw "Extension compilation failed in $mode" }
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/Extensions.dll") -join '|'
-        if ($LASTEXITCODE -or $actual -cne '4 8 10|ok [test] 6|10 yes') { throw "Extension check failed in ${mode}: $actual" }
+        if ($LASTEXITCODE -or $actual -cne '4 8 10|ok [test] 6|10 yes|left right') { throw "Extension check failed in ${mode}: $actual" }
         dotnet $compiler @options -r "$output/Consumer.dll" --emit-mlir "$output/Initializers.mlir" "$source/initializers.ts" "$output/Initializers.dll"
         if ($LASTEXITCODE) { throw "Initializer compilation failed in $mode" }
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/Initializers.dll") -join '|'
@@ -182,6 +182,7 @@ try {
         'console.log("x".Wrap());' = 'import the .NET extension method'
         'import type { Extras } from "dotnet:Example"; console.log("x".Wrap());' = 'import the .NET extension method'
         'import * as E from "dotnet:Example"; console.log("x".Wrap());' = 'ambiguous .NET extension method'
+        'import * as E from "dotnet:Example"; console.log(new E.Pair().Side());' = 'ambiguous .NET extension method'
         '/** @dotnet Sample.Extensions extension */ export function empty(): number { return 1; }' = 'requires a receiver'
         '/** @dotnet Sample.Outer+Inner extension */ export function nested(x: number): number { return x; }' = 'top-level class'
         'import { Item } from "dotnet:Example"; new Item(2);' = 'TS2559'
