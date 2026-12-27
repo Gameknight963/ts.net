@@ -32,6 +32,8 @@ public sealed record MlirClrType(string Assembly, string Namespace, string Name,
     const string StructStorage = "!tsnet.clr_class<\"" + StructPrefix;
     public string OwnerName(int index) => IsStruct ? StructStorage + index + "\">" : StorageName(index);
     public static int StructIndex(string? type) => StorageIndex(type, StructStorage);
+    internal const string TypePrefix = "type:";
+    const string TypeStorage = "!tsnet.clr_class<\"" + TypePrefix;
     internal const string MethodPrefix = "method:";
     const string MethodStorage = "!tsnet.clr_class<\"" + MethodPrefix;
     internal const string EnumPrefix = "enum:";
@@ -67,6 +69,7 @@ public sealed record MlirClrType(string Assembly, string Namespace, string Name,
     {
         NativeInt => "nint", NativeUInt => "nuint",
         "ui8" => "byte", "si8" => "sbyte", "si16" => "short", "ui16" => "ushort", "i16" => "char", "f32" => "float", "ui32" => "uint",
+        _ when element.StartsWith(TypeStorage, StringComparison.Ordinal) => "!clr.t" + element[TypeStorage.Length..^2],
         _ when element.StartsWith(MethodStorage, StringComparison.Ordinal) => "!clr.m" + element[MethodStorage.Length..^2],
         _ when element.StartsWith(EnumStorage, StringComparison.Ordinal) => "!clr.e" + element[EnumStorage.Length..^2],
         _ => element
@@ -75,6 +78,7 @@ public sealed record MlirClrType(string Assembly, string Namespace, string Name,
         {
             "nint" => NativeInt, "nuint" => NativeUInt,
             "byte" => "ui8", "sbyte" => "si8", "short" => "si16", "ushort" => "ui16", "char" => "i16", "float" => "f32", "uint" => "ui32",
+            _ when element.StartsWith("!clr.t", StringComparison.Ordinal) => TypeStorage + element[6..] + "\">",
             _ when element.StartsWith("!clr.m", StringComparison.Ordinal) => MethodStorage + element[6..] + "\">",
             _ when EnumIndex(element, out _) => EnumStorage + element[6..] + "\">",
             _ => element
@@ -253,7 +257,7 @@ internal static partial class MlirAssemblyEmitter
         EnumConversion(from, to, types) || EnumConversion(to, from, types) ||
         from.Kind == Kind.Int32 && to.Kind is Kind.UInt8 or Kind.Int8 or Kind.Int16 or Kind.UInt16 or Kind.Char or Kind.UInt32 ||
         to.Kind == Kind.Int32 && from.Kind is Kind.UInt8 or Kind.Int8 or Kind.Int16 or Kind.UInt16 or Kind.Char or Kind.UInt32 ||
-        from.Kind == Kind.MethodParameter && from == to ||
+        from.Kind is Kind.MethodParameter or Kind.TypeParameter && from == to ||
         ValidReferenceConversion(from, to, types);
 
     static bool ValidReferenceConversion(Storage from, Storage to, IReadOnlyList<MlirClrType>? types) =>
@@ -387,8 +391,22 @@ internal static partial class MlirAssemblyEmitter
             if (!signatures.Add((export.Namespace, export.Type, export.Method, export.GenericParameters.Length, inputs)))
                 throw Unsupported($"Duplicate @dotnet export {name}");
             IEnumerable<Storage> parameters = export.Parameters.Select(parameter => ClrStorage(MlirClrType.StackType(parameter.Type)));
-            if (export.InstanceType != 0) parameters = parameters.Prepend(new(Kind.ImportedClass, Parameter: export.InstanceType));
-            if (!functions.TryGetValue(symbol, out Function? function) || function.Source.Blocks.IsEmpty ||
+            if (!functions.TryGetValue(symbol, out Function? function))
+                throw Unsupported($"Missing @dotnet method {name}");
+            if (export.InstanceType != 0)
+            {
+                int receiver = export.InstanceType;
+                if (types![receiver - 1].Arity is > 0 and int arity)
+                {
+                    if (function.Inputs is not [{ Kind: Kind.ImportedClass, Parameter: int self }, ..] ||
+                        types[self - 1].Definition != receiver ||
+                        !types[self - 1].TypeArguments!.SequenceEqual(Enumerable.Range(0, arity).Select(i => "!clr.t" + i)))
+                        throw Unsupported($"Incorrect generic receiver for {name}");
+                    receiver = self;
+                }
+                parameters = parameters.Prepend(new(Kind.ImportedClass, Parameter: receiver));
+            }
+            if (function.Source.Blocks.IsEmpty ||
                 function.Source.Visibility != "public" || function.Output != ClrStorage(MlirClrType.StackType(export.Result)) ||
                 !function.Inputs.SequenceEqual(parameters))
                 throw Unsupported($"@dotnet export {name} requires a standalone method without hidden parameters");

@@ -169,7 +169,7 @@ func (b *irBuilder) dotnetInstance(t *checker.Type, decl *ast.Node, definition i
 			for _, parameter := range arg.Symbol().Declarations {
 				parent := parameter.Parent
 				switch parent.Kind {
-				case ast.KindInterfaceDeclaration:
+				case ast.KindInterfaceDeclaration, ast.KindClassDeclaration:
 					instance.contract = b.dotnetClasses[parent]
 				case ast.KindMethodSignature, ast.KindMethodDeclaration:
 					instance.member = b.dotnetImports[parent]
@@ -558,6 +558,9 @@ func (b *irBuilder) lowerUpdateTarget(id int, target *ast.Node) int {
 
 func (b *irBuilder) dotnetReceiverType(receiver *ast.Node) int {
 	if receiver != nil {
+		if receiver.Kind == ast.KindThisKeyword && b.dotnetTypes[b.thisSymbol].kind >= dotnetLocal {
+			return b.dotnetTypes[b.thisSymbol].kind
+		}
 		if id := b.dotnetClassType(b.c.GetTypeAtLocation(receiver)); id != 0 {
 			return id
 		}
@@ -644,7 +647,7 @@ func (b *irBuilder) clrArgument(t *checker.Type) int {
 	switch {
 	case t.Flags()&checker.TypeFlagsTypeParameter != 0 && t.Symbol() != nil:
 		for _, decl := range t.Symbol().Declarations {
-			if decl.Parent.Kind == ast.KindInterfaceDeclaration && b.dotnetClasses[decl.Parent] >= dotnetLocal {
+			if (decl.Parent.Kind == ast.KindInterfaceDeclaration || decl.Parent.Kind == ast.KindClassDeclaration) && b.dotnetClasses[decl.Parent] >= dotnetLocal {
 				for i, parameter := range decl.Parent.TypeParameters() {
 					if parameter == decl {
 						return dotnetTypeSlot + i
@@ -932,10 +935,8 @@ func (b *irBuilder) recordDotnetBinding(n *ast.Node, symbol int, exported bool) 
 				}
 				kind = dotnetVoid
 			case ast.KindTypeReference:
-				for i, p := range fn.TypeParameters() {
-					if b.c.GetSymbolAtLocation(typ.AsTypeReferenceNode().TypeName) == b.c.GetSymbolAtLocation(p.Name()) {
-						kind = dotnetGeneric + i
-					}
+				if t := b.c.GetTypeFromTypeNode(typ); t.Flags()&checker.TypeFlagsTypeParameter != 0 {
+					kind = b.clrArgument(t)
 				}
 			}
 		}

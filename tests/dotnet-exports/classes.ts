@@ -1,4 +1,4 @@
-import type { int } from "dotnet";
+import type { int, Vector } from "dotnet";
 
 /** @dotnet MyLib.IAdder */
 export interface Adder {
@@ -133,4 +133,46 @@ export class Choice implements Chooser<int> {
 /** @dotnet MyLib.Totals */
 export function choose(key: Choice, gauge: Gauge): int {
     return key.Pick<int>(Choice.Read(gauge), 13);
+}
+
+/** @dotnet MyLib.ISlot */
+export interface Slot<T> { Value: T; Replace(item: T): T; }
+
+/** @dotnet MyLib.Cell */
+export class Cell<T> implements Slot<T> {
+    constructor(public Value: T) {}
+    Replace(item: T): T {
+        const previous: T = this.Value;
+        this.Value = item;
+        return previous;
+    }
+    Project<U>(item: T, result: U): U {
+        this.Value = item;
+        return result;
+    }
+    Copy(): Cell<T> { return new Cell<T>(this.Value); }
+}
+
+/** @dotnet MyLib.Totals */
+export function cell(value: int): Cell<int> { return new Cell<int>(value); }
+
+/** @dotnet MyLib.Totals */
+export function projectCell(target: Cell<int>, value: int): string {
+    return target.Project<string>(value, "cell");
+}
+
+/** @dotnet MyLib.Cells */
+export class Cells<T> {
+    constructor(public Items: Vector<T>) {}
+    Replace(item: T): T {
+        const previous: T = this.Items[0];
+        this.Items[0] = item;
+        return previous;
+    }
+}
+
+/** @dotnet MyLib.Measured */
+export class Measured<T extends Reading> {
+    constructor(public Item: T) {}
+    Get(): T { return this.Item; }
 }

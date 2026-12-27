@@ -12,7 +12,7 @@ internal static partial class CompilerFunctions
         for (int index = 0; index < types.Length; index++)
         {
             MlirClrType type = types[index];
-            if (type.DeclaredFields == null || type.Interfaces.Length == 0) continue;
+            if (type.Definition != 0 || type.DeclaredFields == null || type.Interfaces.Length == 0) continue;
             string owner = type.OwnerName(index + 1);
             HashSet<string> properties = new(StringComparer.Ordinal);
             foreach (int parent in type.Interfaces.SelectMany(id => MlirClrType.Hierarchy(types, id, true)).Distinct())

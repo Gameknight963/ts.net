@@ -644,9 +644,24 @@ internal static class Consumer
                 throw new Exception("Incorrect literal field " + name);
         }
 
+        Cell<int> cell = Totals.cell(7);
+        ISlot<int> slot = cell;
+        if (slot.Replace(9) != 7 || slot.Value != 9 || Totals.projectCell(cell, 11) != "cell" || cell.Value != 11 ||
+            cell.Copy().Replace(25) != 11 || cell.Value != 11 || typeof(Cell<int>).GetProperty("Value").PropertyType != typeof(int))
+            throw new Exception("Incorrect generic receiver, method or constructor");
+        Cell<string> textCell = new("before");
+        if (textCell.Project("after", 38) != 38 || textCell.Value != "after")
+            throw new Exception("Type and method generic parameters overlapped");
+        int[] values = [17];
+        Cells<int> cells = new(values);
+        if (cells.Replace(18) != 17 || values[0] != 18 || new Cells<string>(["hi"]).Replace("bye") != "hi")
+            throw new Exception("Incorrect generic element access");
         Choice key = new(false);
         IChooser<int> chooser = key;
         Example.ReadingTicket measurement = new() { Value = 41 };
+        Measured<Example.ReadingTicket> sample = new(measurement);
+        if (sample.Get().Value != 41 || typeof(Measured<>).GetGenericArguments()[0].GetGenericParameterConstraints()[0] != typeof(IReading))
+            throw new Exception("Missing class constraint");
         if (Choice.Read(chooser.Keep(12, "reading", measurement)) != 41)
             throw new Exception("Constrained generic member lost a value type argument");
         Gauge gauge = new();

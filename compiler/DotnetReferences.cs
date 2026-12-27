@@ -383,6 +383,8 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
         if (id == 0) return;
         MlirClrType type = compiler.DotnetClasses[id - 1];
         if (type.TypeArguments == null || type.ParameterAttributes == null && type.ParameterBounds == null) return;
+        if (ownerBounds == null && compiler.DotnetMemberBodies.TryGetValue(caller, out MlirMethodExport body))
+            ownerBounds = compiler.DotnetClasses[body.DeclaringType - 1].ParameterBounds;
         for (int i = 0; i < type.TypeArguments.Length; i++)
         {
             string argument = type.TypeArguments[i];

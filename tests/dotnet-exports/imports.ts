@@ -49,6 +49,8 @@ console.log(MyLib.Totals.change(adder, 2), total.Value, MyLib.Totals.create(7).V
 const position: MyLib.Position = new MyLib.Position(7, "west");
 console.log(position.Name, position.Initial, position.X, new MyLib.Defaults().Twice);
 const gauge: MyLib.Gauge = new MyLib.Gauge();
+const textCell: MyLib.Cell<string> = new MyLib.Cell<string>("before");
+console.log(textCell.Replace("after"), textCell.Copy().Value, MyLib.Totals.cell(12).Value);
 const key: MyLib.Choice = new MyLib.Choice(false);
 console.log(key.Pick("a", "b"), MyLib.Choice.Read(gauge), MyLib.Totals.choose(key, gauge));
 const reading: MyLib.IReading = gauge;

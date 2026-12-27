@@ -501,7 +501,7 @@ sealed class AssemblyPlan
                 case 0xfe15:
                 case 0xfe16:
                     if (operand == 0) throw new InvalidDataException($"Missing IL operand in {method.Name}, opcode {instruction.Code:x}");
-                    if (operand <= FirstMethodParameter && !handles.ContainsKey(operand))
+                    if ((operand <= FirstMethodParameter || operand is <= FirstTypeParameter and >= FirstTypeParameter - 16) && !handles.ContainsKey(operand))
                     {
                         BlobBuilder signature = new();
                         EncodeType(new BlobEncoder(signature).TypeSpecificationSignature(), operand);

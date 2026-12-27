@@ -2858,7 +2858,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         }
         string ReceiverSlotType(int symbol) => MlirClrType.Reference(C.DotnetTypes[symbol]);
         bool HasReceiverSlot(int symbol) => C.DotnetTypes.TryGetValue(symbol, out string type) &&
-            (type.StartsWith("!clr.m", StringComparison.Ordinal) || MlirClrType.StructIndex(type) != 0);
+            (type.StartsWith("!clr.m", StringComparison.Ordinal) || type.StartsWith("!clr.t", StringComparison.Ordinal) ||
+                MlirClrType.StructIndex(type) != 0);
         bool IsImportedClass(int symbol) => MlirClrType.ImportIndex(C.DotnetTypes.GetValueOrDefault(symbol)) > 0;
 
         bool DeferredClrReference(int symbol) => IsImportedClass(symbol) &&

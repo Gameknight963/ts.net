@@ -111,7 +111,7 @@ internal static partial class MlirAssemblyEmitter
     static void CheckTypedStorage(MlirType type, string function, MlirSourceLocation? source,
         IReadOnlyDictionary<string, MlirType> classLayouts)
     {
-        if (type.Kind == "clr_class" && (classLayouts.ContainsKey(Text(type.DataHex)) || Type(type).Kind is Kind.ImportedClass or Kind.ImportedStruct or Kind.ImportedEnum or Kind.MethodParameter or Kind.Pointer or Kind.NativeInt or Kind.NativeUInt)) return;
+        if (type.Kind == "clr_class" && (classLayouts.ContainsKey(Text(type.DataHex)) || Type(type).Kind is Kind.ImportedClass or Kind.ImportedStruct or Kind.ImportedEnum or Kind.MethodParameter or Kind.TypeParameter or Kind.Pointer or Kind.NativeInt or Kind.NativeUInt)) return;
         if (type.Kind is "memref" or "clr_array_ref" or "clr_list" or "clr_weak_map" && type.Element is {} element)
         {
             CheckTypedStorage(element, function, source, classLayouts);
@@ -140,7 +140,7 @@ internal static partial class MlirAssemblyEmitter
             "clr_number_resolver" or "clr_number_executor" or "clr_number_promise_list" or "clr_string_array_list" or
             "clr_number_array_promise" or "clr_number_array_delegate" or "numeric_map" or "numeric_set" or "regexp" or "regexp_array" or "regexp_match" or "string_or_regexp" or "string_or_byte_view" or "primitive_value" or "string_array" or "number_string_array" or "optional_string" ||
             type.Kind == "opaque" && (Text(type.NamespaceHex) == "poc" && Text(type.DataHex) == "string" ||
-                Text(type.NamespaceHex) == "clr" && Type(type).Kind == Kind.MethodParameter))
+                Text(type.NamespaceHex) == "clr" && Type(type).Kind is Kind.MethodParameter or Kind.TypeParameter))
             return;
         throw Disabled(function, source, $"storage type '{type.Kind}'");
     }

@@ -157,6 +157,8 @@ internal static partial class MlirAssemblyEmitter
             new(Kind.ImportedStruct, Parameter: int.Parse(Text(t.DataHex).AsSpan(MlirClrType.StructPrefix.Length))),
         "clr_class" when Text(t.DataHex).StartsWith(MlirClrType.ImportPrefix, StringComparison.Ordinal) =>
             new(Kind.ImportedClass, Parameter: int.Parse(Text(t.DataHex).AsSpan(MlirClrType.ImportPrefix.Length))),
+        "clr_class" when Text(t.DataHex).StartsWith(MlirClrType.TypePrefix, StringComparison.Ordinal) =>
+            new(Kind.TypeParameter, Parameter: int.Parse(Text(t.DataHex).AsSpan(MlirClrType.TypePrefix.Length))),
         "clr_class" when Text(t.DataHex).StartsWith(MlirClrType.MethodPrefix, StringComparison.Ordinal) =>
             new(Kind.MethodParameter, Parameter: int.Parse(Text(t.DataHex).AsSpan(MlirClrType.MethodPrefix.Length))),
         "clr_class" when Text(t.DataHex).StartsWith(MlirClrType.EnumPrefix, StringComparison.Ordinal) =>
@@ -225,7 +227,7 @@ internal static partial class MlirAssemblyEmitter
             return new(Kind.Array, type.Shape[0], Kind.Array, Nested: new(element));
         if (element.Kind is Kind.Int32 or Kind.Int64 or Kind.UInt64 or Kind.NativeInt or Kind.NativeUInt or Kind.UInt8 or Kind.Int8 or Kind.UInt16 or Kind.Char or Kind.UInt32 or Kind.Single or Kind.Int16)
             return new(Kind.Array, type.Shape[0], element.Kind);
-        if (element.Kind is Kind.ImportedClass or Kind.ImportedStruct or Kind.ImportedEnum or Kind.MethodParameter)
+        if (element.Kind is Kind.ImportedClass or Kind.ImportedStruct or Kind.ImportedEnum or Kind.MethodParameter or Kind.TypeParameter)
             return new(Kind.Array, type.Shape[0], element.Kind, Parameter: element.Parameter);
         if (element.Kind == Kind.RecordListResult && type.Shape[0] == 1)
             return new(Kind.Array, 1, element.Kind, element.Layout, Parameter: element.Parameter);
@@ -1396,7 +1398,7 @@ internal static partial class MlirAssemblyEmitter
                     return;
                 }
                 bool scalar = scalarLocals.Contains(value.Id);
-                if (local && storage.Element == Kind.MethodParameter && !scalar)
+                if (local && storage.Element is Kind.MethodParameter or Kind.TypeParameter && !scalar)
                     throw Unsupported("A generic receiver slot cannot escape");
                 if (storage is { Kind: Kind.Array, Element: Kind.RecordListResult } && !scalar)
                     throw Unsupported("A record list result slot must be a scalar local");
@@ -1448,7 +1450,7 @@ internal static partial class MlirAssemblyEmitter
             void Store(int id) => Ins(0xfe0e, f.Values[id].Slot);
             void Indirect(Storage element, bool store)
             {
-                if (element.Kind is Kind.MethodParameter or Kind.ImportedStruct or Kind.ImportedEnum)
+                if (element.Kind is Kind.MethodParameter or Kind.TypeParameter or Kind.ImportedStruct or Kind.ImportedEnum)
                     Ins(store ? 0x81 : 0x71, IlType(element));
                 else Ins(element.Kind switch
                 {
@@ -2048,7 +2050,7 @@ internal static partial class MlirAssemblyEmitter
                             if (scalarLocals.Contains(op.Results[0].Id))
                             {
                                 // Generic receiver slots are populated directly from the parameter.
-                                if (Result().Element is Kind.MethodParameter or Kind.Pointer or Kind.Int64 or Kind.UInt64 or Kind.NativeInt or Kind.NativeUInt) break;
+                                if (Result().Element is Kind.MethodParameter or Kind.TypeParameter or Kind.Pointer or Kind.Int64 or Kind.UInt64 or Kind.NativeInt or Kind.NativeUInt) break;
                                 // Reset even when the allocation site runs repeatedly.
                                 if (Result().Element == Kind.RecordListResult)
                                 {
@@ -2078,7 +2080,7 @@ internal static partial class MlirAssemblyEmitter
                                 Kind.Char => plan.Ref("System.Runtime", "System", "Char"),
                                 Kind.UInt16 => plan.Ref("System.Runtime", "System", "UInt16"),
                                 Kind.Int32 => plan.Ref("System.Runtime", "System", "Int32"),
-                                Kind.ImportedClass or Kind.ImportedStruct or Kind.ImportedEnum or Kind.MethodParameter => IlType(Result().Item()),
+                                Kind.ImportedClass or Kind.ImportedStruct or Kind.ImportedEnum or Kind.MethodParameter or Kind.TypeParameter => IlType(Result().Item()),
                                 Kind.Array when Result().Item().Rank > 1 => IlType(Result().Item()),
                                 Kind.Array => plan.ArrayType(IlType(Result().Item().Item())),
                                 Kind.Boolean => boolean, Kind.String => text, Kind.Value or Kind.Null => obj,
@@ -2150,7 +2152,7 @@ internal static partial class MlirAssemblyEmitter
                             }
                             Load(array); Load(index); Ins(0xb7);
                             if (store) Load(op.Operands[0]);
-                            if (element.Kind is Kind.MethodParameter or Kind.ImportedStruct or Kind.ImportedEnum or Kind.RegExpMatch or Kind.ByteView or Kind.Uint16View or Kind.StringOrByteView or Kind.PrimitiveValue)
+                            if (element.Kind is Kind.MethodParameter or Kind.TypeParameter or Kind.ImportedStruct or Kind.ImportedEnum or Kind.RegExpMatch or Kind.ByteView or Kind.Uint16View or Kind.StringOrByteView or Kind.PrimitiveValue)
                             {
                                 Ins(store ? 0xa4 : 0xa3, IlType(element));
                                 break;
@@ -2987,7 +2989,7 @@ internal static partial class MlirAssemblyEmitter
                     if (attrs.Count != 0) throw Unsupported($"Unsupported attributes on {op.Name}: {string.Join(", ", attrs.Keys)}");
                     if (op.Results.Length == 1 && op.Name is not ("tsnet.try_catch" or "tsnet.try_finally") &&
                         !refOrigins.ContainsKey(op.Results[0].Id) &&
-                        !(op.Name == "tsnet.local" && Result().Element == Kind.MethodParameter) &&
+                        !(op.Name == "tsnet.local" && Result().Element is Kind.MethodParameter or Kind.TypeParameter) &&
                         !(op.Name == "memref.alloca" && scalarLocals.Contains(op.Results[0].Id) && Result().Element is Kind.Pointer or Kind.Int64 or Kind.UInt64 or Kind.NativeInt or Kind.NativeUInt))
                         Store(op.Results[0].Id);
                     if (stopFlow?.Calls.Contains(op) == true)

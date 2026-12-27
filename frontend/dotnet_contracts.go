@@ -116,8 +116,8 @@ func (b *irBuilder) prepareDotnetContracts() {
 		class := contract.node.Kind == ast.KindClassDeclaration
 		var heritage *ast.NodeList
 		if class {
-			if len(contract.node.TypeParameters()) != 0 || ast.HasAmbientModifier(contract.node) || ast.HasModifier(contract.node, ast.ModifierFlagsAbstract) {
-				panic("@dotnet requires a concrete non-generic class")
+			if ast.HasAmbientModifier(contract.node) || ast.HasModifier(contract.node, ast.ModifierFlagsAbstract) {
+				panic("@dotnet requires a concrete class")
 			}
 			heritage = contract.node.ClassLikeData().HeritageClauses
 		} else {
@@ -142,6 +142,9 @@ func (b *irBuilder) prepareDotnetContracts() {
 			member := dotnetContractMember{}
 			if class {
 				member.static = ast.HasModifier(n, ast.ModifierFlagsStatic)
+				if member.static && len(contract.node.TypeParameters()) != 0 {
+					panic("static members of generic classes require shared storage")
+				}
 				if member.static && n.Kind == ast.KindPropertyDeclaration && n.Initializer() == nil {
 					panic("exported static fields require an initializer")
 				}
@@ -244,7 +247,9 @@ func (b *irBuilder) lowerDotnetBodies(last int) {
 			continue
 		}
 		b.file = ast.GetSourceFileOfNode(contract.node)
-		receiverType := b.typ(b.c.GetDeclaredTypeOfSymbol(contract.node.Symbol()))
+		self := b.c.GetDeclaredTypeOfSymbol(contract.node.Symbol())
+		receiverType := b.typ(self)
+		receiverKind := b.dotnetInstance(self, contract.node, b.dotnetClasses[contract.node])
 		for j := range contract.members {
 			member := &contract.members[j]
 			n := member.body
@@ -279,7 +284,7 @@ func (b *irBuilder) lowerDotnetBodies(last int) {
 			}
 			b.symbols = append(b.symbols, irSymbol{name: b.text("this"), typ: receiverType})
 			b.thisSymbol, b.thisScope = len(b.symbols), true
-			b.dotnetTypes[b.thisSymbol] = dotnetBindingType{kind: b.dotnetClasses[contract.node]}
+			b.dotnetTypes[b.thisSymbol] = dotnetBindingType{kind: receiverKind}
 			receiver := b.node(13, n, "this")
 			b.nodes[receiver-1].name = b.text("this")
 			b.nodes[receiver-1].symbol = b.thisSymbol
@@ -313,7 +318,7 @@ func (b *irBuilder) dotnetInitializeFields(class, constructor *ast.Node, body in
 		args := value
 		call := dotnetCall{method: b.dotnetImports[field] + 1}
 		if constructor != nil {
-			call.owner = b.dotnetClasses[class]
+			call.owner = b.dotnetTypes[b.thisSymbol].kind
 			args = b.classReference(field, b.thisSymbol)
 			b.nodes[args-1].typ = b.symbols[b.thisSymbol-1].typ
 			b.nodes[args-1].next = value
