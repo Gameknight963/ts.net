@@ -1,9 +1,13 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <TargetFramework>net10.0</TargetFramework>
   </PropertyGroup>
   <ItemGroup>
+    <Reference Include="Pointers">
+      <HintPath>$(LibraryDirectory)/Pointers.dll</HintPath>
+    </Reference>
     <Reference Include="Lib">
       <HintPath>$(LibraryDirectory)/Lib.dll</HintPath>
     </Reference>

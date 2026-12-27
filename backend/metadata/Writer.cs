@@ -43,6 +43,7 @@ sealed class AssemblyPlan
     readonly List<(int Method,int Constructor,string Source)> functionSources = [];
     readonly List<ExternalType> references = [];
     readonly HashSet<int> externalValueTypes = [];
+    readonly Dictionary<int, int> pointerTypes = [];
     readonly Dictionary<int, int> byReferenceTypes = [];
     readonly Dictionary<int, (int Generic, int[] Arguments)> constructedTypes = [];
     readonly Dictionary<int, int> arrayTypes = [];
@@ -108,6 +109,7 @@ sealed class AssemblyPlan
                 case 16:
                     references.Add(new(id, Text(reader), Text(reader), Text(reader)));
                     externalValueTypes.Add(id); break;
+                case 35: pointerTypes.Add(id, reader.ReadInt32()); break;
                 case 17: byReferenceTypes.Add(id, reader.ReadInt32()); break;
                 case 21: constructedTypes.Add(id, (reader.ReadInt32(), [reader.ReadInt32()])); break;
                 case 23: constructedTypes.Add(id, (reader.ReadInt32(), Parameters(reader))); break;
@@ -206,6 +208,11 @@ sealed class AssemblyPlan
 
     void EncodeType(SignatureTypeEncoder encoder, int type)
     {
+        if (pointerTypes.TryGetValue(type, out int pointee))
+        {
+            EncodeType(encoder.Pointer(), pointee);
+            return;
+        }
         if (arrayTypes.TryGetValue(type, out int element))
         {
             if (arrayRanks.TryGetValue(type, out int rank))
@@ -351,6 +358,7 @@ sealed class AssemblyPlan
                 case 0x50: // ldind.ref
                 case 0x65:
                 case 0x66:
+                case 0xd3: // conv.i
                 case 0x69:
                 case 0x6a:
                 case 0xb7: // conv.ovf.i4

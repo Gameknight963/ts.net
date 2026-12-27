@@ -543,6 +543,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                 if (abi != ArgumentAbi.None) body.EmitArgumentAdapter(abi);
             }
         }
+        DeclarePointerOperations();
         module.AppendLine("}");
         return module.ToString();
     }
@@ -1281,6 +1282,14 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         Reference PropertyReference(Node node, Value? capturedReceiver = null, bool deferLengthCheck = false)
         {
             var receiver = capturedReceiver ?? Expression(node.left);
+            if (MlirClrType.PointerElement(receiver.Type) != null)
+            {
+                if (node.kind == NodeKind.Index)
+                    receiver = OffsetPointer(receiver, Expression(node.right), node, subtract: false);
+                else if (node.kind != NodeKind.Property || owner.Text(node.name) != "value")
+                    throw Error(node, "Expected a CLR pointer dereference");
+                return new(receiver, default, false);
+            }
             if (MlirClrType.ReferenceElement(receiver.Type) != null)
             {
                 if (node.kind != NodeKind.Property || owner.Text(node.name) != "value")
@@ -1342,6 +1351,9 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         }
         Value PropertyRead(Reference reference, Node node)
         {
+            if (MlirClrType.PointerElement(reference.Receiver.Type) is string target)
+                return ReadElement(Call(owner.PointerSymbol(reference.Receiver.Type, PointerOperation.Read),
+                    MlirClrType.ElementStorage(target), reference.Receiver));
             if (MlirClrType.ReferenceElement(reference.Receiver.Type) is string element)
             {
                 Value item = Instruction($"memref.load {reference.Receiver.Name}[%zero_index] : {reference.Receiver.Type}", element);
@@ -1868,6 +1880,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         value = Call("__tsnet_numeric_step", "!tsnet.value", old, Integer(op == "++" ? 1 : -1));
                     }
                     if (MlirClrType.ReferenceElement(reference.Receiver.Type) != null) value = WriteReference(reference.Receiver, value, node);
+                    else if (MlirClrType.PointerElement(reference.Receiver.Type) != null) value = WritePointer(reference.Receiver, value, node);
                     else if (IsClrVector(reference.Receiver.Type)) value = WriteVector(reference, value, node);
                     else PropertyStore(reference, value, node);
                     return node.constant ? value : old;
@@ -1883,6 +1896,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         Value StorePropertyResult(Reference reference, Value value, Node target, Node node)
         {
             if (MlirClrType.ReferenceElement(reference.Receiver.Type) != null) return WriteReference(reference.Receiver, value, node);
+            if (MlirClrType.PointerElement(reference.Receiver.Type) != null) return WritePointer(reference.Receiver, value, node);
             if (IsClrVector(reference.Receiver.Type)) return WriteVector(reference, value, node);
             if (owner.StorageType(target) == "!tsnet.string" &&
                 (value.Addition != null || get_type(node.type, C).kind == TypeKind.String))
@@ -1905,6 +1919,11 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
         }
         void PropertyStore(Reference reference, Value value, Node node)
         {
+            if (MlirClrType.PointerElement(reference.Receiver.Type) != null)
+            {
+                WritePointer(reference.Receiver, value, node);
+                return;
+            }
             if (IsClrVector(reference.Receiver.Type))
             {
                 WriteVector(reference, value, node);
@@ -2530,7 +2549,8 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                     IsPrimitiveParameter(slot.Key) && !owner.captures.LocalArrowCells.ContainsKey(slot.Key) ||
                     owner.captures.NumberStringIterationBindings.Contains(slot.Key) ||
                     owner.captures.PrimitiveLocals.Contains(slot.Key) || owner.captures.PrimitiveIndexLocals.Contains(slot.Key)) continue;
-                if (IsClrVector(C.DotnetTypes.GetValueOrDefault(slot.Key)) ||
+                if (MlirClrType.PointerElement(C.DotnetTypes.GetValueOrDefault(slot.Key)) != null ||
+                    IsClrVector(C.DotnetTypes.GetValueOrDefault(slot.Key)) ||
                     MlirClrType.RectangularRank(C.DotnetTypes.GetValueOrDefault(slot.Key)) > 0)
                 {
                     Line($"%s{slot.Key} = memref.alloca() : memref<1x{C.DotnetTypes[slot.Key]}>");
@@ -4400,6 +4420,14 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         if (TryCollectionForEach(id, target, n, out var collected)) return collected;
                         if (TryDirectPrivateCall(n, target, discardResult, out var privateResult)) return privateResult;
                         if (il_collection_set_call(id, C)) return CollectionNumberPair(PropertyReference(target), n);
+                        if (target.kind == NodeKind.Property && owner.Text(target.name) is "add" or "sub")
+                        {
+                            Value receiver = Expression(target.left);
+                            if (MlirClrType.PointerElement(receiver.Type) == null)
+                                return RuntimeMethodCall(PropertyReference(target, receiver), n.children, n);
+                            if (n.children == 0 || N(n.children).next != 0) throw Error(n, "Expected one pointer offset");
+                            return OffsetPointer(receiver, Expression(n.children), n, owner.Text(target.name) == "sub");
+                        }
                         return RuntimeMethodCall(PropertyReference(target), n.children, n);
                     }
                     return TryForwardedCall(n, callee, () => EmitDirectCall(n, callee), out var forwarded)

@@ -675,6 +675,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
         type = MlirClrType.ArrayElementSignature(type);
         return type switch
         {
+            _ when MlirClrType.PointerElement(type) is string pointee => $"import(\"dotnet\").Ptr<{TypeName(pointee, types)}>",
             _ when MlirClrType.ReferenceElement(type) is string element => $"import(\"dotnet\").Ref<{TypeName(element, types)}>",
             "!tsnet.null" => "null",
             "i32" => "import(\"dotnet\").int",
@@ -857,7 +858,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                 if (returnsReference) signature = returnType;
                 else if (readOnly != null) continue;
                 string result = ReadType(ref signature, arity);
-                if (result == null || returnsReference && result == "void") continue;
+                if (result == null || returnsReference && (result == "void" || MlirClrType.PointerElement(result) != null)) continue;
                 if (returnsReference) result = MlirClrType.Reference(result);
                 List<MlirExportParameter> parameters = [];
                 string rest = null;
@@ -877,7 +878,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
                     bool byReference = peek.ReadSignatureTypeCode() == SignatureTypeCode.ByReference;
                     if (byReference) signature = peek;
                     string input = ReadType(ref signature, arity);
-                    if (input is null or "void") break;
+                    if (input is null or "void" || byReference && MlirClrType.PointerElement(input) != null) break;
                     if (byReference) input = MlirClrType.Reference(input);
                     parameters.Add(new("arg" + i, input));
                 }
@@ -1138,6 +1139,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
 
         string ReadType(ref BlobReader signature, int arity) => signature.ReadSignatureTypeCode() switch
         {
+            SignatureTypeCode.Pointer => MlirClrType.Pointer(ReadType(ref signature, arity)),
             SignatureTypeCode shape when shape is SignatureTypeCode.Array or SignatureTypeCode.SZArray =>
                 ReadArray(ref signature, shape, arity),
             SignatureTypeCode.Single => "float", SignatureTypeCode.Double => "f64", SignatureTypeCode.Boolean => "i1",

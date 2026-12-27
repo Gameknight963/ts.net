@@ -514,6 +514,7 @@ const (
 	dotnetRef     = 1
 	dotnetIn      = 2
 	dotnetOut     = 3
+	dotnetPointer = 4
 	dotnetGeneric = 32
 	dotnetClass   = 1 << 16
 	dotnetArray   = 1 << 24
@@ -635,6 +636,8 @@ func (b *irBuilder) refType(t *checker.Type) dotnetBindingType {
 		}
 		var mode int
 		switch decl.Name().Text() {
+		case "Ptr":
+			mode = dotnetPointer
 		case "Ref":
 			mode = dotnetRef
 		case "In":
@@ -679,7 +682,7 @@ func (b *irBuilder) recordDotnetBinding(n *ast.Node, symbol int, exported bool) 
 		}
 		ref := b.refType(checked)
 		kind, mode = ref.kind, ref.mode
-		if mode != 0 && n.Kind == ast.KindFunctionDeclaration {
+		if mode != 0 && mode != dotnetPointer && n.Kind == ast.KindFunctionDeclaration {
 			if !exported || mode == dotnetOut {
 				panic("cannot return a CLR ref except as Ref or In from a CLR export")
 			}

@@ -111,7 +111,7 @@ internal static partial class MlirAssemblyEmitter
     static void CheckTypedStorage(MlirType type, string function, MlirSourceLocation? source,
         IReadOnlyDictionary<string, MlirType> classLayouts)
     {
-        if (type.Kind == "clr_class" && (classLayouts.ContainsKey(Text(type.DataHex)) || Type(type).Kind is Kind.ImportedClass or Kind.ImportedEnum or Kind.MethodParameter)) return;
+        if (type.Kind == "clr_class" && (classLayouts.ContainsKey(Text(type.DataHex)) || Type(type).Kind is Kind.ImportedClass or Kind.ImportedEnum or Kind.MethodParameter or Kind.Pointer)) return;
         if (type.Kind is "memref" or "clr_array_ref" or "clr_list" or "clr_weak_map" && type.Element is {} element)
         {
             CheckTypedStorage(element, function, source, classLayouts);
@@ -151,6 +151,7 @@ internal static partial class MlirAssemblyEmitter
     static bool IsTypedExternal(Function function, MlirExternalBinding binding)
     {
         if (binding.ClrCall is {} call) return MatchesClrCall(function, call);
+        if (binding.Pointer != PointerOperation.None) return MatchesPointerOperation(function, binding.Pointer);
         if (binding.DivisionOpcode != 0)
             return Signature(Kind.Int32, Kind.Int32, Kind.Int32);
         if (binding is { Assembly: "Tsnet.Runtime", Namespace: "", Type: "Js", Method: "GetUndefined" })

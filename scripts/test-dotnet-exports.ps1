@@ -29,6 +29,8 @@ try {
         if ($mode -eq 'debug') { $options += '--debug', '--no-optimize' }
         dotnet $compiler @options -p $source --emit-mlir "$output/Lib.mlir" "$source/main.ts" "$output/Lib.dll"
         if ($LASTEXITCODE) { throw "Compilation failed: $mode" }
+        dotnet $compiler @options --allow-unsafe --emit-mlir "$output/Pointers.mlir" "$source/pointers.ts" "$output/Pointers.dll"
+        if ($LASTEXITCODE) { throw "Pointer export compilation failed in $mode" }
         Copy-Item runtime/bin/Release/net10.0/Tsnet.Runtime.dll $output -Force
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/Lib.dll") -join "`n"
         if ($LASTEXITCODE -or $actual -cne $expected) { throw "Unexpected $mode output: $actual" }
@@ -57,6 +59,7 @@ try {
     if ($LASTEXITCODE) { throw 'Invalid declarations in the .NET reference pack' }
     foreach ($mode in 'default', 'typed', 'debug') {
         Copy-Item "$root/$mode/Lib.dll" $client -Force
+        Copy-Item "$root/$mode/Pointers.dll" $client -Force
         $managed = (& dotnet "$client/Consumer.dll") -join "`n"
         if ($LASTEXITCODE -or $managed -cne "$expected`nPASS C# calls to TypeScript") { throw "C# call failed in ${mode}: $managed" }
 
@@ -71,6 +74,10 @@ try {
         if ($LASTEXITCODE -or $actual -cne "$expected`n42`n27`n1.5`n-2147483648`nright`ntrue`ntext one`ninteger 42`ntext three`ninteger 8`n-5`n7") {
             throw "Incorrect imported calls in ${mode}: $actual"
         }
+        dotnet $compiler @options --allow-unsafe -r "$output/Pointers.dll" -r "$output/Consumer.dll" --emit-mlir "$output/PointerImports.mlir" "$source/pointer-imports.ts" "$output/PointerImports.dll"
+        if ($LASTEXITCODE) { throw "Pointer imports failed in $mode" }
+        $actual = (& dotnet exec --runtimeconfig $runtime "$output/PointerImports.dll") -join "`n"
+        if ($LASTEXITCODE -or $actual -cne "2 1 22 0`n37 37") { throw "Incorrect pointer access in ${mode}: $actual" }
         dotnet $compiler @options -r "$output/Lib.dll" -r "$output/Consumer.dll" --emit-mlir "$output/Overloads.mlir" "$source/overloads.ts" "$output/Overloads.dll"
         if ($LASTEXITCODE) { throw "Numeric overload compilation failed in $mode" }
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/Overloads.dll") -join "`n"
@@ -158,7 +165,7 @@ try {
         $actual = (& dotnet exec --runtimeconfig $runtime "$output/Framework.dll") -join "`n"
         if ($LASTEXITCODE -or $actual -cne "one/three`n0`ntrue`none`ntrue`nfalse`ntrue 42 42`nfalse 0`ntrue 4294967295 0 0`n0 10") { throw "Unexpected framework calls in ${mode}: $actual" }
     }
-    foreach ($name in 'state', 'state-cycle', 'Overloads', 'Volatile', 'Initializers', 'Extensions', 'Callers', 'Vectors', 'ManagedRefs', 'RefVectors') {
+    foreach ($name in 'state', 'state-cycle', 'Overloads', 'Volatile', 'Initializers', 'Extensions', 'Callers', 'Vectors', 'ManagedRefs', 'RefVectors', 'Pointers', 'PointerImports') {
         if ((Get-FileHash "$root/default/$name.mlir").Hash -ne (Get-FileHash "$root/typed/$name.mlir").Hash) {
             throw "Default and --no-dynamic module initialization differ for $name"
         }
@@ -210,7 +217,21 @@ try {
         throw 'Handwritten declaration protection failed'
     }
 
+    Set-Content "$root/invalid.ts" @'
+import type { Ptr } from "dotnet";
+/** @dotnet */ export function bad(p: Ptr<string>): string { return p.value; }
+'@
+    try {
+        $ErrorActionPreference = 'Continue'
+        $diagnostic = (& dotnet $compiler --allow-unsafe "$root/invalid.ts" "$root/Invalid.dll" 2>&1) -join "`n"
+    } finally {
+        $ErrorActionPreference = 'Stop'
+    }
+    if (!$LASTEXITCODE -or $diagnostic -notmatch 'unmanaged element') { throw "Unexpected managed pointer result: $diagnostic" }
+
     $invalid = @{
+        'import { Buffers } from "dotnet:Example"; Buffers.Allocate();' = '--allow-unsafe'
+        "import type { Ptr, int } from 'dotnet';`n/** @dotnet */ export function bad(p: Ptr<int>): int { return p.value; }" = '--allow-unsafe'
         "import { DerivedMeter } from 'dotnet:Example';`n/** @dotnet */ export function sealedBound<T extends DerivedMeter>(x: T): T { return x; }" = 'non-sealed class'
         "import { Meter, Counter } from 'dotnet:Example';`n/** @dotnet */ export function twoBases<T extends Meter & Counter>(x: T): T { return x; }" = 'at most one'
         'import { Vectors } from "dotnet:Example"; Vectors.FirstRow<string>(Vectors.Grid());' = 'TS2345'

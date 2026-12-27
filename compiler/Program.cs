@@ -48,7 +48,7 @@ internal static class NativeFrontend
 internal sealed class TypeScriptDiagnosticsException(string message) : Exception(message);
 internal static class Program
 {
-    const string Usage = "Usage: tsnetc [--reference LIB.dll] [--reference-list FILE] [--emit-reference-types FILE.d.ts] [--backend mlir|il] [--debug] [--no-dynamic] [--no-optimize] [--emit-mlir FILE] [--mlir-pipeline PASSES] [--project TSCONFIG] [--experimentalDecorators] INPUT.ts OUTPUT.dll\n       tsnetc [--reference LIB.dll] [--reference-list FILE] --emit-reference-types FILE.d.ts [LIBRARY.dll]\n--debug disables JIT optimization for managed debugging. --no-dynamic requires typed MLIR output and rejects dynamic runtime operations. --no-optimize disables MLIR optimization passes.";
+    const string Usage = "Usage: tsnetc [--reference LIB.dll] [--reference-list FILE] [--emit-reference-types FILE.d.ts] [--backend mlir|il] [--debug] [--allow-unsafe] [--no-dynamic] [--no-optimize] [--emit-mlir FILE] [--mlir-pipeline PASSES] [--project TSCONFIG] [--experimentalDecorators] INPUT.ts OUTPUT.dll\n       tsnetc [--reference LIB.dll] [--reference-list FILE] --emit-reference-types FILE.d.ts [LIBRARY.dll]\n--allow-unsafe permits CLR pointer types and operations. --debug disables JIT optimization for managed debugging. --no-dynamic requires typed MLIR output and rejects dynamic runtime operations. --no-optimize disables MLIR optimization passes.";
     static int Main(string[] args)
     {
         try
@@ -61,7 +61,7 @@ internal static class Program
             string referenceList = null;
             List<string> references = [];
             string backend = "mlir", mlirOutput = null, mlirPipeline = null;
-            bool noOptimize = false, noDynamic = false, debug = false;
+            bool noOptimize = false, noDynamic = false, debug = false, allowUnsafe = false;
             var positional = new List<string>();
             for (int i = 0; i < args.Length; i++)
             {
@@ -108,6 +108,7 @@ internal static class Program
                 }
                 else if (args[i] == "--debug") debug = true;
                 else if (args[i] == "--no-optimize") noOptimize = true;
+                else if (args[i] == "--allow-unsafe") allowUnsafe = true;
                 else if (args[i] == "--no-dynamic") noDynamic = true;
                 else if (args[i] is "--project" or "-p")
                 {
@@ -161,6 +162,14 @@ internal static class Program
             compiler.DotnetReferences = DotnetReference.Read(references.Distinct(), out compiler.DotnetClasses);
             if (referenceTypes != null) DotnetReference.WriteDeclarations(referenceTypes, compiler.DotnetReferences, compiler.DotnetClasses);
             CompilerFunctions.import_frontend(args[0], compiler, experimentalDecorators, project, referenceTypes);
+            if (!allowUnsafe)
+            {
+                static bool Pointer(string type) => Tsnet.Mlir.MlirClrType.PointerElement(type) != null;
+                if (compiler.DotnetTypes.Values.Any(Pointer) || compiler.DotnetCalls.Values.Any(call =>
+                    call.Reference != 0 && compiler.DotnetReferences[call.Reference - 1].Method is { } signature &&
+                    (Pointer(signature.Result) || signature.Parameters.Any(parameter => Pointer(parameter.Type)))))
+                    throw new CompilationException("CLR pointer use requires --allow-unsafe");
+            }
             if (backend == "il" && compiler.DotnetTypes.Count != 0)
                 throw new CompilationException("CLR numeric types and @dotnet exports require the MLIR backend.");
             if (backend == "mlir") MlirFrontend.Compile(args[1], compiler, mlirOutput,

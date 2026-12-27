@@ -54,7 +54,7 @@ internal static partial class CompilerFunctions
             r = IrReader.create(NativeFrontend.Read(path.Decode(), experimentalDecorators, project, declarations, callerInfo));
         }
         finally { if (referenceTypes == null && declarations != null) File.Delete(declarations); }
-        if (r.integer() != 0x41524961) { print("tsnetc: unsupported frontend IR version"); exit(1); }
+        if (r.integer() != 0x41524962) { print("tsnetc: unsupported frontend IR version"); exit(1); }
         int count = r.id();
         for (int i = 0; i < count; i++) { r.text(c); }
         count = r.id(); c.next_type = (int)count; c.types = count == 0 ? 0 : 1;
@@ -247,7 +247,9 @@ internal static partial class CompilerFunctions
             int symbol = r.id();
             string type = ClrType(r.id());
             int passing = r.id();
-            if (passing != 0)
+            if (passing == 4)
+                type = Tsnet.Mlir.MlirClrType.Pointer(type) ?? throw new CompilationException("Ptr requires an unmanaged element type");
+            else if (passing != 0)
             {
                 if (passing > 3 || type == "void") throw new CompilationException("Invalid CLR reference");
                 if (passing > 1) c.DotnetDirections.Add(symbol, passing == 2 ? System.Reflection.ParameterAttributes.In : System.Reflection.ParameterAttributes.Out);

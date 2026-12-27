@@ -186,8 +186,49 @@ internal sealed partial class MlirFrontend
             name.All(c => c == '_' || char.IsLetterOrDigit(c));
     }
 
+    readonly Dictionary<(string Type, PointerOperation Operation), string> pointerSymbols = [];
+    string PointerSymbol(string type, PointerOperation operation)
+    {
+        if (pointerSymbols.TryGetValue((type, operation), out string existing)) return existing;
+        string symbol = $"__clr_pointer_{operation}_{pointerSymbols.Count}";
+        pointerSymbols.Add((type, operation), symbol);
+        clrBindings.Add(symbol, new("", "", "Pointer", operation.ToString()) { Pointer = operation });
+        return symbol;
+    }
+
+    void DeclarePointerOperations()
+    {
+        foreach (((string type, PointerOperation operation), string symbol) in pointerSymbols)
+        {
+            string element = MlirClrType.ElementStorage(MlirClrType.PointerElement(type));
+            string signature = operation switch
+            {
+                PointerOperation.Read => $"({type}) -> {element}",
+                PointerOperation.Write => $"({type}, {element})",
+                _ => $"({type}, i32) -> {type}"
+            };
+            module.AppendLine($"  func.func private @{symbol}{signature}");
+        }
+    }
+
     sealed partial class Body
     {
+        Value OffsetPointer(Value pointer, Value offset, Node source, bool subtract)
+        {
+            Value index = ClrArgument(offset, "i32", source);
+            PointerOperation operation = subtract ? PointerOperation.Subtract : PointerOperation.Add;
+            return Call(owner.PointerSymbol(pointer.Type, operation), pointer.Type, pointer, index);
+        }
+
+        Value WritePointer(Value pointer, Value value, Node source)
+        {
+            string signature = MlirClrType.PointerElement(pointer.Type);
+            Value item = ClrArgument(value, signature, source);
+            Value stored = StoredElement(item, MlirClrType.ElementStorage(signature));
+            Effect(owner.PointerSymbol(pointer.Type, PointerOperation.Write), pointer, stored);
+            return item.Type == "i32" ? ExplicitInteger(item, signature) : item;
+        }
+
         static bool IsClrVector(string type) => type is "memref<?xi16>" or "memref<?xui8>" or "memref<?xsi8>" or "memref<?xui16>" or "memref<?xsi16>" or
             "memref<?xi32>" or "memref<?xf64>" or
             "memref<?xi1>" or "memref<?x!tsnet.string>" || type?.StartsWith("memref<?xmemref<?x", StringComparison.Ordinal) == true ||
@@ -257,11 +298,14 @@ internal sealed partial class MlirFrontend
             return item.Type == "i32" ? ExplicitInteger(item, MlirClrType.ArrayElementSignature(element)) : item;
         }
 
+        Value StoredElement(Value item, string element) =>
+            item.Type == element ? item : element == "f32" ? ToSingle(item) :
+                Instruction($"builtin.unrealized_conversion_cast {item.Name} : {item.Type} to {element}", element);
+
         void StoreVectorElement(Value array, Value offset, Value item)
         {
             string element = MlirClrType.ReferenceElement(array.Type) ?? array.Type[9..^1];
-            Value stored = item.Type == element ? item : element == "f32" ? ToSingle(item) :
-                Instruction($"builtin.unrealized_conversion_cast {item.Name} : {item.Type} to {element}", element);
+            Value stored = StoredElement(item, element);
             Line($"memref.store {stored.Name}, {array.Name}[{offset.Name}] : {array.Type}");
         }
 
@@ -308,6 +352,7 @@ internal sealed partial class MlirFrontend
             "i1" => Truthy(value, node),
             "!tsnet.string" => StringValue(value, node),
             _ when value.Type == type => value,
+            _ when MlirClrType.PointerElement(type) != null => throw Error(node, "Pass a CLR pointer with the exact element type"),
             _ when MlirClrType.ReferenceElement(type) != null => throw Error(node, "Pass a CLR reference with the exact element type"),
             _ when MlirClrType.ImportIndex(type) != 0 || MlirClrType.ArrayClassIndex(type) > 0 => Convert(value, type, node),
             _ => throw Error(node, "Unsupported CLR conversion to " + type)

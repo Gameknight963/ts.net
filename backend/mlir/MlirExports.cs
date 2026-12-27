@@ -14,6 +14,14 @@ public sealed record MlirClrType(string Assembly, string Namespace, string Name,
     const string MethodStorage = "!tsnet.clr_class<\"" + MethodPrefix;
     internal const string EnumPrefix = "enum:";
     const string EnumStorage = "!tsnet.clr_class<\"" + EnumPrefix;
+    internal const string PointerPrefix = "ptr:";
+    const string PointerStorage = "!tsnet.clr_class<\"" + PointerPrefix;
+    public static string? Pointer(string? element) =>
+        element is "byte" or "sbyte" or "short" or "ushort" or "char" or "i32" or "uint" or "i1" or "f64" or "float" ||
+        element != null && EnumIndex(element, out _) ? PointerStorage + element + "\">" : null;
+    public static string? PointerElement(string? type) =>
+        type != null && type.StartsWith(PointerStorage, StringComparison.Ordinal) && type.EndsWith("\">", StringComparison.Ordinal)
+            ? type[PointerStorage.Length..^2] : null;
     const string ReferenceSuffix = ", \"tsnet.byref\">";
     public static string Reference(string element) => $"memref<1x{ElementStorage(element)}{ReferenceSuffix}";
     public static string? ReferenceElement(string? type) =>
@@ -161,6 +169,19 @@ internal static partial class MlirAssemblyEmitter
         MlirClrType.CanUpcast(types, from.Parameter, to.Parameter) ||
         from.Kind == Kind.ImportedClass && to.Kind == Kind.ImportedClass && MlirClrType.CanUpcast(types, from.Parameter, to.Parameter);
 
+    static bool MatchesPointerOperation(Function function, PointerOperation operation)
+    {
+        if (function.Inputs is not [{ Kind: Kind.Pointer } pointer, ..]) return false;
+        return operation switch
+        {
+            PointerOperation.Read => function.Inputs.Length == 1 && function.Output == pointer.Item(),
+            PointerOperation.Write => function.Inputs.Length == 2 && function.Inputs[1] == pointer.Item() && function.Output.Kind == Kind.Void,
+            PointerOperation.Add or PointerOperation.Subtract =>
+                function.Inputs is [_, { Kind: Kind.Int32 }] && function.Output == pointer,
+            _ => false
+        };
+    }
+
     static bool MatchesClrCall(Function function, MlirClrCall call) =>
         call.Arguments.Length == call.Definition.GenericParameters.Length &&
         function.Output == ClrStorage(call.Result) &&
@@ -202,8 +223,16 @@ internal static partial class MlirAssemblyEmitter
         return new(Kind.Array, Element: element.Kind, Parameter: element.Parameter, Rank: rank);
     }
 
+    static Storage PointerStorage(string type)
+    {
+        if (MlirClrType.Pointer(type) == null) throw Unsupported("Expected an unmanaged pointer element");
+        Storage element = ClrStorage(type);
+        return new(Kind.Pointer, Element: element.Kind, Parameter: element.Parameter);
+    }
+
     static Storage ClrStorage(string type) => type switch
     {
+        _ when MlirClrType.PointerElement(type) is string target => PointerStorage(target),
         _ when MlirClrType.ReferenceElement(type) is string element =>
             ManagedReferenceStorage(ClrStorage(MlirClrType.ArrayElementSignature(element))),
         "i32" => new(Kind.Int32), "f64" => new(Kind.Double), "float" => new(Kind.Single), "i1" => new(Kind.Boolean),

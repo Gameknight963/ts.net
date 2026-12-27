@@ -1599,14 +1599,14 @@ func (b *irBuilder) lower(n *ast.Node) int {
 		}
 		checkedType := b.c.GetTypeAtLocation(n.Name())
 		initializer := n.Initializer()
-		if n.Kind == ast.KindVariableDeclaration && !pattern && b.refType(checkedType).mode != 0 {
+		if mode := b.refType(checkedType).mode; n.Kind == ast.KindVariableDeclaration && !pattern && mode != 0 && mode != dotnetPointer {
 			// A ref local owns the element slot. Do not plan a separate object
 			// for its initializer or promote that object to a module field.
 			if ast.GetCombinedNodeFlags(n)&ast.NodeFlagsConst == 0 || initializer == nil {
 				panic("a CLR reference local requires a const binding initialized with a reference or { value: ... }")
 			}
 			if initializer.Kind == ast.KindObjectLiteralExpression {
-				if b.refType(checkedType).mode == dotnetIn {
+				if mode == dotnetIn {
 					panic("use Ref for local storage")
 				}
 				properties := initializer.AsObjectLiteralExpression().Properties.Nodes
@@ -2169,7 +2169,7 @@ func exportIR(s *session) (result []byte, err error) {
 	b.normalizeDynamicBindings()
 	var data bytes.Buffer
 	put := func(v int) { _ = binary.Write(&data, binary.LittleEndian, int32(v)) }
-	put(0x41524961)
+	put(0x41524962)
 	put(len(b.texts))
 	for _, text := range b.texts {
 		put(len(text))

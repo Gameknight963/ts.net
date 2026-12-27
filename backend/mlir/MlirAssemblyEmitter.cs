@@ -4,8 +4,10 @@ using System.Text;
 
 namespace Tsnet.Mlir;
 
+public enum PointerOperation { None, Read, Write, Add, Subtract }
 public sealed record MlirExternalBinding(string Assembly, string Namespace, string Type, string Method)
 {
+    public PointerOperation Pointer { get; init; }
     public MlirClrCall? ClrCall { get; init; }
     public static readonly MlirExternalBinding UInt32Division = new("", "", "UInt32", "div");
     public static readonly MlirExternalBinding UInt32Remainder = new("", "", "UInt32", "rem");
@@ -41,7 +43,7 @@ internal static partial class MlirAssemblyEmitter
     static readonly MlirExternalBinding NullBinding = new("Tsnet.Runtime", "", "Js", "MlirNull");
     static readonly MlirExternalBinding BoxStringBinding = new("Tsnet.Runtime", "", "Js", "MlirBoxString");
     static readonly MlirExternalBinding CollectionViewBlockBinding = new("Tsnet.Runtime", "", "Js", "MlirCollectionViewBlock");
-    enum Kind { Double, Boolean, Int32, Int64, Index, Array, ManagedReference, ByteReadBuffer, ByteRecord, ByteView, Uint16View, TextDecoder, String, Value, Null, Number, OptionalBoolean, OptionalString,
+    enum Kind { Double, Boolean, Int32, Int64, Index, Array, Pointer, ManagedReference, ByteReadBuffer, ByteRecord, ByteView, Uint16View, TextDecoder, String, Value, Null, Number, OptionalBoolean, OptionalString,
         CollectionBlock, CollectionView, ClrRecord, ClrRecordList, RecordListResult, ClrRecordMap, ClrNumericRecordMap, ClrOrderedRecordMap, ClrList, ClrWeakMap,
         ClrRecordSelf, ClrRecordSelfList, ClrRecordSelfOrderedMap, ClrDelegate, ClrNumberDelegate, ClrNumberDelegateList, Error, MethodParameter, ImportedClass, ImportedEnum,
         UInt8, Int8, Int16, UInt16, Char, Single, UInt32,
@@ -138,6 +140,8 @@ internal static partial class MlirAssemblyEmitter
         "clr_number_array_delegate" => new(Kind.ClrNumberArrayDelegate),
         "clr_list" when t.Element is {} element => new(Kind.ClrList, List: new(UnborrowedType(element))),
         "clr_weak_map" when t.Element is {} element => new(Kind.ClrWeakMap, List: new(UnborrowedType(element))),
+        "clr_class" when Text(t.DataHex).StartsWith(MlirClrType.PointerPrefix, StringComparison.Ordinal) =>
+            PointerStorage(Text(t.DataHex)[MlirClrType.PointerPrefix.Length..]),
         "clr_class" when Text(t.DataHex).StartsWith(MlirClrType.ImportPrefix, StringComparison.Ordinal) =>
             new(Kind.ImportedClass, Parameter: int.Parse(Text(t.DataHex).AsSpan(MlirClrType.ImportPrefix.Length))),
         "clr_class" when Text(t.DataHex).StartsWith(MlirClrType.MethodPrefix, StringComparison.Ordinal) =>
@@ -201,6 +205,8 @@ internal static partial class MlirAssemblyEmitter
         if (type.Shape[0] == -1 && type.Element is { Kind: "integer", Width: 8, Signedness: "signless" })
             return new(Kind.ByteReadBuffer);
         var element = Type(type.Element);
+        if (element.Kind == Kind.Pointer && type.Shape[0] == 1)
+            return new(Kind.Array, 1, Kind.Pointer, Nested: new(element));
         if (element is { Kind: Kind.Array, Length: -1 })
             return new(Kind.Array, type.Shape[0], Kind.Array, Nested: new(element));
         if (element.Kind is Kind.Int32 or Kind.UInt8 or Kind.Int8 or Kind.UInt16 or Kind.Char or Kind.UInt32 or Kind.Single or Kind.Int16)
@@ -227,7 +233,7 @@ internal static partial class MlirAssemblyEmitter
             var result = op.Results[0];
             if ((op.Name == "tsnet.local" && Type(result.Type) is
                 { Kind: Kind.Array, Length: 1, Element: Kind.Double or Kind.Boolean or Kind.Int32 or Kind.String or Kind.RecordListResult or Kind.ImportedClass }) ||
-                (op.Name == "memref.alloca" && Type(result.Type) is { Kind: Kind.Array, Length: 1, Element: Kind.Array }))
+                (op.Name == "memref.alloca" && Type(result.Type) is { Kind: Kind.Array, Length: 1, Element: Kind.Array or Kind.Pointer }))
                 slots.Add(result.Id);
             else if (op.Name == "arith.constant" && result.Type.Kind == "index" &&
                 op.Attributes is [{ NameHex: var name, Value: { Kind: "integer" } value }] &&
@@ -371,6 +377,13 @@ internal static partial class MlirAssemblyEmitter
             _ => throw Unsupported("Expected CLR list storage")
         };
         int collectionBlock = 0, collectionView = 0, numberReference = 0, collectionRead = 0, collectionReadKey = 0, collectionGetBlock = 0;
+        Dictionary<Storage, int> pointerTypes = [];
+        int PointerType(Storage element)
+        {
+            if (!pointerTypes.TryGetValue(element, out int pointer))
+                pointerTypes.Add(element, pointer = plan.Pointer(IlType(element)));
+            return pointer;
+        }
         Dictionary<Storage, int> referenceTypes = [];
         int ManagedReferenceType(Storage element)
         {
@@ -419,6 +432,7 @@ internal static partial class MlirAssemblyEmitter
         int IlType(Storage storage) => storage.Kind switch
         {
             Kind.ImportedClass or Kind.ImportedEnum => ImportedType(storage.Parameter, storage.Kind == Kind.ImportedEnum),
+            Kind.Pointer => PointerType(storage.Item()),
             Kind.ManagedReference => ManagedReferenceType(storage.Item()),
             Kind.CollectionBlock => collectionBlock != 0 ? collectionBlock : collectionBlock = plan.Ref("Tsnet.Runtime", "", "CollectionNumberBlock", valueType: true),
             Kind.CollectionView => collectionView != 0 ? collectionView : collectionView = plan.Ref("Tsnet.Runtime", "", "CollectionNumberView", valueType: true),
@@ -670,6 +684,11 @@ internal static partial class MlirAssemblyEmitter
                 if (binding.ClrCall is {} call)
                 {
                     if (!MatchesClrCall(f, call)) throw Unsupported("Invalid CLR signature for " + f.Name);
+                    continue;
+                }
+                if (binding.Pointer != PointerOperation.None)
+                {
+                    if (!MatchesPointerOperation(f, binding.Pointer)) throw Unsupported("Invalid CLR pointer signature");
                     continue;
                 }
                 if (binding.DivisionOpcode != 0)
@@ -1251,6 +1270,8 @@ internal static partial class MlirAssemblyEmitter
                     throw Unsupported("A generic receiver slot cannot escape");
                 if (storage is { Kind: Kind.Array, Element: Kind.RecordListResult } && !scalar)
                     throw Unsupported("A record list result slot must be a scalar local");
+                if (storage is { Kind: Kind.Array, Element: Kind.Pointer } && !scalar)
+                    throw Unsupported("A pointer local cannot escape");
                 if (storage is { Kind: Kind.Array, Length: 1, Element: Kind.ImportedClass } && !scalar)
                     throw Unsupported("An imported class slot must be a scalar local");
                 f.Values.Add(value.Id, (storage, Local(scalar ? storage.Item() : storage)));
@@ -1292,6 +1313,52 @@ internal static partial class MlirAssemblyEmitter
                 else Ins(0xfe0c, f.Values[id].Slot);
             }
             void Store(int id) => Ins(0xfe0e, f.Values[id].Slot);
+            void Indirect(Storage element, bool store)
+            {
+                if (element.Kind is Kind.MethodParameter or Kind.ImportedEnum)
+                    Ins(store ? 0x81 : 0x71, IlType(element));
+                else Ins(element.Kind switch
+                {
+                    Kind.Int8 => store ? 0x52 : 0x46,
+                    Kind.Boolean or Kind.UInt8 => store ? 0x52 : 0x47,
+                    Kind.Int16 => store ? 0x53 : 0x48,
+                    Kind.Char or Kind.UInt16 => store ? 0x53 : 0x49,
+                    Kind.Int32 => store ? 0x54 : 0x4a,
+                    Kind.UInt32 => store ? 0x54 : 0x4b,
+                    Kind.Single => store ? 0x56 : 0x4e,
+                    Kind.Double => store ? 0x57 : 0x4f,
+                    _ => store ? 0x51 : 0x50
+                });
+            }
+
+            void EmitPointer(PointerOperation operation, Storage element, ImmutableArray<int> arguments)
+            {
+                Load(arguments[0]);
+                if (operation is PointerOperation.Read or PointerOperation.Write)
+                {
+                    if (operation == PointerOperation.Write) Load(arguments[1]);
+                    Indirect(element, operation == PointerOperation.Write);
+                    return;
+                }
+                Kind kind = element.Kind == Kind.ImportedEnum
+                    ? ClrStorage(importedTypes![element.Parameter - 1].EnumUnderlying!).Kind : element.Kind;
+                int width = kind switch
+                {
+                    Kind.Int8 or Kind.UInt8 or Kind.Boolean => 1,
+                    Kind.Int16 or Kind.UInt16 or Kind.Char => 2,
+                    Kind.Int32 or Kind.UInt32 or Kind.Single => 4,
+                    Kind.Double => 8,
+                    _ => throw Unsupported("Unsupported CLR pointer element")
+                };
+                Load(arguments[1]);
+                Ins(0xd3); // conv.i before scaling signed offsets
+                if (width != 1)
+                {
+                    Ins(0x20, width);
+                    Ins(0x5a);
+                }
+                Ins(operation == PointerOperation.Add ? 0x58 : 0x59);
+            }
             void Expect(int id, Storage expected)
             {
                 if (f.Values[id].Type != expected) throw Unsupported("SSA type mismatch");
@@ -1814,7 +1881,7 @@ internal static partial class MlirAssemblyEmitter
                             if (scalarLocals.Contains(op.Results[0].Id))
                             {
                                 // Generic receiver slots are populated directly from the parameter.
-                                if (Result().Element == Kind.MethodParameter) break;
+                                if (Result().Element is Kind.MethodParameter or Kind.Pointer) break;
                                 // Reset even when the allocation site runs repeatedly.
                                 if (Result().Element == Kind.RecordListResult)
                                 {
@@ -1899,20 +1966,7 @@ internal static partial class MlirAssemblyEmitter
                                 if (store) Expect(op.Operands[0], element); else Expect(op.Results[0].Id, element);
                                 Load(array);
                                 if (store) Load(op.Operands[0]);
-                                if (element.Kind is Kind.MethodParameter or Kind.ImportedEnum)
-                                    Ins(store ? 0x81 : 0x71, IlType(element));
-                                else Ins(element.Kind switch
-                                {
-                                    Kind.Int8 => store ? 0x52 : 0x46,
-                                    Kind.Boolean or Kind.UInt8 => store ? 0x52 : 0x47,
-                                    Kind.Int16 => store ? 0x53 : 0x48,
-                                    Kind.Char or Kind.UInt16 => store ? 0x53 : 0x49,
-                                    Kind.Int32 => store ? 0x54 : 0x4a,
-                                    Kind.UInt32 => store ? 0x54 : 0x4b,
-                                    Kind.Single => store ? 0x56 : 0x4e,
-                                    Kind.Double => store ? 0x57 : 0x4f,
-                                    _ => store ? 0x51 : 0x50
-                                });
+                                Indirect(element, store);
                                 break;
                             }
                             if (storage.Kind != Kind.Array || storage.Rank != 1) throw Unsupported("Expected vector storage");
@@ -1954,11 +2008,19 @@ internal static partial class MlirAssemblyEmitter
                             Arity(callee.Inputs.Length, callee.Output.Kind == Kind.Void ? 0 : 1);
                             for (int i = 0; i < op.Operands.Length; i++) Expect(op.Operands[i], callee.Inputs[i]);
                             if (op.Results.Length != 0) Expect(op.Results[0].Id, callee.Output);
-                            if (callee.Source.Blocks.IsEmpty && bindings != null && bindings.TryGetValue(callee.Name, out MlirExternalBinding? intrinsic) && intrinsic.DivisionOpcode != 0)
+                            if (callee.Source.Blocks.IsEmpty && bindings != null && bindings.TryGetValue(callee.Name, out MlirExternalBinding? intrinsic))
                             {
-                                Load(op.Operands[0]); Load(op.Operands[1]);
-                                Ins(intrinsic.DivisionOpcode);
-                                break;
+                                if (intrinsic.Pointer != PointerOperation.None)
+                                {
+                                    EmitPointer(intrinsic.Pointer, callee.Inputs[0].Item(), op.Operands);
+                                    break;
+                                }
+                                if (intrinsic.DivisionOpcode != 0)
+                                {
+                                    Load(op.Operands[0]); Load(op.Operands[1]);
+                                    Ins(intrinsic.DivisionOpcode);
+                                    break;
+                                }
                             }
                             if (Binds(callee, NullBinding))
                             {
@@ -2744,7 +2806,8 @@ internal static partial class MlirAssemblyEmitter
                     if (attrs.Count != 0) throw Unsupported($"Unsupported attributes on {op.Name}: {string.Join(", ", attrs.Keys)}");
                     if (op.Results.Length == 1 && op.Name is not ("tsnet.try_catch" or "tsnet.try_finally") &&
                         !refOrigins.ContainsKey(op.Results[0].Id) &&
-                        !(op.Name == "tsnet.local" && Result().Element == Kind.MethodParameter))
+                        !(op.Name == "tsnet.local" && Result().Element == Kind.MethodParameter) &&
+                        !(op.Name == "memref.alloca" && Result().Element == Kind.Pointer))
                         Store(op.Results[0].Id);
                     if (stopFlow?.Calls.Contains(op) == true)
                     {
@@ -2804,6 +2867,7 @@ internal static partial class MlirAssemblyEmitter
         void Text(string text) { byte[] bytes = Utf8.GetBytes(text); writer.Write(bytes.Length); writer.Write(bytes); }
         int Command(int code) { int id = next++; writer.Write(code); writer.Write(id); return id; }
         public int Ref(string assembly, string ns, string name, bool valueType = false) { int id = Command(valueType ? 16 : 1); Text(assembly); Text(ns); Text(name); return id; }
+        public int Pointer(int type) { int id = Command(35); writer.Write(type); return id; }
         public int ByReference(int type) { int id = Command(17); writer.Write(type); return id; }
         readonly Dictionary<int, int> arrayTypes = [];
         readonly Dictionary<(int, int), int> rectangularTypes = [];
