@@ -2523,7 +2523,7 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
                         packedValues.Add(p.symbol, argument);
                         continue;
                     }
-                    if (p.left != 0 && !owner.captures.HasScheduledCallbackDefault(p))
+                    if (p.left != 0 && !owner.exportDefaults.ContainsKey(p.symbol) && !owner.captures.HasScheduledCallbackDefault(p))
                     {
                         var missing = owner.captures.OptionalOwnedArrayParameters.Contains(p.symbol) ? Not(OwnedArrayPresent(argument))
                             : owner.captures.LocalArrayDefaults.Contains(p.symbol) ? ScalarArrayIsMissing(argument)
@@ -4436,8 +4436,17 @@ internal sealed partial class MlirFrontend(Compiler compiler, bool generalString
             return Paired(argument.Type) && !owner.captures.ProjectedCallbackArguments.Contains(parameter.symbol)
                 ? Pack(argument) : argument;
         }
+        Value ExportDefault(int id, object value)
+        {
+            if (id != 0 && N(id).left != 0) DiscardExpression(N(id).left);
+            return ClrConstant(value);
+        }
+
         Value DirectSourceArgument(int id, Node parameter)
         {
+            if ((id == 0 || N(id).kind == NodeKind.Undefined) &&
+                owner.exportDefaults.TryGetValue(parameter.symbol, out object fallback))
+                return ExportDefault(id, fallback);
             if (owner.captures.EmptyOptionParameters.Contains(parameter.symbol))
             {
                 if (!owner.captures.EmptyOptionArguments.Contains(id))

@@ -298,6 +298,13 @@ internal static class Consumer
             return;
         }
         object token = new();
+        if (!Config.Values.local() || Config.Values.add(6) != 3 || Config.Values.text() != "" ||
+            Config.Values.text(flag: true) != "set" || Config.Values.scale() != 3 ||
+            Config.Values.choose(token, new object()) != token)
+            throw new Exception("Incorrect exported defaults");
+        if (typeof(Config.Values).GetMethod("scale").GetParameters()[0].DefaultValue is not byte defaultByte || defaultByte != 2 ||
+            typeof(Config.Values).GetMethod("add").GetParameters()[1].DefaultValue is not int defaultInt || defaultInt != -3)
+            throw new Exception("Incorrect exported constant types");
         if (3.plus(4) != 7 || token.keep() != token || MyLib.Numbers.plus(1, 2) != 3)
             throw new Exception("Incorrect extension method result");
         Type marker = typeof(System.Runtime.CompilerServices.ExtensionAttribute);

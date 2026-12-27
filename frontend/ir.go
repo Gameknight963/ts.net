@@ -1627,7 +1627,8 @@ func (b *irBuilder) lower(n *ast.Node) int {
 				b.types[b.types[row.typ-1].element-1].kind == 6 &&
 				b.types[b.types[row.typ-1].element-1].fields != 0 &&
 				b.types[b.types[row.typ-1].element-1].name == 0
-			if b.types[row.typ-1].kind != 0 && b.types[row.typ-1].kind != 2 && !arrayOfRecordUnion && !arrayOfRecordShape {
+			_, exported := b.dotnetExports[n.Parent]
+			if !exported && b.types[row.typ-1].kind != 0 && b.types[row.typ-1].kind != 2 && !arrayOfRecordUnion && !arrayOfRecordShape {
 				row.typ = b.typ(b.c.GetAnyType())
 			}
 			row.constant = 1

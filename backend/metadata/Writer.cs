@@ -29,6 +29,7 @@ sealed class AssemblyPlan
         public int RequiredReturnModifier;
         public SortedDictionary<int, int>? ParameterFlags;
         public Dictionary<int, string>? ParameterNames;
+        public Dictionary<int, object>? ParameterDefaults;
         public List<string> GenericParameters = [];
         public string Name = name;
         public List<ExceptionRegion> ExceptionRegions = [];
@@ -166,6 +167,24 @@ sealed class AssemblyPlan
                 case 30: fieldReferences.Add((id, reader.ReadInt32(), reader.ReadInt32(), reader.ReadInt32(), Text(reader))); break;
                 case 31: methodRows[id].RequiredReturnModifier = reader.ReadInt32(); break;
                 case 32: extensions.Add(id); break;
+                case 33:
+                    MethodRow optional = methodRows[id];
+                    int slot = reader.ReadInt32();
+                    object value = (TypeCode)reader.ReadByte() switch
+                    {
+                        TypeCode.Int32 => reader.ReadInt32(),
+                        TypeCode.Int16 => reader.ReadInt16(),
+                        TypeCode.UInt16 => reader.ReadUInt16(),
+                        TypeCode.Byte => reader.ReadByte(),
+                        TypeCode.SByte => reader.ReadSByte(),
+                        TypeCode.Double => reader.ReadDouble(),
+                        TypeCode.Boolean => reader.ReadBoolean(),
+                        TypeCode.String => Text(reader),
+                        _ => throw new InvalidDataException("Unsupported parameter constant")
+                    };
+                    (optional.ParameterDefaults ??= []).Add(slot, value);
+                    optional.ParameterFlags![slot] |= (int)(ParameterAttributes.Optional | ParameterAttributes.HasDefault);
+                    break;
                 default: throw new InvalidDataException("Unknown IL plan command");
             }
         }
@@ -509,8 +528,12 @@ sealed class AssemblyPlan
                 var firstParameter = MetadataTokens.ParameterHandle(metadata.GetRowCount(TableIndex.Param) + 1);
                 if (method.ParameterFlags is { } annotations)
                     foreach (var annotation in annotations)
-                        metadata.AddParameter((ParameterAttributes)annotation.Value,
+                    {
+                        ParameterHandle parameter = metadata.AddParameter((ParameterAttributes)annotation.Value,
                             metadata.GetOrAddString(method.ParameterNames?.GetValueOrDefault(annotation.Key) ?? ""), annotation.Key);
+                        if (method.ParameterDefaults?.TryGetValue(annotation.Key, out object? constant) == true)
+                            metadata.AddConstant(parameter, constant);
+                    }
                 MethodDefinitionHandle methodHandle = metadata.AddMethodDefinition((MethodAttributes)method.Attributes, method.Implementation, metadata.GetOrAddString(method.Name),
                     Signature(method, false), Body(method, bodies), firstParameter);
                 for (int i = 0; i < method.GenericParameters.Count; i++)

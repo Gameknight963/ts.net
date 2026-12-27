@@ -10,7 +10,7 @@ public sealed record MlirExternalBinding(string Assembly, string Namespace, stri
     public static readonly MlirExternalBinding Int32Division = new("", "", "Int32", "div");
     public static readonly MlirExternalBinding Int32Remainder = new("", "", "Int32", "rem");
 }
-public sealed record MlirExportParameter(string Name, string Type);
+public sealed record MlirExportParameter(string Name, string Type, object? Default = null);
 public sealed record MlirMethodExport(string Namespace, string Type, string Method, MlirExportParameter[] Parameters,
     string Result, string[] GenericParameters, bool Extension = false);
 public sealed class MlirStringRepresentationException(string message) : Exception(message);
@@ -658,7 +658,10 @@ internal static partial class MlirAssemblyEmitter
                     if (exported.Extension) plan.ExtensionMethod(f.Method);
                     foreach (string parameter in exported.GenericParameters) plan.GenericParameter(f.Method, parameter);
                     for (int i = 0; i < exported.Parameters.Length; i++)
+                    {
                         plan.ParameterName(f.Method, i + 1, exported.Parameters[i].Name);
+                        if (exported.Parameters[i].Default is object value) plan.ParameterDefault(f.Method, i + 1, value);
+                    }
                 }
                 else if (f.Source.Visibility == "private" && instanceCaptureTargets.Contains(f.Name) &&
                     f.Inputs.Length != 0 && f.Inputs[0].Kind == Kind.ClrRecord)
@@ -2651,6 +2654,23 @@ internal static partial class MlirAssemblyEmitter
         public void NestedType(int type, int enclosing) { writer.Write(27); writer.Write(type); writer.Write(enclosing); }
         public void GenericParameter(int method, string name) { writer.Write(28); writer.Write(method); Text(name); }
         public void ParameterName(int method, int index, string name) { writer.Write(26); writer.Write(method); writer.Write(index); Text(name); }
+        public void ParameterDefault(int method, int index, object value)
+        {
+            writer.Write(33); writer.Write(method); writer.Write(index);
+            writer.Write((byte)System.Type.GetTypeCode(value.GetType()));
+            switch (value)
+            {
+                case int i: writer.Write(i); break;
+                case short i: writer.Write(i); break;
+                case ushort i: writer.Write(i); break;
+                case byte i: writer.Write(i); break;
+                case sbyte i: writer.Write(i); break;
+                case double d: writer.Write(d); break;
+                case bool b: writer.Write(b); break;
+                case string s: Text(s); break;
+                default: throw Unsupported("Unsupported CLR parameter default");
+            }
+        }
         public int DefineType(int id, string name, int parent, int flags)
         {
             writer.Write(2); writer.Write(id); writer.Write(flags); Text(name); writer.Write(parent);

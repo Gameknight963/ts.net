@@ -9,6 +9,7 @@ internal sealed partial class MlirFrontend
     readonly Dictionary<string, MlirExternalBinding> clrBindings = [];
     readonly Dictionary<int, string> clrTargets = [];
     readonly Dictionary<int, int> clrInitializers = [];
+    readonly Dictionary<int, object> exportDefaults = [];
     static string NullSymbol(string type) => "__clr_null_" + MlirClrType.ImportIndex(type);
     IReadOnlyDictionary<string, MlirMethodExport> clrExports;
 
@@ -108,9 +109,10 @@ internal sealed partial class MlirFrontend
                 (space.Length == 0 && (type == "Program" || type.StartsWith("Program+", StringComparison.Ordinal))))
                 throw Error(function, $"Invalid CLR name '{qualified}.{name}'. Specify @dotnet Namespace.Class");
             MlirExportParameter[] inputs = SourceParameters(function).Select(parameter =>
-                new MlirExportParameter(Text(parameter.name), SignatureType(parameter.symbol))).ToArray();
+                new MlirExportParameter(Text(parameter.name), SignatureType(parameter.symbol), DefaultValue(parameter))).ToArray();
             if (extension && (inputs.Length == 0 || type.Contains('+')))
                 throw Error(function, "A CLR extension requires a receiver parameter and a top-level class");
+            if (extension && inputs[0].Default != null) throw Error(function, "An extension receiver cannot have a default");
             exports.Add(FunctionName(function), new MlirMethodExport(
                 space, type, name, inputs, SignatureType(symbol),
                 Source.DotnetGenerics.GetValueOrDefault(symbol, []).Select(Text).ToArray(), extension));
@@ -118,6 +120,37 @@ internal sealed partial class MlirFrontend
         return exports;
 
         string SignatureType(int symbol) => Source.DotnetExactSignatures.GetValueOrDefault(symbol, Source.DotnetTypes[symbol]);
+
+        object DefaultValue(Node parameter)
+        {
+            if (parameter.left == 0) return null;
+            Node literal = get_node(parameter.left, Source);
+            string type = SignatureType(parameter.symbol);
+            object value;
+            if (literal.kind == NodeKind.String && type == "!tsnet.string") value = Text(get_token(literal.token, Source).text);
+            else if (literal.kind == NodeKind.Boolean && type == "i1") value = Op(literal) == "true";
+            else
+            {
+                bool negative = literal.kind == NodeKind.Unary && Op(literal) == "-";
+                if (negative) literal = get_node(literal.left, Source);
+                if (literal.kind != NodeKind.Number) throw Error(parameter, "CLR defaults require scalar literals");
+                double n = number(get_token(literal.token, Source).text, Source);
+                if (negative) n = -n;
+                if (type != "f64" && !double.IsInteger(n)) throw Error(parameter, "CLR integer default must be integral");
+                value = type switch
+                {
+                    "f64" => (object)n,
+                    "i32" when n is >= int.MinValue and <= int.MaxValue => (int)n,
+                    "short" when n is >= short.MinValue and <= short.MaxValue => (short)n,
+                    "ushort" when n is >= ushort.MinValue and <= ushort.MaxValue => (ushort)n,
+                    "byte" when n is >= byte.MinValue and <= byte.MaxValue => (byte)n,
+                    "sbyte" when n is >= sbyte.MinValue and <= sbyte.MaxValue => (sbyte)n,
+                    _ => throw Error(parameter, "Default is outside the CLR parameter range")
+                };
+            }
+            exportDefaults.Add(parameter.symbol, value);
+            return value;
+        }
 
         static bool ValidIdentifier(string name) => name.Length != 0 && !char.IsDigit(name[0]) &&
             name.All(c => c == '_' || char.IsLetterOrDigit(c));
@@ -127,6 +160,7 @@ internal sealed partial class MlirFrontend
     {
         Value ClrConstant(object literal) => literal switch
         {
+            byte or sbyte or short or ushort => ExplicitInteger(Integer(System.Convert.ToInt32(literal))),
             int number => ExplicitInteger(Integer(number)),
             double number => Constant(number),
             bool flag => Boolean(flag),
@@ -207,6 +241,13 @@ internal sealed partial class MlirFrontend
             Value assigned = default;
             foreach (string type in call.SignatureInputs())
             {
+                if (call.Local != null && call.Definition.Parameters[i].Default is object fallback &&
+                    (id == 0 || N(id).kind == NodeKind.Undefined))
+                {
+                    inputs[i++] = ClrArgument(ExportDefault(id, fallback), type, node);
+                    if (id != 0) id = N(id).next;
+                    continue;
+                }
                 if (i == inputs.Length - 1 && import?.RestElement is string element)
                 {
                     List<Value> values = [];

@@ -186,6 +186,10 @@ try {
     }
 
     $invalid = @{
+        '/** @dotnet */ export function unrepresentable(a: number = Math.random()): number { return a; }' = 'require scalar literals'
+        '/** @dotnet */ export function middle(a: number = 1, b: number): number { return b; }' = 'defaults must be trailing'
+        "import type { byte } from 'dotnet';`n/** @dotnet */ export function overflow(a: byte = 256): byte { return a; }" = 'outside the CLR parameter range'
+        '/** @dotnet Example.Tools extension */ export function noReceiver(a: number = 1): number { return a; }' = 'receiver cannot have a default'
         'import { Callers } from "dotnet:Example"; Callers.Describe(1, false);' = 'TS2345'
         'import { Callers } from "dotnet:Example"; Callers.Label("test", 1);' = 'TS2345'
         'console.log("x".Wrap());' = 'import the .NET extension method'

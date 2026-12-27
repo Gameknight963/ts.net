@@ -586,11 +586,16 @@ func (b *irBuilder) prepareDotnetExports(files []*ast.SourceFile) {
 					if _, found := b.dotnetExports[n]; found {
 						panic("duplicate @dotnet directive")
 					}
+					optional := false
 					for _, p := range n.Parameters() {
 						param := p.AsParameterDeclaration()
-						if p.Name().Kind != ast.KindIdentifier || param.QuestionToken != nil || param.DotDotDotToken != nil || p.Initializer() != nil {
-							panic("@dotnet requires simple, required parameters")
+						if p.Name().Kind != ast.KindIdentifier || param.QuestionToken != nil || param.DotDotDotToken != nil {
+							panic("@dotnet requires simple, required parameters or trailing defaults")
 						}
+						if optional && p.Initializer() == nil {
+							panic("@dotnet defaults must be trailing")
+						}
+						optional = p.Initializer() != nil
 					}
 					b.dotnetExports[n] = strings.TrimSpace(file.Text()[tag.TagName().End():tag.End()])
 				}
