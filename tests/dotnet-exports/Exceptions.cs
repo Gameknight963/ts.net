@@ -12,6 +12,14 @@ public static class Provider
 {
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
     public static void Raise(Failure error) => throw error;
+
+    public static int Predicates;
+    public static bool Accept(Failure error)
+    {
+        Predicates++;
+        if (error.Calls > 0) throw new Failure("predicate");
+        return true;
+    }
 }
 
 public static class ExceptionTests
@@ -56,6 +64,26 @@ public static class ExceptionTests
         catch (Failure error) when (ReferenceEquals(original, error)) { }
         try { nested(denied, original); throw new Exception("Lost inner exception"); }
         catch (Failure error) when (ReferenceEquals(original, error) && error.StackTrace.Contains("Provider.Raise")) { }
+        foreach (string name in new string[] { "deniedByCount", "allowedByCount", "acceptOrThrow" })
+        {
+            Func<Failure, bool> check = api.GetMethod(name).CreateDelegate<Func<Failure, bool>>();
+            DerivedFailure rejected = new(name);
+            try { check(rejected); throw new Exception("Missed count check"); }
+            catch (Failure error) when (ReferenceEquals(error, rejected) && error.StackTrace.Contains("Provider.Raise")) { }
+            rejected.Record();
+            if (!check(rejected) || rejected.Calls != 2) throw new Exception("Missing accepted branch");
+            try { check(original); throw new Exception("Missed type check"); }
+            catch (Failure error) when (ReferenceEquals(error, original)) { }
+        }
+        Provider.Predicates = 0;
+        Action<Failure> predicate = api.GetMethod("predicate").CreateDelegate<Action<Failure>>();
+        try { predicate(original); throw new Exception("Incorrect type guard"); }
+        catch (Failure error) when (ReferenceEquals(error, original) && Provider.Predicates == 0) { }
+        DerivedFailure accepted = new("accepted");
+        try { predicate(accepted); throw new Exception("Lost fallthrough throw"); }
+        catch (Failure error) when (ReferenceEquals(error, accepted) && accepted.Calls == 1 && Provider.Predicates == 1) { }
+        try { predicate(accepted); throw new Exception("Lost predicate error"); }
+        catch (Failure error) when (error.Message == "predicate" && Provider.Predicates == 2) { }
         System.Reflection.MethodBody body = guarded.Method.GetMethodBody();
         if (body.ExceptionHandlingClauses.Count != 2 ||
             body.ExceptionHandlingClauses[0].CatchType != typeof(DerivedFailure) ||

@@ -95,6 +95,7 @@ type irBuilder struct {
 	typedErrorType        int
 	usingFor              *ast.Node
 	managedUsing          *ast.Node
+	matchedCatchType      *ast.Node
 	usingAsync            map[int]bool
 	usingStack            int
 	dynamicNumericReturns map[*ast.Node]bool
@@ -1475,6 +1476,11 @@ func (b *irBuilder) lower(n *ast.Node) int {
 			row.typ = b.intrinsicVoidType()
 		}
 	case ast.KindBinaryExpression:
+		if b.matchedCatchType == n {
+			id = b.node(2, n, "true")
+			b.nodes[id-1].typ = b.typ(b.c.GetBooleanType())
+			break
+		}
 		expr := n.AsBinaryExpression()
 		if expr.OperatorToken.Kind == ast.KindEqualsToken {
 			left := ast.SkipOuterExpressions(expr.Left, ast.OEKParentheses|ast.OEKAssertions)
@@ -1802,13 +1808,16 @@ func (b *irBuilder) lower(n *ast.Node) int {
 			clause := statement.CatchClause.AsCatchClause()
 			wrapper := b.node(12, statement.CatchClause, "{")
 			b.nodes[wrapper-1].name = b.text("scope")
-			kind, statements := b.dotnetCatch(clause)
+			kind, statements, matched := b.dotnetCatch(clause)
 			var body int
 			if kind != 0 {
 				b.dotnetTypes[b.symbol(clause.VariableDeclaration.Name())] = dotnetBindingType{kind: kind}
 				body = b.node(12, clause.Block, "{")
 				b.nodes[body-1].name = b.text("scope")
+				previous := b.matchedCatchType
+				b.matchedCatchType = matched
 				children := b.blockStatements(statements)
+				b.matchedCatchType = previous
 				b.nodes[body-1].children = children
 			} else {
 				body = b.lower(clause.Block)

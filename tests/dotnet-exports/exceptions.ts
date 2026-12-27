@@ -54,6 +54,51 @@ export function filtered(error: Failure): void {
 }
 
 /** @dotnet Errors.Api */
+export function deniedByCount(error: Failure): boolean {
+    try { Provider.Raise(error); }
+    catch (ex: unknown) {
+        if (!(ex instanceof DerivedFailure) || ex.Calls === 0) throw ex;
+        ex.Record();
+        return true;
+    }
+    return false;
+}
+
+/** @dotnet Errors.Api */
+export function allowedByCount(error: Failure): boolean {
+    try { Provider.Raise(error); }
+    catch (ex: unknown) {
+        if (ex instanceof DerivedFailure && ex.Calls > 0) {
+            ex.Record();
+            return true;
+        } else throw ex;
+    }
+    return false;
+}
+
+/** @dotnet Errors.Api */
+export function acceptOrThrow(error: Failure): boolean {
+    try { Provider.Raise(error); }
+    catch (ex: unknown) {
+        if (ex instanceof DerivedFailure && ex.Calls > 0) {
+            ex.Record();
+            return true;
+        }
+        throw ex;
+    }
+    return false;
+}
+
+/** @dotnet Errors.Api */
+export function predicate(error: Failure): void {
+    try { Provider.Raise(error); }
+    catch (ex: unknown) {
+        if (ex instanceof DerivedFailure && Provider.Accept(ex)) ex.Record();
+        throw ex;
+    }
+}
+
+/** @dotnet Errors.Api */
 export function nested(first: Failure, second: Failure): void {
     try { Provider.Raise(first); }
     catch (ex: unknown) {
