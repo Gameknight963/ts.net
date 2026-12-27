@@ -579,7 +579,9 @@ internal static partial class MlirAssemblyEmitter
             };
             stringQueries.Add(name, method); return method;
         }
-        int program = plan.DefineType("Program", obj);
+        // The entry point is invoked by token. Only the export containers
+        // should be visible to consumers of the assembly.
+        int program = plan.DefineType("Program", obj, flags: 0x180);
         Dictionary<(string Namespace, int Enclosing, string Name), int> owners = [];
         int ExportOwner(MlirMethodExport export)
         {

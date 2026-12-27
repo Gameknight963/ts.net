@@ -180,19 +180,60 @@ export function add(value: int): int { return Api.Get().Value + value; }
     }
 
     # The consumer only sees the package, including its transitive dependencies.
-    Set-Content "$directory/article.tsx" $source
+    Set-Content "$directory/article.tsx" ($source + @'
+
+import { Result } from "dotnet:Values.Data";
+/** @dotnet Bridge.Operations */
+export function read(result: Result): int { return result.Value; }
+'@)
     dotnet pack $project --no-restore -c Release -o $feed "-p:PackageVersion=$version" -p:TsnetNoDynamic=true -v:q
     if ($LASTEXITCODE) { throw 'Failed to pack TypeScript library' }
     $consumer = "$directory/Package Consumer"
     New-Item -ItemType Directory -Force $consumer | Out-Null
     Set-Content "$consumer/Consumer.csproj" ($sdk + "<PropertyGroup><OutputType>Exe</OutputType></PropertyGroup>
         <ItemGroup><PackageReference Include=""Article"" Version=""$version"" /></ItemGroup></Project>")
-    Set-Content "$consumer/Program.cs" 'System.Func<int, int> add = Bridge.Operations.add; System.Console.WriteLine(add(8));'
+    Set-Content "$consumer/Program.cs" @'
+System.Func<int, int> add = Bridge.Operations.add;
+System.Func<Values.Data.Result, int> read = Bridge.Operations.read;
+if (typeof(Bridge.Operations).Assembly.GetType("Program", true).IsPublic) throw new System.Exception("Public entry helper");
+System.Console.WriteLine(add(read(Example.Api.Get())));
+'@
     dotnet restore "$consumer/Consumer.csproj" --source $feed --packages $packages -v:q
     if ($LASTEXITCODE) { throw 'Failed to restore TypeScript library package' }
     $answer = & dotnet run --no-restore --project "$consumer/Consumer.csproj" -c Release
-    if ($LASTEXITCODE -or $answer -cne '60') { throw "Unexpected packaged library result: $answer" }
+    if ($LASTEXITCODE -or $answer -cne '104') { throw "Unexpected packaged library result: $answer" }
     $installed = "$packages/article/$version"
+    $declarations = "$installed/types/Article.d.ts"
+    if (!(Test-Path $declarations) -or (Select-String -Path $declarations -Pattern '__tsnet_|declare module "dotnet:(Example|Values)')) {
+        throw 'Expected declarations for just the packaged library'
+    }
+    Set-Content "$consumer/use.ts" @'
+import type { int } from "dotnet";
+import { Operations } from "dotnet:Bridge";
+import { Api } from "dotnet:Example";
+const answer: int = Operations.add(Operations.read(Api.Get()));
+console.log(answer);
+'@
+    Set-Content "$consumer/invalid.ts" @'
+import { Operations } from "dotnet:Bridge";
+// @ts-expect-error The class from the dependency is required.
+Operations.read("invalid");
+'@
+    tsc.cmd --strict --target es2022 --module commonjs --noEmit frontend/dotnet.d.ts $editorTypes $declarations "$consumer/use.ts" "$consumer/invalid.ts"
+    if ($LASTEXITCODE) { throw 'TypeScript could not use the published library declarations' }
+    $tsClient = "$directory/TypeScript Consumer"
+    New-Item -ItemType Directory -Force $tsClient | Out-Null
+    Copy-Item "$consumer/use.ts" $tsClient -Force
+    Set-Content "$tsClient/tsconfig.json" '{"compilerOptions":{"strict":true,"target":"ES2022"},"files":["use.ts"]}'
+    Set-Content "$tsClient/Client.esproj" ((Get-Content examples/jsx/Article.esproj -Raw).
+        Replace('../../build/', '../../../build/').Replace('article.tsx', 'use.ts').
+        Replace('</Project>', "<ItemGroup><PackageReference Include=""Article"" Version=""$version"" /></ItemGroup></Project>"))
+    dotnet restore "$tsClient/Client.esproj" --source $feed --packages $packages -v:q
+    if ($LASTEXITCODE) { throw 'Failed to restore TypeScript consumer' }
+    dotnet build "$tsClient/Client.esproj" --no-restore -c Release -p:TsnetNoDynamic=true -v:q
+    if ($LASTEXITCODE) { throw 'Failed to compile TypeScript consumer' }
+    $answer = & dotnet "$tsClient/bin/Release/net10.0/Client.dll"
+    if ($LASTEXITCODE -or $answer -cne '104') { throw "Unexpected TypeScript library result: $answer" }
     foreach ($name in 'Article', 'Tsnet.Runtime') {
         if ((Get-FileHash "$installed/lib/net10.0/$name.dll").Hash -ne (Get-FileHash "$output/$name.dll").Hash) {
             throw "Wrong $name assembly in package"

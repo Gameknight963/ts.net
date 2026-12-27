@@ -70,10 +70,16 @@
   <!-- The JavaScript SDK's build output is a directory containing application
        files. Publish just the managed library and its runtime. NuGet handles
        the project's package dependencies separately. -->
-  <Target Name="TsnetPackLibrary" BeforeTargets="_GetPackageFiles">
+  <Target Name="TsnetPackLibrary" BeforeTargets="_GetPackageFiles" DependsOnTargets="TsnetResolveReferences">
+    <PropertyGroup>
+      <_TsnetLibraryTypes>$(IntermediateOutputPath)$(AssemblyName).d.ts</_TsnetLibraryTypes>
+    </PropertyGroup>
+    <Exec Command="dotnet &quot;$(TsnetCompiler)&quot; --emit-reference-types &quot;$(_TsnetLibraryTypes)&quot; @(_TsnetReference->'-r &quot;%(FullPath)&quot;', ' ') &quot;$(_TsnetAssembly)&quot;" />
     <ItemGroup>
       <Content Update="@(Content)" Condition="'%(Content.Pack)' == ''" Pack="false" />
       <None Include="$(_TsnetAssembly);$(_TsnetOutput)Tsnet.Runtime.dll" Pack="true" PackagePath="lib/$(TargetFramework)/" />
+      <None Include="$(_TsnetLibraryTypes)" Pack="true" PackagePath="types/" />
+      <FileWrites Include="$(_TsnetLibraryTypes)" />
     </ItemGroup>
   </Target>
 
