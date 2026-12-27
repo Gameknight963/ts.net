@@ -58,6 +58,7 @@ sealed class AssemblyPlan
     readonly Dictionary<int, TypeRow> typeRows = [];
     readonly Dictionary<int, MethodRow> methodRows = [];
     readonly List<int> extensions = [];
+    readonly List<int> setsRequiredMembers = [];
     readonly Dictionary<int, EntityHandle> handles = [];
     readonly MetadataBuilder metadata = new();
     TypeReferenceHandle nullableType;
@@ -181,6 +182,7 @@ sealed class AssemblyPlan
                 case 30: fieldReferences.Add((id, reader.ReadInt32(), reader.ReadInt32(), reader.ReadInt32(), Text(reader))); break;
                 case 31: methodRows[id].RequiredReturnModifier = reader.ReadInt32(); break;
                 case 32: extensions.Add(id); break;
+                case 39: setsRequiredMembers.Add(id); break;
                 case 36: valueTypes.Add(id); break;
                 case 38:
                     typeRows[id].Properties.Add((Text(reader), reader.ReadInt32(), reader.ReadInt32(), reader.ReadInt32()));
@@ -668,6 +670,12 @@ sealed class AssemblyPlan
             }
         }
         if (debug) AddDebuggableAttribute(definition, assemblies["System.Runtime"]);
+        if (setsRequiredMembers.Count > 0)
+        {
+            MemberReferenceHandle marker = MarkerConstructor(assemblies["System.Runtime"], "SetsRequiredMembersAttribute", "System.Diagnostics.CodeAnalysis");
+            BlobHandle value = metadata.GetOrAddBlob(new byte[] { 1, 0, 0, 0 });
+            foreach (int method in setsRequiredMembers) metadata.AddCustomAttribute(Handle(method), marker, value);
+        }
         if (extensions.Count > 0) AddExtensionAttributes(definition, assemblies["System.Runtime"]);
         foreach(var source in functionSources)
         {
@@ -680,10 +688,10 @@ sealed class AssemblyPlan
         pe.Serialize(result);
         return result.ToArray();
     }
-    MemberReferenceHandle MarkerConstructor(AssemblyReferenceHandle runtime, string name)
+    MemberReferenceHandle MarkerConstructor(AssemblyReferenceHandle runtime, string name, string space = "System.Runtime.CompilerServices")
     {
         TypeReferenceHandle attribute = metadata.AddTypeReference(runtime,
-            metadata.GetOrAddString("System.Runtime.CompilerServices"), metadata.GetOrAddString(name));
+            metadata.GetOrAddString(space), metadata.GetOrAddString(name));
         BlobBuilder signature = new();
         new BlobEncoder(signature).MethodSignature(isInstanceMethod: true).Parameters(0, result => result.Void(), _ => { });
         return metadata.AddMemberReference(attribute, metadata.GetOrAddString(".ctor"), metadata.GetOrAddBlob(signature));

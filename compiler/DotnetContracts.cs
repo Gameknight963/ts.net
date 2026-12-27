@@ -178,8 +178,37 @@ internal static partial class CompilerFunctions
         }
     }
 
+    // Bind the selected overload after numeric overload resolution. A forwarding
+    // constructor leaves the initializer at the outer new expression.
+    static void BindBaseConstructors(Compiler compiler, Dictionary<int, (int Symbol, int Call, bool Forward)> constructors)
+    {
+        foreach (int index in constructors.Keys.ToArray()) Bind(index);
+
+        void Bind(int index)
+        {
+            if (!constructors.Remove(index, out (int Symbol, int Call, bool Forward) derived)) return;
+            if (!compiler.DotnetBaseCalls.Contains(derived.Call))
+                throw new CompilationException("Missing CLR base constructor call");
+            int parent = compiler.DotnetCalls[derived.Call].Reference - 1;
+            Bind(parent);
+            DotnetReference target = compiler.DotnetReferences[parent];
+            if (target.Member != ClrMember.Constructor) throw new CompilationException("Invalid CLR base constructor");
+            if (derived.Forward) compiler.DotnetForwardedBaseCalls.Add(derived.Call);
+            bool setsRequired = target.SetsRequiredMembers || !derived.Forward && target.RequiredNames is { Count: > 0 };
+            compiler.DotnetReferences[index] = compiler.DotnetReferences[index] with
+            {
+                Initializers = derived.Forward ? target.Initializers : null,
+                RequiredNames = derived.Forward ? target.RequiredNames : null,
+                SetsRequiredMembers = setsRequired
+            };
+            if (setsRequired)
+                compiler.DotnetMemberBodies[derived.Symbol] = compiler.DotnetMemberBodies[derived.Symbol] with { SetsRequiredMembers = true };
+        }
+    }
+
     static MlirClrType ReadContract(IrReader reader, MlirClrType[] types, int index,
-        Func<int, string> resolve, List<DotnetReference> members, Dictionary<int, MlirMethodExport> bodies)
+        Func<int, string> resolve, List<DotnetReference> members, Dictionary<int, MlirMethodExport> bodies,
+        Dictionary<int, (int Symbol, int Call, bool Forward)> constructors)
     {
         MlirClrType contract = types[index];
         string owner = contract.OwnerName(index + 1);
@@ -218,6 +247,8 @@ internal static partial class CompilerFunctions
                 throw new CompilationException($"Invalid CLR {category} member {contract.Name}.{name}");
             string type = resolve(reader.id());
             int symbol = reader.id();
+            if (name == ".ctor" && baseType != 0)
+                constructors.Add(members.Count, (symbol, reader.id(), reader.id() != 0));
             isStatic = reader.id() != 0;
             access = (MethodAttributes)reader.id();
             if (name == "<Initialize>" ? access != MethodAttributes.Assembly || !isStatic :

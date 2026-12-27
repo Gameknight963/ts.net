@@ -45,6 +45,7 @@ public class Choices<T>
 public abstract class BaseBox<T>(T item) : IBox<T>
 {
     public T Value { get; set; } = item;
+    public T Code { get; init; }
     public abstract T Read();
 }
 
@@ -79,9 +80,20 @@ public static class Vectors
         Contracts.Container<int> counter = counted(9);
         if (counter.Get() != 10 || counter.Get(0) != 10 || counter.GetType().BaseType.BaseType != typeof(Contracts.Container<int>))
             throw new Exception("Incorrect generic base dispatch");
+        Type marker = typeof(System.Diagnostics.CodeAnalysis.SetsRequiredMembersAttribute);
+        foreach (string name in new[] { "Unnamed", "Inherited", "Named", "NamedChild" })
+        {
+            Type type = api.Assembly.GetType("Config." + name, true);
+            bool setsName = name is "Named" or "NamedChild";
+            if (type.GetConstructors().Length != 1 || type.GetConstructors()[0].IsDefined(marker, false) != setsName)
+                throw new Exception("Incorrect required member metadata on " + name);
+        }
+        Func<string> initialized = boxes.GetMethod("initialized").CreateDelegate<Func<string>>();
+        if (initialized() != "fivenext" || NamedItem.Trace != 233)
+            throw new Exception("Incorrect base initializer order or count");
         Type resultType = api.Assembly.GetType("Config.Result", true);
         BaseBox<int> result = (BaseBox<int>)resultType.GetConstructor([typeof(int)]).Invoke([17]);
-        if (result.Read() != 18 || ((IBox<int>)result).Value != 17)
+        if (result.Read() != 18 || result.Code != 16 || ((IBox<int>)result).Value != 17)
             throw new Exception("Incorrect generic abstract implementation");
         Type fixedType = api.Assembly.GetType("Config.Fixed", true);
         object flipped = fixedType.GetConstructor([typeof(int), typeof(string)]).Invoke([12, "data"]);

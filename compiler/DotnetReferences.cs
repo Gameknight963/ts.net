@@ -25,7 +25,7 @@ internal sealed record DotnetReference(string Assembly, MlirMethodExport Method,
     internal bool DeclaredHere => DeclarationOwner == null && Defaults == null;
     internal bool AbstractMember { get; init; }
     internal bool ZeroInitialize { get; init; }
-    bool SetsRequiredMembers { get; init; }
+    internal bool SetsRequiredMembers { get; init; }
     internal Dictionary<string, DotnetReference> Initializers { get; init; }
     internal HashSet<string> RequiredNames { get; init; }
     internal enum CallerKind { Line, File, Member, Expression }

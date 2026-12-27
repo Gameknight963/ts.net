@@ -80,8 +80,8 @@ internal sealed partial class MlirFrontend
             if (receiverType != 0) symbol += "_type" + receiverType;
             clrTargets.Add(id, symbol);
             Declare(symbol, import, target, arguments, parameter, receiverType);
-            if (import?.Initializers == null) continue;
-            int argument = call.children;
+            if (import?.Initializers == null || Source.DotnetForwardedBaseCalls.Contains(id)) continue;
+            int argument = import.Member == ClrMember.Base ? get_node(call.children, Source).next : call.children;
             int fixedCount = import.Method.Parameters.Length - (import.Defaults?.Length ?? 0) - (import.RestElement == null ? 0 : 1);
             for (int i = 0; i < fixedCount && argument != 0; i++) argument = get_node(argument, Source).next;
             if (import.RestElement != null)
@@ -752,6 +752,7 @@ internal sealed partial class MlirFrontend
             if (result == "void")
             {
                 Effect(symbol, inputs);
+                if (initializer != 0) Initialize(inputs[0], false);
                 if (owner.Op(node) == "=") return inputs[^1].Type == "i32" ? ExplicitInteger(inputs[^1], call.Resolve(call.Definition.Parameters[^1].Type)) : assigned;
                 return new("", "void");
             }
@@ -761,17 +762,23 @@ internal sealed partial class MlirFrontend
             {
                 bool structure = MlirClrType.StructIndex(result) > 0;
                 Value instance = structure ? ReceiverCopy(returned) : returned;
-                for (int child = N(initializer).children; child != 0; child = N(child).next)
-                {
-                    Node entry = N(child);
-                    DotnetReference setter = import.Initializers[owner.Text(entry.name)];
-                    Value receiver = structure ? instance : Convert(instance, setter.ClassType, entry);
-                    Value value = ClrArgument(Expression(entry.left), setter.Method.Parameters[0].Type, entry);
-                    Effect($"__init_{child}", receiver, value);
-                }
+                Initialize(instance, structure);
                 if (structure) returned = Instruction($"memref.load {instance.Name}[%zero_index] : {instance.Type}", result);
             }
             return result == "i32" ? ExplicitInteger(returned, call.Resolve(call.Definition.Result)) : returned;
+
+            void Initialize(Value instance, bool structure)
+            {
+                for (int child = N(initializer).children; child != 0; child = N(child).next)
+                {
+                    Node entry = N(child);
+                    string target = $"__init_{child}";
+                    MlirClrCall setter = owner.clrBindings[target].ClrCall;
+                    Value receiver = structure ? instance : Convert(instance, setter.Owner, entry);
+                    Value value = ClrArgument(Expression(entry.left), setter.Resolve(setter.Definition.Parameters[0].Type), entry);
+                    Effect(target, receiver, value);
+                }
+            }
         }
 
         Value ExplicitInteger(Value value, string signature = null) =>

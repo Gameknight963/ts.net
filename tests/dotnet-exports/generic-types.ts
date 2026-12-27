@@ -1,6 +1,6 @@
 import type { int } from "dotnet";
 import { Container, type Shape } from "dotnet:Contracts";
-import { BaseBox, Parent, Source, Intermediate, BookShelf, Box, IBox, IProducer, ISink, Drawing, Projection, Unit, Pair_2 as Pair, MeterValue } from "dotnet:Example";
+import { NamedItem, Item, BaseBox, Parent, Source, Intermediate, BookShelf, Box, IBox, IProducer, ISink, Drawing, Projection, Unit, Pair_2 as Pair, MeterValue } from "dotnet:Example";
 
 /** @dotnet Config.Boxes */
 export function widen(source: IProducer<Unit>): IProducer<Shape> {
@@ -179,6 +179,29 @@ export class Fixed extends Flipped<string, int> {}
 
 /** @dotnet Config.Result */
 export class Result extends BaseBox<int> {
-    constructor(item: int) { super(item); }
+    constructor(item: int) { super(item, { Code: item - 1 }); }
     override Read(): int { return this.Value + 1; }
+}
+
+/** @dotnet Config.Unnamed */
+export class Unnamed extends NamedItem {}
+
+/** @dotnet Config.Inherited */
+export class Inherited extends Unnamed {}
+
+/** @dotnet Config.Named */
+export class Named extends Inherited {
+    public readonly Original: string = this.Name;
+    constructor(name: string) { super({ Name: name }); }
+}
+
+/** @dotnet Config.NamedChild */
+export class NamedChild extends Named {}
+
+/** @dotnet Config.Boxes */
+export function initialized(): string {
+    NamedItem.Trace = 0;
+    const first: Inherited = new Inherited({ Name: Item.Caption() });
+    const second: NamedChild = new NamedChild("next");
+    return first.Name + second.Original;
 }

@@ -23,6 +23,7 @@ type dotnetContractMember struct {
 	access             int
 	body               *ast.Node
 	forward            *ast.Node
+	baseCall           int
 	symbol             int
 	result             int
 	parameters         []dotnetParameter
@@ -276,7 +277,12 @@ func (b *irBuilder) prepareDotnetContracts() {
 					}
 					ctor := dotnetContractMember{access: dotnetAccess(decl), name: ".ctor", result: dotnetVoid, body: contract.node, forward: decl}
 					for i, p := range decl.Parameters() {
-						if p.AsParameterDeclaration().DotDotDotToken != nil || p.Type().Kind == ast.KindTypeLiteral {
+						// The generated trailing initializer is applied by new,
+						// outside the constructor's CLR signature.
+						if p.Type().Kind == ast.KindTypeLiteral && i == len(decl.Parameters())-1 && b.dotnetClasses[decl.Parent] < dotnetLocal {
+							break
+						}
+						if p.AsParameterDeclaration().DotDotDotToken != nil {
 							panic("call the imported base constructor explicitly")
 						}
 						typ := b.c.GetTypeOfSymbol(signature.Parameters()[i])
@@ -398,6 +404,9 @@ func (b *irBuilder) lowerDotnetBodies(last int) {
 				body = b.lower(n.Body())
 			}
 			if member.name == ".ctor" {
+				if contract.base != 0 {
+					member.baseCall = b.nodes[b.nodes[body-1].children-1].left
+				}
 				b.dotnetInitializeFields(contract.node, n, body)
 				b.dotnetConstructor = nil
 				b.dotnetSuperCall = nil

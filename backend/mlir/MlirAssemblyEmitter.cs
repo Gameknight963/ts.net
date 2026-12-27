@@ -27,6 +27,7 @@ public sealed record MlirMethodExport(string Namespace, string Type, string Meth
     public int DeclaringType { get; init; }
     public bool StaticMember { get; init; }
     public bool Override { get; init; }
+    public bool SetsRequiredMembers { get; init; }
     public int InstanceType => StaticMember ? 0 : DeclaringType;
     public int ReceiverCount => InstanceType == 0 ? 0 : 1;
 }
@@ -818,6 +819,7 @@ internal static partial class MlirAssemblyEmitter
                             accessors[key] = (IlType(ClrStorage(exported.Result)), f.Method, pair.Setter);
                     }
                     if (exported.Extension) plan.ExtensionMethod(f.Method);
+                    if (exported.SetsRequiredMembers) plan.SetsRequiredMembers(f.Method);
                     for (int i = 0; i < exported.GenericParameters.Length; i++)
                         plan.GenericParameter(f.Method, exported.GenericParameters[i],
                             exported.Bounds?[i].Select(id => ImportedType(id, Kind.ImportedClass)).ToArray() ?? []);
@@ -3241,6 +3243,10 @@ internal static partial class MlirAssemblyEmitter
         {
             int id = Command(code); writer.Write(owner); writer.Write(code == 6 ? (flags & 1) | (generic ? 2 : 0) : flags); writer.Write(result);
             writer.Write(args.Length); foreach (int type in args) writer.Write(type); Text(name); return id;
+        }
+        public void SetsRequiredMembers(int method)
+        {
+            writer.Write(39); writer.Write(method);
         }
         public void ExtensionMethod(int method)
         {

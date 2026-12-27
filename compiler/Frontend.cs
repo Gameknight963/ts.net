@@ -343,6 +343,7 @@ internal static partial class CompilerFunctions
                 throw new CompilationException("Invalid CLR array type");
             arrays.Add((Tsnet.Mlir.MlirClrType.Rectangular(type, rank), depth));
         }
+        Dictionary<int, (int Symbol, int Call, bool Forward)> constructors = [];
         if (contractCount != 0)
         {
             // Member signatures can refer to constructed types, but closing their
@@ -352,7 +353,7 @@ internal static partial class CompilerFunctions
             for (int i = 0; i < contractCount; i++)
             {
                 int index = importedCount + enumCount + i;
-                c.DotnetClasses[index] = ReadContract(r, signatures, index, ClrType, members, c.DotnetMemberBodies);
+                c.DotnetClasses[index] = ReadContract(r, signatures, index, ClrType, members, c.DotnetMemberBodies, constructors);
             }
             c.DotnetReferences = members.ToArray();
         }
@@ -476,6 +477,7 @@ internal static partial class CompilerFunctions
             if (type is "i64" or "ui64" or "nint" or "nuint" && get_node(node, c).kind == NodeKind.Assert)
                 c.WideAssertions.Add(node, Tsnet.Mlir.MlirClrType.StackType(type));
         if (c.DotnetCalls.Count != 0) DotnetReference.ResolveOverloads(c, argumentTypes);
+        if (constructors.Count != 0) BindBaseConstructors(c, constructors);
         if (!r.AtEnd) { print("tsnetc: trailing frontend IR data"); exit(1); }
 
         string ClrType(int kind) => kind switch
