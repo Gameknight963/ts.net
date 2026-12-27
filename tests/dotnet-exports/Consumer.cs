@@ -214,6 +214,16 @@ namespace Example
     public sealed class Device
     {
         public Reading Current;
+        public int Reads;
+        public ref MeterValue Slot
+        {
+            get { Reads++; return ref Current.Meter; }
+        }
+        public ref readonly MeterValue View
+        {
+            get { Reads++; return ref Current.Meter; }
+        }
+        public ref MeterValue GetSlot() => ref Slot;
         public static MeterValue Shared;
         public readonly MeterValue Original = new(11);
         public static int Calls;

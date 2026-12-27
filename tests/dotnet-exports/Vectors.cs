@@ -23,6 +23,8 @@ public sealed class VectorReader : BaseReader
 
 public static class Vectors
 {
+    delegate ref MeterValue Slot(Device device);
+    delegate ref readonly MeterValue ViewSlot(Device device);
     delegate MeterValue Step(MeterValue input, ref MeterValue output);
     delegate int ReadMeter(in MeterValue input);
 
@@ -55,6 +57,14 @@ public static class Vectors
         Func<Reading[], Device, int> nested = api.GetMethod("nested").CreateDelegate<Func<Reading[], Device, int>>();
         Reading[] items = [new() { Meter = new(7) }];
         Device device = new();
+        Func<Device, int> access = api.GetMethod("access").CreateDelegate<Func<Device, int>>();
+        if (access(device) != 3 || device.Reads != 4 || device.Current.Meter.Value != 2 || device.Current.Meter.Count != 2)
+            throw new Exception("Struct ref results must preserve aliases and copy readonly receivers");
+        Slot slot = api.GetMethod("slot").CreateDelegate<Slot>();
+        ViewSlot view = api.GetMethod("viewSlot").CreateDelegate<ViewSlot>();
+        ref readonly MeterValue live = ref view(device);
+        slot(device).Count = 19;
+        if (live.Count != 19 || device.Reads != 6) throw new Exception("Returned struct references lost their alias");
         Device.Shared = new(0);
         if (nested(items, device) != 1 || items[0].Meter.Value != 8 || items[0].Meter.Count != 10 ||
             device.Current.Meter.Value != 6 || Device.Shared.Count != 1 || device.Original.Value != 11)

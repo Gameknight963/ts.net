@@ -253,6 +253,8 @@ import type { ManagedSample } from "dotnet:Example";
     if (!$LASTEXITCODE -or $diagnostic -notmatch 'unmanaged element') { throw "Unexpected struct pointer result: $diagnostic" }
 
     $invalid = @{
+        'import type { Ref } from "dotnet"; import { Device, MeterValue } from "dotnet:Example"; const slot: Ref<MeterValue> = new Device().View; slot.value.Count = 1;' = 'readonly CLR result'
+        'import { Device } from "dotnet:Example"; new Device().View.value.Count = 4;' = 'readonly CLR result'
         'import { Money } from "dotnet:Example"; Money.op_Addition(new Money(1), 2);' = 'TS2345'
         "import type { Ptr } from 'dotnet'; import type { Sample } from 'dotnet:Example';`n/** @dotnet */ export function bad(p: Ptr<Sample>): Sample { return p.value; }" = '--allow-unsafe'
         'import { Device } from "dotnet:Example"; const device: Device = new Device(); device.Original.Count = 3;' = 'readonly CLR field'

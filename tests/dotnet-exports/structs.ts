@@ -36,6 +36,25 @@ export function readOnly(input: In<MeterValue>): int {
 }
 
 /** @dotnet Config.Meters */
+export function slot(device: Device): Ref<MeterValue> {
+    return device.Slot;
+}
+
+/** @dotnet Config.Meters */
+export function viewSlot(device: Device): In<MeterValue> {
+    return device.View;
+}
+
+/** @dotnet Config.Meters */
+export function access(device: Device): int {
+    device.Slot.value.Increment();
+    device.GetSlot().value.Count += 2;
+    const alias: Ref<MeterValue> = device.Slot;
+    alias.value.Increment();
+    return device.View.value.Increment();
+}
+
+/** @dotnet Config.Meters */
 export function nested(items: Vector<Reading>, device: Device): int {
     let i: int = 0;
     items[i++].Meter.Increment();

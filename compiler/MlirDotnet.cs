@@ -272,6 +272,7 @@ internal sealed partial class MlirFrontend
         bool IsManagedReference(int symbol) => MlirClrType.ReferenceElement(C.DotnetTypes.GetValueOrDefault(symbol)) != null;
 
         readonly Dictionary<int, Value> referenceAliases = [];
+        readonly HashSet<string> readOnlyResults = [];
         Value ManagedReference(Node node)
         {
             if (Captured(node.symbol)) throw Error(node, "Cannot capture a CLR reference");
@@ -411,18 +412,20 @@ internal sealed partial class MlirFrontend
                 Ready(node);
                 return Expect(new($"%s{node.symbol}", ReceiverSlotType(node.symbol)), type, node);
             }
-            if (node.kind == NodeKind.Property && owner.Text(node.name) == "value" &&
-                N(node.left) is { kind: NodeKind.Name } binding && IsManagedReference(binding.symbol))
-            {
-                if (C.DotnetDirections.GetValueOrDefault(binding.symbol) != System.Reflection.ParameterAttributes.In)
-                    return Expect(ManagedReference(binding), type, node);
-                if (write) throw Error(node, "Cannot assign to a member of a readonly CLR input");
-            }
-            else if (node.kind == NodeKind.Index || node.kind == NodeKind.Property && owner.Text(node.name) == "value")
+            if (node.kind == NodeKind.Index || node.kind == NodeKind.Property && owner.Text(node.name) == "value")
             {
                 Reference reference = PropertyReference(node);
                 Value array = reference.Receiver;
                 if (MlirClrType.PointerElement(array.Type) != null) return array;
+                if (MlirClrType.ReferenceElement(array.Type) != null)
+                {
+                    bool result = readOnlyResults.Contains(array.Name);
+                    if (!result && C.DotnetDirections.GetValueOrDefault(N(node.left).symbol) != System.Reflection.ParameterAttributes.In)
+                        return Expect(array, type, node);
+                    if (write) throw Error(node, result ? "Cannot assign to a member of a readonly CLR result" :
+                        "Cannot assign to a member of a readonly CLR input");
+                    return ReceiverCopy(PropertyRead(reference, node));
+                }
                 if (!IsClrVector(array.Type) || !reference.Numeric || MlirClrType.StructIndex(array.Type[9..^1]) == 0)
                     throw Error(node, "Expected a CLR vector of structs");
                 Value index = ToInt32(NumericValue(reference.Key, node));
@@ -674,6 +677,7 @@ internal sealed partial class MlirFrontend
                 return new("", "void");
             }
             Value returned = Call(symbol, result, inputs);
+            if (call.Definition.ReadOnlyReturn) readOnlyResults.Add(returned.Name);
             if (initializer != 0)
             {
                 bool structure = MlirClrType.StructIndex(result) > 0;
